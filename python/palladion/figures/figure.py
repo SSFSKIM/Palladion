@@ -322,6 +322,10 @@ class Figure:
             bows = 4 * np.clip(sits, 0.0, 1.0) * (1 - np.clip(sits, 0.0, 1.0))
         if ("hips", ("readies",)) in values:
             values |= {c: values.get(c, 0.0) + v * values["hips", ("readies",)] for c, v in ((("chest", "nod"), PRESSES[1]), *(((f"{h.split(' ')[0]} shoulder", "up"), PRESSES[0]) for h in self._controls.hands))}
+        if ("gaze", ("greets", "brows")) in values:
+            for part, says in self._greeting.items():
+                for w, v in says.items():
+                    values[w] = values.get(w, 0.0) + v * values["gaze", ("greets", part)]
         if ("gaze", ("startled", "neck")) in values:
             self._gives_way(values, (1.0 - steps.get(("held", ""), 0.0)) * (1.0 - (np.clip(sits, 0.0, 1.0) if sits is not None else 0.0)))
         if any(name == "chest" and isinstance(w, tuple) and w[0] in ("works", "braces") for name, w in values):
@@ -401,6 +405,15 @@ class Figure:
         self._fingers(out, values, n, steps, ended)
         self._as_turns(out)
         return {k: v for k, v in out.items() if not k.startswith("_")}
+
+    @functools.cached_property
+    def _greeting(self) -> dict:
+        """What each part of a greeting (`GREETS`) adds to its controls, as far as it can show that."""
+        c, out = self._controls, {}
+        for part, says in GREETS.items():
+            of = c.pose({n: v for n, v in says.items() if n == "head" and "head" in self.card.body or n in c.shapes and not c.lacks(n, next(iter(v)))})
+            out[part] = {w: v - (isinstance(w[1], tuple) and w[1][0] == "drawing" and w[1][1] == c.drawings[w[0]][0]) for w, v in of.items()}
+        return out
 
     def _gives_way(self, values, stands) -> None:
         """Adds to `values` what the body does of itself as something startles it: shoulders up, head and chest down, knees loose as far as it `stands` on them, hands up and open."""
@@ -1154,6 +1167,8 @@ class Figure:
             to = to + shoulder
             if kind == "hand" and self._room is not None:  # its own head is in nobody's way: a hand that isn't put on the face goes round it
                 free = sum((share for (g, _), (share, _, _) in zip(goals, places) if not isinstance(g.at, str)), 0.0 * np.ones(n))
+                there = sum((share for (g, _), (share, _, _) in zip(goals, places) if (limb, ("held", g, 0)) in values), 0.0 * np.ones(n)) * np.clip(total, 0.0, 1.0)
+                free = free * (1.0 - _eased(there, .5, .5))  # but a hat's brim, a telephone, a comb it takes where that is
                 last, middle, size = self._room
                 H = S.matrix(last)[:, :3, :3] @ self.rig.bones[last]["rest"][:3, :3].T
                 off = np.einsum("nji,nj->ni", H, to - self._goes(S, last, middle))
@@ -3191,12 +3206,18 @@ def over_zero(v):
     return (v + np.sqrt(v * v + 1e-4) - .01) / 2
 
 
-def startled(starts, t) -> dict:
-    """How far it has given way to what startled it, `[(at which second, how much), ...]`, part by part."""
+#: What happens to it at a second and passes by itself, by the word for that (`looks.happens`).
+HAPPENS = {"startled": looks.STARTLED, "greets": looks.GREETS}
+#: What a greeting does at its most, in the words of poses, part by part of `looks.GREETS`.
+GREETS = {"brows": {"brows": {"up": 1.5}}, "lids": {"eyes": {"wide": .5}}, "warm": {"mouth": {"smile": .6}, "eyes": {"smile": .4}}, "head": {"head": {"nod": .06}}}
+
+
+def happens(word: str, starts, t) -> dict:
+    """How far it goes with what startled it, or with greeting somebody, `[(at which second, how much), ...]`, part by part."""
     out = {}
     for at, much in starts:
-        for part, v in looks.startled(t, at).items():
-            out["gaze", ("startled", part)] = np.maximum(out.get(("gaze", ("startled", part)), 0.0), much * v)
+        for part, v in looks.happens(t, at, HAPPENS[word]).items():
+            out["gaze", (word, part)] = np.maximum(out.get(("gaze", (word, part)), 0.0), much * v)
     return out
 
 
@@ -3522,7 +3543,7 @@ class Acting:
         c, keys, begins, gazes = figure._controls, {}, {}, []
         poses = {tuple(map(self._second, at)) if isinstance(at, tuple) else self._second(at): p for at, p in poses.items()}
         said = {at: dict((p if isinstance(p, Pose) else c.pose(p))._says) for at, p in poses.items()}
-        self.starts = [(float(at[1] if isinstance(at, tuple) else at), says.pop(("gaze", "startled"))) for at, says in said.items() if ("gaze", "startled") in says]
+        self.starts, self.greets = ([(float(at[1] if isinstance(at, tuple) else at), says.pop(("gaze", word))) for at, says in said.items() if ("gaze", word) in says] for word in HAPPENS)
         blinks = (*blinks, *(at + looks.STARTLED_LIDS for at, much in self.starts if much > .1))
         look_anew({at[1] if isinstance(at, tuple) else at: says for at, says in said.items()}, figure.stands)
         felt = figure.feels({float(at[1] if isinstance(at, tuple) else at): says for at, says in said.items()}, {float(at[1]): float(at[0]) for at in said if isinstance(at, tuple)}, figure.stands, within=within, overlap=overlap, push=push)
@@ -3565,8 +3586,8 @@ class Acting:
         """What its poses come to, and where what moves is."""
         t = self.told(t)
         if isinstance(t, X.Expr):
-            return {c: went(w, t) for c, w in self.ways.items()} | startled(self.starts, t) | {("place", (g, i)): X.lift(v) for g in self.moving for i, v in enumerate(g.at(t))}
-        out = {c: w(t) for c, w in self.ways.items()} | startled(self.starts, t)
+            return {c: went(w, t) for c, w in self.ways.items()} | happens("startled", self.starts, t) | happens("greets", self.greets, t) | {("place", (g, i)): X.lift(v) for g in self.moving for i, v in enumerate(g.at(t))}
+        out = {c: w(t) for c, w in self.ways.items()} | happens("startled", self.starts, t) | happens("greets", self.greets, t)
         for g in self.moving:
             p = np.broadcast_to(np.asarray(g.at(t), float), (len(t), 3))
             out |= {("place", (g, i)): p[:, i] for i in range(3)}

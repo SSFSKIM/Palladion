@@ -39,7 +39,7 @@ from palladion.timeline.stepped import Stepped
 from . import arms, drives, grasp, lamps, leaning, made, record, riding, skin, usual
 from . import turns as T
 from .bones import Row
-from .figure import OVERLAP, STAYS_IN, WITHIN, Gazes, _frame, _rolled, breathing, calmed, darting, darts, not_wide, shifts, speaks, spoken, startled, sways, turned, went
+from .figure import HAPPENS, OVERLAP, STAYS_IN, WITHIN, Gazes, _frame, _rolled, breathing, calmed, darting, darts, happens, not_wide, shifts, speaks, spoken, sways, turned, went
 from .figure import Figure as Plain
 from .hand_in_hand import Meets
 from .words import HANDS, Follows, Goal, look_anew
@@ -179,17 +179,21 @@ TO_WHOM = .6
 _STILL = {False: "", "looks": ", but for looks", True: ", still", "built": ", as built"}
 
 
-class _Startled:
-    """How far a part of it has given way through an act to what startles it (`looks.startled`), as `pose.Way` has a control's."""
+#: How much it greets by itself, of what `"greets": 1` does; and with what in its face it doesn't.
+MEETS, GRIM = .6, {"sad", "angry", "low", "afraid", "suspicious", "in pain", "crying", "sulking", "disgusted", "worried", "sleepy", "surprised"}
+
+
+class _Happens:
+    """How far a part of it goes through an act with what startles it or with greeting somebody (`figure.happens`), as `pose.Way` has a control's."""
 
     def __init__(self, starts, control):
         self.starts, self.control = starts, control
-        _, there, stays, back = looks.STARTLED[control[1][1]]
+        _, there, stays, back = HAPPENS[control[1][0]][control[1][1]]
         self.times = np.unique([0.0, *(max(at + x, 0.0) for at, _ in starts for x in (there, stays, back))])
         self.values = self(self.times)
 
     def __call__(self, t):
-        return startled(self.starts, t)[self.control]
+        return happens(self.control[1][0], self.starts, t)[self.control]
 
 
 class _Sinks:
@@ -278,6 +282,7 @@ class Figure(Hands, Posable, SpaceHandle):
         self._looking: list = []  # the last acts of it that the script has come to, for what they are still about as the next begins
         self._tracks = {False: 0, True: 0}  # how many lines it says and hears
         self._clock = None  # of its breath, once that is told to go faster or slower
+        self._met = {}  # whom its eyes have come to, by the play in which they did
         self._steps, self._walks = {}, []  # what its walks say of its body, by its name, and they (`walking.py`)
         self.loose = {n: how for n, (_, _, how) in F.swinging.items()} | self._springs(loose)
         self._swings = {(n, i, k): self._own(ValueTracker(0.0)) for n, how in self.loose.items() if how is not None for i in range(F.swinging[n][0]) for k in range(4)}
@@ -452,6 +457,7 @@ class Figure(Hands, Posable, SpaceHandle):
 
     def _copied(self) -> None:
         super()._copied()
+        self._met = {}
         self._walks = []  # those that are made and not played are the original's
         self._joined = {}
         self.rig._figure = weakref.ref(self)
@@ -593,7 +599,7 @@ class Figure(Hands, Posable, SpaceHandle):
         plain = {0.0: dict(plain[0.0])}
         self._rests(plain, (start := self._starts([])), lambda keys: self.plain.ways(keys, start))
         says = plain[0.0]
-        look, _ = says.pop(("gaze", "at"), None), says.pop(("gaze", "startled"), None)
+        look, *_ = (says.pop(("gaze", k), None) for k in ("at", *HAPPENS))
         if feels.says_any(says):
             says = {**{c: 0.0 for c in said if c[0] == feels.FELT}, **feels.stood(says, self._controls.face_says)}
         says = feels.over(says, self._starts([])._says) if any(c[0] == feels.FELT for c in said) else says
@@ -670,7 +676,7 @@ class Figure(Hands, Posable, SpaceHandle):
 
     # -- an act of it ------------------------------------------------------------------------
     def _starts(self, poses) -> Pose:
-        controls = (c for p in poses for c in p if c not in (("gaze", "at"), ("gaze", "startled")) and c[0] != feels.FEELS and not (isinstance(c[1], tuple) and c[1][0] in ("holds", "hits", "once")))
+        controls = (c for p in poses for c in p if c not in (("gaze", "at"), *(("gaze", k) for k in HAPPENS)) and c[0] != feels.FEELS and not (isinstance(c[1], tuple) and c[1][0] in ("holds", "hits", "once")))
         return self._pose_of(dict.fromkeys([*self.plain.stands, *controls, *self._all_said(), *self._of_hands(poses)]))
 
     def _elsewhere(self, start: Pose, poses) -> Pose | None:
@@ -706,6 +712,7 @@ class Figure(Hands, Posable, SpaceHandle):
             if ("gaze", "at") in says:
                 seen.append((float(t), says.pop(("gaze", "at"))))
         starts = [(float(t), much) for t, says in plain.items() if (much := says.pop(("gaze", "startled"), 0.0))]
+        greets = self._greets(plain, seen, starts, start, when)
         blinks = (*blinks, *(at + looks.STARTLED_LIDS for at, much in starts if much > .1))
         felt = F.feels(plain, begins or {}, start, within=within, overlap=overlap, push=push)
         seen = [(t, (g, head, b and not any(0 <= t - at < .8 for at, _ in starts), body)) for t, (g, head, b, body) in seen]  # its lids have just been down
@@ -726,7 +733,7 @@ class Figure(Hands, Posable, SpaceHandle):
         if takes or has:
             self._comes_over(plain, takes, start, through, late, off)
             steps = steps | self._clears(plain, takes, start, through, late, when)
-        ways = through({t: Pose(says, c) for t, says in plain.items()}) | steps | {c: _Startled(starts, c) for c in startled(starts, 0.0)} | self._sinks(plain, takes, start, when, late) | felt | faces
+        ways = through({t: Pose(says, c) for t, says in plain.items()}) | steps | {c: _Happens(at, c) for word, at in (("startled", starts), ("greets", greets)) for c in happens(word, at, 0.0)} | self._sinks(plain, takes, start, when, late) | felt | faces
         if not seen and not blinks:
             return ways
         now_at = {w: v for w, v in start.items() if w[0] == "gaze" and isinstance(w[1], tuple) and v > .5}
@@ -745,6 +752,40 @@ class Figure(Hands, Posable, SpaceHandle):
         shown = [w for w in gazes.values(t) if w != _LIDS and w[1][1] is not None] if seen else []
         old = [w for w in start if seen and w[0] == "gaze" and isinstance(w[1], tuple) and w[1][0] != "round" and start[w] > 1e-9 and w not in shown]
         return ways | {w: _Looking(gazes, w, blinks, 0.0 if anew else start.get(w, 0.0)) for w in (*shown, *old, _LIDS)}  # what it looked at before is over where it looks from the first moment on
+
+    def _greets(self, plain, seen, starts, start, when) -> list:
+        """When it greets somebody with its face and how much: as a pose says, and by itself as its eyes first come to one that it has not looked at before, unless it is startled then or has a face for something else."""
+        said = {t: float(says.pop(("gaze", "greets"))) for t, says in plain.items() if ("gaze", "greets") in says}
+        out, it = [(float(t), v) for t, v in said.items() if v], self._itself
+
+        def who(goal):
+            of = getattr(getattr(goal, "at", None), "of", None)
+            of = getattr(of, "figure", of)
+            return None if of is None or of is it or not hasattr(of, "_controls") else id(of)
+
+        def dark(t):
+            """Whether its face says something then that a greeting would be wrong with."""
+            says = {}
+            for u in sorted(plain):
+                if u <= t + .4:
+                    says |= {c: v for c, v in plain[u].items() if c[0] in ("feels", feels.FELT, "left brow", "right brow")}
+            says = {**start, **says}
+            return any(v > .25 and isinstance(c[1], tuple) and c[1][-1] in GRIM for c, v in says.items() if c[0] in ("feels", feels.FELT, "left brow", "right brow"))
+
+        play = None if when is None else when.play
+        met = {who(w[1][1]) for w, v in start.items() if w[0] == "gaze" and isinstance(w[1], tuple) and w[1][0] == "eyes" and v > .5} | {w for p, them in it._met.items() if p != play for w in them}
+        now_ = it._met[play] = set()
+        for t, (goal, *_) in sorted(seen, key=lambda g: g[0]):
+            if (one := who(goal)) is None or one in met | now_:
+                continue
+            now_.add(one)
+            if t > 0 and self._can_greet() and not any(abs(t - at) < 1.2 for at, much in starts if much > .1) and not any(-.3 < u - t < 1.0 for u in said) and not dark(t):
+                out.append((float(t), MEETS))
+        return out
+
+    def _can_greet(self) -> bool:
+        """Whether it does anything by itself."""
+        return self.plain.sees and float(current_value(self._itself.alive)) > 0
 
     def _by_where(self, poses) -> bool:
         return any(isinstance(c[1], tuple) and (c[0] == "hips" and c[1][0] == "on" or c[1][0] == "against") and v and isinstance(c[1][1].at, Follows) for p in poses.values() for c, v in p.items())
@@ -923,7 +964,7 @@ class Figure(Hands, Posable, SpaceHandle):
         return {g: (says.get(("gaze", ("round", g)), 0.0), g in there) for g in dict.fromkeys(w[1] for n, w in says if n == "gaze" and isinstance(w, tuple) and w[0] in ("head", "body", "round")) if g is not None}
 
     def _value_of(self, way, t):
-        return way.at(t) if isinstance(way, holding.Steps) else way(t) if isinstance(way, (_Looking, _Startled, _Sinks)) else went(way, t)
+        return way.at(t) if isinstance(way, holding.Steps) else way(t) if isinstance(way, (_Looking, _Happens, _Sinks)) else went(way, t)
 
     def _fits(self, plain, takes, start, through, late, when=None) -> None:
         """Has a hand that takes or pinches a thing close as far as that is thick (`grasp.py`), unless a pose says itself how its fingers are: it comes open and closes as it
