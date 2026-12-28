@@ -131,7 +131,7 @@ def goers(water, things) -> dict:
     out = {}
     for h in things:
         how = h.__dict__.get("_rides")
-        if how is not None and how.water is water and how.wake > 0 and how.hull is not None and h.node is not None:
+        if how is not None and how.water is water and how.wake > 0 and how.hull is not None and _parts(h):
             out[id(h)] = how
     return out
 
