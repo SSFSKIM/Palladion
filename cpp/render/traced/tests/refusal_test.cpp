@@ -82,10 +82,11 @@ std::shared_ptr<scene::Copied> copied() {
 
 TEST(AllLight, SaysOfEveryPartOfAFrame) {
   FrameDescription none;
-  auto& [view, scene3, world, overlay, around, effects, finish, above_white, overlay_above, digest, keeps_none, pins, loose, maps] = none;
+  auto& [view, scene3, world, overlay, around, walked, effects, finish, above_white, overlay_above, digest, keeps_none, pins, loose, maps] = none;
   // The camera, whose lens solids don't have yet, and the picture after its 3D: whatever makes that.
   (void)view, (void)around, (void)effects, (void)finish, (void)above_white, (void)overlay_above, (void)digest, (void)keeps_none, (void)pins, (void)loose;
   (void)scene3, (void)world, (void)overlay, (void)maps;
+  (void)walked;  // how a frame that is no path's sees its clouds
   refused("layers in the world", [](Frame& f) { f.d->world.emplace_back(); });
   drawn("drawings over it", [](Frame&) {});
   refused("a view that a surface shows", [](Frame& f) { f.draw.maps.emplace_back().view = std::make_shared<scene::ViewUse>(); });
