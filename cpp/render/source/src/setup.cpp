@@ -36,6 +36,7 @@
 #include "palladion/render/traced/traced.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/rungs.h"
 #include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/layers.h"
 #include "palladion/render/view3d/lines.h"

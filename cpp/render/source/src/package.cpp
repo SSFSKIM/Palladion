@@ -761,7 +761,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // Copies that are small on its picture may be drawn coarser than their mesh; not where all the light is followed, for a picture to judge others by.
   const auto for_picture = [&](std::shared_ptr<const scene::FrameDescription> d) {
     static const char* const off = std::getenv("PALLADION_COARSER_COPIES");
-    if (roots_.samples || !d->scene3 || !registry_->kind(shapes::kRungKind) || (off && std::string_view(off) == "0")) return d;
+    if (roots_.sums || !d->scene3 || !registry_->kind(shapes::kRungKind) || (off && std::string_view(off) == "0")) return d;
     auto out = std::make_shared<scene::FrameDescription>(*d);
     out->picture_height = preset_->table.settings->output_height;
     return scene::has_coarser(*out) ? std::shared_ptr<const scene::FrameDescription>(std::move(out)) : d;

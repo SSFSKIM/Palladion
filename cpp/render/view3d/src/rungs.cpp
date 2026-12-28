@@ -37,8 +37,6 @@ bool hard(const scene::Lamp& l) {
   return l.casts_shadows && (l.kind == schema::LightKind::Directional ? l.angular_size < 1 / 512.f : std::max(l.width, l.height) <= 0);
 }
 
-const scene::Pose& in_middle(const std::vector<scene::Pose>& of) { return of.at(of.size() / 2); }
-
 Fragment plan(const NodeShape& node) {
   constexpr U cs = gpu::kStageCompute;
   Fragment f;
@@ -127,7 +125,7 @@ Rungs Rungs::of(const FrameData& view) {
     if (scene::coarsens(draw)) {
       d.work = U(std::ranges::find(out.works, draw.copied->places->hash, [](const auto& x) { return x->hash; }) - out.works.begin());
       d.draw.child = draw.copied->child;
-      const scene::Mat4 space = scene::seen_from(in_middle(draw.model), s.origin), &below = draw.copied->below.at(draw.copied->below.size() / 2);
+      const scene::Mat4 space = scene::seen_from(draw.model.at(draw.model.size() / 2), s.origin), &below = draw.copied->below.at(draw.copied->below.size() / 2);
       const PackedMesh& mesh = view.mesh(at.draw);
       std::array<double, 3> middle, half;
       for (int k = 0; k < 3; ++k) middle[k] = (double(mesh.bounds.lo[k]) + mesh.bounds.hi[k]) / 2, half[k] = (double(mesh.bounds.hi[k]) - mesh.bounds.lo[k]) / 2;
