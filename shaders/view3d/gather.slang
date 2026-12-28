@@ -73,7 +73,7 @@ void bring(inout Brought o, Asker v, uint count, uint first, uint seed, uint tot
             share = v.lobed > 0.0 ? shareOf(v.m, v.s, to, density) : 0.0;
         }
         const float cosine = max(dot(to, v.s.normal), 0.0) / 3.14159265, by = 1.0 / max((1.0 - v.lobed) * max(cosine, .01) + v.lobed * density, 1e-6);
-        const float3 from = v.from.start(place);
+        const float3 from = v.from.start(0.0);
         const Hit h = hitOf(from, to, moment, lobed ? v.s.width : .5);
         float3 sent = c.fill.rgb * h.fill;
         if (h.far < 1e6) sent += leaving(h, from, to, lobed ? v.s.width : 1.0, least, moment, u);
