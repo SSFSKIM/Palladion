@@ -4,6 +4,7 @@
 import palladion.gpu.push;
 #define VIEW_LIT_THROUGH
 struct Shaded { uint pad; };  // a view's, which nothing here has
+#include "half16.slang"
 #include "lamps_of.slang"
 #include "sheet.slang"
 
