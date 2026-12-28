@@ -154,7 +154,7 @@ def _knee(s: Skeleton, leg: tuple[str, str, str], hip, foot) -> tuple[float, flo
     ux, uy = way / far
     along = min(max((a * a - b * b + far * far) / (2 * far), -a), a) if far < a + b else a * far / (a + b)
     out = math.sqrt(max(a * a - along * along, 0.0)) if far < a + b else 0.0
-    out *= math.copysign(1.0, s.bends(leg[2]) or s.drawn_side(leg[2]))
+    out *= math.copysign(1.0, s.drawn_side(leg[2]))
     return hip[0] + along * ux - out * uy, hip[1] + along * uy + out * ux
 
 

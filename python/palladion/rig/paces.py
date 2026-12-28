@@ -378,7 +378,7 @@ class Legs(Limbs):
             turn[self.after[-1]] = row["head"] - .75 * (row["neck"] + row["pitch"])
         for f, (hip, _, ankle) in zip(self.feet, self.legs):
             x, y = s.rest[ankle]
-            reaches.append(Reach(ankle, (x + row[f"{f} x"], y + row[f"{f} y"]), weight=row["held"], bend=float(s.bends(ankle) or s.drawn_side(ankle)),
+            reaches.append(Reach(ankle, (x + row[f"{f} x"], y + row[f"{f} y"]), weight=row["held"], bend=float(s.drawn_side(ankle)),
                                  soft=SOFT * row["slack"], turn=row[f"{f} turn"], cut=-math.pi))
             if self.free[f]:
                 shift[hip] = (row[f"{f} slide"], 0.0)

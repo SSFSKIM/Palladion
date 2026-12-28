@@ -30,9 +30,9 @@ AT_ONCE = 1e-4
 ALONE, OF = ("reach", "at x", "at y", "soft", "has", "tip x", "tip y", "level", "points", "way", "aims", "lies"), ("on", "by x", "by y", "has", "with", "tip", "round")
 #: Those that say by how much something else counts.
 AMOUNTS = ("reach", "has", "tip x", "tip y", "level", "points", "lies", "on", "with", "tip", "round")
-#: The controls of a part that rests on something (`against`), all of them by how much something counts: how much it does, how hard it is pressed and how much it works; and
+#: The controls of a part that rests on something (`against`), all of them by how much something counts: how much it does, how hard it is pressed, how much it works and how much it rubs; and
 #: `("against", thing)`, on which.
-RESTS = ("rests", "press", "pushes")
+RESTS = ("rests", "press", "pushes", "rubs")
 #: How long what changes at once takes to: it is there at its moment.
 STEP = 1e-3
 

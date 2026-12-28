@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from fractions import Fraction
 
 import numpy as np
@@ -12,6 +13,7 @@ import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.light.form import flattened
 from palladion.rig.against import PLACES, Against, face_of, farthest, least, straight
+from palladion.rig.misses import ReachWarning
 from palladion.rig.places import through
 from palladion.rig.pose import mix
 
@@ -128,6 +130,16 @@ def test_from_what_goes_away_it_comes_to_stand_by_itself() -> None:
     assert abs(at[-1]) < 1e-3 and max(at) > .5 and np.abs(np.diff(at)).max() < .25
 
 
+def test_an_act_says_that_it_does_not_come_there() -> None:
+    g, near, far, s = girl(), wall(1.2), wall(4), P.Scene()
+    s.add(near, far, g)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        s.play(P.Act(g, {.5: {"left shoulder": {"against": near}}, 1: {"left shoulder": {"against": None}}}))
+    with pytest.warns(ReachWarning, match="'left shoulder' at 0.5 s stops .* short of what it is against"):
+        s.play(P.Act(g, {.5: {"left shoulder": {"against": far}}}))
+
+
 def test_who_pushes_goes_down_and_sets_a_foot_back() -> None:
     g, w = girl(), wall(.9)
     P.Scene().add(w, g)
@@ -147,6 +159,23 @@ def test_her_head_and_her_arm_keep_off_what_she_leans_on(arm) -> None:
     g.set_pose({"left shoulder": {"against": w, "pushes": .6}, **arm})
     assert drawn(g, "head")[:, 0].max() < 1.4 + PIXEL
     assert drawn(g, "left arm", "left hand")[:, 0].max() < 1.4 + PIXEL
+
+
+def test_what_hangs_loose_lies_down_and_holds_nobody_off() -> None:
+    def one(hem):
+        g = girl()
+        g.mark({"collar": (0, 3.0), "belly": (0, 2.2)}, on="chest").mark({"hem": (.9, 1.6), "other hem": (-.9, 1.6)}, on="hips", loose=P.Spring(3))
+        coat = P.Polygon((-.3, 3.1, 0), (.3, 3.1, 0), (hem, 1.5, 0), (-hem, 1.5, 0), fill_opacity=1)
+        return g.add(coat, on=("collar", "belly", "hem", "other hem"), name="coat")
+
+    at = []
+    for hem in (.5, 1.1):
+        g, w = one(hem), wall(1.4)
+        P.Scene().add(w, g)
+        g.set_pose({"left shoulder": {"against": w}})
+        at.append(at_shoulder(g)[:, 0].max())
+        assert np.asarray(g["coat"].get_all_points(), float)[:, 0].max() < 1.4 + (.06 if hem > 1 else PIXEL)
+    assert at[0] == pytest.approx(1.4, abs=PIXEL) and at[1] == pytest.approx(1.4, abs=PIXEL)
 
 
 def side(**kw):
@@ -234,7 +263,7 @@ def test_a_few_places_go_as_far_as_the_outline_every_way(shape) -> None:
     line = {"long": np.c_[2 * np.cos(t), .5 * np.sin(t)], "box": np.array([(x, y) for x in np.linspace(-1, 1, 40) for y in (-.6, .6)] + [(x, y) for y in np.linspace(-.6, .6, 24) for x in (-1, 1)])}.get(
         shape, np.c_[r * np.cos(t), r * np.sin(t)])
     these, u = farthest(line), np.stack([np.cos(t), np.sin(t)])
-    assert len(these) <= PLACES[0] and np.abs((line[these] @ u).max(0) - (line @ u).max(0)).max() < .008 * np.ptp(line, axis=0).max()
+    assert len(these) <= PLACES[0] and np.abs((line[these] @ u).max(0) - (line @ u).max(0)).max() < .0065 * np.ptp(line, axis=0).max()
 
 
 def test_the_side_of_a_thing_that_is_towards_it() -> None:

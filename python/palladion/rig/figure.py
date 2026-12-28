@@ -1089,7 +1089,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees, Rests):
         dx, dy = stage.inwards(*off)
         d = X.sqrt(dx * dx + dy * dy + 1e-18) / limit
         k = X.tanh(d) / d
-        return x + dx * k, y + dy * k
+        return self._gives(name, (x + dx * k, y + dy * k), placed[max(m.by, key=m.by.get)].turn)
 
     def _moves(self) -> Moves:
         """All that is said of the figure: its pose, a walk's numbers on it, and what its hands and feet reach for."""
@@ -1114,13 +1114,13 @@ class Rig(DrawnHands, Breathes, Stages, Sees, Rests):
     def _all_of(self, posed: Mapping, out: Moves, own: Moves, row: Mapping | None, limbs: Iterable[str] | None = None) -> Moves:
         """What is said of its joints, `posed` by its poses and `out` with what it does by `own`, and what its hands and feet reach for. `limbs`: only those of these, to see how it would stand."""
         read = lambda t, i=0: t.node.read("value", i)  # noqa: E731
-        s = self.skeleton
+        s, self._goes = self.skeleton, out.at
         held, down = self._standing(posed, own, row)
         if down is not None:
             x, y = out.shift.get(s.root, (0.0, 0.0))
             out.shift[s.root] = x, y + down
         flat = {leg[2] for leg in self._limbs.legs} if self._limbs is not None else ()
-        self._turns, self._goes = self._curled(out.turn), out.at
+        self._turns = self._curled(out.turn)
         self._until_put_down(held)
 
         def hold(end: str, to, much) -> None:
@@ -1153,6 +1153,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees, Rests):
 
         All of it follows its values without a jump: as it was drawn, or posed by the angles of a leg alone, a leg is as these say; and the hips,
         taken where the legs don't reach, come down as little as that needs, by nothing where no pose has moved the body."""
+        read = lambda t: t.node.read("value", 0)  # noqa: E731
         s, walks = self.skeleton, {r.end: r for r in own.reaches}
         try:
             legs = self.limbs.legs
@@ -1196,7 +1197,12 @@ class Rig(DrawnHands, Breathes, Stages, Sees, Rests):
         for (hip, knee, ankle), alone, walk, to, l1, l2 in feet:
             full, at, (hx, hy, _), (kx, ky, _), (fx, fy, turn) = l1 + l2, now[hip], alone[hip], alone[knee], alone[ankle]
             d, long = _far(to[0] - at.x, to[1] - at.y - down), _far(fx - hx, fy - hy)
-            first = float(s.bends(ankle) or s.drawn_side(ankle))
+            if (ankle, "reach") in self._said and ankle not in self._marks:  # it bends for where the foot comes to be, and falls a little behind before it is straight (`Reach.soft`)
+                (gx, gy), much = self._placing(ankle)
+                far, soft = _far(gx - at.x, gy - at.y - down), read(t) * full if (t := self._said.get((ankle, "soft"))) is not None else Reach.soft * full
+                far = X.where(far <= full - soft, far, full - soft * X.exp((full - soft - X.maximum(far, full - soft)) / X.maximum(soft, 1e-6 * full)))
+                d = d + (far - d) * much
+            first = float(s.drawn_side(ankle))
             # On the other side where its own angles have it there, or the drawing by a little, and not as the body comes down.
             along = (l1 * l1 - l2 * l2 + d * d) / (2 * d)
             out_by = ((fx - hx) * (ky - hy) - (fy - hy) * (kx - hx)) / long

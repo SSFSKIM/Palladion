@@ -26,6 +26,8 @@ from palladion import expr as X
 SIDES = ("left", "right")
 #: How far from the back's line a shoulder and a hip lie before and behind the picture, for a figure seen from the side; in legs.
 SHOULDERS, HIPS = .19, .16
+#: By how much two bones may turn from one to the other that are drawn as one straight limb, 3 degrees of two as long as each other.
+IN_LINE = .026
 #: What a quarter turn takes of the square of how far apart two shoulders are that are seen from the front.
 NEARER = .6
 
@@ -288,15 +290,20 @@ class Skeleton:
 
     def bends(self, end: str) -> int:
         """The side the joint before `end` lies on at rest, 1 left of the way to `end`; 0 where the two bones are in a line."""
+        turned = self._turned(end)
+        return (turned > 0) - (turned < 0) if abs(turned) > 1e-6 else 0
+
+    def _turned(self, end: str) -> float:
+        """How far the bone to `end` turns to the left from the one before it, against how long both are."""
         (ax, ay), (bx, by) = self.bone(self.parent[end]), self.bone(end)
-        turned = bx * ay - by * ax
-        return (turned > 0) - (turned < 0) if abs(turned) > 1e-6 * (ax * ax + ay * ay + bx * bx + by * by) else 0
+        return (bx * ay - by * ax) / (ax * ax + ay * ay + bx * bx + by * by or 1.0)
 
     def drawn_side(self, end: str) -> float:
-        """The side the joint before `end` goes to when nobody says one: where it was drawn, and of a straight limb outwards."""
-        (ax, ay), (bx, by) = self.bone(self.parent[end]), self.bone(end)
-        whole, out = math.atan2(ay + by, ax + bx), self.profile or self.side[end]
-        return float(self.bends(end) or (1 if -out * math.sin(whole) - 1.3 * math.cos(whole) >= 0 else -1))
+        """The side the joint before `end` goes to when nobody says one: where it was drawn, and of a limb that is as straight as a hand draws one outwards; seen from the side a
+        knee goes forwards and an elbow back."""
+        (ax, ay), (bx, by), elbow = self.bone(self.parent[end]), self.bone(end), self.parent[end].split()[-1] == "elbow"
+        whole, out = math.atan2(ay + by, ax + bx), (-self.profile if elbow else self.profile) or self.side[end]
+        return float((abs(self._turned(end)) > IN_LINE and self.bends(end)) or (1 if -out * math.sin(whole) - 1.3 * math.cos(whole) >= 0 else -1))
 
     def find(self, name: str) -> tuple[str, ...]:
         """The joints a name stands for: a joint, or those a chain moves; a stretch of another chain, those it leads to."""

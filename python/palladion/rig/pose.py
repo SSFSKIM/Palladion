@@ -601,6 +601,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     at_most = by_part({n: v for n, v in within.items() if n is not ...}) if isinstance(within, _Mapping) else {}
     others = within.get(...) if isinstance(within, _Mapping) else within
     long = takes(of.skeleton, keys, start, of.value_at_rest, about or {}) if BY_HOW_FAR in (others, *at_most.values()) else None
+    slides = against.sliding(of.skeleton, keys, start) if any(c[1] == "rests" for p in (start, *keys.values()) for c in p) else None
     out, begins, rests, stops = {}, begins or {}, set(), set(stops)  # at which moments a hand has stood that the poses don't have standing
     for c in dict.fromkeys(c for t in moments for c in keys[t]):
         x, y, first, still = [0.0], [start.get(c, of.value_at_rest(c))], None, set()
@@ -622,6 +623,9 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                     y[0] = keys[t][c]
                 else:
                     longest = long(c, t) if said_long is BY_HOW_FAR else said_long
+                    rested, rests_there, rubs = slides(c, t) if slides else (False, False, 0.0)
+                    if rubs and said_long is BY_HOW_FAR:
+                        longest *= 1 + against.SLOWER * rubs
                     stop = (t, c[0]) in stops or (t, c) in stops
                     v, there = keys[t][c], t if stop else max(t + behind, .5 * t)
                     leaves, said = None, next((begins[k] for k in ((t, c), (t, c[0]), t) if k in begins and (k != (t, c[0]) or is_place(c[1]))), None)
@@ -639,8 +643,15 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                         x.append(leaves), y.append(y[-1])
                         if is_place(c[1]):
                             rests.add(leaves)
-                    x.append(max(there, x[-1] + 1e-3)), y.append(v)
-                    first = first or tuple(x[-2:])
+                    there = max(there, x[-1] + 1e-3)
+                    if rested:  # what lies on something doesn't go back before it goes, nor on past where it comes to
+                        still.add(x[-1])
+                    if rests_there:
+                        still.add(there)
+                    first = first or (x[-1], there)
+                    if rubs and there - x[-1] > .2 and v != y[-1]:  # it comes out of its place late, and then goes the faster
+                        x.append(x[-1] + .6 * (there - x[-1])), y.append(y[-1] + max(.65 - .7 * rubs, .1) * (v - y[-1]))
+                    x.append(there), y.append(v)
                 if t and stop:
                     still.add(x[-1])
                     if t not in jumps.get(c, {}) and (after := next((u for u in moments if u > t and c in keys[u]), None)) is not None:
