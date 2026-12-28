@@ -253,6 +253,11 @@ class SolidControls(Controls):
     def _none(self, name):
         raise KeyError(f"a pose of this figure can't speak of {name!r}: {_near(name, (*self.names(), *self.own))}")
 
+    @property
+    def has_face(self) -> bool:
+        """Whether a control moves something of its face: words of its own may be of its body, and tears run down one that is still."""
+        return self.has is None or bool(self.has - self.words - {"tearsLeft", "tearsRight"})
+
     def lacks(self, name: str, shape: str | None = None) -> bool:
         """Whether nothing of a word shows on this figure: of a face control, or of a feature's shape."""
         if self.has is None:
@@ -276,9 +281,13 @@ class SolidControls(Controls):
         if name in self.words:
             if self.lacks(name) and not (isinstance(v, (int, float)) and v == 0):
                 self._nothing(repr(name))
-        elif self.has is not None and not self.has - self.words:
-            part = name.split(" ")[-1].rstrip("s") + "s"
-            if name == "face" and v or name in _FACE or name in SIDED or v != "rest" and (name == "mouth" or part in ("eyes", "brows")):
+        elif not self.has_face:
+            part = name if name == "mouth" else name.split(" ")[-1].rstrip("s") + "s"
+            if part in ("eyes", "brows", "mouth"):
+                asks = v != "rest" and not any(n != "rest" and n in self.shapes[part] and not self.lacks(part, n) for n in ([v] if isinstance(v, str) else v if isinstance(v, Mapping) else ()))  # a shape of tears shows
+            else:
+                asks = name == "face" and v or (name in _FACE or name in SIDED) and self.lacks(name)
+            if asks:
                 warnings.warn_explicit(f"this figure has no face that acts, and nothing shows of {name!r}: it speaks by its head, its body and its own words", UserWarning, *call_site(), registry=_SAID)
         elif name in _FACE or name in SIDED:
             if self.lacks(name):
