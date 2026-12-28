@@ -428,6 +428,12 @@ bool before(uint i, uint j) {
     [ForceUnroll] for (int k = 0; k < 6; k++) if (p[k] != q[k]) return p[k] < q[k];
     return i < j;
 }
+/// Where a drop of radius r is that parted from one at `from` and would be at x: neither through a wall nor in one.
+float3 beside(uint mask, float3 from, float3 x, float r) {
+    if (parted(mask, G.steps, from, x)) x = from;
+    const float d = wallFar(mask, G.steps, x);
+    return d < .7 * r ? x + wayOut(mask, G.steps, x) * (.7 * r - d) : x;
+}
 /// Lone drops, each a ball, in an order that hangs on where they are alone. What is larger than a drop of water can be, since the cells are, flies as so many: the
 /// largest one a ball, the rest smaller and plainer, that part from it as it flies. P.a, P.b: behind which points and faces; P.c: how many each is.
 [shader("compute")]
@@ -443,6 +449,7 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         uint n = counts()[slot * 4 + 2];
         for (uint j = lo; j < hi; j++) if (j != i && lone()[j] != 0 && before(j, i)) n++;
         const Particle p = parts(0)[i];
+        const uint mask = nearOf(0, of(p.x));
         const float r = mean * (p.free >= 1 ? .55 * pow(2.6, p.c[0]) : 1) * pow(whole, -1. / 3);  // as much in all as if each had its own share
         const float age = p.free >= 1 ? max(p.c[1], 0) : 0, fast = length(of(p.v));
         const uint first = P.a + (kBall + 6 * (parts_ - 1)) * n;
@@ -477,8 +484,10 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             way /= max(length(way), .3);
             // It parts at a tenth of the speed of the whole and more, and is stayed by the air within two cells.
             const float u = (.2 + .12 * fast) * (.4 + .6 * float(m) / float(parts_)), far = 2 * G.h, slower = exp(-age * u / far);
-            const float3 x = of(p.x) + way * (far * (1 - slower)), v = of(p.v) + way * (u * slower);
+            float3 x = of(p.x) + way * (far * (1 - slower));
+            const float3 v = of(p.v) + way * (u * slower);
             const float s = r * pow(.62, float(m) / 3);
+            if (mask != 0) x = beside(mask, of(p.x), x, s);
             const uint p0 = first + kBall + 6 * (m - 1);
             for (uint k = 0; k < 6; k++) {
                 float3 d = 0;
