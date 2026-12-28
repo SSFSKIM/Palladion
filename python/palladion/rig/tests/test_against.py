@@ -257,7 +257,7 @@ def test_a_film_without_it_has_the_nodes_it_had() -> None:
     s = P.Scene()
     s.add(g)
     s.play(P.Act(g, {.5: {"left shoulder": .5}}))
-    assert not g._faces and s.to_wire()
+    assert not g._leant and s.to_wire()
 
 
 # -- skins and faces ---------------------------------------------------------------------------------------------------

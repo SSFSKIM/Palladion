@@ -161,7 +161,7 @@ class Rig(DrawnHands, Drapes, Breathes, Stages, Feels, Sees, Rests):
 
     # -- what it is made of --------------------------------------------------------------
     _TYPE = "Rig"
-    _KEPT = (*Posed._KEPT, "_marks", "_steps", "_bends", "_late", "_breath", "_lands", "_strands", "_aims", "_on_held", "_kept_as", "_copied_from", "_faces")
+    _KEPT = (*Posed._KEPT, "_marks", "_steps", "_bends", "_late", "_breath", "_lands", "_strands", "_aims", "_on_held", "_kept_as", "_copied_from", "_leant")
 
     def _copied(self) -> None:
         super()._copied()

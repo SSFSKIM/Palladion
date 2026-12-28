@@ -372,7 +372,7 @@ class Rests:
     """What a figure does whose poses have parts of it against things."""
 
     def _begin_rests(self) -> None:
-        self._faces: dict = {}  # the side of each thing that a part of it has rested on, by the part and the thing
+        self._leant: dict = {}  # the side of each thing that a part of it has rested on, by the part and the thing
         self._skins: tuple = None, {}  # of each joint that has rested on something, for the drawings that the figure has
         self._on: list = []  # the faces it rests on, each with by how much
         self._shoves: dict = {}  # what goes along with a part of it (`shoved`)
@@ -393,14 +393,14 @@ class Rests:
     def _face_to(self, name: str, of: Against) -> None:
         """Finds the side of a thing that a part is to rest on: the one that is towards it at the line of the script that first says so."""
         real = self._itself
-        if (name, of) in real._faces:
+        if (name, of) in real._leant:
             return
         joints = real._joints_of(name)
         at = now([v for j in joints for v in real._places[j].get_center()[:2]], f"where {name!r} is").reshape(-1, 2).mean(0)
         face = face_of(of.of, at, max(real._skin(j).size for j, lies in joints.items() if lies) * real._size(), repr(name))
         way = now([face.there(lambda p: real._inwards(p, captured=False, live=True)).out[0]], f"where {of!r} is")[0]
         into = now(face.there(lambda p: p).out, f"where {of!r} is")
-        real._faces[name, of] = face._replace(toward=1 if way <= 0 else -1, way=(-into).tolist())
+        real._leant[name, of] = face._replace(toward=1 if way <= 0 else -1, way=(-into).tolist())
 
     # -- its skin ----------------------------------------------------------------------------------------------------------
     def _skin(self, joint: str, or_none: bool = False) -> Skin | None:
@@ -505,7 +505,7 @@ class Rests:
         x, y = at
         if self._on and (tips := self._drawn_round(mark)):
             c, k = X.cos(X.lift(turn)), X.sin(X.lift(turn))
-            wide = 1.0 if self._views is None else self.skeleton.profile * self._facing.node.read("value", 0)
+            wide = 1.0 if self._views is None else self.skeleton.profile * self._faces(())[0]
             tips = [(c * dx * wide - k * dy, k * dx * wide + c * dy, min(max(much, .5), 2.0)) for dx, dy, much in tips]
             for face, much in self._on:
                 by = 0.0
@@ -578,12 +578,12 @@ class Rests:
 
     def _foreshortens(self):
         """How wide what goes along the plane in which a figure of several sides is posed is seen in the picture, below 0 where that is seen from behind."""
-        sine = self._facing.node.read("value", 0)
+        sine = self._faces(())[0]
         return self.skeleton.profile * X.where(sine < 0, X.minimum(sine, -SIDEWAYS), X.maximum(sine, SIDEWAYS))
 
-    def _sideways(self):
+    def _from_the_side(self):
         """By how much a figure that turns is seen from the side in which it acts, and so lies on anything: not at all as it faces us."""
-        return 1.0 if self._views is None else _ease(2.0 * abs(self._facing.node.read("value", 0)) - .7)
+        return 1.0 if self._views is None else _ease(2.0 * abs(self._faces(())[0]) - .7)
 
     def _contacts(self, at: Sequence = (0.0, 0.0), of: str | None = None) -> list[_Contact]:
         """What of it is on what, as its poses say it, or what `of` that part is, of a figure that has gone `at`."""
@@ -592,11 +592,11 @@ class Rests:
         for name, what in self._said:
             if what[0] != "against" or of not in (None, name):
                 continue
-            seen = self._faces[name, what[1]].there(lambda p: self._inwards(p, captured=False, live=True))
+            seen = self._leant[name, what[1]].there(lambda p: self._inwards(p, captured=False, live=True))
             face = self._posed_there(seen, at)
-            much = read(name, "rests") * read(name, what) * self._sideways()
+            much = read(name, "rests") * read(name, what) * self._from_the_side()
             self._on.append((seen, much))
-            toward = self._faces[name, what[1]].toward
+            toward = self._leant[name, what[1]].toward
             out += [_Contact(j, skin, face, much, read(name, "press"), read(name, "pushes"), toward, lies, (name, what[1]))
                     for j, lies in self._joints_of(name).items() if (skin := self._skin(j, or_none=not lies)) is not None]
         return out
@@ -729,7 +729,7 @@ class Rests:
             for _, d in them[1:]:
                 most = X.maximum(most, d)
             if on not in self._shoves:
-                self._shoves[on] = shoved(on.of, self._faces[name, on].way)
+                self._shoves[on] = shoved(on.of, self._leant[name, on].way)
             self._shoves[on].by(self, name, most * self._size(), them[0][0].much * self._said[name, "moves"].node.read("value", 0))
 
     def _arms_near(self, contacts: Sequence[_Contact]) -> list[tuple]:
