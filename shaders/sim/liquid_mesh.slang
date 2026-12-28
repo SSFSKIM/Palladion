@@ -447,14 +447,17 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             o.x = to(of(p.x) + r * d), o.n = to(d), o.v = p.v;
             G.point[first + k] = o;
         }
-        uint* f = G.face + 3 * (P.b + (kBallFaces + 8 * (parts_ - 1)) * n);
+        // Each place is worked out from its number: a pointer that goes along with two loops, one in the other, was compiled to one that stood still.
+        const uint side = 3 * (P.b + (kBallFaces + 8 * (parts_ - 1)) * n);
         for (uint o = 0; o < 8; o++) {
             const uint a = o & 1, b = o >> 1 & 1, c = o >> 2 & 1;
             const uint X = a, Y = 2 + b, Z = 4 + c, XY = 6 + a + 2 * b, XZ = 10 + a + 2 * c, YZ = 14 + b + 2 * c;
             const uint t[12] = { X, XY, XZ, XY, Y, YZ, XZ, YZ, Z, XY, YZ, XZ };
             const bool turned = ((a + b + c) & 1) != 0;
-            for (uint k = 0; k < 12; k += 3) f[k] = first + t[k], f[k + 1] = first + t[k + (turned ? 2 : 1)], f[k + 2] = first + t[k + (turned ? 1 : 2)];
-            f = f + 12;
+            for (uint k = 0; k < 12; k += 3) {
+                const uint s0 = side + 12 * o + k;
+                G.face[s0] = first + t[k], G.face[s0 + 1] = first + t[k + (turned ? 2 : 1)], G.face[s0 + 2] = first + t[k + (turned ? 1 : 2)];
+            }
         }
         for (uint m = 1; m < parts_; m++) {
             uint3 q = (uint3(asuint(p.c[0]) >> 3, m, m * 7919u)) * 1664525u + 1013904223u;
@@ -476,8 +479,8 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             for (uint o = 0; o < 8; o++) {
                 const uint a = o & 1, b = o >> 1 & 1, c = o >> 2 & 1;
                 const bool turned = ((a + b + c) & 1) != 0;
-                f[0] = p0 + a, f[1] = p0 + (turned ? 4 + c : 2 + b), f[2] = p0 + (turned ? 2 + b : 4 + c);
-                f = f + 3;
+                const uint s0 = side + 3 * (kBallFaces + 8 * (m - 1) + o);
+                G.face[s0] = p0 + a, G.face[s0 + 1] = p0 + (turned ? 4 + c : 2 + b), G.face[s0 + 2] = p0 + (turned ? 2 + b : 4 + c);
             }
         }
     }
