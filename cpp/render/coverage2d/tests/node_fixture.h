@@ -441,7 +441,10 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
         const auto said = of_layer ? f.ic.registry->implementation(kLayerKind, "coverage2d.layer")->exec.judge(0, words)
                                    : f.ic.registry->implementation(kKind, kFront)->exec.judge(0, std::span(&bytes, 1));
         if (!of_layer)
-          for (uint32_t k = 0; k < said.count; ++k) p.rooms.at(said.overflows[k].capacity) = said.overflows[k].demand;
+          for (uint32_t k = 0; k < said.count; ++k) {  // of a frame's steps the one that asks for most
+            uint64_t& most = p.rooms.at(said.overflows[k].capacity);
+            most = std::max(most, uint64_t(said.overflows[k].demand));
+          }
         uint32_t dear = 0;
         std::memcpy(&dear, bytes.data() + 4 * (K_PAIRS + 2 * B_MADE + 1), 4);
         p.dear += dear;
