@@ -205,7 +205,10 @@ void add_members(Registry& r, bool worn) {
 }  // namespace
 
 std::string gather_group(const GatherQuality& q) { return std::to_string(q.first) + (q.joins ? "" : ".alone"); }
-std::uint32_t gather_cell(std::uint32_t height) { return height > 1620 ? 8 : 4; }
+std::uint32_t gather_cell(std::uint32_t height) {
+  static const char* cell = std::getenv("PLD_CELL");  // a trial: whether what is wrong is the size of the cells
+  return cell ? U(std::atoi(cell)) : height > 1620 ? 8 : 4;
+}
 
 std::optional<NodeRef> Lit::places(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const Lighted& lit, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters, std::optional<NodeRef> kept) {
   if (!gathers_ || !all_) return std::nullopt;
