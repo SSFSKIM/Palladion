@@ -65,7 +65,7 @@ void storePixel(uint4 words[4], int2 p, uint front) {
         solidOW = those.ow, solidS = those.s;
     }
 #endif
-    float depth = 0.0, sentC = 0.0;
+    float depth = 0.0;
     uint4 whole[4];
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         depth = max(depth, loadMS(g.depth, p, int(s)));
@@ -83,7 +83,6 @@ void storePixel(uint4 words[4], int2 p, uint front) {
             if (open < 1.0) overItsOwn(behind, its, solidOW[s], a);
             sent = its > 0.0 ? a.w * lightLuminance(l.xyz) + open * (1.0 - o.w) * its : 0.0;
         }
-        sentC += 0.25 * sent;
 #endif
         const float3 b = l.xyz + (1.0 - o.w) * behind;
         whole[s] = uint4(packHalf2(a.x, a.y), packHalf2(a.z, a.w), packHalf2(b.x, b.y), packHalf2(b.z, sent));
@@ -103,7 +102,11 @@ void storePixel(uint4 words[4], int2 p, uint front) {
     }
     raiseLight(g.store, uint2(p), gScene.step[0].size.x, brightOf(whole, ow.rgb, sm));
     g.outOW.Store(p, ow);
-    g.outS.Store(p, float4(sm, sentC > 0.0 ? -sentC : ow.w));  // as every stored view has it
+    float all = 0.0;
+#ifdef GLASS_AIR
+    if (air->layers != 0u) all = sentOfAll(whole);
+#endif
+    g.outS.Store(p, float4(sm, all > 0.0 ? -all : ow.w));  // as every stored view has it
     g.outEdge.Store(p, own);
     const float near = h2f(front >> 16), code = h2f(front & 0xffffu);
     if (depth > 0.0 && roundHalf(keptDepth(depth, g.range)) > near) {

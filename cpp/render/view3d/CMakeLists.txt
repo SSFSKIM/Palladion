@@ -62,7 +62,8 @@ set_tests_properties(pld_view3d_edges_gpu_test PROPERTIES TIMEOUT 1800)
 # Light and mist in the air, against small steps on the processor.
 pld_test(pld_view3d_air_gpu_test SOURCES tests/air_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_glow LABELS gpu)
 # And over a frame whose shutter is open, against a long exposure.
-pld_test(pld_view3d_air_shutter_gpu_test SOURCES tests/air_shutter_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
+pld_test(pld_view3d_air_shutter_gpu_test SOURCES tests/air_shutter_gpu_test.cpp DEPS ${_raster_deps} pld_ir_build pld_eval_testing LABELS gpu)
+target_include_directories(pld_view3d_air_shutter_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 # Images on surfaces, by every path that shades one.
 pld_test(pld_view3d_images_gpu_test SOURCES tests/images_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
 # Solids cut open, against the same cut beforehand.

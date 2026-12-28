@@ -83,7 +83,7 @@ Implementation implementation(bool two, bool aired) {
   i.id = aired ? "view3d.glow.aired" : "view3d.glow", i.group = "view3d.glow";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   if (aired) i.classes = {gpu::DeviceClass::VulkanCore};  // engine.air.over's
-  i.forms = {loop::kGlowSource, "", {{kStoredView}, {kStoredView}, {two ? kGlassForm : kStoredView}, {regions::kOverlay, regions::kOverlayTiled}, {two ? kShutterForm : kStoredView}, {coverage2d::kLayerForm}, {kLinesDrawnForm}, {kSheetPaperForm, kLightPlacesForm}, {kAirOverForm}}};
+  i.forms = {loop::kGlowSource, "", {{kStoredView}, {kStoredView}, {two ? kGlassForm : kStoredView}, {regions::kOverlay, regions::kOverlayTiled}, {two ? kShutterForm : kStoredView}, {coverage2d::kLayerForm}, {kLinesDrawnForm, kAirBeforeForm}, {kSheetPaperForm, kLightPlacesForm}, {kAirOverForm}}};
   const auto module = loop::shaders::finish_light();
   i.exec.modules = {module};
   if (aired) i.exec.modules.push_back(loop::shaders::finish_light_aired());

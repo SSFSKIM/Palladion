@@ -23,6 +23,7 @@
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/scene/cutting.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "glass_step.h"
@@ -745,7 +746,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
     if (one) s.extents[slot(v, S)] = {1, 1};
   }
   s.slots[Tables] = regions::composite_step::table_bytes(f);
-  s.slots[Values] = sizeof(Params) + (member.bits ? codes_step::kCoding : 0);
+  s.slots[Values] = sizeof(Params) + (member.bits ? codes_step::kCoding : 0) + f.producers.shutter->swept.size() * sizeof(U);
   s.slots[Refs] = kCardsAt + kCardsRef;
   if (under) {
     s.slots[Opened] = 32 + n * 4;
@@ -809,6 +810,11 @@ void upload(const CpuContext& c, const Member& member) {
   regions::composite_step::upload(c, Tables);
   Params p = params_of(c.frame, f.width() + 2 * margin, f.height() + 2 * margin, steps, member.with);
   if (member.glass && has_glass(c.frame)) p.flags |= kLayered;
+  if (const auto& swept = f.producers.shutter->swept; !swept.empty()) {
+    p.flags |= kSwept;
+    p.before_swept = member.bits ? codes_step::kCoding / sizeof(U) : 0;
+    std::memcpy(c.stream[Values].data() + sizeof p + p.before_swept * sizeof(U), swept.data(), swept.size() * sizeof(U));
+  }
   std::memcpy(c.stream[Values].data(), &p, sizeof p);
   if (member.bits) codes_step::put(f.width(), f.height(), member.bits, c.stream[Values].subspan(sizeof p));
 }
@@ -1210,7 +1216,9 @@ Lights lights_of(const void* frame) {
 }
 bool display_glass(const void* frame) {
   const auto& s = *regions::FrameContext::from(frame).description->scene3;
-  return display_cards(frame) || std::ranges::any_of(s.runs, [&](const auto& placed) {
+  // What the air shows as it is before a lit pane is part of the pane's (see_through.slang).
+  const bool mist = std::ranges::any_of(s.densities, [](const scene::Density& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; });
+  return mist || display_cards(frame) || std::ranges::any_of(s.runs, [&](const auto& placed) {
     return (placed.run->display || placed.run->shaded) && std::ranges::any_of(placed.run->draws, [&](const scene::Draw3& d) { return d.translucent && shown_as_it_is(d); });
   });
 }
@@ -1315,10 +1323,11 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, gpu::Pipeline* cop
       corners = faces.address;
     }
     const bool mirrored = ClipOf(*f.description, data.width, data.height, p.step).mirrors(models[models.size() == 1 ? 0 : p.step]);
+    const U before = surface->is_mesh() && steps == 8 ? p.step - p.from : 0;
     const ShapePush push{e->address(c.uses[targets.size()][0]) + s.motions[view].size() * sizeof(DrawMotion) + i * sizeof(DrawEnds),
                          streams + surface->vertices(p.step), streams + surface->vertices(p.from), streams + surface->vertices(p.to),
                          corners, p.scale, draw_code(draw),
-                         data.view3d.double_sided(draw) ? 0u : 1u + mirrored, under, steps == 3 ? 1.f : steps == 2 ? .5f : 0.f, 0, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
+                         data.view3d.double_sided(draw) ? 0u : 1u + mirrored, under, steps == 3 ? 1.f : steps == 2 ? .5f : 0.f, before, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
     e->draw(pipeline, &push, sizeof push, surface->indices());
   }
   // All copies there are, those that stand still too, each where its place at the three steps says.
@@ -1357,23 +1366,18 @@ float depth_range(const scene::View& view, U step) {
 std::array<U, 2> shutter_steps(U steps) { return {part(0, steps).step, part(1, steps).step}; }
 std::uint32_t most_margin(std::uint32_t height) { return tiles((128 * height + 1079) / 1080) * kTile; }
 
-std::string shutter_refuses(const scene::FrameDescription& d, U width, U height) {
-  if (!d.scene3 || !d.view || !width || !height) return "it has no 3D";
-  if (const std::size_t n = d.scene3->draw_count + d.scene3->cards.size(); n > kCodedDraws)
-    return "it has " + std::to_string(n) + " things in 3D, and at most " + std::to_string(kCodedDraws) + " are told apart (copies of one thing count once)";
-  if (scene::moving_steps(d) > 1 && !d.scene3->densities.empty()) {  // what is laid over the views asks nothing of the air before it yet
-    if (has_lines(d)) return "something is in the air before its lines";
-    // In the air the views have the cards, drawn from their paths.
-    if (std::ranges::any_of(d.scene3->cards, [](const scene::Card& c) { return c.content && only_as_picture(c.content->draws, c.content->groups); }))
-      return "something is in the air before a card that can only be read as a picture";
-  }
+ShutterRefuses shutter_refuses(const scene::FrameDescription& d, U width, U height) {
+  if (!d.scene3 || !d.view || !width || !height) return ShutterRefuses::No3d;
+  if (d.scene3->draw_count + d.scene3->cards.size() > kCodedDraws) return ShutterRefuses::Many;
+  // In the air the views have the cards, drawn from their paths.
+  if (scene::moving_steps(d) > 1 && !d.scene3->densities.empty() && std::ranges::any_of(d.scene3->cards, card_as_picture)) return ShutterRefuses::Air;
   const U margin = most_margin(height);
   // Every pixel may be listed then, 256 to a group of one dispatch.
-  if (d.overlay.size() > 1 && Address(width) * height > Address(65535) * 256) return "the picture is too large under 2D that changes while the shutter is open";
-  if (width > 32768 || height > 32768 || Address(tiles(width + 2 * margin)) * tiles(height + 2 * margin) > 65535) return "the picture is too large";
-  return "";
+  if (d.overlay.size() > 1 && Address(width) * height > Address(65535) * 256) return ShutterRefuses::LargeUnder2d;
+  if (width > 32768 || height > 32768 || Address(tiles(width + 2 * margin)) * tiles(height + 2 * margin) > 65535) return ShutterRefuses::Large;
+  return ShutterRefuses::Nothing;
 }
-bool shutter_draws(const scene::FrameDescription& d, U width, U height) { return shutter_refuses(d, width, height).empty(); }
+bool shutter_draws(const scene::FrameDescription& d, U width, U height) { return shutter_refuses(d, width, height) == ShutterRefuses::Nothing; }
 
 ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool glows) : view(std::move(data)) {
   const auto& f = *view;
@@ -1386,7 +1390,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   const auto still = [](const DrawMotion& m) { return std::ranges::all_of(std::as_bytes(std::span(&m, 1)), [](std::byte b) { return b == std::byte{}; }); };
   const Part parts[kViews] = {part(0, v.steps3d), part(1, v.steps3d)};
   const ViewPart own[kViews] = {{parts[0].step, parts[0].from, parts[0].to}, {parts[1].step, parts[1].from, parts[1].to}};
-  std::vector<U> moving_glass;
+  std::vector<U> sweep;
   if (wide && views == 2) {
     const auto differs = [&](const auto& call) {
       return call && call->moments() > 1 && call->values_at(own[0].at) != call->values_at(own[1].at);
@@ -1396,7 +1400,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
       U draw = placed.first;
       for (const auto& d : placed.run->draws) {
         if (differs(d.shader) || differs(d.cut_shader)) {
-          if (d.translucent && (f.source->view->steps.size() > 1 || d.model.size() > 1 || changes(d))) moving_glass.push_back(draw);
+          if (d.translucent && (f.source->view->steps.size() > 1 || d.model.size() > 1 || changes(d))) sweep.push_back(draw);
           auto& bits = paint[d.translucent];
           if (bits.empty()) bits.resize((f.source->scene3->draw_count + 31) / 32);
           bits[draw / 32] |= 1u << (draw % 32);
@@ -1412,8 +1416,11 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   std::vector<U> standing, going;
   StillBoxes boxes;
   for (const U draw : v.list->order) {
-    const auto& model = f.source->scene3->draw(draw).model;
+    const auto& item = f.source->scene3->draw(draw);
+    const auto& model = item.model;
     if (v.list->surface(draw) || model.size() != 1) {
+      if (views == 2 && item.kind == scene::Draw3::Kind::Mesh && !item.copied && model.size() > 1 && model[own[0].at].turn != model[own[1].at].turn)
+        sweep.push_back(draw);
       going.push_back(draw);
       continue;
     }
@@ -1493,44 +1500,86 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   }
   if (unknown) margin = std::max(margin, usual_margin(f.height));
   if (wide) margin = margin <= usual_margin(f.height) ? usual_margin(f.height) : most_margin(f.height);
-  // A pane can arrive clear of its first footprint, even from outside the frame. Mark both the
-  // second view's source tiles and the places that read them. With fixed projected w the displacement
-  // is affine in pixel and depth, so extrema over a clipped box are at the corners. Where the shape
-  // is known only on the GPU, or perspective makes this bound unsafe, open the whole second view.
-  if (!moving_glass.empty()) {
-    const U across = tiles(f.width + 2 * margin), down = tiles(f.height + 2 * margin);
-    const auto& p = parts[1];
-    const ClipOf clip(*f.source, f.width, f.height, p.step);
-    swept.resize((across * down + 31) / 32);
-    for (U draw : moving_glass) {
-      const auto& d = f.source->scene3->draw(draw);
-      const auto& ends = motions[1][draw].end;
-      const auto projective = [](const auto& e) { return e[2][0] != 0 || e[2][1] != 0 || e[2][2] != 0; };
-      if (d.copied || d.kind != scene::Draw3::Kind::Mesh || projective(ends[0]) || projective(ends[1])) {
-        std::ranges::fill(swept, ~0u);
-        break;
+  // Cutting can reveal a surface on a motionless draw. The second view must raster its footprint,
+  // including tiles with no trace of this draw in the first. A cap lies within its body's box.
+  if (wide && views == 2) {
+    const auto& s = *f.source->scene3;
+    if (!s.cutters.empty())
+      for (U k = 0; k < views; ++k) rims[k] = prepare_rims(*f.source, f.width, f.height, margin, own[k]);
+    for (const auto& placed : s.runs) {
+      if (!placed.run->cut) continue;
+      U draw = placed.first;
+      for (const auto& d : placed.run->draws) {
+        if ((!d.cut_by.empty() && scene::shape_changes(d)) ||
+            std::ranges::any_of(d.cut_by, [&](U i) { return scene::slides(s.cutters[i], d, v.steps3d); }))
+          sweep.push_back(draw);
+        ++draw;
       }
-      float to[16];
-      std::ranges::copy(clip(d.model[d.model.size() == 1 ? 0 : p.step]), to);
-      double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
-      const double bound = longest_way(f.mesh(draw).bounds, to, f.width, f.height, [&](double x, double y, double z) {
-        const auto a = shift(ends[0][0], ends[0][1], ends[0][2], x, y, z), b = shift(ends[1][0], ends[1][1], ends[1][2], x, y, z);
-        for (U k = 0; k < 2; ++k) {
-          const double at = (k ? y : x) + margin, reach = std::abs(b[k] - a[k]) * p.scale * p.reach() + 3;  // the filter too
-          lo[k] = std::min(lo[k], at - reach), hi[k] = std::max(hi[k], at + reach);
-        }
-        return 0.;
-      }, true);
-      if (!std::isfinite(bound)) {
-        std::ranges::fill(swept, ~0u);
-        break;
-      }
-      for (U y = U(std::clamp(lo[1] / kTile, 0., double(down))); y < down && y * kTile <= hi[1]; ++y)
-        for (U x = U(std::clamp(lo[0] / kTile, 0., double(across))); x < across && x * kTile <= hi[0]; ++x) {
-          const U tile = y * across + x;
-          swept[tile / 32] |= 1u << (tile % 32);
-        }
     }
+  }
+  // A turning mesh can leave its first tangent and a pane can arrive clear of its first footprint.
+  // Mark the sources and destinations of each half. With fixed projected w the displacement
+  // is affine in pixel and depth, so extrema over a clipped box are at the corners. In perspective
+  // bound each end separately; a box across the eye or known only on the GPU needs the whole view.
+  if (!sweep.empty()) {
+    const U across = tiles(f.width + 2 * margin), down = tiles(f.height + 2 * margin);
+    swept.resize((across * down + 31) / 32);
+    bool all = f.source->around && scene::cutters_slide(*f.source);  // the sky's shadow can go beyond the cut body's footprint
+    for (U view = 0; !all && view < 2; ++view) {
+      const auto& p = parts[view];
+      const ClipOf clip(*f.source, f.width, f.height, p.step);
+      for (U draw : sweep) {
+        const auto& d = f.source->scene3->draw(draw);
+        const auto& ends = motions[view][draw].end;
+        const auto projective = [](const auto& e) { return e[2][0] != 0 || e[2][1] != 0 || e[2][2] != 0; };
+        if (d.copied || d.kind != scene::Draw3::Kind::Mesh) {
+          all = true;
+          break;
+        }
+        float to[16];
+        std::ranges::copy(clip(d.model[d.model.size() == 1 ? 0 : p.step]), to);
+        const bool perspective = projective(ends[0]) || projective(ends[1]);
+        double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY}, far[2][2]{};
+        const double bound = longest_way(f.mesh(draw).bounds, to, f.width, f.height, [&](double x, double y, double z) {
+          std::array<double, 2> a{}, b{};
+          if (!perspective) {
+            a = shift(ends[0][0], ends[0][1], ends[0][2], x, y, z);
+            b = shift(ends[1][0], ends[1][1], ends[1][2], x, y, z);
+          } else {
+            // shift is (dx - pixel * dw) / (1 + dw). For either extreme of 'pixel' this is a ratio
+            // of affine functions with positive denominator, again bounded by its corner values.
+            const auto dot = [&](const float (&r)[4]) { return r[0] * x + r[1] * y + r[2] * z + r[3]; };
+            for (U e = 0; e < 2; ++e) {
+              const double dw = dot(ends[e][2]);
+              if (1 + dw <= 1e-3) return std::numeric_limits<double>::infinity();
+              for (U k = 0; k < 2; ++k) {
+                const double dx = dot(ends[e][k]), edge = (k ? f.height : f.width) + margin;
+                far[e][k] = std::max(far[e][k], std::max(std::abs(dx + margin * dw), std::abs(dx - edge * dw)) / (1 + dw));
+              }
+            }
+          }
+          for (U k = 0; k < 2; ++k) {
+            const double at = (k ? y : x) + margin, reach = std::abs(b[k] - a[k]) * p.scale * p.reach() + 3;  // the filter too
+            lo[k] = std::min(lo[k], at - reach), hi[k] = std::max(hi[k], at + reach);
+          }
+          return 0.;
+        }, true);
+        if (!std::isfinite(bound)) {
+          all = true;
+          break;
+        }
+        for (U k = 0; k < 2; ++k) {
+          const double reach = (far[0][k] + far[1][k]) * p.scale * p.reach();
+          lo[k] -= reach, hi[k] += reach;
+        }
+        for (U y = U(std::clamp(lo[1] / kTile, 0., double(down))); y < down && y * kTile <= hi[1]; ++y)
+          for (U x = U(std::clamp(lo[0] / kTile, 0., double(across))); x < across && x * kTile <= hi[0]; ++x) {
+            const U tile = y * across + x;
+            swept[tile / 32] |= 1u << (tile % 32);
+          }
+      }
+    }
+    if (all) std::ranges::fill(swept, ~0u);
   }
   // The same motions where the frame begins `margin` px in: with x = x' - margin, and all of it moved by as much.
   for (auto& view_motions : motions) {

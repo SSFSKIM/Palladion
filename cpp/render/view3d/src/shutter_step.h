@@ -37,7 +37,7 @@ struct ShapePush {
   float scale, code;
   U cull, under;
   float ahead;
-  U none = 0;
+  U before = 0;  // an eight-step pose: number of intervals before the view within its half
   Address nearest = 0, given = 0;
 };
 struct ShapeCopiesPush {
@@ -57,7 +57,8 @@ struct Params {
   float range[2];
   float depth[4];
   float time[2][4];
-  float apart_on_screen, slow, unit, unused;
+  float apart_on_screen, slow, unit;
+  U before_swept;
 };
 inline constexpr U kLayered = 1, kFollows = 2, kSwept = 4, kTimedPaint = 8;  // Params' flags
 static_assert(sizeof(Params) == 128);
@@ -136,7 +137,7 @@ struct Moved {
   Address draws, chunks, rest, own;
   U width, height;
   float scale, tolerance, depth[2];
-  U flags, count;  // 1: in perspective; bits 1–2: how many layers; 8: paint bits follow chunks. How many chunks are the set's and the cards'
+  U flags, count;  // 1: in perspective; bits 1–2: how many layers; 8: paint bits; 16: moving cuts. Count: the set and cards
   Address tiles, copies;
   Address k, s, more, near, motion, shapes;
 };

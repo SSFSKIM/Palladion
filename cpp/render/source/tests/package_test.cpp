@@ -6,10 +6,12 @@
 #include <future>
 #include <map>
 #include <mutex>
+#include <numbers>
 #include <numeric>
 #include <set>
 #include <gtest/gtest.h>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "palladion/daemon/jobs/build.h"
@@ -1329,6 +1331,102 @@ TEST_F(PackageTest, ABrightnessInsideAPictureIsItsDraws) {
     }
 }
 
+// A sliding cut changes visibility even on a motionless draw. The film should light two views, not every step.
+// The mesh has the same corners with and without its lid: a closed body also exercises the generated cut face.
+TEST_F(PackageTest, TwoViewsOfACutThroughAStillOrMovingMesh) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  auto device = gpu::trace::TraceDevice::running(cls);
+  loop::Engine engine(*device, {});
+  Parts parts;
+  parts.overlay = coverage2d::kGroup, parts.two_views = parts.rays = true;
+  const auto r = make_registry(cls, parts);
+  auto input = graph::builtin_preset("preview", *r).value();
+  input.settings->shutter_steps = 8;
+  auto facts = gpu::trace::factsFor(cls);
+  facts.rays.enabled = true;
+  auto resolved = graph::resolve_preset(input, *r, cls, facts);
+  ASSERT_TRUE(resolved);
+  const auto film = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
+  for (const bool closed : {false, true})
+    for (const auto& [move_body, transient] : {std::pair{false, false}, {true, false}, {false, true}}) {
+      SCOPED_TRACE(::testing::Message() << closed << " closed, body moves " << move_body << ", transient " << transient);
+      eval::test::Package p;
+      p.t().root = p.frames(60);
+      p.camera(), p.light();
+      schema::MeshDataT m;
+      for (int k = 0; k < 8; ++k)
+        for (int a = 0; a < 3; ++a) m.positions.push_back(k >> a & 1 ? 1.f : -1.f);
+      m.indices = {0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5};
+      if (!closed && transient) m.indices = {4, 5, 7, 4, 7, 6};  // the parallel sheet passes all at once
+      else if (!closed) m.indices.erase(m.indices.begin() + 6, m.indices.begin() + 12);
+      const auto body = p.mesh(0);
+      flatbuffers::FlatBufferBuilder b;
+      b.ForceDefaults(true);
+      p.resources.back() = eval::test::finish(b, schema::MeshData::Pack(b, &m));
+      p.pkg->composition->nodes[body]->kind.AsSurface()->body = closed;
+      schema::NodeKindUnion kind;
+      kind.Set(schema::CutterT{});
+      const auto cutter = p.add(std::move(kind), 0, "HalfSpace");
+      p.pkg->composition->nodes[body]->cut_by = {cutter};
+      p.base(move_body ? cutter : body, P::Translation, constant({0, 0, -8}));
+      // In the last case the plane passes the top of the box inside this exposure.
+      const double z = transient ? -7.01 : -8;
+      p.tween(move_body ? body : cutter, P::Translation, p.t().root, constant({0, 0, z - 1}), constant({0, 0, z + 1}));
+      const auto package = eval::test::build(p);
+      ASSERT_TRUE(package);
+      ir::Diagnostics diag;
+      const auto scene = scene::OpenedScene::open(package->file, diag);
+      ASSERT_TRUE(scene) << eval::test::messages(diag);
+      graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false};
+      roots.two_views = true;
+      PackageSource source(std::make_shared<SceneWorkers>(scene), {30}, r, film, engine.residents(), roots);
+      const auto made = source.describe(0, 0);
+      ASSERT_TRUE(made->graph) << made->refusal;
+      const auto& nodes = made->graph->nodes();
+      EXPECT_EQ(std::ranges::any_of(nodes, [](const auto& n) { return n.kind->id == "engine.shutter.lookup"; }), !transient);
+    }
+}
+
+// How far the arc bends in pixels counts, not the angle alone. The description must have all the poses that the
+// graph asks for, and the graph must not look up just two of them again.
+TEST_F(PackageTest, ALongBladeNeedsStepsBeforeATinyScrewDoes) {
+  using P = schema::PropertyId;
+  using eval::test::constant;
+  auto device = gpu::trace::TraceDevice::running(cls);
+  loop::Engine engine(*device, {});
+  const auto both = add_two_views(*registry);
+  const auto settings = make_preset("preview", *both, *device, [](schema::PresetT& x) {
+    x.settings->shutter_steps = 8, x.settings->shutter_angle = 180;
+    x.settings->output_width = 1920, x.settings->output_height = 1080;
+  });
+  for (const auto& [radius, angle, steps] : {std::tuple{1., 120., 2u}, {20., 15., 2u}, {500., 45., 2u}, {500., 60., 8u}, {8., 100., 2u}, {60., 100., 8u}}) {
+    SCOPED_TRACE(::testing::Message() << radius << " px, " << angle << " degrees");
+    eval::test::Package p;
+    p.t().root = p.frames(2);
+    const auto camera = p.camera(0, schema::Projection::Orthographic);
+    p.base(camera, P::OrthoHeight, constant({1080}));
+    const auto blade = p.mesh(0);  // a unit triangle with one corner at its pivot
+    p.base(blade, P::Translation, constant({0, 0, -8}));
+    p.base(blade, P::Scale, constant({radius, radius, radius}));
+    const auto zero = p.b.constant(0), half = p.b.time() * (120 * angle * std::numbers::pi / 180);
+    p.base(blade, P::Rotation, eval::test::expr({zero.id, zero.id, sin(half).id, cos(half).id}));
+    const auto built = eval::test::build(p);
+    ASSERT_TRUE(built);
+    ir::Diagnostics diag;
+    const auto of = scene::OpenedScene::open(built->file, diag);
+    ASSERT_TRUE(of) << eval::test::messages(diag);
+    const auto why = std::make_shared<InSteps>();
+    PackageSource source(std::make_shared<SceneWorkers>(of), {0}, both, settings, engine.residents(),
+                         {{graph::OutputKind::Rgba8}, false, false, true}, ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, Kept::All, why);
+    const auto frame = source.describe(0, 0);
+    ASSERT_TRUE(frame->refusal.empty()) << frame->refusal;
+    EXPECT_EQ(scene::scene3_steps(*frame->contexts[0]->description), steps);
+    why->tell(diag);
+    EXPECT_EQ(eval::test::messages(diag).contains("something large turns by more than a third of a circle"), steps == 8u) << eval::test::messages(diag);
+  }
+}
+
 // Neither quarter sees the pulse, but the requested shutter does. In the next frame the control really is still.
 TEST(PackageShutter, MatchingQuartersDoNotHideAPulseInPaintOrMist) {
   using At = schema::ShaderPoint;
@@ -2197,15 +2295,190 @@ TEST_F(PackageTest, AnAppleJobKeepsTheFoldOfOneView) {
 TEST(InSteps, CountsEachShotsFramesOnceAndNamesTheEarliest) {
   const auto all = std::make_shared<InSteps>();
   InSteps area(all, "shot area"), proof(all, "shot proof");
-  proof.add("too many", 8, "scene frame 12");
-  area.add("too many", 8, "scene frame 12");
-  area.add("too many", 8, "scene frame 9");
-  area.add("too many", 8, "scene frame 12");
+  const InSteps::Why many{"too many things stand there", "Take some away.", {}};
+  proof.add(many, 8, 12);
+  area.add(many, 8, 12);
+  area.add(many, 8, 9);
+  area.add(many, 8, 12);
+  const std::vector<InSteps::Shown> shown{{"shot area", 8}, {"shot area", 9}, {"shot proof", 9}};
+  std::vector<media::BlurSteps> of;
+  for (std::size_t k = 0; k < shown.size(); ++k)
+    for (const auto& s : all->of(shown[k], std::int64_t(k))) media::addSteps(of, s);
+  ASSERT_EQ(of.size(), 1u);
+  EXPECT_EQ(of[0].frames, (std::vector<std::pair<std::int64_t, std::int64_t>>{{1, 2}}));
   ir::Diagnostics diag;
   all->tell(diag);
   all->tell(diag);
   ASSERT_EQ(diag.items().size(), 1u);
-  EXPECT_EQ(diag.items()[0].message, "shot area, scene frame 9 and 2 more were drawn now as 8 separate pictures over the open shutter: too many");
+  EXPECT_EQ(diag.items()[0].message, "Motion blur drew shot area, frame 9 and 2 more as 8 whole pictures each, because too many things stand there. "
+                                     "That can take several times as long as usual. Take some away.");
+}
+
+// Each thing for which a frame is drawn at every step of its shutter says so to the author, by its name and line; and no other frame does.
+TEST(InSteps, SaysWhatInTheSceneAsksForEveryStep) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  using Made = std::function<void(eval::test::Package&)>;
+  constexpr std::int64_t kFrame = 30;
+  struct With {
+    std::uint32_t width = 320, height = 180, steps = 8;
+    bool two_views = true;
+    InSteps::Why plainly{};
+  };
+  const auto from = [](eval::test::Package& p, std::uint32_t node, std::uint32_t line, const char* key = "") {
+    auto at = std::make_unique<schema::ProvenanceT>();
+    at->file = "scene.py", at->line = line;
+    p.pkg->composition->nodes[node]->provenance = std::move(at), p.pkg->composition->nodes[node]->key = key;
+    return node;
+  };
+  const auto moves = [](eval::test::Package& p, std::uint32_t node) { p.tween(node, P::Translation, p.t().root, constant({0, 0, 0}), constant({9, 0, 0})); };
+  const auto told = [&](const Made& make, const With& with) {
+    eval::test::Package p;
+    p.t().root = p.frames(60);
+    p.base(p.camera(), P::Translation, constant({0, 0, 10}));
+    make(p);
+    const auto package = eval::test::build(p);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = package ? scene::OpenedScene::open(package->file, diag) : nullptr;
+    std::vector<media::BlurSteps> out;
+    if (!scene) return ADD_FAILURE() << eval::test::messages(diag), out;
+    auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+    loop::Engine engine(*device, {});
+    Parts parts;
+    parts.overlay = "coverage2d", parts.rays = true;
+    auto registry = make_registry(gpu::DeviceClass::VulkanCore, parts);
+    if (with.two_views) registry = add_two_views(*registry);
+    auto input = graph::builtin_preset("preview", *registry).value();
+    auto& settings = *input.settings;
+    settings.shutter_steps = with.steps, settings.shutter_angle = 180, settings.output_width = with.width, settings.output_height = with.height;
+    auto facts = gpu::trace::factsFor(gpu::DeviceClass::VulkanCore);
+    facts.rays.enabled = true;
+    std::string why;
+    auto preset = graph::resolve_preset(input, *registry, gpu::DeviceClass::VulkanCore, facts, &why);
+    if (!preset) return ADD_FAILURE() << why, out;
+    const auto in_steps = std::make_shared<InSteps>();
+    in_steps->plainly(with.plainly);
+    PackageSource source(std::make_shared<SceneWorkers>(scene), {kFrame}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), engine.residents(),
+                         {{graph::OutputKind::Rgba8}, false, false, with.two_views}, ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, Kept::Worlds, in_steps);
+    EXPECT_EQ(source.describe(0, 0)->refusal, "");
+    for (const auto& s : in_steps->of({"", kFrame}, 0)) media::addSteps(out, s);
+    for (auto& s : out) media::nameThings(s, std::array{scene->container().package()});
+    return out;
+  };
+  const auto one = [&](const Made& make, const std::string& why, const std::vector<std::string>& things, const With& with = {}) {
+    const auto all = told(make, with);
+    if (why.empty()) {
+      EXPECT_TRUE(all.empty()) << media::stepsTold(all[0], "it", false);
+      return;
+    }
+    ASSERT_EQ(all.size(), 1u);
+    EXPECT_EQ(all[0].why, why);
+    std::vector<std::string> named;
+    for (const auto& t : all[0].things) named.push_back(t.what);
+    EXPECT_EQ(named, things);
+    EXPECT_EQ(all[0].pictures, with.steps);
+  };
+  const Made ball = [&](eval::test::Package& p) { moves(p, p.mesh(0)); };
+  const auto flat = [&](eval::test::Package& p) {
+    const auto square = p.path(0, eval::test::unit_square());
+    p.base(square, P::FillOpacity, constant({1}));
+    return square;
+  };
+  const auto fog = [&](eval::test::Package& p) { p.base(from(p, p.density(schema::DensityKind::Haze, true), 12, "fog"), P::Strength, constant({.1})); };
+  // A flat square on a plane in the scene, which has a form of its own in 3D unless it has an outline.
+  const auto card = [&](eval::test::Package& p, bool outline) {
+    const auto plane = from(p, p.group(0, schema::Embedding::PlanarInWorld), 9), square = p.path(plane, eval::test::unit_square());
+    p.base(square, P::FillOpacity, constant({1})), p.base(square, P::StrokeOpacity, constant({outline ? 1. : 0.})), p.base(square, P::StrokeWidth, constant({.05}));
+  };
+  const std::string outlined = "a flat drawing with an outline, a gradient or an effect stands in 3D with something in the air";
+  {
+    SCOPED_TRACE("something moves, and nothing asks for more than two views");
+    one(ball, "", {});
+  }
+  {
+    SCOPED_TRACE("what is in the air");
+    one([&](auto& p) {
+      ball(p), fog(p);
+      const auto lamp = from(p, p.group(), 41);  // the glow of it, which the SDK made
+      const auto glow = p.density(schema::DensityKind::Halo, false, lamp);
+      p.pkg->composition->nodes[glow]->provenance = nullptr;
+      p.base(glow, P::LightColor, constant({4, 2, 1})), p.base(from(p, p.density(schema::DensityKind::Halo), 41), P::LightColor, constant({4, 2, 1}));
+    }, "", {});
+    one([&](auto& p) { ball(p), fog(p), card(p, false); }, "", {});
+    one([&](auto& p) { ball(p), card(p, true); }, "", {});
+    one([&](auto& p) { ball(p), fog(p), card(p, true); }, outlined, {"the `Group` (scene.py:9)"});
+    one([&](auto& p) { p.mesh(0), fog(p), card(p, true); }, "", {});  // where all of it rests
+  }
+  {
+    SCOPED_TRACE("a cut that moves in what it cuts");
+    const auto cut = [&](eval::test::Package& p, std::uint32_t body) {
+      schema::NodeKindUnion k;
+      k.Set(schema::CutterT{});
+      const auto cutter = p.add(std::move(k), 0, "HalfSpace");
+      p.pkg->composition->nodes[from(p, body, 7)]->cut_by = {cutter};
+      return cutter;
+    };
+    const auto rippled = [](eval::test::Package& p, bool goes) {
+      const auto u = p.b.param(0), v = p.b.param(1);
+      return p.surface(0, u, v, goes ? u * v * p.b.time() : u * v);
+    };
+    one([&](auto& p) { moves(p, cut(p, p.mesh(0))); }, "", {});  // which two views show
+    one([&](auto& p) {  // a sheet that it goes through at once, in the middle of the exposure
+      p.tween(cut(p, p.mesh(0)), P::Translation, p.t().root, constant({0, 0, -3.025}), constant({0, 0, 2.975}));
+    }, "a cut reaches or leaves a part of a solid within the frame", {"the `Mesh` (scene.py:7)"});
+    one([&](auto& p) {
+      const auto pane = p.mesh(0);
+      p.base(pane, P::Opacity, constant({.5}));
+      moves(p, cut(p, pane));
+    }, "a cut moves through something transparent", {"the `Mesh` (scene.py:7)"});
+    one([&](auto& p) { moves(p, cut(p, rippled(p, true))); }, "a cut goes through something that changes its shape", {"the `Surface` (scene.py:7)"});
+    one([&](auto& p) { moves(p, cut(p, rippled(p, false))); }, "a cut moves over an open surface given by a formula", {"the `Surface` (scene.py:7)"});
+  }
+  {
+    SCOPED_TRACE("a light that changes under flat drawing that does");
+    const auto dims = [&](eval::test::Package& p, bool slides) {
+      p.mesh(0);
+      p.tween(p.light(), P::Illuminance, p.t().root, constant({1}), constant({500}));
+      const auto square = flat(p);
+      if (slides) moves(p, square);
+    };
+    one([&](auto& p) { dims(p, true); }, "a light changes while flat drawing over the 3D changes too", {});
+    one([&](auto& p) { dims(p, false); }, "", {});
+    one([&](auto& p) { dims(p, false), fog(p); }, "", {});
+  }
+  {
+    SCOPED_TRACE("the picture's size");
+    const Made both = [&](auto& p) { ball(p), moves(p, flat(p)); };
+    one(both, "", {}, {.width = 3840, .height = 2160});
+    one(both, "the picture is too large for flat drawing that changes over 3D", {}, {.width = 7680, .height = 4320});
+  }
+  {
+    SCOPED_TRACE("too many things");
+    one([&](auto& p) {
+      const auto all = p.group();
+      moves(p, all);
+      for (int k = 0; k < 30721; ++k) p.mesh(all);
+    }, "more than 30720 separate things stand in 3D", {});
+  }
+  {
+    SCOPED_TRACE("a job that is asked for steps, or has no other way");
+    const InSteps::Why asked{"`--shutter-steps 4` asks for them", "", {}};
+    one(ball, asked.why, {}, {.steps = 4, .two_views = false, .plainly = asked});
+    one(ball, "", {}, {.steps = 2, .two_views = false, .plainly = asked});  // as many as there are otherwise
+    one([&](auto& p) { p.mesh(0); }, "", {}, {.two_views = false, .plainly = asked});
+    one(ball, "", {}, {.two_views = false});  // nobody asked to hear of it
+  }
+  {
+    SCOPED_TRACE("a view that the frame shows");
+    one([&](auto& p) {
+      ball(p), fog(p), card(p, true);
+      schema::ViewT v;
+      v.camera = p.camera();
+      p.base(v.camera, P::Translation, constant({0, 0, 7}));
+      const auto inset = flat(p);
+      p.paint_with(inset, true, p.video_paint(p.view(std::move(v))), schema::PaintUnit::Box);
+    }, outlined, {"the drawing in a view that they show", "the `Group` (scene.py:9)"});
+  }
 }
 
 // A driver may compile a pipeline again while it runs and round a product's sum once where it rounded it twice before

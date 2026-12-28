@@ -215,7 +215,7 @@ struct Seen {
   Params what{};
   std::vector<Input> surfaces{};
   std::vector<Input> cards{};
-  /// The pictures of the frame's lines over the whole shutter, which are in none of the views (engine.lines.drawn).
+  /// The pictures of the frame's lines over the whole shutter, which are in none of the views (engine.lines.drawn, or engine.lines.drawn.air and engine.air.before).
   std::vector<Input> lined{};
   /// The light on those of `cards` that stand in the scene's (TodayRoots::swept).
   std::vector<Input> sheets{};
