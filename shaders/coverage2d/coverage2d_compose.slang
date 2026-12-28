@@ -21,7 +21,7 @@ struct Compose {
     uint4* pixels;   // the overlay's: a stored tile's 256 places are together (an opaque one's, by halves)
     uint4* records;  // the overlay's: one a tile
     uint4* places;   // the pictures' (coverage2d_places.slang)
-    uint* found;     // the check build: eight words a tile. Else the colours of the paints that were made before (coverage2d_levels.slang)
+    [MayBeNull] uint* found;  // the check build: eight words a tile. Else the colours of the paints that were made before (coverage2d_levels.slang)
     uint width;
     uint height;
     uint begin;      // the chunk's first tile, in its list
