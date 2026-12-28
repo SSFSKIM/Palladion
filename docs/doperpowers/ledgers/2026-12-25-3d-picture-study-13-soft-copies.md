@@ -188,6 +188,49 @@ So copies longer than 16 px whose depth isn't one all over are cut along one gri
 
 The bay is no faster yet, and leaves, bay and smoke are far from the study's 2.9, 3.0 and 0.7 ms for the copies alone. Which pass takes it isn't measured yet.
 
+## The head for the 55th (2026-12-29)
+
+Branch `c12/soft-copies`, on `c12/one-view-54`, both on `c1/55-landing`. What the two sections above say of the engine's copies is of the 26th; this is what stands now.
+
+**What a film gets.** Thousands of flat copies in motion are drawn once a frame and laid over one view in the middle of the shutter, in place of eight times with everything else. That is so for see-through ones (leaves, snow, sparks, smoke) with a colour or a picture, a glow or a lamp's light on them, and for opaque ones from 64 rows on (confetti) whose longest side is under 48 px at 1080p. An author does nothing for it.
+
+- *Opaque cards* are found where and when each is the nearest: four places of a pixel by eight moments of each of four slices (`engine.crowd.cards`).
+- *Light and shadow:* a copy is lit at its middle as it stands at both ends of each slice, by the lamps' own functions, with the lamps' shadows (`shadows::add_crowd_light`), an opaque one at up to eight moments of a slice.
+- *What hides them* is `engine.solids`, as for lines. A pane or a glass parts them: those behind it are laid under it.
+- *The glow* begins from them too.
+
+**How near.** Root of the mean square in steps of 255 against 64 steps drawn three times as fine, 256x144, copies on one view / eight steps, @@CARD@@:
+
+@@ERRORS@@
+
+The bar was: no further than eight steps, whose own error in the same case is the limit. @@BAR@@
+
+**By eye,** beside 64 steps at 1080p (1,000 lit cards; 1,000 leaves; `films/cards-64-one-eight.png` and `films/leaves-64-one-eight.png`, left 64 steps, middle the copies, right eight steps): rms 1.62 for the cards against 1.54 for eight steps, 1.54 for the leaves against 1.26. What differs: a copy whose dark side is seen near a wall or the floor is a little too light, since the sky's light reaches it unhindered; fast dark cards show a comb slightly stronger than eight steps do.
+
+**Times**, palladion-l4-spot3 (an L4), alone, the build of 85ac9b20dc, 24 frames, the median of the warm runs, ms a frame with everything in it, shutter 180 degrees:
+
+| | 1080p | 4K | 4K at eight steps |
+| --- | --- | --- | --- |
+| 1,000 lit cards | 6.2 | 18.6 | 78 to 177 (five runs that didn't agree) |
+| 1,000 leaves | 5.9 | 17.3 | @@LEAVES4K@@ |
+| 400,000 cards | 54.7 | not timed | not timed |
+
+Of the 4K frames the card works 16.9 ms on the cards' (3.8 on the copies themselves) and 16.0 on the leaves' (3.6).
+
+- Earlier, on palladion-l4-spot alone with an older build (28 Dec, 1080p): 1,000 cards 6.5 against 19.6 at eight steps; 1,000 leaves 6.1 against 30.6; 400,000 cards 53 against 126.
+- *The next step for 400,000 cards:* 17.9 of their 53 ms are the raster of cards of a few pixels. A raster in a compute shader for those is the known way; it isn't built.
+- *What it costs a film without copies:* nothing that shows. Whole films at 1080p, base c517ec1372 against 85ac9b20dc in one job, the median of six, seconds: classroom 9.695 / 9.712, diorama 8.858 / 8.875, gearbox 15.491 / 15.492, noon 34.47 / 34.12, street lamps 24.02 / 23.96.
+
+**Pipelines** with nothing kept by the driver, none may take over 30 s: the longest takes 3.5 s. Seconds of each new or changed entry, same job: `csPlaces` 3.54, `csGeneral` 3.17, `crowdLight` 2.69, `csStill` 2.42, `csGlowMoved` 2.17, `csSolids` 2.00, `crowdPieces` 0.69, `crowdCuts` 0.59, `crowdKeys` 0.52, `fsCrowdMore` 0.52, `crowdCardsSum` 0.28, `crowdWrite` 0.23, `fsNearest` 0.18, `crowdAsks` 0.17, the rest 0.15 or less. Not timed: those for frames with glass beside copies (`csGlass`, `csPlacesGlass`, `csOver`, `csOverGlass`); the largest, `csPlacesGlass`, has 1.40 MB of SPIR-V where `csPlaces` has 1.27.
+
+**What it doesn't do**
+
+- These frames stay on today's path: an orthographic camera; entity ids; copies that aren't flat, or that an author's shader paints; another number of steps than eight; under 64 opaque rows; lines in space or a changing field in the same frame; air; cards with a stroke, a gradient or a picture on them; pictures over 8192 px; Metal.
+- Lit cards and see-through leaves in one frame are up to 1.45 times as far off as eight steps where they cross at their edges.
+- A leaf that leaps to another place is kept where it was until its slice closes. A shadow on a copy is that of the shutter's middle. One light a copy, from its middle, so lit cards longer than 48 px at 1080p stay with the view. The sky and the light from all round reach copies unhindered, and they mirror no surroundings. More than eight casting lamps don't shade them. Large soft puffs lose the coarse layer where copies of both kinds of light are in the frame. In the glow all coarse copies count as before a pane.
+
+**Checked.** @@CHECKED@@ An independent review of the whole head returned ten findings, all mended; one more came out of its test: a frame with leaves and a drawing with a line round it was refused, since one view has its cards from their paths; it now keeps its two views. **Nobody ran it on a Mac.** The copies are registered for Vulkan alone, but `finish_light.slang` and `placed.slang` changed, which Metal compiles too.
+
 ## Next: copies that an author's shader paints (stopped 2026-12-28 with the owner's pause)
 
 Branch `c12/painted-copies` (b62acd6174, on `c12/soft-copies`). **It is written and wired, and has never been built as it stands.** C5's bay is what it is for: of its 376 ms a frame at eight steps, 205 are the strokes' shader, asked anew at every step for every fragment (`c12/n6-marks-once`, plan M16).
