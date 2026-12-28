@@ -341,7 +341,7 @@ TEST(Lights, AFillsNumberIsForWhatSurfacesSendOnAndNotForAGlowItself) {
     for (const double much : {0., .5, 1.}) {
       Package s;
       s.camera();
-      s.base(1, P::Translation, constant({0, 0, 5}));
+      s.base(1, P::Translation, constant({0, 0, .8}));  // between the two
       const auto floor = s.mesh(0), panel = s.mesh(0);
       s.base(floor, P::Scale, constant({4, 4, 1}));
       s.base(panel, P::Translation, constant({0, 0, 1})), s.base(panel, P::Scale, constant({3, 3, 1}));
@@ -357,7 +357,7 @@ TEST(Lights, AFillsNumberIsForWhatSurfacesSendOnAndNotForAGlowItself) {
       const auto bytes = frame(*b);
       const auto* sent = root(bytes).tier1()->sent();
       ASSERT_TRUE(sent) << much;
-      at[much] = sent_at(*sent, {0, 0, -5}, {0, 0, 1})[0];
+      at[much] = sent_at(*sent, {0, 0, -.8}, {0, 0, 1})[0];
     }
     EXPECT_GT(at[0], .3) << changes;
     EXPECT_GT(at[1], 1.15 * at[0]) << changes;
