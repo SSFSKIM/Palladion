@@ -3162,7 +3162,7 @@ graph::InstanceContext Engine::contextOf(const EngineJob& j, const Described& d)
   c.pipelines = j.pipelines;
   c.device = &dev_;
   c.submitted_whole = true;
-  c.placed_by_lifetime = dev_.options().shareMemory && !dev_.options().queueMemory.value_or(false);  // no slots share in the queue's memory
+  c.placed_by_lifetime = dev_.options().shareMemory;
   return c;
 }
 
@@ -3408,13 +3408,16 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     Chosen chosen;
     const auto make = [&] { made = retry ? sharingOne(graph::retry(*prev, outcomes, ctx), prevFrames) : makeWithViews(e, ctx, *resolver, *desc, estimate, chosen); };
     make();
-    // What it keeps for a retry leaves no room for another of its kind beside it: it keeps its roots alone.
-    if (!retry && ctx.placed_by_lifetime && !ctx.keep_roots_only && made.instance && !resolver->walk.error && !fitsAFrame(*made.instance, e.job, 2)) {
+    // What it keeps for a retry leaves no room for another of its kind beside it, or costs it views a pass, which the frames
+    // after it would go without too: it keeps its roots alone.
+    if (!retry && ctx.placed_by_lifetime && !ctx.keep_roots_only && made.instance && !resolver->walk.error &&
+        (chosen.undo || !fitsAFrame(*made.instance, e.job, 2))) {
       made = {};  // its handles go before the next walk asks
       ctx.keep_roots_only = true;
       if (chosen.undo) {
         std::lock_guard l(eM_);
         chosen.undo();
+        chosen.undo = nullptr;
       }
       resolver->restart(e.req);
       make();

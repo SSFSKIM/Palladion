@@ -111,12 +111,12 @@ def test_what_fades_from_something_that_is_gone_stays_where_it_came_on(change, p
     s = P.Scene(fps=10)
     a, b, c, new = (shape(k) for k in ("a", "b", "c", "new"))
     s.add(a, b)
-    s.play(P.ReplacementTransform(a, c, key="m"))
+    s.play(P.FadeOut(a), P.FadeIn(c))
     s.play(change(a, new, key="n"))
     s.wait(.2)
     ev = film(pld_ir, tmp_path, s)
     during = [box for box, _ in look(ev, 15)]
-    assert len(during) == 3 and seen(ev, 21) == "c b new"
+    assert len(during) == 3 and seen(ev, 21) == "b c new"
 
 
 def test_a_group_faded_into_another_leaves_its_members_places_alone(pld_ir, tmp_path):

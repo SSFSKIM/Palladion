@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -57,6 +58,29 @@ def _digest(f: BinaryIO) -> str:
     for chunk in iter(lambda: f.read(_CHUNK), b""):
         h.update(chunk)
     return h.hexdigest()
+
+
+def _begun(tmp_dir: Path, like: str | os.PathLike[str] | None) -> tuple[int, str, bool]:
+    """A new file to write a blob into, open for reading too, its path, and whether it has the blocks of the file at `like` already, which
+    both share until one of them is written to."""
+    if like is not None and sys.platform == "darwin":
+        import ctypes
+
+        tmp = os.path.join(tmp_dir, f"put-{os.getpid()}-{os.urandom(6).hex()}")
+        if ctypes.CDLL(None).clonefile(os.fsencode(like), os.fsencode(tmp), 0) == 0:
+            os.chmod(tmp, 0o600)
+            return os.open(tmp, os.O_RDWR), tmp, True
+    fd, tmp = tempfile.mkstemp(prefix="put-", dir=tmp_dir)
+    if like is not None and sys.platform == "linux":
+        import fcntl
+
+        try:
+            with open(like, "rb") as f:
+                fcntl.ioctl(fd, 0x40049409, f.fileno())  # FICLONE
+            return fd, tmp, True
+        except OSError:
+            pass
+    return fd, tmp, False
 
 
 class BlobStore:
@@ -106,10 +130,12 @@ class BlobStore:
         with open(p, "rb") as f:
             return _digest(f) == _hex(blob_id)
 
-    def put_bytes(self, data: bytes, *, expect: str | None = None) -> str:
+    def put_bytes(self, data: bytes, *, expect: str | None = None, like: str | os.PathLike[str] | None = None) -> str:
+        """`put_stream` of bytes. `like`: a file that is expected to have the same: a disk that can do so (APFS, btrfs, XFS) gives the
+        blob that file's blocks instead of a second copy, and what is written to either later is its own."""
         import io
 
-        return self.put_stream(io.BytesIO(data), expect=expect)
+        return self.put_stream(io.BytesIO(data), expect=expect, like=like)
 
     def put_file(self, path: str | os.PathLike[str], *, expect: str | None = None) -> str:
         """`put_stream` of a file. A script names its files at every run, so one that is here already, whole and since long
@@ -128,7 +154,7 @@ class BlobStore:
             f.seek(0)
             return self.put_stream(f, expect=expect)
 
-    def put_stream(self, stream: BinaryIO, *, expect: str | None = None) -> str:
+    def put_stream(self, stream: BinaryIO, *, expect: str | None = None, like: str | os.PathLike[str] | None = None) -> str:
         """Store the stream's bytes and return their id.
 
         With ``expect``, bytes that hash otherwise are discarded and raise
@@ -136,13 +162,21 @@ class BlobStore:
         """
         tmp_dir = self.root / "tmp"
         make_dirs(tmp_dir)
-        fd, tmp = tempfile.mkstemp(prefix="put-", dir=tmp_dir)
+        fd, tmp, shares = _begun(tmp_dir, like)
         try:
-            h = hashlib.sha256()
-            with os.fdopen(fd, "wb") as f:
+            h, size = hashlib.sha256(), 0
+            with os.fdopen(fd, "r+b") as f:
                 for chunk in iter(lambda: stream.read(_CHUNK), b""):
                     h.update(chunk)
-                    f.write(chunk)
+                    if shares and f.read(len(chunk)) != chunk:  # the file is another by now
+                        shares = False
+                        f.seek(size)
+                        f.truncate(size)
+                    if not shares:
+                        f.write(chunk)
+                    size += len(chunk)
+                if shares:
+                    f.truncate(size)
                 f.flush()
                 os.fchmod(f.fileno(), 0o444)
                 full_fsync(f.fileno())
