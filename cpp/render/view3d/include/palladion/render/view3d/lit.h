@@ -5,7 +5,8 @@
 //
 //   inputs   the scene's surfaces given as a formula, as engine.view3d has them; engine.surfaces' product for the same view
 //            and step; the products that hold lamps' shares, in order, or none; and how much of the light from all round
-//            arrives (cpp/render/sky), or nothing, where nothing is in its way; and what rays have found of the part that is
+//            arrives (cpp/render/sky), or nothing, where nothing is in its way, and beside that, last, what the scene's surfaces
+//            send on (sent_grid.h) where it has that; and what rays have found of the part that is
 //            mirrored, or nothing. Then the first three of these four of the nearest transparent
 //            surfaces, or nothing: engine.surfaces.front's products, those that fade before those of glass, where the frame
 //            has them (FrameData::front); the products of lamps' shares made from the first, then from the second; and of
@@ -122,6 +123,8 @@ std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
 /// of a stated width, whose highlight is as wide.
 bool has_panel(const scene::Scene3&);
 bool needs_lit(const scene::Scene3&);
+/// Whether it has a thin sheet that light goes through (scene::is_sheet).
+bool has_sheet(const scene::Scene3&);
 /// Those lamps by the nodes that make their shares, kNodeLamps at most each: a node's rays meet one scene, so its lamps have
 /// the same things in their way, but for what one stands in (scene::Lamp::stands_in). All of them in order where every
 /// lamp has everything in its way.

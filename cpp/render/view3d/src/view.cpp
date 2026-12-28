@@ -31,6 +31,7 @@
 #include "tile_step.h"
 #include "light_step.h"
 #include "palladion/render/view3d/abi.h"
+#include "palladion/render/view3d/sent_grid.h"
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/lines.h"
@@ -306,8 +307,9 @@ ImageRead read_as(const scene::Draw3& d, const scene::SurfaceMap& m) {
   using M = schema::SurfaceMapKind;
   if (scene::shows_sky(d)) return {pictures::Kind::Light, 0};
   if (m.kind == M::Cut) return {pictures::Kind::Cut, least_alpha(d.cut)};
-  return {m.kind == M::Color || m.kind == M::Emission || m.kind == M::Sheen ? pictures::Kind::Color : m.kind == M::Normal || m.kind == M::CoatNormal ? pictures::Kind::Normals : pictures::Kind::Numbers, std::uint8_t(0)};
+  return {m.kind == M::Color || m.kind == M::Emission || m.kind == M::Sheen || m.kind == M::TranslucentColor ? pictures::Kind::Color : m.kind == M::Normal || m.kind == M::CoatNormal ? pictures::Kind::Normals : pictures::Kind::Numbers, std::uint8_t(0)};
 }
+const ImageRead kColourRead{pictures::Kind::Color, std::uint8_t(0)};  // as what is painted onto a surface has its image
 // `also`, and after it the faces of its meshes whose points are data over time, and what the images on the scene's surfaces are read
 // from: by how they are, each once and in order.
 std::vector<loop::ResidentRequest> with_content(const scene::Scene3& s, const ResourceFn& resources, std::vector<loop::ResidentRequest> also) {
@@ -317,6 +319,10 @@ std::vector<loop::ResidentRequest> with_content(const scene::Scene3& s, const Re
     for (std::size_t i = 0; placed.run->images && i < placed.run->draws.size(); ++i)
       for (const scene::Draw3& d = placed.run->draws[i]; const scene::SurfaceMap& m : d.maps)
         if (!m.view) shown[read_as(d, m)].push_back(m.image);
+  for (const auto& placed : s.runs)
+    for (std::size_t i = 0; placed.run->images && i < placed.run->draws.size(); ++i)
+      for (const scene::DrawMark& m : placed.run->draws[i].marks)
+        if (m.mark->image) shown[kColourRead].push_back(m.mark->image->image);
   for (auto& [read, images] : shown) {
     std::ranges::sort(images);
     images.erase(std::ranges::unique(images).begin(), images.end());
@@ -396,7 +402,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
       const auto streams = exprnodes::layout_of(draw.kernel);
-      head.uv[0] = streams.side_corners(), head.uv[1] = streams.folds;
+      head.uv[0] = streams.patches ? streams.shares_words() : streams.side_corners(), head.uv[1] = streams.patches ? abi::kInPatches : streams.folds;
     }
     std::uint32_t stride = 0;
     if (const auto& by = draw.color_by; by && by->value > schema::SurfaceValue::Z) {
@@ -413,20 +419,20 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
       head.place[0] = on.scale;
       if (!head.value) stride = std::uint32_t(draw.color_by->value);
     }
-    head.bits = (draw.lines ? abi::kHeadLines : 0u) | (scene::shows_sky(draw) ? abi::kHeadSky : 0u) | std::uint32_t(draw.cut_by.size()) << abi::kHeadCuts | (on.scale ? abi::kHeadScale : 0u) | stride << abi::kHeadStride;
+    head.bits = (draw.lines ? abi::kHeadLines : 0u) | (scene::is_sheet(draw) ? abi::kHeadSheet : 0u) | (scene::shows_sky(draw) ? abi::kHeadSky : 0u) | std::uint32_t(draw.cut_by.size()) << abi::kHeadCuts | (on.scale ? abi::kHeadScale : 0u) | stride << abi::kHeadStride;
     for (const scene::SurfaceMap& m : draw.maps)
       if (m.kind > schema::SurfaceMapKind::Cut) head.bits |= 1u << (abi::kHeadLater + std::uint32_t(m.kind) - std::uint32_t(schema::SurfaceMapKind::Cut) - 1);
     if (draw.layers) head.bits |= abi::kHeadLayers;
+    if (!draw.marks.empty()) head.bits |= abi::kHeadMarks;
     heads_.push_back({on.first, skin_at, head});
     std::uint32_t entry = on.first;
-    for (const scene::SurfaceMap& m : draw.maps) {
+    const auto shows = [&](std::uint32_t entry, const ImageRead& read, const scene::SurfaceMap& m) {
       std::uint32_t place = 0, across = 0, down = 0;
       if (m.view) {
         if (m.alpha || m.kind == schema::SurfaceMapKind::Cut) throw std::invalid_argument("view3d: a view has no alpha to cut or fade a surface by");
         const scene::ViewMap& map = source->maps[place = scene::map_of(*source, m)];
         across = map.width, down = map.height;
       } else {
-        const ImageRead read = read_as(draw, m);
         const auto at = residence->textures.find({pictures::layout_name(read.first, read.second), m.image});
         if (at == residence->textures.end()) throw std::invalid_argument("view3d: image " + m.image.hex() + " is none of the frame's");
         const gpu::TextureDesc& t = residents()->layout(place = at->second).texture;
@@ -435,8 +441,14 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
       const auto wrap = [](schema::Spread s) {
         return s == schema::Spread::Repeat ? gpu::Wrap::Repeat : s == schema::Spread::Reflect ? gpu::Wrap::Mirror : gpu::Wrap::Clamp;
       };
-      images_.push_back({++entry, place, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u) | (across - 1) << 2 | (down - 1) << 16, bool(m.view),
+      images_.push_back({entry, place, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u) | (across - 1) << 2 | (down - 1) << 16, bool(m.view),
                          store_->sampler({wrap(m.wrap_u), wrap(m.wrap_v), m.pixelated})});
+    };
+    for (const scene::SurfaceMap& m : draw.maps) shows(++entry, read_as(draw, m), m);
+    entry = on.first + before_marks(draw) + 4;  // the first mark's
+    for (const scene::DrawMark& m : draw.marks) {
+      if (m.mark->image) shows(entry, kColourRead, *m.mark->image);
+      entry += 4;
     }
   }
 }
@@ -1179,6 +1191,25 @@ bool addressable(Bytes count, U words, U request = 0) {
   return count && count <= (UINT32_MAX - Bytes(gpu::kBumpInFlight) * std::max(words, request)) / words;
 }
 
+// The pool is shared by the view. A failed allocation does not tell which fragment tipped it over.
+std::string transparency_room(const FrameData& f, U width, U height, Bytes nodes) {
+  std::string what = "transparency at " + std::to_string(width) + "x" + std::to_string(height) + ": ";
+  if (nodes == kUnmeetableDemand)
+    what += "could not follow a pixel's list of see-through fragments to its end";
+  else
+    what += "the frame asks for room for " + std::to_string(nodes) + " see-through fragments; it can address at most " +
+            std::to_string(UINT32_MAX / 8 - gpu::kBumpInFlight);
+  U count = 0;
+  f.source->scene3->each_draw([&](U, const scene::Draw3& d) {
+    if (!d.translucent || ++count > 4) return;
+    what += count == 1 ? ". See-through surfaces: " : ", ";
+    if (d.copied) what += std::to_string(DrawList::rows_of(d)) + " rows of ";
+    what += "entity " + std::to_string(d.entity);
+  });
+  if (count > 4) what += " and " + std::to_string(count - 4) + " more";
+  return what + ". Let fewer translucent surfaces overlap" + (nodes == kUnmeetableDemand ? "." : ", or render at a smaller --size.");
+}
+
 // The ticket queues of a view's lists, for a frame of c's extent: their counts, first in `s`, their bands, and the words
 // of the plane that holds the heads, the lengths and then the tickets. `s.error` where they cannot be addressed.
 Bytes queues(const SizeContext& c, bool apple, bool shaded, Sizes& s, Bytes transparent) {
@@ -1296,12 +1327,12 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool shaded, bool lit,
   const Bytes edges = edge_records(c, lists ? 1 : 0, lit);
   // Capacities are in records at the graph boundary and words at the GPU boundary.
   const Bytes nodes = lists ? std::max<Bytes>(1, c.learned[0].value_or(shaded ? pixels / 16 : pixels)) : 0;
-  if (lists && nodes == kUnmeetableDemand) {
-    s.error = "transparency list exceeded its walk limit";
+  if (lists && !addressable(nodes, 8)) {
+    s.error = transparency_room(f, c.width, c.height, nodes);
     return s;
   }
   // The resolve packs its dispatch's origin into 16 bits a side.
-  if (!pixels || c.width > 65535 || c.height > 65535 || (lists && (pixels > UINT32_MAX / 2 || !addressable(nodes, 8))) ||
+  if (!pixels || c.width > 65535 || c.height > 65535 || (lists && pixels > UINT32_MAX / 2) ||
       !addressable(edges, 16)) {
     s.error = "view exceeds guarded pool addressing";
     return s;
@@ -2436,8 +2467,8 @@ bool sizes(const SizeContext& c, U width, U height, U views, const Own& o, Sizes
   const auto& f = frame(c.frame);
   const auto& v = f.view3d;
   const Bytes pixels = Bytes(width) * height, nodes = pixels == 1 ? 1 : std::max<Bytes>(1, c.learned[0].value_or(pixels / 16));  // of one pixel: the frame has none
-  if (nodes == kUnmeetableDemand) s.error = "transparency list exceeded its walk limit";
-  else if (width > 65535 || height > 65535 || pixels > UINT32_MAX / 2 || !addressable(nodes, 8)) s.error = "view exceeds guarded pool addressing";
+  if (!addressable(nodes, 8)) s.error = transparency_room(f, width, height, nodes);
+  else if (width > 65535 || height > 65535 || pixels > UINT32_MAX / 2) s.error = "view exceeds guarded pool addressing";
   if (!s.error.empty()) return false;
   const Bytes words = queues(view, false, true, s, triangles(f, f.translucent()) + copied_triangles(f, Copied::SeenThrough) + 2 * v.glyphs.size());
   if (!s.error.empty()) return false;
@@ -2661,7 +2692,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   i.forms = {graph::kStoredView, graph::kIds, {surface_forms()}};
   coverage2d::ensure_layer_form(r), ensure_bodies_form(r);
   if (lit)
-    i.forms.inputs.insert(i.forms.inputs.end(), {clean ? std::vector<std::string>{kDrawnForm} : std::vector<std::string>{kSurfacesForm, kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm},
+    i.forms.inputs.insert(i.forms.inputs.end(), {clean ? std::vector<std::string>{kDrawnForm} : std::vector<std::string>{kSurfacesForm, kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm, kSentGridForm}, {kMirrorForm},
                                                  {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm}, {kMirrorForm}});
   if (materials) i.forms.inputs.insert(i.forms.inputs.end(), {{kMaterialsForm}, {kThroughForm}});
   i.forms.inputs.push_back({coverage2d::kLayerForm}), i.forms.inputs.push_back({kBodiesForm});

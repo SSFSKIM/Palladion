@@ -1911,19 +1911,19 @@ class GraphMethods:
             if not varies((run, rise)):
                 if 0 < 0.8 * run < labels.width:
                     labels.width = 0.8 * run
-                if 0 < 0.8 * rise < labels.height:
-                    labels.height = 0.8 * rise
+                if 0 < 0.8 * rise < labels._picture_height():
+                    labels.rescale_to_fit(0.8 * rise, 1)
             divisor = X.where(run > 0, run, 1.) if isinstance(run, X.Expr) else run or 1.
             u, v, _ = group.dx_line.get_vector() / divisor
 
             def attach(label, line, x, y, buff):
                 # Project the upright label's box onto the outward normal.
-                offset = (abs(x)*label.width + abs(y)*label.height) / 2 + buff
+                offset = (abs(x)*label.width + abs(y)*label._picture_height()) / 2 + buff
                 label.move_to(line.get_center() + _point(x*offset, y*offset))
                 label.set_color(line.get_color())
 
             if dx_label is not None:
-                attach(group.dx_label, group.dx_line, v, -u, group.dx_label.height / 2)
+                attach(group.dx_label, group.dx_line, v, -u, group.dx_label._picture_height() / 2)
             if dy_label is not None:
                 attach(group.df_label, group.df_line, u, v, group.df_label.width / 2)
         if include_secant_line:

@@ -248,7 +248,7 @@ std::array<double, 4> SurfaceImage::at(double u, double v) const {
       for (std::size_t k = 0; k < 256; ++k) a[k] = decode(double(k) / 255);
       return a;
     }();
-    if (kind == Kind::Color || kind == Kind::Emission) return {light[t[0]], light[t[1]], light[t[2]], t[3] / 255.0};
+    if (kind == Kind::Color || kind == Kind::Emission || kind == Kind::ThroughColor) return {light[t[0]], light[t[1]], light[t[2]], t[3] / 255.0};
     if (kind == Kind::Sheen) return {light[t[0]], light[t[1]], light[t[2]], t[3] / 255.0};
     if (kind != Kind::Normal && kind != Kind::CoatNormal) return {t[0] / 255.0, t[1] / 255.0, t[2] / 255.0, t[3] / 255.0};
     const Vec n = unit({t[0] / 127.5 - 1, t[1] / 127.5 - 1, t[2] / 127.5 - 1});  // of odd parts of 255: never of no length
@@ -3026,6 +3026,9 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
   double metalness = body.metalness, drawn = std::clamp(body.anisotropy, 0.0, 1.0);
   s.roughness = std::clamp(body.roughness, 0.0, 1.0), s.white = body.specular;
   Layers over{.coat = body.coat, .coat_roughness = body.coat_roughness, .coat_normal = coat_normal, .sheen = body.sheen, .sheen_roughness = body.sheen_roughness};
+  const auto& sheet = body.sheet;
+  double through = sheet ? sheet->share : 0;
+  Vec past = sheet ? held(sheet->color) : Vec{};
   for (const SurfaceImage& i : body.images) {
     using Kind = SurfaceImage::Kind;
     if (i.kind == Kind::Cut || i.kind == Kind::Normal || i.kind == Kind::CoatNormal) continue;
@@ -3048,6 +3051,8 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
       }
     }
     else if (i.kind == Kind::MetalRoughness) s.own.emplace(std::clamp(body.roughness * t[1], 0.0, 1.0), *widths_), s.roughness = std::clamp(body.roughness * t[1], 0.0, 1.0), metalness *= t[2];
+    else if (i.kind == Kind::Through) through *= t[3];
+    else if (i.kind == Kind::ThroughColor) past = past * Vec{t[0], t[1], t[2]};
   }
   if (body.lines)
     if (const double ink = inked(body, hit, eye); ink > 0) {
@@ -3055,6 +3060,7 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
       s.color = (s.color * ((1 - ink) * own) + body.lines->color * ink) / (own + (1 - own) * ink);
     }
   // The matte part alone takes it as stated: brighter than white, or outside sRGB's primaries (made_of).
+  past = light(sheet && sheet->own ? past * s.color : past);
   s.color = light(s.color), s.emission = light(s.emission);
   if (body.display_referred) s.color = held(s.color);
   s.emission = {std::max(s.emission.x, 0.0), std::max(s.emission.y, 0.0), std::max(s.emission.z, 0.0)};
@@ -3074,6 +3080,10 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
   made_of(s, n, v, std::clamp(metalness, 0.0, 1.0), brushed ? &along : nullptr);
   if (over.coat > 0 || largest(over.sheen) > 0) laid_over(s, over, v);
   goes_in(s, body, std::clamp(metalness, 0.0, 1.0));
+  if (through > 0 && world_.surfaces != Surfaces::Mirror) {
+    const double even = world_.surfaces == Surfaces::Matte ? 1 : 1 - std::clamp(metalness, 0.0, 1.0);
+    s.through = past * s.beneath * (even * through), s.matte = s.matte * (1 - through);
+  }
   return s;
 }
 

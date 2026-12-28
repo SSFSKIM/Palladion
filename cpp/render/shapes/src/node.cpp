@@ -316,10 +316,15 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::sh
   RestNames names;
   for (const Group& g : groups_of(s)) {
     Prepared p;
-    p.hash = group_hash(s, g), p.bytes = g.bytes;
-    for (const Member& m : g.members)
-      if (!m.again) by.add(p, *s.draw(m.draw).shape, value_of(s.draw(m.draw)), m.layout, m.offset);
-    out->prepared_.push_back(std::move(p));
+    if (g.bent()) {
+      p.hash = rest_hash(s, g), p.bytes = g.rest_bytes;
+      for (const Member& m : g.rest) by.add(p, *s.draw(m.draw).shape, m.layout.valued ? value_of(s.draw(m.draw)) : kNoValue, m.layout, m.offset);
+    } else {
+      p.hash = group_hash(s, g), p.bytes = g.bytes;
+      for (const Member& m : g.members)
+        if (!m.again) by.add(p, *s.draw(m.draw).shape, value_of(s.draw(m.draw)), m.layout, m.offset);
+    }
+    if (!out->find(p.hash)) out->prepared_.push_back(std::move(p));
     for (const Member& m : g.members) {
       const scene::Shape& shape = *s.draw(m.draw).shape;
       // One that is the same as an earlier now may have another rest, being told other things: who draws it takes either's.

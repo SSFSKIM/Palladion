@@ -36,7 +36,7 @@ float depthAt(float3 at) { return dot(g.shaded->step[0].camPos.xyz - at, g.shade
 // A triangle as each of its samples has it.
 struct Seen {
     Placed place;
-    bool lit;
+    bool lit, sheet;
     Corners t;
     float3 flat;
     bool back;  // seen from the side that its normals point away from
@@ -45,6 +45,7 @@ Seen seenOf(uint id, Chunk chunk) {
     Seen o;
     o.place = placeOf(chunk);
     o.lit = (chunk.looks & kFlagDisplay) == 0u;
+    o.sheet = o.lit && (chunk.looks & kFlagMore) != 0u && (lookWord(chunk) & kSheet) != 0u;
     o.t = cornersOf(id, chunk, o.place);
     const float3 flat = o.place.normal(cross(o.t.pb - o.t.pa, o.t.pc - o.t.pa));
     o.flat = flat / max(length(flat), 1e-30);
@@ -53,6 +54,19 @@ Seen seenOf(uint id, Chunk chunk) {
     return o;
 }
 bool behind(Seen v) { return v.back; }
+// The triangle's point at a place in the picture. Between corners far off it is known no better than the floats that they stand
+// by: on land to the horizon some millimetres to any side of its own plane, where rays from it meet the land itself. The line
+// of sight meets the plane far nearer to the truth, and is asked where those floats are worth a hundredth of a pixel.
+float3 pointAt(Seen v, float2 px, float3 shares) {
+    const float3 at = v.place.point(v.t.point(shares)), most = max(max(abs(v.t.pa), abs(v.t.pb)), abs(v.t.pc)), stands = abs(v.place.at);
+    const SurfaceCamera camera = *(SurfaceCamera*)(g.shaded->step + 1);
+    const float depth = depthAt(at), far = max(max(length(v.place.x) * most.x, length(v.place.y) * most.y), max(length(v.place.z) * most.z, max(max(stands.x, stands.y), stands.z)));
+    const float worth = far / 2097152.0;
+    if (worth <= .01 * camera.pixel * (camera.perspective != 0.0 ? depth : 1.0)) return at;
+    const float3 way = sight(camera, px), from = camera.origin + (camera.perspective != 0.0 ? float3(0) : camera.across * px.x + camera.down * px.y);
+    const float met = dot(v.place.point(v.t.pa) - from, v.flat) / dot(way, v.flat);
+    return abs(met - depth) <= worth * 8.0 ? from + way * met : at;
+}
 // The shading normal, turned as sceneRadiance turns it.
 float3 normalOf(Seen v, float3 shares) {
     const float3 n = normalize(v.place.normal(v.t.normal(shares)));
@@ -96,8 +110,8 @@ bool findOne(int2 p) {
         if (id[s] != one && id[s] != 0u) return false;
     const Seen v = seenOf(one, chunkOf(g.shaded, one));
     const float3 w = v.t.shares(float2(p) + middle(covered), pictureSize());
-    g.k.Store(p, packK(depthAt(v.place.point(v.t.point(w))), v.flat, 1u));
-    g.s.Store(p, packS(normalOf(v, w), covered, 0u, v.lit, behind(v), one));
+    g.k.Store(p, packK(depthAt(pointAt(v, float2(p) + middle(covered), w)), v.flat, 1u));
+    g.s.Store(p, packS(normalOf(v, w), covered, 0u, v.lit, behind(v), v.sheet, one));
     return true;
 }
 
@@ -108,7 +122,7 @@ void find(int2 p) {
     // Each triangle is read once, for all of its samples, which stay together.
     float3 at[4], flat[4];
     Found found[4];
-    uint count = 0, todo = covered, lit = 0, back = 0;
+    uint count = 0, todo = covered, lit = 0, back = 0, sheet = 0;
     while (todo != 0u) {
         const uint which = id[firstbitlow(todo)];
         const Chunk chunk = chunkOf(g.shaded, which);
@@ -119,13 +133,14 @@ void find(int2 p) {
         [ForceUnroll] for (uint s = 0; s < 4; ++s)
             if (id[s] == which) {
                 const float3 w = v.t.shares(float2(p) + kSurfaceSamples[s], pictureSize());
-                at[s] = v.place.point(v.t.point(w)), flat[s] = v.flat;
+                at[s] = pointAt(v, float2(p) + kSurfaceSamples[s], w), flat[s] = v.flat;
                 t.at += at[s], t.normal += normalOf(v, w), t.flat += v.flat;
                 t.samples |= 1u << s;
             }
         todo &= ~(t.samples | 1u << t.first);  // with its own, whatever the target reads the second time: a loop without an end hangs the card
         if (v.lit) lit |= t.samples;
         if (behind(v)) back |= t.samples;
+        if (v.sheet) sheet |= t.samples;
         const float3 mean = t.at / float(countbits(t.samples)), normal = normalize(t.normal);
         const float near = kNear * camera->pixel * (camera->perspective != 0.0 ? depthAt(mean) : 1.0);
         uint k = 0;
@@ -174,7 +189,7 @@ void find(int2 p) {
             depth = depthAt(at[of]), up = flat[of];
         }
         const uint2 a = packK(depth, up, k == 0u ? count : 0u);
-        const uint2 b = packS(normalize(f.normal), f.samples, named, (lit >> of & 1u) != 0u, (back >> of & 1u) != 0u, id[of]);
+        const uint2 b = packS(normalize(f.normal), f.samples, named, (lit >> of & 1u) != 0u, (back >> of & 1u) != 0u, (sheet >> of & 1u) != 0u, id[of]);
         if (k == 0u) g.k.Store(p, a), g.s.Store(p, b);
         else g.rest[rest + k - 1u] = uint4(a, b);
     }

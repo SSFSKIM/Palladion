@@ -37,22 +37,40 @@ bool holds_2d(S::NodeKind k) { return k == S::NodeKind::Group || k == S::NodeKin
 
 bool own_of_each_copy(S::NodeKind kind, S::PropertyId id) {
   using P = S::PropertyId;
-  if (kind == S::NodeKind::Surface) return id == P::BaseColor || id == P::Metalness || id == P::Roughness || id == P::Emission || id == P::Opacity;
+  if (kind == S::NodeKind::Surface || kind == S::NodeKind::SurfaceMark) return id == P::BaseColor || id == P::Metalness || id == P::Roughness || id == P::Emission || id == P::Opacity;
   if (id == P::Opacity) return draws_2d(kind) || holds_2d(kind);
   return draws_2d(kind) && (id == P::FillColor || id == P::StrokeColor || id == P::FillOpacity || id == P::StrokeOpacity);
 }
 
-std::vector<char> flat_copies(const S::Composition& comp) {
-  const std::uint32_t count = size_of(comp.nodes());
-  std::vector<char> out(count, 0);
-  std::vector<std::int32_t> over(count, -1);
-  for (std::uint32_t i = 0; i < count; ++i) {
+namespace {
+struct HeldBy {  // a Copies: what is below it
+  bool copies = false, solid = false, marks = false;
+};
+std::vector<HeldBy> held_by_copies(const S::Composition& comp) {
+  std::vector<HeldBy> out(size_of(comp.nodes()));
+  std::vector<std::int32_t> over(out.size(), -1);
+  for (std::uint32_t i = 0; i < out.size(); ++i) {
     const S::Node& n = *comp.nodes()->Get(i);
-    out[i] = n.kind_as_Copies() != nullptr;
+    out[i].copies = n.kind_as_Copies() != nullptr;
     if (const std::int32_t up = n.parent(); up >= 0 && up < std::int32_t(i))
       over[i] = comp.nodes()->Get(std::uint32_t(up))->kind_as_Copies() ? up : over[std::size_t(up)];
-    if (over[i] >= 0 && (n.kind_as_Surface() || n.kind_as_Lines())) out[std::size_t(over[i])] = 0;
+    if (over[i] < 0) continue;
+    HeldBy& at = out[std::size_t(over[i])];
+    at.solid |= n.kind_as_Surface() || n.kind_as_Lines(), at.marks |= n.kind_as_SurfaceMark() != nullptr;
   }
+  return out;
+}
+}  // namespace
+
+std::vector<char> flat_copies(const S::Composition& comp) {
+  std::vector<char> out;
+  for (const HeldBy& c : held_by_copies(comp)) out.push_back(c.copies && !c.solid && !c.marks);
+  return out;
+}
+
+std::vector<char> mark_copies(const S::Composition& comp) {
+  std::vector<char> out;
+  for (const HeldBy& c : held_by_copies(comp)) out.push_back(c.copies && !c.solid && c.marks);
   return out;
 }
 
@@ -142,14 +160,14 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
   RowChecks check(*comp, graph, d);
   const auto refuse = [&](const ir::DiagnosticCode& code, std::uint32_t node, const std::string& what) { check.refuse(code, node, what); };
   std::vector<std::uint32_t> children(count, 0);  // of a Copies: those that are content
-  const std::vector<char> flat = comp ? flat_copies(*comp) : std::vector<char>{};
+  const std::vector<char> flat = flat_copies(*comp), marks = mark_copies(*comp);
   for (std::uint32_t i = 0; i < count; ++i) {
     const S::Node& n = *nodes->Get(i);
     const std::int32_t up = n.parent();
     if (up >= 0 && up < std::int32_t(i)) {
       const bool copies = nodes->Get(std::uint32_t(up))->kind_as_Copies() != nullptr;
       over[i] = copies ? up : over[std::size_t(up)];
-      if (copies && n.part() == S::Part::Content && !is_definition(n.kind_type()) && n.kind_type() != S::NodeKind::Tracker) ++children[std::size_t(up)];
+      if (copies && n.part() == S::Part::Content && !is_definition(n.kind_type()) && n.kind_type() != S::NodeKind::Tracker && (n.kind_type() != S::NodeKind::SurfaceMark || marks[std::size_t(up)])) ++children[std::size_t(up)];
     }
     any = any || n.kind_as_Copies();
     if (over[i] >= 0 && flat[std::size_t(over[i])]) {
@@ -161,7 +179,7 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
       if (draws_2d(k))
         refuse(ir::code("NOT_DRAWN_YET"), i, "is 2D and stands beside what is of the 3D scene below " + check.named(std::uint32_t(over[i])) +
                                                  ", which cannot be copied together yet; give each a Copies of the same table");
-      else if (k != S::NodeKind::Group && k != S::NodeKind::Surface && k != S::NodeKind::Lines && k != S::NodeKind::Tracker && !is_definition(k))
+      else if (k != S::NodeKind::Group && k != S::NodeKind::Surface && k != S::NodeKind::SurfaceMark && k != S::NodeKind::Lines && k != S::NodeKind::Tracker && !is_definition(k))
         refuse(ir::code("NOT_DRAWN_YET"), i, "is a " + std::string(S::EnumNameNodeKind(k)) + " below " + check.named(std::uint32_t(over[i])) +
                                                  ", and only 3D surfaces, lines in space and groups of them can be copied yet");
       if (const S::Surface* f = n.kind_as_Surface(); f && f->source_as_ParametricSurface())
@@ -279,8 +297,10 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
         else if (outputs.size() != property_info(p.id())->components)
           refuse(ir::code("COPIES_INVALID"), i, "has a " + property + " of " + std::to_string(outputs.size()) + " values, and it is " +
                                                     std::to_string(property_info(p.id())->components));
-      } else if (nodes->Get(i)->kind_type() != S::NodeKind::Surface || !own_of_each_copy(S::NodeKind::Surface, p.id()))
-        refuse(ir::code("NOT_DRAWN_YET"), i, "has a " + property + " that each copy has its own of; only a surface's BaseColor, Metalness, "
+      } else if (nodes->Get(i)->kind_type() == S::NodeKind::SurfaceMark && !marks[std::size_t(over[i])])
+        refuse(ir::code("NOT_DRAWN_YET"), i, "is painted onto what is copied with it, and has a " + property + " that each copy has its own of, which nothing draws yet");
+      else if ((nodes->Get(i)->kind_type() != S::NodeKind::Surface && nodes->Get(i)->kind_type() != S::NodeKind::SurfaceMark) || !own_of_each_copy(nodes->Get(i)->kind_type(), p.id()))
+        refuse(ir::code("NOT_DRAWN_YET"), i, "has a " + property + " that each copy has its own of; only a surface's or a mark's BaseColor, Metalness, "
                                                  "Roughness, Emission and Opacity can be so yet, and place, turn and size by the table's columns");
       else if (outputs.size() != property_info(p.id())->components)
         refuse(ir::code("COPIES_INVALID"), i, "has a " + property + " of " + std::to_string(outputs.size()) + " values, and it is " +
@@ -316,7 +336,7 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
             }
     }
   if (!check.ok()) return false;
-  // What the GPU works out for every row has no form for a sampled function yet, however far back it is read. What is
+  // What the GPU works out for every row has no form for a field yet, however far back it is read. What is
   // copied in 2D is worked out on the processor, which has.
   for (std::uint32_t i = 0; i < count; ++i) {
     std::uint32_t table = kNone;
@@ -324,10 +344,10 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
     std::vector<std::pair<std::uint32_t, std::uint32_t>> columns;
     if (const S::Copies* c = nodes->Get(i)->kind_as_Copies()) {
       table = c->table();
-      const std::uint32_t most = flat[i] ? kMostFlatCopies : kMostCopies;
+      const std::uint32_t most = flat[i] ? kMostFlatCopies : marks[i] ? kMostMarks : kMostCopies;
       if (nodes->Get(table)->kind_as_Table()->rows() > most)
         refuse(ir::code("NOT_DRAWN_YET"), i, "copies something for " + std::to_string(nodes->Get(table)->kind_as_Table()->rows()) +
-                                                 " rows, and at most " + std::to_string(most) + " are drawn yet" + (flat[i] ? " in 2D" : ""));
+                                                 " rows, and at most " + std::to_string(most) + " are drawn yet" + (flat[i] ? " in 2D" : marks[i] ? " of what is painted onto things" : ""));
       if (flat[i]) continue;
       for (std::uint32_t x : {c->place(), c->turn(), c->size(), c->shown(), c->which()})
         if (x != kNone) columns.push_back({table, x});
@@ -337,8 +357,9 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
         for (const S::Property* p : *nodes->Get(i)->properties())
           if (const S::ExprRef* e = p->value_as_ExprRef(); p->id() == property && e && e->outputs()) roots.emplace_back(e->outputs()->begin(), e->outputs()->end());
     if (check.sampled(std::move(columns), std::move(roots)))
-      refuse(ir::code("NOT_DRAWN_YET"), i, "is of copies that a formula with a sampled function or a field places or colours; work its values out in "
-                                               "the script, as a column of constants or samples");
+      refuse(ir::code("NOT_DRAWN_YET"), i, "is of copies that a formula with a sampled field places or colours, or a bend that reads one; "
+                                               "a function of one number (X.SampledTable) is drawn, and so are values worked out in the "
+                                               "script, as a column of constants or samples");
   }
   for (std::uint32_t k = 0; k < size_of(comp->tracks()); ++k) {
     const S::Track& t = *comp->tracks()->Get(k);

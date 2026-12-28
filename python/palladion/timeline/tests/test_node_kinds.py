@@ -10,7 +10,7 @@ def test_every_kind_of_node_is_said_to_have_a_place_in_the_order_or_none() -> No
     """What has none gets no `paint_rank` as it comes and goes. A kind the schema gains belongs in one of the three: it is
     drawn among its siblings, it is part of a drawing and never a child of the scene, or it is in `_NOT_PAINTED`."""
     drawn = {"Group", "Path2D", "Text", "Equation", "FlexContainer", "GridContainer", "Surface", "SubdivMesh", "VolumeField",
-             "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "Glyph", "Copies", "Density", "Footage", "Lines"}
+             "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "Glyph", "Copies", "Density", "Footage", "Lines", "SurfaceMark"}
     of_a_drawing = {"GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "FieldPaint", "Form",
                     "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace"}
     kinds = {k for k in vars(NodeKind) if not k.startswith("_") and k != "NONE"}

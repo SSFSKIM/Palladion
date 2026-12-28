@@ -1,4 +1,5 @@
 #include "palladion/render/materials/materials.h"
+#include "palladion/render/view3d/sent_grid.h"
 
 #include <algorithm>
 #include <array>
@@ -95,7 +96,7 @@ bool of_copies(const NodeShape& n) { return !n.inputs[Formulas].empty() && n.inp
 struct Code {
   U reads, shift, runs, slabs;
 };
-// The points' pool gives blocks of 32 words; and of 64 where painted surfaces' have up to 51, so that the most that one group asks
+// The points' pool gives blocks of 32 words; and of 64 where painted surfaces' have up to 61, so that the most that one group asks
 // for, 256 points, stays within what a guarded pool may be asked for (gpu.h, kBumpInFlight).
 constexpr U block_words(bool lit) { return lit ? 64 : 32; }
 constexpr Bytes most_blocks(U words, bool lit) { return 4 * kRunPoints * words / block_words(lit); }  // of one request
@@ -1313,7 +1314,7 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package,
     for (int f = int(S::TexelFormat::MIN); f <= int(S::TexelFormat::MAX); ++f) texels.push_back(std::string(graph::package_texel_kind(S::TexelFormat(f))) + ".v1");
     const std::vector<std::string> surfaces = {view3d::kSurfacesForm, view3d::kDrawnForm}, shares = {view3d::kLampSharesForm, view3d::kManySharesForm}, around = {view3d::kAroundForm, view3d::kKnottedForm};
     i.forms = {listed ? view3d::kThroughForm : view3d::kMaterialsForm, "", {r.implementation(view3d::kSurfaces, "surfaces.ids")->forms.inputs.at(0), surfaces}};
-    if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {shares, around, {view3d::kMirrorForm}, surfaces, shares, around, {view3d::kMirrorForm}, {view3d::kMirrorForm}, {view3d::kLampChangesForm}, {listed ? view3d::kThroughForm : view3d::kMaterialsForm}, {rays ? rays::kSceneForm : view3d::kCopiesForm}});
+    if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {shares, {view3d::kAroundForm, view3d::kKnottedForm, view3d::kSentGridForm}, {view3d::kMirrorForm}, surfaces, shares, around, {view3d::kMirrorForm}, {view3d::kMirrorForm}, {view3d::kLampChangesForm}, {listed ? view3d::kThroughForm : view3d::kMaterialsForm}, {rays ? rays::kSceneForm : view3d::kCopiesForm}});
     if (tiles) i.forms = {kAnswersForm, "", {{rows::kForm}, {view3d::kCrowdTilesForm}, {rays ? rays::kSceneForm : view3d::kCopiesForm}}};
     i.forms.inputs.push_back(texels);
     auto& x = i.exec;

@@ -2,30 +2,31 @@
 // images (images.slang) and for a package's shaders (found_point.slang).
 #pragma once
 #include "corners.slang"
+#include "../../cpp/render/view3d/include/palladion/render/view3d/head_bits.h"
 struct ImageHead {
-    uint uv[2];          // the corners' u and v, in words from `skin`: two sets. Of a surface given as a formula: how many
-                         // corners it has from one side of its folds to the next, and the ways across which it is folded (layout.h)
+    uint uv[2];          // the corners' u and v, in words from `skin`: two sets. Of a surface given as a formula: how many corners it has
+                         // from one side of its folds to the next, and the ways across which it is folded (layout.h); or, cut by
+                         // the picture, where the shares of its corners begin, from the draw's vertices, and kInPatches
     uint tangent;        // likewise four a corner
     uint color;          // and linear r, g, b and opacity at each corner, or 0
-    uint across, down;   // of a surface given as a formula, the samples of its grid instead; 0 for a mesh
+    uint across, down;   // of a surface given as a formula, the samples of its grid instead, or a patch's; 0 for a mesh
     uint* skin;          // what lies on a mesh, whose points may be the frame's own
     uint value;          // in words from the draw's vertices: a number at each corner that the surface's colour follows; or 0
     uint bits;           // kHead..., from kHeadCuts on how many cutters take part of the draw away, whose CutterShapes and as many
-                         // CutterPlaces come last, kHeadScale, from kHeadStride on how many words the numbers are apart, and from kHeadLater on
+                         // CutterPlaces come after the layers, kHeadScale, from kHeadStride on how many words the numbers are apart, and from kHeadLater on
                          // the kinds of its images after Cut (furtherKinds). Of a shader's look another thing (found_point.slang)
     uint place[2];       // of the number, as floats: times the first and the second added is its place in the colours of it. Or, with
                          // kHeadScale, first the first record of a scale's colours (images.slang, ScaleColours); without a `value`
-                         // the stride is then the coordinate before the model that it takes for its number
+                         // the stride is then the coordinate before the model that it takes for its number. Of a look
+                         // that a shader gives: where the corners are at rest, in words from the draw's vertices, and how
+                         // many words apart; 0: there
 };
-static const uint kHeadLines = 1u;  // SurfaceLines come after the images
-static const uint kHeadSky = 2u;    // the image is a sky's, which is read by the direction from the middle of what shows it
-static const uint kHeadScale = 32u;  // a scale gives its colour
-static const uint kHeadCuts = 2u, kHeadStride = 8u, kHeadLater = 16u;
-static const uint kHeadLayers = 1u << 31;  // SurfaceLayers (images.slang) come after the lines
 // 1 << the kind of each of its images whose kind comes after Cut (ImageKind), for which a look's flags have no room.
 PER_PIXEL uint furtherKinds(ImageHead h) { return (h.bits & ~kHeadLayers) >> kHeadLater << 6; }
 
-PER_PIXEL float2 cornerUv(ImageHead h, uint i, uint set) {
+static const uint kInPatches = 4u;
+PER_PIXEL float2 cornerUv(ImageHead h, uint* vertices, uint i, uint set) {
+    if (h.across != 0u && h.uv[1] == kInPatches) return float2(asfloat(vertices[h.uv[0] + 2u * i]), asfloat(vertices[h.uv[0] + 2u * i + 1u]));
     if (h.across != 0u) return float2(i % h.across, i / h.across % h.down) / float2(h.across - 1u, h.down - 1u);
     uint* at = h.skin + h.uv[set] + 2u * i;
     return float2(asfloat(at[0]), asfloat(at[1]));
@@ -34,14 +35,23 @@ PER_PIXEL float4 cornerColour(uint* colours, uint i) { return float4(words3(colo
 // The way in which u grows, and the side on which v does.
 PER_PIXEL float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
     if (h.across != 0u) {  // from the samples on both sides, or on the corner's own side of a fold
-        const uint x = i % h.across, y = i / h.across % h.down, of = i / h.uv[0], after = of - 1u;
+        const bool patches = h.uv[1] == kInPatches;
+        const uint down = patches ? h.across : h.down, x = i % h.across, y = i / h.across % down, of = patches ? 0u : i / h.uv[0], after = of - 1u;
         const bool foldU = of != 0u && (h.uv[1] & 1u) != 0u, foldV = of != 0u && (h.uv[1] & 2u) != 0u;
         const bool afterU = (after & 1u) != 0u, afterV = ((h.uv[1] == 3u ? after >> 1u : after) & 1u) != 0u;
         const uint a = x > 0u && !(foldU && afterU) ? i - 1u : i, b = x + 1u < h.across && !(foldU && !afterU) ? i + 1u : i;
-        const float3 way = words3(vertices + 6u * b) - words3(vertices + 6u * a);
+        float3 way = words3(vertices + 6u * b) - words3(vertices + 6u * a);
         // A range given backwards turns the image and not the normal, which is by the formula's own parameters.
-        const uint c = y > 0u && !(foldV && afterV) ? i - h.across : i, d = y + 1u < h.down && !(foldV && !afterV) ? i + h.across : i;
-        const float3 other = words3(vertices + 6u * d) - words3(vertices + 6u * c);
+        const uint c = y > 0u && !(foldV && afterV) ? i - h.across : i, d = y + 1u < down && !(foldV && !afterV) ? i + h.across : i;
+        float3 other = words3(vertices + 6u * d) - words3(vertices + 6u * c);
+        if (patches) {  // whose points have slid, across u too: the two ways by what each of them is of u and of v
+            const float2 s = cornerUv(h, vertices, b, 0u) - cornerUv(h, vertices, a, 0u), t = cornerUv(h, vertices, d, 0u) - cornerUv(h, vertices, c, 0u);
+            const float turn = s.x * t.y - s.y * t.x;
+            if (turn != 0.0) {
+                const float3 u = (way * t.y - other * s.y) * sign(turn), v = (other * s.x - way * t.x) * sign(turn);
+                way = u, other = v;
+            }
+        }
         const float side = dot(cross(words3(vertices + 6u * i + 3u), way), other) < 0.0 ? -1.0 : 1.0;
         return float4(way / max(length(way), 1e-30), side);
     }
@@ -52,7 +62,7 @@ PER_PIXEL float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
 // The same of a mesh that has none, whose points are the frame's own: its triangle's, by the rule that a mesh's are made by
 // (python/palladion/core/meshes.py, with_tangents). It is laid across the smooth normal where it is used.
 PER_PIXEL float4 triangleTangent(ImageHead h, Corners t, uint set) {
-    const float2 a = cornerUv(h, t.at.x, set), b = cornerUv(h, t.at.y, set) - a, c = cornerUv(h, t.at.z, set) - a;
+    const float2 a = cornerUv(h, t.vertices, t.at.x, set), b = cornerUv(h, t.vertices, t.at.y, set) - a, c = cornerUv(h, t.vertices, t.at.z, set) - a;
     const float side = b.x * c.y - c.x * b.y < 0.0 ? -1.0 : 1.0;
     const float3 way = ((t.pb - t.pa) * c.y - (t.pc - t.pa) * b.y) * side;
     return float4(way / max(length(way), 1e-30), side);

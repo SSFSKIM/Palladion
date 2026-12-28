@@ -79,7 +79,8 @@ struct Film : eval::test::Rows {
   }
   /// Rough white things under light that is the same from every side: one, many that light each other, or a room about the eye, which
   /// lets that light in by a twentieth of what bounds it.
-  enum class Even { One, Many, Room };
+  /// Sheets: many, and light goes through them, by half and by all of it.
+  enum class Even { One, Many, Sheets, Room };
   std::shared_ptr<const scene::OpenedScene> even(Even what) {
     const auto eye = camera();
     base(eye, P::Translation, constant({0, 0, what == Even::Room ? 2.9 : 9.}));
@@ -92,9 +93,11 @@ struct Film : eval::test::Rows {
       for (const double side : {-1., 1.})
         for (const auto& [at, half] : {std::pair<std::array<double, 3>, std::array<double, 3>>{{2.1 * side, 0, 1.5}, {.1, 2.2, 1.6}}, {{0, 2.1 * side, 1.5}, {2.2, .1, 1.6}}, {{1.35 * side, 0, 3.1}, {.85, 2.2, .1}}})
           things.push_back(block(at, half, {1, 1, 1}));
-    if (what == Even::Many)
+    if (what == Even::Many || what == Even::Sheets)
       for (int k = 0; k < 6; ++k) things.push_back(block({-3.5 + 1.4 * k, .4 * (k % 3) - .4, .5 + .1 * k}, {.45, .6, .5 + .1 * k}, {1, 1, 1}));
     for (const U n : things) base(n, P::Roughness, constant({1}));
+    if (what == Even::Sheets)
+      for (std::size_t k = 0; k < things.size(); ++k) base(things[k], P::Translucency, constant({k % 2 ? 1. : .5}));
     if (what == Even::Room)  // gloss gives back a thousandth more than all, and twenty times that here
       for (const U n : things) base(n, P::Specular, constant({0}));
     t().root = par({frames(2)});
@@ -379,7 +382,7 @@ TEST(TracedFrames, APictureIsOffByWhatItSays) {
 }
 
 // A white thing gives back all that comes to it, what it doesn't mirror it scatters, and that is the same from every side however
-// often it goes from one to another, and by whichever ways it is looked for: the light of the sky, which the look's page (2026-12-25-c4-film-look.md) makes these codes of.
+// often it goes from one to another, and by whichever ways it is looked for, or through its walls where they are sheets: the light of the sky, which the look's page (2026-12-25-c4-film-look.md) makes these codes of.
 TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
   gpu::DeviceOptions options = tk::options();
   options.rays = true;
@@ -387,7 +390,7 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   constexpr std::array<double, 3> kSky{120.81, 144.03, 161.44};  // tests/reference/film_look.py, of (.2, .3, .4) at EV100 0
-  for (const Film::Even what : {Film::Even::One, Film::Even::Many, Film::Even::Room}) {
+  for (const Film::Even what : {Film::Even::One, Film::Even::Many, Film::Even::Sheets, Film::Even::Room}) {
     const auto scene = Film().even(what);
     ASSERT_TRUE(scene);
     FramesAsk ask;
@@ -406,7 +409,7 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
         sum[c] += v, least[c] = std::min(least[c], v), most[c] = std::max(most[c], v);
       }
     const double pixels = ask.width * ask.height;
-    std::printf("[traced] %s: %.2f (%d-%d), %.2f (%d-%d), %.2f (%d-%d)\n", what == Film::Even::One ? "one" : what == Film::Even::Many ? "seven" : "a room", sum[0] / pixels, least[0], most[0], sum[1] / pixels, least[1], most[1],
+    std::printf("[traced] %s: %.2f (%d-%d), %.2f (%d-%d), %.2f (%d-%d)\n", what == Film::Even::One ? "one" : what == Film::Even::Many ? "seven" : what == Film::Even::Sheets ? "seven of paper" : "a room", sum[0] / pixels, least[0], most[0], sum[1] / pixels, least[1], most[1],
                 sum[2] / pixels, least[2], most[2]);
     for (int c = 0; c < 3; ++c) {
       const double mean = sum[c] / pixels;

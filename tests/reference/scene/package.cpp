@@ -412,6 +412,8 @@ SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint&
     case schema::SurfaceMapKind::Anisotropy: out.kind = Kind::Anisotropy; break;
     case schema::SurfaceMapKind::Sheen: out.kind = Kind::Sheen; break;
     case schema::SurfaceMapKind::Inside: throw Refused("an image of where on its skin light goes into a body");
+    case schema::SurfaceMapKind::Translucency: out.kind = Kind::Through; break;
+    case schema::SurfaceMapKind::TranslucentColor: out.kind = Kind::ThroughColor; break;
     default: throw Refused("an image of a kind this renderer does not know");
   }
   const auto wrap = [](schema::Spread s) {
@@ -1201,6 +1203,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         bool drawn = true;
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
+        if (surface.bend()) not_drawn("surface that is bent");
         if (!cut_by[i].empty() && below[i].copies != ~0u) not_drawn("copies that a cutter cuts open");
         if (surface.source_type() > schema::SurfaceSource::SkinnedMesh) not_drawn("surface of a kind this renderer does not know");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel, moving = e.geometry.kind == eval::NodeGeometry::Kind::Shape;
@@ -1236,6 +1239,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
                   .casts_shadows = surface.casts_shadows(),
                   .specular = m[PropertyId::Specular][0],
                   .lights_others = surface.lights_others()};
+        if (const double share = std::clamp(m[PropertyId::Translucency][0], 0.0, 1.0); share > 0) body.sheet = {share, vec(m[PropertyId::TranslucentColor]), surface.own_through()};
         body.opacity = m.opacity, body.fade = fade, body.cut = surface.cut();
         body.coat = m[PropertyId::Coat][0], body.coat_roughness = m[PropertyId::CoatRoughness][0];
         body.anisotropy = m[PropertyId::Anisotropy][0], body.anisotropy_turn = m[PropertyId::AnisotropyTurn][0];

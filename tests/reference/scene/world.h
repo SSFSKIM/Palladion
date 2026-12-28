@@ -67,7 +67,7 @@ struct Image {
 
 /// An image's place on a surface and what it does there (package.fbs SurfaceMap).
 struct SurfaceImage {
-  enum class Kind : std::uint8_t { Color, MetalRoughness, Normal, Occlusion, Emission, Cut, Specular, Coat, CoatNormal, Anisotropy, Sheen } kind = Kind::Color;
+  enum class Kind : std::uint8_t { Color, MetalRoughness, Normal, Occlusion, Emission, Cut, Specular, Coat, CoatNormal, Anisotropy, Sheen, Through, ThroughColor } kind = Kind::Color;
   enum class Wrap : std::uint8_t { Pad, Reflect, Repeat } wrap_u = Wrap::Pad, wrap_v = Wrap::Pad;
   std::shared_ptr<const Image> image;
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // from the image's unit square to (u, v)
@@ -178,6 +178,13 @@ struct Body {
     bool thin = false;  // a sheet or a shell with nothing in it, and `color` is what is left of light that crosses it upright
   };
   std::optional<Clear> clear;
+  /// Or as a package states it: of the matte part `share` goes on through it, in `color`, of the surface's own there where `own`.
+  struct Sheet {
+    double share = 0;
+    Vec color{1, 1, 1};
+    bool own = true;
+  };
+  std::optional<Sheet> sheet;
 };
 
 /// 2D at a point: sRGB-encoded, premultiplied.

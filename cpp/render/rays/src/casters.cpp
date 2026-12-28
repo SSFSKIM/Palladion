@@ -109,10 +109,6 @@ struct Streams {
   bool alone = true;  // in that node
 };
 
-std::uint32_t leaf_steps(const scene::Kernel& k) {
-  return k.steps();
-}
-
 // How often in the shutter a draw changes its shape, and whether it has a triangle: of one that is no plain mesh.
 std::uint32_t shape_steps(const scene::Draw3& d) {
   return d.kind == scene::Draw3::Kind::Shape ? shapes::steps_of(*d.shape) : d.kind == scene::Draw3::Kind::Kernel ? leaf_steps(d.kernel) : 1;
@@ -122,7 +118,8 @@ bool has_triangles(const scene::Draw3& d) {
 }
 
 // Of each opaque mesh that blocks, the next that has the same transform through the shutter, or none; and whether one
-// before it has. And of each formula surface the next of the same node that can be in one structure with it.
+// before it has. And of each formula surface the next of the same node that can be in one structure with it. Those that a ray offers
+// one by one, and thin sheets, which a ray from one's other side knows again (nearest.slang, pastOwn), only with the draw before them.
 struct Alike {
   static constexpr std::uint32_t kNone = ~0u;
   std::vector<std::uint32_t> next;
@@ -150,12 +147,13 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
     if ((mesh && !solid(draw)) || draw.copied || draw.model.empty() || !takes(i)) continue;
     const std::size_t size = mesh && bytes ? bytes(draw.mesh) : 0;
     if (size > kTogether / 4) continue;
-    std::uint64_t sort = 0;  // of a surface: which can lie together
+    const bool sheet = scene::is_sheet(draw);
+    std::uint64_t sort = sheet ? 1u << 31 : 0;  // which can lie together
     if (!mesh) {
       if (!has_triangles(draw)) continue;
       const Streams& at = streams.at(i);
       if (at.alone) continue;
-      sort = (std::uint64_t(at.node) + 1) << 32 | std::uint64_t(std::max(1u, shape_steps(draw))) << 1 | (solid(draw) ? 0u : 1u);
+      sort |= (std::uint64_t(at.node) + 1) << 32 | std::uint64_t(std::max(1u, shape_steps(draw))) << 1 | (solid(draw) ? 0u : 1u);
     }
     std::uint64_t words[sizeof(scene::Pose) / 8], hash = draw.model.size() ^ sort << 8;
     std::memcpy(words, draw.model.data(), sizeof words);
@@ -167,7 +165,7 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
         if (s.sort != sort) continue;
         const auto& other = draws[s.last]->model;
         if (other.size() != draw.model.size() || std::memcmp(other.data(), draw.model.data(), other.size() * sizeof(scene::Pose)) != 0) continue;
-        if (!s.full && (solid(draw) || s.last + 1 == i)) out.next[s.last] = i, out.follows[i] = 1;
+        if (!s.full && ((solid(draw) && !sheet) || s.last + 1 == i)) out.next[s.last] = i, out.follows[i] = 1;
       }
       s = {hash, sort, i, mesh && ends(draw.mesh, size)};
       break;
@@ -177,7 +175,7 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
 }
 
 // One that a flat grid's structure is worth keeping for.
-bool large(std::span<const Sheet> s) { return s.size() == 1 && std::uint64_t(s[0].u - 1) * (s[0].v - 1) >= kSheetFrom; }
+bool large(std::span<const Sheet> s) { return s.size() == 1 && (s[0].patches ? 256ull * s[0].patches : std::uint64_t(s[0].u - 1) * (s[0].v - 1)) >= kSheetFrom; }
 // Or so large that it is a node by itself, its shape at rest too.
 bool large(std::span<const Posed> p) { return p.size() == 1 && p[0].corners / 3 >= shapes::kRestFrom; }
 bool large(const Casters::Part& p) { return large(p.sheets) || large(p.posed); }
@@ -213,7 +211,8 @@ scene::Pose Places::at(std::uint32_t moment) const {
 
 namespace {
 bool in_way(const scene::Draw3& d, float takes) {
-  return !(d.translucent && takes < Casters::kFaint) && d.domain == schema::RadiometricDomain::SceneReferred && d.casts_shadows;
+  if (d.translucent && takes < Casters::kFaint && std::ranges::none_of(d.marks, [&](const scene::DrawMark& m) { return scene::stops_light(d, m); })) return false;
+  return d.domain == schema::RadiometricDomain::SceneReferred && d.casts_shadows;
 }
 }  // namespace
 bool Casters::blocks(const scene::Draw3& d) { return in_way(d, d.material.base_color[3]); }
@@ -286,9 +285,9 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         scene::Encoder e("palladion.rays.posed.v1");
         part.evaluated = streams.at(i).node;
         for (std::uint32_t k = i; k != Alike::kNone; k = same.next[k]) {
-          const Posed& p = part.posed.emplace_back(shapes::layout_of(*draws[k]->shape, shapes::value_of(*draws[k])), streams.at(k).offset, draws[k]->shape->mesh, 3 * draws[k]->shape->triangles);
+          const Posed& p = part.posed.emplace_back(shapes::layout_of(*draws[k]), streams.at(k).offset, draws[k]->shape->mesh, 3 * draws[k]->shape->triangles);
           if (k != i) part.more.push_back(k);
-          e.hash(p.faces).u32(p.layout.steps).u32(p.layout.vertices).u32(p.layout.valued).u64(p.offset).u32(p.corners);
+          e.hash(p.faces).u32(p.layout.steps).u32(p.layout.vertices).u32(p.layout.valued | p.layout.rested << 1).u64(p.offset).u32(p.corners);
           if (shapes::rests(*draws[k]->shape)) part.rests.push_back(at_rest.of(*draws[k]->shape));
         }
         if (part.rests.size() < part.posed.size()) part.rests.clear();
@@ -298,9 +297,11 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         scene::Encoder e("palladion.rays.sheets.v1");
         part.evaluated = streams.at(i).node;
         for (std::uint32_t k = i; k != Alike::kNone; k = same.next[k]) {
-          const Sheet& s = part.sheets.emplace_back(draws[k]->kernel.u_samples, draws[k]->kernel.v_samples, streams.at(k).offset, draws[k]->kernel.folds);
+          const scene::Kernel& of = draws[k]->kernel;
+          const Sheet& s = part.sheets.emplace_back(of.u_samples, of.v_samples, of.patches ? of.patches->count : 0, of.patches ? of.patches->edges : 0, streams.at(k).offset, of.folds);
           if (k != i) part.more.push_back(k);
           e.u32(s.u).u32(s.v).u64(s.offset);
+          if (s.patches) e.u32(s.patches).u32(s.edges);
           if (s.folds) e.u32(~0u).u32(s.folds);
         }
         part.meshes = e.done();
@@ -474,6 +475,7 @@ void register_kinds(Registry& r) {
   add(std::move(surface));
   NodeKind sheet;
   sheet.id = kSheetRays;
+  // Of so many points each way; or v = 0, and u says how many patches.
   sheet.params = {param("u", ParamType::U32), param("v", ParamType::U32), param("opaque", ParamType::Bool)};
   add(std::move(sheet));
   NodeKind posed;
@@ -520,7 +522,10 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
       std::uint32_t count = 0;
       for (const std::uint32_t k : n.parts) count += std::uint32_t(c.parts[k].sheets.size());
       std::vector<Input> sheet;
-      if (large(p.sheets)) sheet.push_back(Input::of(b.add(kSheetRays, {Value::u32(p.sheets[0].u), Value::u32(p.sheets[0].v), Value::boolean(p.opaque)})));
+      if (large(p.sheets)) {
+        const Sheet& s = p.sheets[0];
+        sheet.push_back(Input::of(b.add(kSheetRays, {Value::u32(s.patches ? s.room() : s.u), Value::u32(s.patches ? 0 : s.v), Value::boolean(p.opaque)})));
+      }
       parts.push_back(Input::of(b.add(kSurfaceRays,
                                       {Value::of(n.hash), Value::u32(std::max(1u, leaf_steps(c.description->scene3->draw(p.draw).kernel))), Value::u32(c.moments), Value::boolean(p.opaque),
                                        Value::u32(count)},

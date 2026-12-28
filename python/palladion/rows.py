@@ -22,7 +22,7 @@ from palladion.turns import turn as _turn
 
 # The kinds that go with a name; every other column holds numbers or colours, by what it is given.
 _KINDS = {"place": "place", "turn": "turn", "shown": "whole", "which": "whole", "line": "whole"}
-_TAKEN = ("row", "number", "count", "source", "unit")
+_TAKEN = ("row", "number", "count", "source", "unit", "random")
 _RATES = {"velocity": "place", "spin": "turn"}  # of samples: what each is the change per second of
 
 
@@ -38,6 +38,11 @@ def of_a_row():
         yield
     finally:
         _working -= 1
+
+
+def chances(count: int, seed: int, name: str) -> np.ndarray:
+    """A number from 0 to 1 for each row, the first ones the same however many there are."""
+    return np.random.Generator(np.random.PCG64([seed, *name.encode()])).random(count).astype(np.float32)
 
 
 def _refuse(message: str, fix: str | None = None):
@@ -93,6 +98,8 @@ def _told(table: Table, column: int, component: int, at) -> Expr | float:
             return float(c.values[at, component])
         return float(c.values[0, component]) if table.rows == 1 else X.sampled(SampledTable(0, table.rows - 1, c.values), at, component)
     if c.formula is None:
+        if not table.samples and c.maker is None:  # the solver gives these as the package is made (a loose rope's rods)
+            return table.cell(c.name, component, row=at)
         return _over_time(table, c, component, at)
     return _without_columns(X.substitute((c.formula[component],), {0: at, 1: _told(table, 0, NUMBER, at)})[0], table, at)
 
@@ -180,6 +187,22 @@ class Row:
     def count(self) -> int:
         return len(self._rows)
 
+    def random(self, name: str = "") -> Expr:
+        """A number of its own from 0 to 1, another for every name: `r.random("tilt")`. The first rows of a longer table have
+        the same ones."""
+        return self._read(self._rows._random(name))
+
+    @property
+    def image(self):
+        """`row.image(picture)`: what `_image` says, but for rows that have a column of that name, which it then is."""
+        return self.__getattr__("image") if "image" in self._rows.columns() else self._image
+
+    def _image(self, picture, *, alpha: bool = False):
+        """The colour that `picture`, a file, an array of pixels or an `ImagePaint`, has at the row's own u and v, as it would lie on
+        the thing: `r.image("spots.png")`. `alpha=True`: how opaque it is there, from 0 to 1. Of rows on a thing (`Rows.on`)."""
+        name = self._rows._pictured(picture, alpha)
+        return self._read(name) if alpha else LiveColor([self._read(name, k) for k in range(3)])
+
     def _read(self, name, component: int = 0) -> Expr:
         read = self._rows.table.cell(name, component, row=self._at)
         return read if self._at is None or _working else X.lift(_told(read.owner.table, read.owner.column, read.owner.component, self._at))
@@ -187,6 +210,7 @@ class Row:
     def __getattr__(self, name: str):
         if name.startswith("_"):
             raise AttributeError(name)
+        name = self._rows._by_name(name)
         kind, width = self._rows._column(name)
         values = [self._read(name, k) for k in range(width)]
         if kind == "color":
@@ -219,6 +243,8 @@ class Rows(AlongSamples):
     Copies take some names by themselves: `place`; `turn`, an angle about z, what `P.turn` gives, or a 3 by 3 rotation matrix;
     `size`, one number or one along each axis; `shown`; `which`, of several things, from 0.
 
+    `row.random("tilt")` is a number of its own from 0 to 1, another for every name.
+
     `rows[17]` is one row, to read from anywhere: `rows[17].place`. In a function of an edge between two things it is
     `nodes[edge.start].place`. `numbers=` gives the rows numbers of your own, by which they are then named.
 
@@ -227,6 +253,9 @@ class Rows(AlongSamples):
     `scene.claim(..., about=rows["depth"])`."""
 
     _draws_nothing = ("rows draw nothing by themselves: `P.Copies(thing, rows)` draws a thing for each, and `rows[17].place` reads one")
+    _rates = _RATES
+    _seed = 0
+    lies_on: tuple = ()  # the surfaces that its places are on (`on`)
 
     def __init__(self, count: int | None = None, *, numbers=None, source=None, unit=None, **columns):
         self._make(count, numbers, columns, None, source, unit)
@@ -246,6 +275,82 @@ class Rows(AlongSamples):
         self = cls.__new__(cls)
         self._make(None, numbers, columns, (fps, samples, there, time), source, unit)
         return self
+
+    @staticmethod
+    def on(thing, count=None, *, gap=None, clear_of=None, where=None, at=None, up=None, along=None, offset=0.0, side=None, seed: int = 0, source=None,
+           unit=None, **columns) -> Rows:
+        """Rows that lie on a thing, strewn over it by its area, and stay on it as it moves, turns, grows and bends:
+
+            hairs = P.Rows.on(bear, 60_000, tint=lambda r: P.interpolate_color(LIGHT, DARK, r.chance))
+            fur = P.Copies(lambda r: P.Mesh(*blade, color=r.tint), hairs)
+            grass = P.Rows.on(hill, gap=.03, where=lambda r: r.normal[2] > .8)   # as many as fit, none on the cliffs
+            trees = P.Rows.on(hill, 400, gap=2, up=P.OUT)                        # upright on a slope
+
+        `thing` is a solid, a mesh, a model or a part of it, a formula's surface, or a group of them, as it stands at this line.
+        `gap`: how near two may come; without a count as many as fit. With `clear_of=other_rows` they keep that gap from
+        the other rows too, as they stand at this line. `where`: a condition, or a share from 0 to 1.
+        Places that you have take the count's place: `at=points`, the nearest on the thing to points of the scene, or `uv=pairs`,
+        by the surface's own u and v, as `r.uv` has them.
+        By itself each stands along the normal, turned at random about it. `up=` is another way to stand, a direction of the scene:
+        `up=P.OUT` stays upright. `along=` is the way its x lies: a direction as the thing stands at this line, `along=P.IN` combs
+        downwards, a function of the row, or `along="u"` or `"v"`, the way in which the surface's own grows. It is laid in and goes
+        with the thing; one that reads the time, or another thing, is of the scene at each moment, and so is `up=`.
+        `offset=.02` lifts them off it, along the normal. Of a sheet that both sides are seen of, `side=scene.camera` has the normals,
+        and what stands along them, on the side that the camera is on. `seed` deals anew; the first of a larger count are always
+        the same ones.
+
+        A row has `place`, `turn`, `normal`, `uv`, `chance` (its own number from 0 to 1) and more of them by names of yours,
+        `r.random("tilt")`, `grown` (how much the thing has grown since this line), `part` (which of a group's things it lies on,
+        from 0), `own` (its place in that thing's own space), the `value` and `color` that the thing has there, and the values of
+        a `P.Mesh.from_samples` by their names, `r.foam`. `where=` may ask `r.inside`, whether it lies within another of the
+        group's things. The other columns are as in `Rows`. `size=` says how large each is on the thing as it stands now: it
+        grows with it. A `place=`, `turn=` or `normal=` of yours takes the place of ours, which it may read:
+        `place=lambda r: r.place + r.chance * r.normal`."""
+        from palladion.three_d.strewn import on
+
+        return on(thing, count, gap=gap, clear_of=clear_of, where=where, at=at, up=up, along=along, offset=offset, side=side, seed=seed, source=source, unit=unit, **columns)
+
+    @staticmethod
+    def along(thing, count=None, *, gap=None, edges=None, corners=False, inset=0., where=None, up=None, along=None, offset=0., seed: int = 0,
+              source=None, unit=None, **columns) -> Rows:
+        """Evenly spaced along a line, staying there as it moves or bends:
+
+            bulbs = P.Rows.along(cable, 15, up=P.OUT)
+            rivets = P.Rows.along(sheet, gap=.12, inset=.04, corners=True)
+            beads = P.Rows.along(box, gap=.1, edges=45 * P.DEGREES)
+
+        A Curve3D, Line3D or Rope gives its centre line, a drawing its outline. A mesh, solid, model or group gives its open
+        rims and edges sharper than 30 degrees. Say `edges="rim"` for just the rims, an angle in radians for just the sharp
+        edges, or `edges=lambda e: e.place[2] > 2`: e has its middle, direction, length, angle and normals (one or two).
+        Edges run on into one line until a fork. `inset=` moves a rim in onto the sheet, in metres. A drawing may move and
+        turn; to change its outline under the rows use a Curve3D of a function that follows a value.
+
+        Give a total count, or `gap=` for as many as fit. Steps go by length at this line of the script, adjusted equally to
+        meet the ends or come round to the start. An open line with one row gets it in the middle. `corners=True` meets turns
+        of 30 degrees or more too. A junction gets just one row. `where=` leaves holes rather than moving the neighbours.
+
+        Each x lies along the line and z along the face normal (between the two on a ridge), or carried without twist along a
+        free line. `up=`, `along=`, `offset=`, `size=`, `seed=` and further columns are as in Rows.on. A row has `r.line`
+        (from zero), `r.length` (the length of that line), `r.along` (how far along it from 0 to 1), and what Rows.on gives.
+        A free line's u and v are that share and zero. A different count spaces the rows anew, with the same first chances."""
+        from palladion.three_d.along import along as lay
+
+        return lay(thing, count, gap=gap, edges=edges, corners=corners, inset=inset, where=where, up=up, along=along, offset=offset,
+                   seed=seed, source=source, unit=unit, columns=columns)
+
+    @staticmethod
+    def inside(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, seed: int = 0, source=None, unit=None, **columns) -> Rows:
+        """Rows that are inside a closed thing, spread evenly through its volume, and go along with it as it moves, turns, grows and bends:
+
+            seeds = P.Copies(P.Sphere(radius=.03), P.Rows.inside(fruit, 90, gap=.08, where=lambda r: r.depth > .1))
+
+        `thing`, `gap`, `where`, `up`, `along` and `seed` are as in `Rows.on`, but that there is no "u" or "v" to lie along; by itself each is
+        turned any way. Surfaces that only together shut a room are one closed thing, and what lies within two is filled once. `at=points` takes points
+        of the scene that lie within it. A row has `place`, `turn`, `chance`, `r.random(...)`, `grown`, `part`, `own` and `depth`, how far
+        below the skin it is as the thing stands at this line."""
+        from palladion.three_d.strewn import inside
+
+        return inside(thing, count, gap=gap, where=where, at=at, up=up, along=along, seed=seed, source=source, unit=unit, **columns)
 
     def _make(self, count, numbers, columns: dict, sampled, source, unit) -> None:
         given = dict(columns)
@@ -272,8 +377,14 @@ class Rows(AlongSamples):
             lengths["numbers"] = len(numbers)
         if count is not None:
             lengths = {"its count": int(count), **lengths}
+        if (size := next((n for n in lengths if self._word(n) == "size" and n in arrays and arrays[n][1].shape == (3,)), None)) and len(lengths) > 1:
+            if 3 not in [k for n, k in lengths.items() if n != size]:  # one size for all, along x, y and z
+                del lengths[size]
+            elif isinstance(given[size], tuple):
+                _refuse("Rows(size=...): three numbers for three rows are a size for each, or one size along x, y and z.",
+                        "Write a list for a size each, [1, 2, 3]; three times the same for one along x, y and z, [(1, .1, 1)] * 3.")
         if len(set(lengths.values())) > 1:
-            _refuse("Rows: its columns disagree on how many rows there are: " + ", ".join(f"{n} {k}" for n, k in lengths.items()) + ".")
+            _refuse("Rows: its columns disagree on how many rows there are: " + ", ".join(f"{self._word(n)} {k}" for n, k in lengths.items()) + ".")
         if not lengths:
             _refuse("Rows: nothing says how many rows there are.", "Give the number first, Rows(4000, place=lambda r: ...), or a "
                     "column as an array.")
@@ -319,6 +430,14 @@ class Rows(AlongSamples):
         """The record."""
         return self.node
 
+    def of(self, table: Table) -> Rows:
+        """These rows by `table`, a copy of theirs."""
+        if table is self.table:
+            return self
+        new = object.__new__(type(self))
+        vars(new).update(vars(self), node=table)
+        return new
+
     @staticmethod
     def _one(name: str, kind: str, a: np.ndarray, count) -> bool:
         """Whether one list of numbers is one value for all rows: a point, a colour, a turn, where its length says no count."""
@@ -352,7 +471,7 @@ class Rows(AlongSamples):
         if both := [n for n in moved if n in arrays or n in self._formulas]:
             _refuse(f"Rows.from_samples: {both[0]!r} is among the samples and a column beside them.")
         moments, table, values = len(next(iter(moved.values()))), self.table, {}
-        rate_of = {of: name for name, of in _RATES.items() if name in moved and of in moved}
+        rate_of = {of: name for name, of in self._rates.items() if name in moved and of in moved}
         for name, a in moved.items():
             a = _formed("place" if rate_of.get("place") == name else name, a.reshape(moments, self.count, -1))
             if rate_of.get("turn") == name and moved["turn"].reshape(moments, self.count, -1).shape[2] == 1:
@@ -397,15 +516,36 @@ class Rows(AlongSamples):
             _refuse(f"Rows({self._making[0]}=...) is worked out from itself: {' reads '.join([*self._making[self._making.index(name):], name])}.")
         c = next((c for c in self.table.columns if c.name == name), None)
         if c is None:
-            _refuse(f"these rows have no column {name!r}: they have {', '.join(self.columns()) or 'none'}.")
+            _refuse(f"these rows have no column {name!r}: they have {', '.join(self.columns()) or 'none'}."
+                    + (f' Another random number is r.random("{name}").' if name.startswith(("chance", "random", "rand", "noise")) else ""))
         return c.kind, c.width
+
+    def _random(self, name: str) -> str:
+        """The column of the random numbers of that name, made where it is first read."""
+        column = f"random {name}"
+        if all(c.name != column for c in self.table.columns):
+            self.table.constant(column, chances(self.count, self._seed, name)[:, None], "number")
+        return column
+
+    def _pictured(self, picture, alpha: bool) -> str:
+        _refuse("r.image(...): a picture is read where a row lies on a thing, by the thing's u and v, and these rows lie on none.",
+                "Make them by P.Rows.on(thing, ...), or read the array where the columns are made: tint=pixels[y, x] / 255.")
+
+    def _by_name(self, name: str) -> str:
+        """The column that a row reads by `name`."""
+        return name
 
     def columns(self) -> list[str]:
         """The names of its columns."""
         return [c.name for c in self.table.columns if " " not in c.name] + [n for n in self._formulas if n not in self._making]
 
+    def _word(self, name: str) -> str:
+        """The word that says what is in the column `name`."""
+        return name
+
     def _formula(self, name: str, v) -> None:
-        kind = _KINDS.get(name, "number")
+        word = self._word(name)
+        kind = _KINDS.get(word, "number")
         if _is_color(v):
             v = _color(v)
             if isinstance(v, ManimColor) and v.to_rgba()[3] < 1:
@@ -413,11 +553,11 @@ class Rows(AlongSamples):
             kind, v = "color", tuple(v)[:3]
         elif not isinstance(v, (tuple, list, np.ndarray)):
             v = (v,)
-        elif name == "turn" and (as_four := as_turn(v, "Rows(turn=...)", _refuse)) is not None:
+        elif word == "turn" and (as_four := as_turn(v, "Rows(turn=...)", _refuse)) is not None:
             v = as_four
-        v = [X.lift(x) for x in (as_point(v, f"Rows({name}=...)") if name == "place" else v)]
+        v = [X.lift(x) for x in (as_point(v, f"Rows({name}=...)") if word == "place" else v)]
         v = [X.where(x, 1.0, 0.0) if x.type == Type.Bool else x for x in v]
-        if name == "turn" and len(v) == 1:
+        if word == "turn" and len(v) == 1:
             v = list(_turn(v[0]))
         if not 1 <= len(v) <= 4:
             _refuse(f"Rows({name}=...) gives {len(v)} numbers for a row; at most 4.")

@@ -45,6 +45,7 @@ struct SentLight {
 
   std::vector<std::array<double, 3>> places;  // in the world
   std::vector<float> reaches;                 // how far each of them does, about
+  std::uint32_t beyond = 0;                   // the last so many are for the other sides of thin sheets (Translucency) alone, and the rest for all else
   double near = 1.2;                          // within which what stands near a surface keeps some of it off, in the world's units
   std::vector<Light> lights;
   std::vector<std::int64_t> frames;  // the moments, ascending
@@ -74,7 +75,7 @@ struct SentLightOptions {
   OpenSurfaceAnswers answers = {};
   const ir::Blobs* blobs = nullptr;  // where the points of a SampledMesh are; without them, or where one is missing, such a body is left out
   const OpensShaderSays* says = nullptr;  // without it what a shader draws sends light back as its stand-in does, without its colour
-  std::uint32_t most_places = 64;
+  std::uint32_t most_places = 64;  // and a quarter as many more for the other sides of thin sheets, where some are seen
   std::uint32_t most_moments = 24;
   std::uint32_t still = 16384, moving = 2048, rays = 16;  // the points of a scene that keeps still, those of each moment of another, and the rays of a point
   std::uint32_t check = 0;                               // rays of each of a few thousand other points, by which `times->against` is found

@@ -68,6 +68,21 @@ TEST(Cuts, WhatCannotBeCutIsRefusedByName) {
       {"is cut by 5 Cutters", [](Opened& s) {
          s.node(s.group).cut_by = {s.cutters[0], s.cutters[1], s.cutters[2]}, s.node(s.solid).cut_by = {s.cutters[3], s.cutters[4]};
        }, "CUT_UNSUPPORTED", 5},
+      {"what is cut can't be bent yet", [](Opened& s) {
+         S::ParametricSurfaceT flat;
+         const auto as = [&](std::initializer_list<E> all) {
+           auto r = std::make_unique<S::ExprRefT>();
+           for (const E& e : all) r->outputs.push_back(e.id);
+           return r;
+         };
+         const E u = s.b.param(0), v = s.b.param(1);
+         flat.x = u.id, flat.y = v.id, flat.z = s.b.constant(0).id;
+         flat.u_min = flat.v_min = 0, flat.u_max = flat.v_max = 1, flat.u_samples = flat.v_samples = 2;
+         S::SurfaceT& of = *s.node(s.solid).kind.AsSurface();
+         of.source.Set(std::move(flat));
+         of.body = false, of.bend = as({u, v, s.b.param(2) + u});
+         s.node(s.group).cut_by = {s.cutters[0]};
+       }, "CUT_UNSUPPORTED"},
   };
   for (const Case& c : cases) {
     Opened s(c.count);

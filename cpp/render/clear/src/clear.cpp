@@ -14,6 +14,7 @@
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
+#include "palladion/render/view3d/sent_places.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_clear_shaders.h"
 
@@ -37,9 +38,9 @@ struct ClearTable {
   U round_room, mirror_room, room, has, round_size, pad;
   view3d::LampShares shares;
   view3d::ManyShares many;
-  A knots, rows, moved;
+  A knots, rows, moved, sent, linear;
 };
-static_assert(sizeof(ClearTable) == 19 * 8 + 24 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 24);
+static_assert(sizeof(ClearTable) == 19 * 8 + 24 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 40);
 struct Push {
   A frame, shaded, table, lists, bodies, seen, soft, fills, sums, missed, ends, mains, groups;
   U pass, pad;
@@ -92,8 +93,12 @@ Fragment plan(std::span<const NodeShape> nodes, bool between, bool soft, U exact
     if (!n.inputs[Formulas].empty()) reads(Opaque, {view3d::SurfacesMoved});
     if (!n.inputs[Shares].empty() && n.inputs[Shares][0].form == view3d::kManySharesForm) reads(Shares, {view3d::ManyLight, view3d::ManyRest, view3d::ManyTables});
     else reads(Shares, {view3d::LampSharesLight, view3d::LampSharesRest});
-    reads(Round, {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB, view3d::AroundRest});
-    if (!n.inputs[Round].empty() && n.inputs[Round][0].form == view3d::kKnottedForm) reads(Round, {view3d::AroundKnots});
+    for (U e = 0; e < n.inputs[Round].size(); ++e) {
+      const std::string& form = n.inputs[Round][e].form;
+      const bool grid = form == view3d::kSentGridForm;
+      for (const U part : grid ? std::vector<U>{0} : std::vector<U>{view3d::AroundLightPart, view3d::AroundA, view3d::AroundB, view3d::AroundRest}) p.uses.push_back({SlotRef::input(Round, std::int32_t(e), part), Read, cs});
+      if (form == view3d::kKnottedForm) p.uses.push_back({SlotRef::input(Round, std::int32_t(e), view3d::AroundKnots), Read, cs});
+    }
     reads(Mirrored, {view3d::MirrorLight, view3d::MirrorRest});
     reads(Thrown, {view3d::MirrorLight}), reads(Scene, {0}), reads(Rows, {0});
     p.uses.push_back({SlotRef::own(Table), Read, cs}), p.table = U(Table);
@@ -155,6 +160,7 @@ Sizes sizes(const SizeContext& c) {
   if (!s.error.empty()) return s;
   const auto& f = *context(c.frame).producers.view;
   const Solids& solids = solids_of(c.frame);
+  if (view3d::sends(*f.source->scene3) > c.nodes[0]->inputs[Round].size()) { s.error = "clear solids: no grid of what the frame's surfaces send on (engine.sent_grid)"; return s; }
   const Rooms room = rooms(c);
   const A pixels = A(c.width) * c.height, bodies = solids.all.size();
   s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], view.slots[view3d::raster_step::kMeshes], places(f, solids).bytes, sizeof(ClearTable) + sizeof(A) * c.nodes[0]->inputs[Rows].size(),
@@ -212,13 +218,16 @@ void record(RecordContext& c, bool between, bool soft, U exact) {
   ClearTable to{};
   to.front_rest = address(in(Front, view3d::SurfacesRest)), to.front_k = handle(in(Front, view3d::SurfacesK)), to.front_s = handle(in(Front, view3d::SurfacesS)), to.front_more = handle(in(Front, view3d::SurfacesMore));
   to.seen_rest = address(in(Opaque, view3d::SurfacesRest)), to.seen_k = handle(in(Opaque, view3d::SurfacesK)), to.seen_s = handle(in(Opaque, view3d::SurfacesS)), to.seen_more = handle(in(Opaque, view3d::SurfacesMore));
-  if (!n.inputs[Round].empty())
+  const auto& view = *context(c.frame).producers.view;
+  const bool sends = view3d::sends(*view.source->scene3);  // the grid of that is the last of its port
+  if (n.inputs[Round].size() > sends)
     to.round_rest = address(in(Round, view3d::AroundRest)), to.part = handle(in(Round, view3d::AroundLightPart)), to.a = handle(in(Round, view3d::AroundA)), to.b = handle(in(Round, view3d::AroundB)),
     to.round_room = U(bytes_of(in(Round, view3d::AroundRest)) / view3d::kAroundBytes), to.has |= 1,
     to.knots = address(in(Round, view3d::AroundKnots)), to.round_size = [&] {
       const auto& of = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + find(in(Round, view3d::AroundLightPart))].slot].texture;
       return of.width | of.height << 16;
     }();
+  if (sends) to.sent = handle(in(Round, 0, U(n.inputs[Round].size()) - 1)), to.linear = view.smooth();
   if (!n.inputs[Mirrored].empty())
     to.mirror_rest = address(in(Mirrored, view3d::MirrorRest)), to.mirror = handle(in(Mirrored, view3d::MirrorLight)), to.mirror_room = U(bytes_of(in(Mirrored, view3d::MirrorRest)) / view3d::kMirrorBytes), to.has |= 2;
   if (!n.inputs[Thrown].empty()) to.thrown = handle(in(Thrown, view3d::MirrorLight)), to.has |= 4;
@@ -328,7 +337,7 @@ Implementation clear_implementation(const ClearQuality& quality, const ExactKern
   i.group = i.id = passes ? "exact." + std::to_string(passes * quality.faces) : clear_group(quality);
   i.classes = {gpu::DeviceClass::VulkanCore};
   i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-  i.forms = {view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm}, {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm, view3d::kManySharesForm}, {view3d::kAroundForm, view3d::kKnottedForm}, {view3d::kMirrorForm}, {view3d::kMirrorForm}, {rays::kSceneForm}, {rows::kForm}}};
+  i.forms = {view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm}, {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm, view3d::kManySharesForm}, {view3d::kAroundForm, view3d::kKnottedForm, view3d::kSentGridForm}, {view3d::kMirrorForm}, {view3d::kMirrorForm}, {rays::kSceneForm}, {rows::kForm}}};
   auto& x = i.exec;
   x.modules = {addresses.module, passes ? exact.plain : shaders::clear(), passes ? exact.dull : shaders::clear_dull()};
   x.pipelines = {addresses};

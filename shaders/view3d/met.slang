@@ -26,9 +26,10 @@ struct Hit {
     uint instance;       // of the structure's
 };
 #ifdef GLASS
-uint takes(uint draw, uint triangle, float2 corner, float3 at, float3x4 placed, float wide) {
+// `way`: the ray's in the mesh's space, of one that sees; 0 of one that asks for light (let_by.slang).
+uint takes(uint draw, uint triangle, float2 corner, float3 at, float3 way, float3x4 placed, float wide) {
     const uint word = MET_WORDS[MET_TAKES + draw];
-    return imaged(word) ? takenAt(uint64_t(MET_WORDS), word, triangle, corner, at, placed, wide) : word;
+    return imaged(word) ? takenAt(uint64_t(MET_WORDS), word, triangle, corner, at, placed, wide, way) : word;
 }
 #endif
 RayDesc rayOf(float3 from, float3 way, float end) {
@@ -48,7 +49,7 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
     q.TraceRayInline(scene, RAY_FLAG_NONE, moment, r);
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), width * q.CandidateTriangleRayT());
+            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), width * q.CandidateTriangleRayT());
             if (take >= kTakesAll) q.CommitNonOpaqueTriangleHit();
             else some = some || take != 0u;
         }
@@ -75,7 +76,7 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
         while (l.Proceed())
             if (l.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && l.CandidateTriangleRayT() < o.far) {
                 const float at = l.CandidateTriangleRayT();
-                const uint take = takes(l.CandidateInstanceID() + l.CandidateGeometryIndex(), l.CandidatePrimitiveIndex(), l.CandidateTriangleBarycentrics(), l.CandidateObjectRayOrigin() + l.CandidateTriangleRayT() * l.CandidateObjectRayDirection(), l.CandidateObjectToWorld3x4(), width * at);
+                const uint take = takes(l.CandidateInstanceID() + l.CandidateGeometryIndex(), l.CandidatePrimitiveIndex(), l.CandidateTriangleBarycentrics(), l.CandidateObjectRayOrigin() + l.CandidateTriangleRayT() * l.CandidateObjectRayDirection(), l.CandidateObjectRayDirection(), l.CandidateObjectToWorld3x4(), width * at);
                 took = min(took + take, kTakesAll);
                 filled += uint(-log2(max(1.0 - (1.0 - lets(take)) * (1.0 - leaves(at, reach)), 1e-6)) * float(kTakes) + .5);
             }
@@ -155,11 +156,18 @@ struct Met {
     float3 colour;      // its base colour, once all that is on it is counted in
     float specular;     // what its look says of how much it mirrors (specularOf)
 };
+// Of all that a surface sends, what it mirrors too, what the shade painted on it leaves.
+Scattering shadeUnder(Scattering s) {
+    const float3 shade = underShade(float3(1.0));
+    s.emitted *= shade, s.diffuse *= shade, s.through *= shade, s.f0 *= shade, s.f90 *= max(shade.r, max(shade.g, shade.b));
+    return s;
+}
 // What a ray met, as the eye would see it from where the ray began. `wide`: the ray's width there.
 // `holds`: it sends back no more than comes to it, or light that goes on and on between two would grow.
 Met metAt(Hit h, float3 from, float3 way, float wide, bool holds = false) {
     Met o;
     const Chunk chunk = chunkOfHit(h);
+    forgetMarks();
     Look d = lookOf(chunk);
 #ifdef MET_ROWS
     uint* things = MET_WORDS + MET_THINGS;
@@ -167,10 +175,11 @@ Met metAt(Hit h, float3 from, float3 way, float wide, bool holds = false) {
 #endif
     const MetTriangle t = triangleOf(h, chunk);
     const Placed place = t.place;
-    const Corners c = t.c;
+    Corners c = t.c;
     const float3 w = t.w, b = t.b, e = t.e, n = t.n;
     const float area = t.area;
     const bool front = dot(n, way) < 0.0;
+    c.front = front;  // place.mirrored is false: `n` looks out of a mirrored one too
     o.flat = n * ((front ? 1.0 : -1.0) / sqrt(area));
     if (d.meta.w != 0u) d.base.rgb = surfaceColour(d, dot(d.base.rgb, c.point(w)) + d.params.y);
     float3 normal = place.normal(c.normal(w)), leant;
@@ -187,10 +196,12 @@ Met metAt(Hit h, float3 from, float3 way, float wide, bool holds = false) {
     if (!front) normal = -normal;
     holdMaterial(d);
     if (holds) d.base.rgb = min(d.base.rgb, 1.0);
-    o.front = front, o.sided = (chunk.looks & kFlagDoubleSided) != 0u, o.shown = (chunk.looks & kFlagDisplay) != 0u, o.colour = d.base.rgb;
+    o.front = front, o.sided = (chunk.looks & kFlagDoubleSided) != 0u, o.shown = (chunk.looks & kFlagDisplay) != 0u, o.colour = underShade(d.base.rgb, true);
     const float3 at = from + way * h.far;
     o.specular = specularOf(d);
     o.s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, -way, o.specular);
+    if (isSheet(d)) asSheet(o.s, sSheet, d.params.x);
+    o.s = shadeUnder(o.s);
     o.shut = d.params.z;
     const float3 large = abs(at);
     o.from = at + o.flat * (8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, h.far)) + 1e-5 * h.far);

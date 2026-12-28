@@ -70,6 +70,7 @@ struct FrontArrives : IArriving {
         o.opens.a.x *= open;
         return o;
     }
+    Round behind(Lit* lit, float up) { if (found) return behindIn(front->behind[side], sPixel, at, leans, up); return allArrives(up); }
     float4 mirrored(Lit* lit) { return 0.0; }
 }
 float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
@@ -82,8 +83,9 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
     Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye, specularOf(d));
     s.width = widthInPixel(s.width, 0.0, sSpread);
 #else
-    const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye, specularOf(d));
+    Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye, specularOf(d));
 #endif
+    if (isSheet(d)) asSheet(s, sSheet, d.params.x);
     Lit* lit = litOf(gScene.shaded);
     FrontArrives arriving = {};
     arriving.side = (d.meta.x & kFlagGlass) != 0u ? 1u : 0u;
@@ -98,7 +100,17 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
         Surface before;
         if (back && (d.meta.y & kCasts) != 0u && nearSideOf(arriving.front->surfaces[arriving.side], whose, sPixel, sDraw, before)) {
             arriving.at = before, arriving.found = false, arriving.far = true;
-            arriving.takes = d.base.a, arriving.every = (Lamp*)(lit->camera + 1);
+            arriving.takes = d.base.a;
+#ifdef VIEW_IMAGES
+            const Chunk chunk = chunkAt(before.triangle - 1u);
+            if (hasImages(chunk.looks)) {  // the near wall's own paint is in the light's way, and not this one's
+                const Placed place = placeOf(gScene.runs, chunk.places, chunk.place, gScene.step);
+                uint own;
+                const Corners t = cornersIn(before.triangle - 1u, chunk, place, own);
+                arriving.takes = saturate(sUnpainted * paintStops(lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step), place, gScene.draws, t, float2(sPixel) + 0.5, float2(gScene.step.size.xy)));
+            }
+#endif
+            arriving.every = (Lamp*)(lit->camera + 1);
             arriving.apart = abs(dot(surfacePoint(lit->camera, sPixel, arriving.at) - world, arriving.at.flat));
             arriving.alike = saturate(5.0 * dot(arriving.at.normal, n) - 4.0);
         }

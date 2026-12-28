@@ -123,7 +123,7 @@ Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint ste
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex(), triangle = q.CandidatePrimitiveIndex();
-            if (meets(takes(draw, triangle, q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), path, q.CandidateInstanceIndex(), draw, triangle, step)) q.CommitNonOpaqueTriangleHit();
+            if (meets(takes(draw, triangle, q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), path, q.CandidateInstanceIndex(), draw, triangle, step)) q.CommitNonOpaqueTriangleHit();
         }
 #else
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
@@ -162,7 +162,7 @@ float open(float3 from, float3 way, float end, Path path, uint lamp) {
         q.TraceRayInline(g.veils, RAY_FLAG_NONE, path.bit, rayOf(from, way, end));
         while (q.Proceed())
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(q.CandidateInstanceID() + q.CandidateGeometryIndex(), lamp))
-                took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), kTakesAll);
+                took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), 0.0, q.CandidateObjectToWorld3x4(), 0.0), kTakesAll);
         if (took >= kTakesAll) return 0.0;
     }
 #endif
@@ -181,6 +181,12 @@ float counts(float mine, float other) {
 float arriving(Lamp l, uint lamp, Met m, LampWay to, Path path) {
     if ((l.flags & kLampCasts) == 0u) return 1.0;
     return open(m.from, above(to.way, m.flat), to.far * .99999, path, lamp);
+}
+
+// A surface as a way leaves it: a thin sheet from its other side, where the way goes there.
+Met leftBy(Met m, float3 way) {
+    if (dot(way, m.s.normal) < 0.0) m.from = 2.0 * m.s.position - m.from, m.flat = -m.flat;
+    return m;
 }
 
 // How a surface sends a lamp's light on to a path. What the path meets after a surface that sends light far apart is taken as rougher than
@@ -210,7 +216,9 @@ Shape shapeFor(Scattering s, Lobe lobe, Lamp l, float least, LobeTableAt table) 
 }
 float brings(Shape as, Lamp l) {
     const LampLight one = lampLight<kLitLamps>(as.s, as.lobe, l);
-    return one.cosine > 0.0 ? max(dot(one.total(), float3(1)), 0.0) : 0.0;
+    float all = one.cosine > 0.0 ? max(dot(one.total(), float3(1)), 0.0) : 0.0;
+    if (any(as.s.through > 0.0)) all += max(dot(lampBehind<kLitLamps>(as.s, matteShare(as.s.through, as.lobe.reflected), l, pointOn()), float3(1)), 0.0);
+    return all;
 }
 
 // Where others found light, from where a path is.
@@ -258,7 +266,8 @@ float3 guided(Guide u, float2 of) {
 }
 Sends sendsAlong(Ways ways, Guide u, float3 way) {
     Sends o = sendsAlong(ways, way);
-    if (u.share > 0.0 && o.density > 0.0) o.density += (1.0 - ways.mirrored) * u.share * (guides(u, way) - dot(ways.axes[2], way) / kLampPi);
+    // To a sheet's other side they go by the cosine alone.
+    if (u.share > 0.0 && o.density > 0.0 && dot(ways.axes[2], way) > 0.0) o.density += (1.0 - ways.beyond) * (1.0 - ways.mirrored) * u.share * (guides(u, way) - dot(ways.axes[2], way) / kLampPi);
     return o;
 }
 // What a surface sends of a lamp's light along a way.
@@ -267,7 +276,8 @@ Sends sendsFrom(Ways ways, Scattering s, Lobe lobe, Lamp l, float least, LobeTab
     return sendsAlong(as.s.width == s.width ? ways : waysOf(as.s, as.lobe), way);
 }
 bool taken(Ways ways, Guide u, float3 of, out float3 way) {
-    if (!(of.z >= ways.mirrored && of.z - ways.mirrored < (1.0 - ways.mirrored) * u.share)) return taken(ways, of, way);
+    const float z = ways.beyond > 0.0 ? (of.z - ways.beyond) / (1.0 - ways.beyond) : of.z;
+    if (!(z >= ways.mirrored && z - ways.mirrored < (1.0 - ways.mirrored) * u.share)) return taken(ways, of, way);
     way = guided(u, of.xy);
     return dot(way, ways.axes[2]) > 0.0;
 }
@@ -379,6 +389,10 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     const Guide guide = guideAt(m.from, m.s.normal, edge, float3(scattered & 1023u, scattered >> 10 & 1023u, scattered >> 20 & 1023u) / 1024.0);
     float sentOn = lightLuminance(m.s.emitted) + lightLuminance(max(lobe.matte + lobe.reflected * lobe.bounces, 0.0)) * guide.light;
     const float2 of = w.path.numbers.pair(at), chance = w.path.numbers.pair(at + 1u);
+    // A thin sheet stands in two cells, one at each side, and the way on from it is of one of them.
+    const bool sheet = ways.beyond > 0.0, behind = sheet && chance.x < ways.beyond;
+    Guide other = guide;
+    if (sheet) other = guideAt(leftBy(m, -m.s.normal).from, -m.s.normal, edge, float3(scattered & 1023u, scattered >> 10 & 1023u, scattered >> 20 & 1023u) / 1024.0), sentOn += lightLuminance(ways.past * kLampPi) * other.light;
 
     // One lamp: of those so far, each as likely as what it brings.
     float all = 0.0, brought = 0.0, pick = w.path.numbers.pair(at + 3u).x;
@@ -398,7 +412,7 @@ bool sendOn(inout Walk w, Hit h, Met m) {
         if (any(sent != 0.0)) {
             const float share = brought / all;
             const float by = to.density == 0.0 ? 1.0 / share : counts(share * to.density, sendsAlong(ways, guide, to.way).density) / (share * to.density);
-            const float3 light = sent * (by * arriving(lamps[which], which, m, to, w.path));
+            const float3 light = sent * (by * arriving(lamps[which], which, leftBy(m, to.way), to, w.path));
             w.found.light += w.part * light, sentOn += lightLuminance(light);
         }
     }
@@ -407,11 +421,12 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     tell(w, sentOn);
     // Whether it goes on at all, before a way is chosen: a way that is taken often because much light comes along it carries as much less, and
     // to end by what it carries would undo the choice. By what the light still to be found is of all that the pixel gets, as the cells know it.
-    const float3 sendsOn = w.part * max(lobe.matte + lobe.reflected * lobe.bounces, 0.0);
-    const float hope = lightLuminance(sendsOn) * guide.light;
-    // One surface of a path hears at its end what came back to it, each as likely.
-    if (lightLuminance(sendsOn) > 1e-6 && unitOf(scatterBits(scattered ^ 0x5bd1e995u)) * float(w.step + 1u) < 1.0)
-        w.back = guide.cell + 1u, w.backOf = lightLuminance(sendsOn), w.backBefore = lightLuminance(w.found.light);
+    const float3 sendsBack = w.part * max(lobe.matte + lobe.reflected * lobe.bounces, 0.0), sendsPast = w.part * ways.past * kLampPi, sendsOn = sendsBack + sendsPast;
+    const float hope = lightLuminance(sendsBack) * guide.light + lightLuminance(sendsPast) * other.light;
+    // One surface of a path hears at its end what came back to it, each as likely; of a sheet the side that the way goes on from.
+    const float hears = !sheet ? lightLuminance(sendsBack) : behind ? lightLuminance(sendsPast) / ways.beyond : lightLuminance(sendsBack) / (1.0 - ways.beyond);
+    if (hears > 1e-6 && unitOf(scatterBits(scattered ^ 0x5bd1e995u)) * float(w.step + 1u) < 1.0)
+        w.back = (behind ? other.cell : guide.cell) + 1u, w.backOf = hears, w.backBefore = lightLuminance(w.found.light);
     if (w.step == 0u) w.hope = guide.share > 0.0 ? hope : 0.0;
     else {
         const float goes = clamp(w.hope > 0.0 && guide.share > 0.0 ? hope / w.hope : w.step >= 2u ? max(sendsOn.r, max(sendsOn.g, sendsOn.b)) : 1.0, .05, w.step >= kLong ? .98 : 1.0);
@@ -421,10 +436,12 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     if (!taken(ways, guide, float3(of, chance.x), w.towards)) return false;
     const Sends sends = sendsAlong(ways, guide, w.towards);
     if (!(sends.density > 0.0)) return false;
-    const float3 square = mul(guide.axes, w.towards);
-    if (square.z > 0.0) w.told = guide.cell * kWays + partOf(squareOf(square.xy)) + 1u;
+    const Guide on = behind ? other : guide;
+    const float3 square = mul(on.axes, w.towards);
+    if (square.z > 0.0) w.told = on.cell * kWays + partOf(squareOf(square.xy)) + 1u;
     w.ahead = 0.0;
     w.part /= sends.density;
+    m = leftBy(m, w.towards);
     for (uint k = 0u; k < f->lamps; ++k) {
         LampWay to;
         if (lamps[k].kind == kLampDirectional || (k < 64u && !hasLamp(mine, k)) || !lampAlong(lamps[k], m.from, w.towards, to)) continue;
@@ -435,7 +452,7 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     }
     w.part *= 1.0 - m.shut, w.glint = w.part * sends.mirrored, w.part *= sends.light();
     if (!(max(w.part.r, max(w.part.g, w.part.b)) > 0.0)) return false;
-    w.spread = max(w.spread, chance.x < ways.mirrored ? m.s.width : 1.0);
+    w.spread = max(w.spread, !behind && (chance.x - ways.beyond) < ways.mirrored * (1.0 - ways.beyond) ? m.s.width : 1.0);
     w.from = m.from, w.way = above(w.towards, m.flat);
     ++w.step;
     return true;
