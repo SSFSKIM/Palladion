@@ -66,7 +66,7 @@ RECOVERS = .55
 STEP, LIFTS = (.30, .16, .20), (.20, .11)
 #: How much quicker he is at the most where there is less time, but where he keeps up with what goes along with his hands.
 HURRIES = .70
-#: And the least that one takes whose foot a pose has somewhere at its moment.
+#: And the least that one takes whose foot a pose has somewhere at its moment, or before what he works against gives way.
 SQUEEZED = .06
 #: Who goes down for something has set his feet when so much of the time to there is still to come.
 FIRST = .5
@@ -727,14 +727,15 @@ class _Asked:
                 sets = self._stand(after, was)
                 was, fixed, set_for = was._replace(feet=sets.feet, there=sets.there), True, after  # who is about to lift something sets his feet before he goes down to it
             if was is None:  # where an act begins he stands as he stands, but for what a pose has him do from the first
-                self.anew = bool(self.how.get("set")) or 0 in keys and (m.work > .05 or bool(m.put.any()))
+                ends = [limb[2] for limb in (*self.frame.legs, *self.frame.arms)]
+                self.anew = bool(self.how.get("set")) or any(v and v != self.start.get(c, 0.0) and (c[0] == ANSWERS and c[1][1] in WORKS or c[0] in ends and c[1] == "reach") for c, v in keys.get(0, {}).items())
                 fixed = not self.anew
             fixed |= m is set_for
             stands.append(self._stand(m, was, fixed, goes_on))
             self._step(stands, spans, caught[0] if caught is not None else None)
             caught = None
             if begins is None:
-                begins = m.said + self.frame.still + (stands[0].own if keys.get(0.0) is not None else self._began() * ~m.told.held[0])
+                begins = m.said + self.frame.still + (stands[0].own if self.anew else self._began() * ~m.told.held[0])
             if m.gives:
                 went = self._through(stands, spans, ways, since, m.t, begins, speed, m.t, still)
                 k = int(np.argmin(np.abs(went.times - m.t)))
@@ -835,6 +836,9 @@ class _Asked:
         was, last = stands[-2], max([0.0, stands[-2].m.t, *(x[1] for foot in spans for them in foot for x in them)])
         if plan is not None:
             its = {i: (next(u for j, _, _, u, _ in plan if j == i), [v for j, _, _, _, v in plan if j == i][-1]) for i in (0, 1) if any(j == i for j, *_ in plan)}
+            for i in {0, 1} - set(its):
+                if was.m.put[i] < .99:
+                    m.there[i] = was.there[i]
             for i, begins, ends, u, v in plan:
                 far = its[i][1] - its[i][0]
                 spans[i][-1].append((begins, ends, (u - its[i][0]) / far, (v - its[i][0]) / far, min(LIFTS[0] * abs(v - u), LIFTS[1] * b.L)))
@@ -865,7 +869,7 @@ class _Asked:
         else:  # the one that goes farther goes first
             plan = [(i, 0.0, 1.0) for i in sorted(them, key=lambda i: -abs(far[i]))]
         long = [STEP[0] + STEP[1] * abs((v - u) * far[i]) / b.L for i, u, v in plan]
-        k = min(1.0, max(ends - last, SQUEEZED * len(plan) if said else STEP[2] * len(plan) if along else HURRIES * sum(long)) / sum(long))
+        k = min(1.0, max(ends - last, SQUEEZED * len(plan) if said or m.m.gives else STEP[2] * len(plan) if along else HURRIES * sum(long)) / sum(long))
         begins = self.how.get("begins") or {}
         k = (ends - max(begins[m.m.t], last)) / sum(long) if m.m.t in begins and said else k
         ends = max(ends, last + k * (.92 * sum(long) + .08 * long[0]))  # no foot is there before it has set out: where there is no time it lands later
