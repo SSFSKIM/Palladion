@@ -43,7 +43,7 @@ struct ShapePush {
     uint cull;     // 0: both faces are drawn; else one more than whether the front faces are the culled ones
     uint under;    // of the layer under the nearest surfaces: not where the draw is a pixel's nearest, which `nearest` has (1) or `given` (2)
     float ahead;   // not 0: `from` and `to` are half the shutter apart, and the ends so much of their way before `now` and after it
-    uint none;
+    uint before;   // an eight-step pose: one or two of the three intervals precede this view; zero otherwise
     DescriptorHandle<Texture2D<float2>> nearest;  // in y, the code of each pixel's nearest draw, below 0 where its samples differ
     DescriptorHandle<Texture2D<uint2>> given;     // in y, one more than its thingOf (moved.slang)
 };
@@ -205,7 +205,18 @@ bool shows(Corner i, bool front) {
 [shader("fragment")]
 float4 fsShape(Corner i, bool front : SV_IsFrontFace) : SV_Target0 {
     if (!shows(i, front)) discard;
-    const float2 way = i.to.xy / max(i.to.z, 1e-3) - i.from.xy / max(i.from.z, 1e-3);
+    const float2 a = i.from.xy / max(i.from.z, 1e-3), b = i.to.xy / max(i.to.z, 1e-3);
+    float2 way = b - a;
+#ifndef SHAPE_COPIES
+    // A change of pose can jump across the view. If one side hardly moves by comparison, follow
+    // that local motion instead of sweeping over the gap. Compare both slopes over the full chord.
+    if (g.before != 0u && dot(way, way) > 16.0) {
+        const float2 at = i.here.xy / max(i.here.z, 1e-3);
+        const float2 left = (at - a) * (3.0 / float(g.before)), right = (b - at) * (3.0 / float(3u - g.before));
+        const float2 local = dot(left, left) < dot(right, right) ? left : right;
+        if (dot(way, way) > 16.0 * dot(local, local)) way = local;
+    }
+#endif
     return float4(clamp(way * g.scale, -8192.0, 8192.0), i.here.w / i.here.z, codeOf(i));
 }
 // For one view in the middle of the shutter, the two halves apart: where each sample is when the shutter opens and when it
