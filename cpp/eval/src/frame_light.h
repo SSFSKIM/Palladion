@@ -186,16 +186,12 @@ class LightSteps {
     }
   }
 
-  /// Before the steps of a frame, whose instants lie from `from` to `to`: whether what surfaces send on is another at some of them than as
-  /// the frame opens. Where nothing of the scene varies among them it is not: it goes on to what is there from the next frame on.
+  /// Before the steps of a frame, whose instants lie from `from` to `to`: Impl::sent_goes_on.
   bool within(std::int64_t from, std::int64_t to) {
     held_.reset();
-    if (!sent_on_ || from == to) return false;
-    const std::int64_t opens = e_.grid.frame_start(e_.grid.frame_at(from));  // the first step is later
-    const auto a = e_.sent->between(e_.grid, opens), b = e_.sent->between(e_.grid, to);
-    if (a.one == b.one && a.next == b.next && a.share == b.share) return false;
-    if (!e_.varying_steps(from, to).empty()) return true;
-    held_ = opens;
+    if (!sent_on_ || !e_.sent_changes(from, to)) return false;
+    if (e_.sent_goes_on(from, to)) return true;
+    held_ = e_.grid.frame_start(e_.grid.frame_at(from));
     return false;
   }
 

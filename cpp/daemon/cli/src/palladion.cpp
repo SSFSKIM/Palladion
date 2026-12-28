@@ -28,13 +28,15 @@
 // 360 degrees: 180 is a film camera's, 360 the whole frame. --shutter-steps, 1 to 8, asks for plain steps instead, for
 // whoever wants a certain number of them: over the angle, or over 180 degrees with none given. One step is no blur. With
 // neither, master and chunks of a finished preset (master-1080p, master-4k) draw the frames that have 3D in them with 180
-// degrees, what lies over the 3D included, where the frame loop draws them on Linux. All else is sharp. --moving-places says
+// degrees, what lies over the 3D included, where the frame loop draws them; on a Mac each is then the mean of eight pictures, and a
+// video with a frame that has no room for them is drawn sharp as a whole and says so. All else is sharp. --moving-places says
 // where the edges of what moves in 3D are developed place by place (preset.fbs, MovingPlaces).
 //
 // LIGHT is [--light quick|full|near] or [--light all [--light-grain CODES] [--light-samples N]]. quick leaves out what polished surfaces
 // mirror of the things beside them: metal and gloss then show the sky, the lamps and the light's mean at their place, as on a Mac.
-// It is for looks while working; its frames and chunks are never full's. full is what is drawn where nothing is said. near finds
-// what surfaces send on to those near them, and how much of the sky comes to a place, by rays from each frame's own places.
+// And it lays planes that go through one another out of focus or in motion by fewer looks a pixel. It is for looks while working; its
+// frames and chunks are never full's. full is what is drawn where nothing is said. near finds what surfaces send on to those near them,
+// and how much of the sky comes to a place, by rays from each frame's own places.
 //
 // --light all draws 3D with all of its light: every way that light takes
 // from surface to surface is followed to its end, by samples that go where the picture still has grain, until no place of it but one in a
@@ -180,10 +182,11 @@ const char* kUsageText =
     "       much of the pixel each surface has where the edge can be seen, or so at every edge (slower); on Linux\n"
     "BLUR:  [--shutter-angle DEGREES] motion blur of that shutter length, 1 to 360 (360: the whole frame)\n"
     "       [--shutter-steps N] plain steps, 1 to 8, for a certain number of them (over 180 degrees without an angle);\n"
-    "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n"
+    "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset, no others\n"
+    "       (on a Mac each as the mean of 8 pictures, about nine times a sharp one's time)\n"
     "       [--moving-places resting|full|none] whether the pixel at a bright edge in 3D is developed place by place: only where it\n"
     "       moves by little (the default), everywhere (smoother streaks for finals, slower), or not at all\n"
-    "LIGHT: [--light quick|full|near] quick: metal and gloss mirror none of the things beside them, for looks while working (default: full)\n"
+    "LIGHT: [--light quick|full|near] quick: metal and gloss mirror none of the things beside them, and planes that meet out of focus do so less finely, for looks while working (default: full)\n"
     "       near: what surfaces send on to those near them, by rays in each frame: slower, on Linux with a GPU that traces rays\n"
     "       [--light all [--light-grain CODES] [--light-samples N]] 3D with every way of its light followed to its end, until no\n"
     "       place is off by more than CODES of 255 (2) or a pixel has N samples: seconds to minutes a picture, on Linux with a GPU that\n"
@@ -597,10 +600,10 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   const cli::Picture p = cli::together(*pictures);
   std::uint64_t made = 0, frames = 0;
   for (const cli::Picture::Chunk& k : p.chunks) made += k.made, frames += std::uint64_t(k.count);
-  std::printf("{\"chunks\": %zu, \"made\": %llu, \"frames\": %llu, \"drawn\": %llu, \"seconds\": %.3f, %s, \"renderer\": %s, \"bits\": %u}\n",
+  std::printf("{\"chunks\": %zu, \"made\": %llu, \"frames\": %llu, \"drawn\": %llu, \"seconds\": %.3f, %s, \"renderer\": %s, \"bits\": %u, \"blur_steps\": %u, \"blur_refused\": %s}\n",
               p.chunks.size(), (unsigned long long)made, (unsigned long long)frames, (unsigned long long)p.rendered,
               std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), what.c_str(),
-              escape(p.renderer).c_str(), p.bits);
+              escape(p.renderer).c_str(), p.bits, p.blur_steps, p.blur_refused.empty() ? "null" : escape(p.blur_refused).c_str());
   return kOk;
 }
 

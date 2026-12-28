@@ -88,14 +88,16 @@ struct Casting {
   std::shared_ptr<const rays::Casters> all, moving, still;  // where nothing moves, `still` is `all`
   bool moves = false;
   std::vector<std::shared_ptr<const rays::Casters>> keys;  // by Around::keys: what stands in each
-  /// `bytes`: rays::Casters::Choice's. As the lamps' scenes have it, so that all of them share the meshes' structures.
-  static Casting of(const std::shared_ptr<const scene::FrameDescription>&, std::uint32_t steps, const std::function<std::size_t(const ir::Hash&)>& bytes);
+  /// `bytes`, `reach`: rays::Casters::Choice's. As the lamps' scenes have it, so that all of them share the meshes' structures.
+  static Casting of(const std::shared_ptr<const scene::FrameDescription>&, std::uint32_t steps, const std::function<std::size_t(const ir::Hash&)>& bytes,
+                    const std::function<double(const ir::Hash&)>& reach = {});
 };
 
 class Lit {
  public:
-  /// Of a frame with an Around. `bytes`: Casting's.
-  static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&, const std::function<std::size_t(const ir::Hash&)>& bytes);
+  /// Of a frame with an Around. `bytes`, `reach`: Casting's.
+  static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&, const std::function<std::size_t(const ir::Hash&)>& bytes,
+                const std::function<double(const ir::Hash&)>& reach = {});
   /// The node of a view over `surfaces`, an engine.surfaces or one of the like; none where nothing is in any light's way.
   /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays. `nearest`: they are a view's nearest see-through
   /// ones, which no key view shows: they take nothing from one.

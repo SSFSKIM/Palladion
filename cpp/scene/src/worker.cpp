@@ -806,7 +806,7 @@ struct Worker::State {
     if (!own) {
       owned_scene();
       rest.reset();
-      o.varies->opening_steps(opening_run);
+      o.varies->opening_steps(t, opening_run);
     } else {
       if (!opened) rest = own->time;  // else a frame that threw left it so
       o.varies->opening_steps(own->time, t, scratch, opening_run);
@@ -1195,7 +1195,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     std::optional<eval::FrameLayers> stand;
     if (!o.e->layers.empty()) stand.emplace(*o.e, frame, shutter, false, &s.layers_kept);
     times = stand ? stand->times() : ev.step_times(frame, shutter);
-    const bool held = !s.plan_within(frame, times);
+    const bool held = !s.plan_within(frame, times) && !o.e->sent_goes_on(times.front(), times.back());
     const std::size_t m = held ? 1 : times.size();
     // Per step the records it keeps; the one scene is moved to each step's instant as the writer
     // reaches it (Stepper).

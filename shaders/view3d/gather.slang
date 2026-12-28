@@ -36,7 +36,7 @@ Asker askerOf(uint2 p, Surface f) {
     o.lobe = lobeOf(o.s);
     o.m = mirrorsOf(o.s, f.flat), o.axes = o.m.axes;
     const uint thing = drawOf(SHADED, f.triangle);
-    o.from = startOf(*camera(), float2(p) + f.place, f, f.normal, g.frame->begins == 0u ? 0.0 : asfloat(words()[g.frame->begins + thing]));
+    o.from = startOf(*camera(), float2(p) + f.place, f, f.normal, leastOf(g.frame->begins == 0u ? 0.0 : asfloat(words()[g.frame->begins + thing]), thing));
     o.moment = g.frame->moves != 0u && (words()[g.frame->moves + (thing >> 5)] >> (thing & 31u) & 1u) != 0u ? g.frame->alone : 0u;
     // A lobe that is narrower has rays of its own in the frame.
     const float mirrors = dot(o.lobe.reflected * o.lobe.bounces, float3(1)), share = mirrors / max(mirrors + dot(o.lobe.matte, float3(1)), 1e-6);
@@ -73,8 +73,8 @@ void bring(inout Brought o, Asker v, uint count, uint first, uint seed, uint tot
             share = v.lobed > 0.0 ? shareOf(v.m, v.s, to, density) : 0.0;
         }
         const float cosine = max(dot(to, v.s.normal), 0.0) / 3.14159265, by = 1.0 / max((1.0 - v.lobed) * max(cosine, .01) + v.lobed * density, 1e-6);
-        const float3 from = v.from.start(place);
-        const Hit h = hitOf(from, to, moment, lobed ? v.s.width : .5);
+        float3 from = v.from.start(place);
+        const Hit h = hitPast(from, to, moment, lobed ? v.s.width : .5, v.from.own, v.from.flat);
         float3 sent = seen.fill.w > 0.0 ? seen.fill.rgb * h.through : c.fill.rgb * h.fill;
         if (h.far < 1e6) sent += leaving(h, from, to, lobed ? v.s.width : 1.0, least, moment, u);
         // What a way that got out stands for: the more of them there are the less of the sky each.

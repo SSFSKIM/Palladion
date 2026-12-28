@@ -98,9 +98,11 @@ struct PackageFacts {
   std::string wears = {};                 // the first surface that wears a shader (wears_a_shader below); "": none
   bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)
   bool draws_3d = false;
+  bool in_world = false;                  // a layer stands in the world
   std::vector<media::PictureFile> pictures = {};  // the files that it names for its pictures
   std::string unfinished = {};            // the first simulation that isn't worked out to its end, and how far it is; "": none
   std::string draft = {};                 // the first that is a draft (Bake.draft); "": none
+  std::string bends = {};                 // the first clear solid that bends light (bends_light below); "": none
   std::vector<std::int64_t> jumps = {};   // eval/watch.h
 };
 PackageFacts facts_of(const dl::PackageFrames&);
@@ -119,6 +121,9 @@ std::string lamp_that_casts(const schema::ScenePackage&);
 // The first surface whose look a shader of the package gives, or that of its inside, as "node 3 ('vase') wears a shader": it has a plain look where
 // the loop's device runs none on a surface (tell_looks).
 std::string wears_a_shader(const schema::ScenePackage&);
+// The first clear solid that bends light, which a `thin` one doesn't, as "node 3 ('tumbler') is a clear solid": it is a film where the loop's
+// device doesn't follow light through it (tell_looks).
+std::string bends_light(const schema::ScenePackage&);
 // Of what a package is the loop's alone here, "" where it is not. The one place that decides it for shadows, which the loop
 // draws only on a device that traces rays, and `traces_rays` is asked only of a package that has some. There the loop draws
 // it by default on every platform, and what it refuses of it stops: the present renderer would leave the shadows out. Any
