@@ -53,7 +53,14 @@ class Copy:
             row = copies.rows[self._number]
             place = list(row.place) if "place" in copies.rows.columns() else [0.0] * 3
         world = [[node.read_world(4 * k + j, captured=copies._vs.captured) for k in range(4)] for j in range(3)]
-        return point(mapped(world, [*place, 0.0][:3]))
+        at = mapped(world, [*place, 0.0][:3])
+        if (how := copies.__dict__.get("_rides")) is not None:
+            from palladion.water.riding import carried
+
+            row = copies.rows._row(self._number)
+            size = next((c.values for c in copies.rows.table.columns if c.name == "size"), None)
+            at = carried(how, list(at), 1.0 if size is None else float(np.max(size[row if isinstance(row, int) else slice(None)][..., :2])))
+        return point(at)
 
     def __iter__(self):  # taken where a point is: `label.next_to(field[17])`
         return iter(self.get_center())

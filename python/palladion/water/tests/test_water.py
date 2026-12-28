@@ -283,3 +283,28 @@ def test_a_sea_kept_from_an_earlier_run_is_the_same_sea(tmp_path, monkeypatch) -
     monkeypatch.setattr(W, "squeezed", lambda *a, **k: pytest.fail("it was kept"))
     again = [wire(foam=foam) for foam in (1.0, .3)] + [wire(spectrum=mine, size=(60, 40))]
     assert first == anew and again == anew and len(set(anew)) == 3
+
+
+def test_copies_ride_a_sea_by_formulas_of_their_rows():
+    """Each row reads the sea's own tiles on the card; a script finds its table as it said it, and one copy can still be asked."""
+    sea = Sea(6, size=(80, 80))
+    spots = pl.Rows(place=np.array([[0., 0, .1], [5, 2, .1], [-7, 3, .1]]), size=np.array([1., 2, .5]), turn=np.array([0., 1, 2]))
+    floes = pl.Copies(pl.Box(2, 1.5, .4), spots).always.float_on(sea)
+    held = pl.Copies(pl.Box(1, 1, .2), pl.Rows(place=np.array([[1., 1, 0], [2, 2, 0]]))).always.float_on(sea, drifts=False)
+    carts = pl.Copies(pl.Box(1, 1, .2), pl.Rows(place=np.array([[1., 1, 0], [2, 2, 0]]))).always.float_on(lambda x, y: .3 * pl.expr.sin(x))
+    mark = pl.Sphere(radius=.1).always.move_to(floes[1])
+    s = scene(sea, floes, held, carts, mark)
+    s.wait(1)
+    columns = spots.table.columns
+    wire = s.to_wire()
+    assert s.to_wire() == wire and wire.count(b"afloat") >= 6
+    assert spots.table.columns is columns and floes.node.by["place"] == "place"
+
+
+@pytest.mark.parametrize("ask, said", [
+    (lambda: pl.Copies(pl.Sphere(), pl.Rows(place=np.zeros((2, 3)))).float_on(Sea(), draught=1), "at once"),
+    (lambda: pl.Copies(lambda r: pl.PointSource(), pl.Rows(place=np.zeros((2, 3)))).float_on(Sea()), "points of light"),
+])
+def test_what_copies_cannot_do_afloat_is_said(ask, said):
+    with pytest.raises(TypeError, match=said):
+        ask()
