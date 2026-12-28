@@ -1,6 +1,7 @@
 // The lamps of a view that engine.lit3d draws, for whatever shades a surface of it: an opaque one from its pixels'
 // surfaces (lit.slang), a transparent one or a card where it is drawn (lit_through.slang), which gets all of their light.
 #pragma once
+#include "palladion/light_colour.slang"
 #include "surfaces.slang"
 #ifdef VIEW_LAYERS
 #include "light/layers.slang"
