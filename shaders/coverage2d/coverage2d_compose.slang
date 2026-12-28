@@ -150,9 +150,21 @@ struct Points {
     }
 };
 
+// A tile's entries as a pixel goes over them, the lowest first. Who takes a tile names its own to the bodies below, so that they are
+// one source whatever a cover comes from; Walk is that of a record.
+interface IWalk {
+    uint count();
+    uint entryAt(uint j);
+    // Whether an entry that is a draw covers the pixel. 0: not. 1: wholly. Else what names its cover to the two below.
+    [mutating] uint next(uint entry);
+    uint coverOf(uint hit);  // the area in 2^-16 | the four positions << 17
+    uint2 maskOf(uint hit);  // of a complex pixel, the 64 samples
+    Row row(uint entry);
+};
+
 // A record as one pixel walks it. An edged entry covers the pixel wholly,
 // not at all, or by a payload.
-struct Walk {
+struct Walk : IWalk {
     uint* record;
     uint entries, first, chunks;  // counts and word offsets in the record
     uint pair, bit, complex;      // the pixel's pair of rows, its bit there, and that pair's complex pixels
@@ -170,8 +182,13 @@ struct Walk {
         edged = 0u;
     }
     bool isComplex() { return ((complex >> bit) & 1u) != 0u; }
+    uint count() { return entries; }
+    uint entryAt(uint j) { return record[first + j]; }
+    uint coverOf(uint hit) { return record[hit]; }
+    uint2 maskOf(uint hit) { return uint2(record[hit], record[hit + 1u]); }
+    Row row(uint entry) { return rowOf(entry); }
 
-    // 0: not covered. 1: wholly. Else the payload's word in the record.
+    // The payload's word in the record.
     [mutating] uint next(uint entry) {
         if ((entry >> 31) == 0u) return 1u;
         const uint chunk = record[chunks + 8u * edged + pair];
@@ -242,6 +259,54 @@ void coverage_flat_ids(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
     if (inside(p)) storeId(p, f.entity);
 }
 
+#ifdef COVERAGE2D_FOUND
+static uint tTrips = 0u, tRead = 0u;  // of a lane: entries gone over, and those of them with a payload
+#endif
+
+// The colour of a pixel that no two edges cross, and what is left at its positions.
+struct Shown {
+    uint4 color;
+    Points at;
+};
+Shown edgedPixel<W : IWalk>(inout W w, uint2 p) {
+    Shown s;
+    s.color = baseColor();
+    s.at.reset();
+    for (uint j = 0u; j < w.count(); ++j) {
+#ifdef COVERAGE2D_FOUND
+        ++tTrips;
+#endif
+        const uint entry = w.entryAt(j);
+        const uint hit = w.next(entry);
+        if (hit == 0u) continue;
+#ifdef COVERAGE2D_FOUND
+        if (hit != 1u) ++tRead;
+#endif
+        let row = w.row(entry);
+        const Drawn d = drawnAt<false, false, false>(row, p);
+        if (unseen(row, d)) continue;
+#if PAINTS
+        const uint v = hit == 1u ? 65536u | (15u << 17) : w.coverOf(hit);
+#ifdef LIGHT
+        s.color = mixedLight(s.color, blend<false>(d.mode, s.color, d.color), v & 0x1FFFFu);
+#else
+        s.color = blend<false>(d.mode, s.color, scaled(d.color, v & 0x1FFFFu));
+#endif
+        s.at.cover(v >> 17, d.keep, row);
+#else
+        if (hit == 1u) {
+            s.color = blend<false>(d.mode, s.color, d.color);
+            s.at.cover(15u, d.keep, row);
+        } else {
+            const uint v = w.coverOf(hit);
+            s.color = blend<false>(d.mode, s.color, scaled(d.color, v & 0x1FFFFu));
+            s.at.cover(v >> 17, d.keep, row);
+        }
+#endif
+    }
+    return s;
+}
+
 void edgedTile<let IDS : bool>(uint3 group, uint q) {
     if (elsewhere(group)) return;
     const uint slot = slotOf(group);
@@ -250,51 +315,15 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
     const uint tile = pair[0];
     const uint2 p = pixelOf(tile, q);
     Walk w = Walk(pair[1], q);
-    const bool mine = !w.isComplex();
 #ifdef COVERAGE2D_FOUND
     foundStart(q);
-    uint read = 0u, trips = 0u;
 #endif
-    if (mine && (kCheck || inside(p))) {
-        uint4 c = baseColor();
-        Points at;
-        at.reset();
-        for (uint j = 0u; j < w.entries; ++j) {
-#ifdef COVERAGE2D_FOUND
-            ++trips;
-#endif
-            const uint entry = w.record[w.first + j];
-            const uint hit = w.next(entry);
-            if (hit == 0u) continue;
-#ifdef COVERAGE2D_FOUND
-            if (hit != 1u) ++read;
-#endif
-            let row = rowOf(entry);
-            const Drawn d = drawnAt<false, false, false>(row, p);
-            if (unseen(row, d)) continue;
-#if PAINTS
-            const uint v = hit == 1u ? 65536u | (15u << 17) : w.record[hit];
-#ifdef LIGHT
-            c = mixedLight(c, blend<false>(d.mode, c, d.color), v & 0x1FFFFu);
-#else
-            c = blend<false>(d.mode, c, scaled(d.color, v & 0x1FFFFu));
-#endif
-            at.cover(v >> 17, d.keep, row);
-#else
-            if (hit == 1u) {
-                c = blend<false>(d.mode, c, d.color);
-                at.cover(15u, d.keep, row);
-            } else {
-                const uint v = w.record[hit];
-                c = blend<false>(d.mode, c, scaled(d.color, v & 0x1FFFFu));
-                at.cover(v >> 17, d.keep, row);
-            }
-#endif
-        }
-        if (inside(p)) store<IDS>(tile, q, p, recordOf(c, at.keep), at.entity, opaqueTile(w.record));
+    if (!w.isComplex() && (kCheck || inside(p))) {
+        const Shown s = edgedPixel(w, p);
+        if (inside(p)) store<IDS>(tile, q, p, recordOf(s.color, s.at.keep), s.at.entity, opaqueTile(w.record));
     }
 #ifdef COVERAGE2D_FOUND
-    foundAdd(trips, read, read, 0u);
+    foundAdd(tTrips, tRead, tRead, 0u);
     foundEnd(q, tile, 0u);
     // A tile with no complex pixel is in no later pass, which would write these.
     uint any = 0u;
@@ -352,6 +381,44 @@ uint pointBits(uint2 m) {
     return bits;
 }
 
+// The same of a pixel that several edges cross.
+Shown complexPixel<W : IWalk>(inout W w, uint2 p) {
+    Shown s;
+    Fragments f;
+    f.reset(baseColor());
+    s.at.reset();
+    for (uint j = 0u; j < w.count(); ++j) {
+#ifdef COVERAGE2D_FOUND
+        ++tTrips;
+#endif
+        const uint entry = w.entryAt(j);
+        const uint hit = w.next(entry);
+        if (hit == 0u) continue;
+#ifdef COVERAGE2D_FOUND
+        tRead += hit == 1u ? 0u : 2u;
+#endif
+        let row = w.row(entry);
+        const Drawn d = drawnAt<false, false, false>(row, p);
+        if (unseen(row, d)) continue;
+#if PAINTS
+        const uint2 m = hit == 1u ? uint2(0xFFFFFFFFu, 0xFFFFFFFFu) : w.maskOf(hit);
+        f.apply<false>(m, d);
+        s.at.cover(pointBits(m), d.keep, row);
+#else
+        if (hit == 1u) {
+            f.applyAll<false>(d);
+            s.at.cover(15u, d.keep, row);
+        } else {
+            const uint2 m = w.maskOf(hit);
+            f.apply<false>(m, d);
+            s.at.cover(pointBits(m), d.keep, row);
+        }
+#endif
+    }
+    s.color = meanOf(f);
+    return s;
+}
+
 // A lane takes every 32nd of the tile's complex pixels.
 void complexTile<let IDS : bool>(uint3 group, uint lane) {
     if (elsewhere(group)) return;
@@ -364,7 +431,7 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
     if (part.x >= part.y) return;
 #ifdef COVERAGE2D_FOUND
     foundStart(lane);
-    uint read = 0u, most = 0u, trips = 0u, batches = 0u;
+    uint read = 0u, most = 0u, batches = 0u;
 #endif
     for (uint n = part.x + lane; n < part.y; n += 32u) {
         const uint q = pixels.at(n);
@@ -374,50 +441,17 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
         if (g.begin + slot == 0u && n == 0u) continue;
 #endif
         Walk w = Walk(pair[1], q);
-        Fragments f;
-        f.reset(baseColor());
-        Points at;
-        at.reset();
+        const Shown s = complexPixel(w, p);
+        if (inside(p)) store<IDS>(tile, q, p, recordOf(s.color, s.at.keep), s.at.entity, opaqueTile(w.record));
 #ifdef COVERAGE2D_FOUND
-        uint here = 0u;
         ++batches;
-#endif
-        for (uint j = 0u; j < w.entries; ++j) {
-#ifdef COVERAGE2D_FOUND
-            ++trips;
-#endif
-            const uint entry = w.record[w.first + j];
-            const uint hit = w.next(entry);
-            if (hit == 0u) continue;
-#ifdef COVERAGE2D_FOUND
-            here += hit == 1u ? 0u : 2u;
-#endif
-            let row = rowOf(entry);
-            const Drawn d = drawnAt<false, false, false>(row, p);
-            if (unseen(row, d)) continue;
-#if PAINTS
-            const uint2 m = hit == 1u ? uint2(0xFFFFFFFFu, 0xFFFFFFFFu) : uint2(w.record[hit], w.record[hit + 1u]);
-            {
-                f.apply<false>(m, d);
-#else
-            if (hit == 1u) {
-                f.applyAll<false>(d);
-                at.cover(15u, d.keep, row);
-            } else {
-                const uint2 m = uint2(w.record[hit], w.record[hit + 1u]);
-                f.apply<false>(m, d);
-#endif
-                at.cover(pointBits(m), d.keep, row);
-            }
-        }
-        if (inside(p)) store<IDS>(tile, q, p, recordOf(meanOf(f), at.keep), at.entity, opaqueTile(w.record));
-#ifdef COVERAGE2D_FOUND
-        read += here;
-        most = max(most, here);
+        read += tRead;
+        most = max(most, tRead);
+        tRead = 0u;
 #endif
     }
 #ifdef COVERAGE2D_FOUND
-    foundAdd(trips, read, most, batches);
+    foundAdd(tTrips, read, most, batches);
     foundEnd(lane, tile, 4u);
 #endif
 }
