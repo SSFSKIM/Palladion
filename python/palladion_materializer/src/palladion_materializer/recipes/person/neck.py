@@ -186,6 +186,7 @@ class Neck:
     cloth: np.ndarray  # how far out the clothes lie, nan where there are none
     top: np.ndarray  # (AROUND,): how high they come
     into: np.ndarray  # how far under them each place is
+    hood: np.ndarray | None = None  # (AROUND,): 1 where what is worn there is over the head, and not about the neck
 
     def at(self, values: np.ndarray, way: np.ndarray, high: np.ndarray) -> np.ndarray:
         """Values of the grid at places by their way round and height."""
@@ -339,7 +340,7 @@ def made(fan: Fan, marks: Marks, head: Surface, of_head: np.ndarray, body: Surfa
     has = np.isfinite(top) & ~(b.is_(HAIR) & (high < np.where(np.isfinite(top), top, 9)[:, None] + .25 * wide) & (high > np.where(np.isfinite(top), top, 9)[:, None])).any(1)
     has = has if has.sum() > 8 else np.isfinite(top)
     rim = np.interp(way_, way_[has], top[has], period=2 * np.pi) if has.any() else np.zeros(AROUND)
-    return Neck(fan, way_, high_, far, keep, line, np.where(cloth, b.far, np.nan), gaussian_filter1d(rim, 6, mode="wrap"), into * wide), h, b
+    return Neck(fan, way_, high_, far, keep, line, np.where(cloth, b.far, np.nan), gaussian_filter1d(rim, 6, mode="wrap"), into * wide, gaussian_filter1d(hood * 1.0, 4, mode="wrap")), h, b
 
 
 def surface(neck: Neck, wide: float) -> Surface:
@@ -449,8 +450,9 @@ def of_head(rest: Surface, what: np.ndarray, neck: Neck, seen: Hit, wide: float)
     even = (cloth > 0) * 1.0
     for _ in range(2):
         even = smoothed((even > .5) * 1.0, mean, 30)
-    # Well over the neck, where only a hood ends it, skin has an even edge, and not the lip that a mesh has between the two.
-    k = (1 - step(smoothed(what[:, HAIR], mean, 4), .1, .3)) * step(over / wide, .08, .25)
+    # In a hood, over the neck's end, skin has an even edge, and not the lip that a mesh has between the two. At a collar the neck waits for all of it.
+    k = (1 - step(smoothed(what[:, HAIR], mean, 4), .1, .3)) * step(over / wide, -.02, .06)
+    k = k * (step(neck.at(neck.hood, way, high), .3, .7) if neck.hood is not None else 0)
     cloth = cloth * (1 - k) + (even - .12) * k
     skin = np.where(what[:, SKIN] > what[:, HAIR], np.minimum(-over / (.04 * wide), 1 - (far - neck.at(np.nan_to_num(seen.far, nan=9.0), way, high)) / (.03 * wide)), -1.0)
     level = np.maximum(4 * cloth, np.clip(skin, -1, 1))
