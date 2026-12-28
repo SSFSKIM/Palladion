@@ -36,8 +36,9 @@ constexpr uint32_t kMostPlaces = 1 << 14;  // one pass writes: as many as thousa
 // It names the pictures that the package's shaders make for the node too, whose addresses it writes, and then those that draw the
 // frame's blurred pictures (drawn_soft.h), each kind's last port. A kind that draws such pictures itself has that one port alone.
 graph::PassTemplate places_pass(gpu::DeviceClass, uint32_t paints, uint32_t places, const graph::NodeShape& shape);
-// The uses of the shaders' pictures, by a pass that draws with them.
-void read_shaded(graph::PassTemplate&, const graph::NodeShape&);
+// The uses of those pictures: of the places pass, and of every pass that reads the places, for it reads the pictures at the addresses
+// in them. One that says nothing of them reads what another slot has written there since: their memory is given on after their last use.
+void read_placed(graph::PassTemplate&, const graph::NodeShape&);
 std::string shaded_error(const regions::FrameContext&, std::span<const graph::Node* const>);  // empty: the graph and the frame's data agree on them
 std::vector<uint64_t> front_slots(const bin::Upload&);  // the bytes that the front passes take for it, by buffer
 gpu::ComputePipelineDesc places_kernel(std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules);

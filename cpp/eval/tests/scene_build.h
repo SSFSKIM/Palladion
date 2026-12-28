@@ -110,6 +110,18 @@ inline std::vector<std::uint8_t> image_data(std::uint32_t width, std::uint32_t h
   return finish(fbb, S::CreateImageDataDirect(fbb, width, height, &pixels));
 }
 
+/// A blob of 32 bytes `k`, and an ImageData that names it as its file. None of these opens it.
+inline S::BlobDigest blob_digest(std::uint8_t k) {
+  std::array<std::uint8_t, 32> bytes;
+  bytes.fill(k);
+  return S::BlobDigest(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(bytes));
+}
+inline std::vector<std::uint8_t> image_file(std::uint32_t width, std::uint32_t height, std::uint8_t k, bool opaque) {
+  flatbuffers::FlatBufferBuilder fbb;
+  const S::BlobDigest file = blob_digest(k);
+  return finish(fbb, S::CreateImageDataDirect(fbb, width, height, nullptr, nullptr, 0, nullptr, &file, opaque));
+}
+
 /// An ImageData of numbers, `channels` a pixel.
 inline std::vector<std::uint8_t> number_data(std::uint32_t width, std::uint32_t height, std::uint8_t channels, const std::vector<std::uint16_t>& numbers) {
   flatbuffers::FlatBufferBuilder fbb;
@@ -282,6 +294,14 @@ struct Package : Scene {
     k.Set(std::move(p));
     return add(std::move(k), parent, "ImagePaint");
   }
+  /// One more blob, after those that there are: its place, which is one less than the byte that it is named by (blob_digest).
+  std::uint32_t blob(const std::string& role) {
+    auto b = std::make_unique<S::BlobT>();
+    b->digest = std::make_unique<S::BlobDigest>(blob_digest(std::uint8_t(pkg->blobs.size() + 1)));
+    b->role = role;
+    pkg->blobs.push_back(std::move(b));
+    return std::uint32_t(pkg->blobs.size() - 1);
+  }
   /// A Footage of a file of 120 frames at 30 a second, 64 by 36, and an ImagePaint that shows node `of`.
   std::uint32_t footage(std::uint32_t parent = 0, std::function<void(S::FootageT&)> with = {}) {
     S::FootageT f;
@@ -289,12 +309,7 @@ struct Package : Scene {
     f.file->blob = std::uint32_t(pkg->blobs.size());
     f.file->frames = 120, f.file->rate = std::make_unique<S::Rational>(30, 1), f.file->width = 64, f.file->height = 36;
     f.file->primaries = 1, f.file->transfer = 1, f.file->matrix = 1;
-    std::array<std::uint8_t, 32> bytes;
-    bytes.fill(std::uint8_t(pkg->blobs.size() + 1));
-    auto blob = std::make_unique<S::BlobT>();
-    blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(bytes));
-    blob->role = "footage";
-    pkg->blobs.push_back(std::move(blob));
+    blob("footage");
     if (with) with(f);
     S::NodeKindUnion k;
     k.Set(std::move(f));
