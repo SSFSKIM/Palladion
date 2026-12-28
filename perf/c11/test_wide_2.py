@@ -79,6 +79,8 @@ def test_the_wait_is_shared_out_between_the_engine_and_the_authors():
     then, before, again, now = middle(BEFORE, BEFORE), middle(BEST_BEFORE, BEST_BEFORE), middle(AGAIN, AGAIN), middle(TIMES, FILMS)
     assert [round(v) for v in (then, before, again, now)] == [12, 11, 29, 158] and round(now/then) == 13 and round(again/then, 1) == 2.5 and round(now/again) == 5
     assert "take 29 s for their first video by the fifty-second (the median of twelve) and took 11 s by the fifty-first" in flat() and "thirteen times as long" in flat()
+    longer = sorted(r for f in AGAIN if (r := AGAIN[f]["first"]["seconds"]/BEST_BEFORE[f]["first"]["seconds"]) > 1.1)
+    assert (len(longer), f"{longer[0]:.1f}", f"{longer[-1]:.0f}") == (8, "1.7", "6") and "eight of the first twelve take 1.7 to 6 times as long" in (wide.HERE.parent/"README.md").read_text()
     building = [rows["buildings_and_cities"]["first"]["seconds"] for rows in (AGAIN, BEST_BEFORE)]
     assert f"buildings {building[0]:.0f} s where it was {building[1]:.0f}" in flat()
 
