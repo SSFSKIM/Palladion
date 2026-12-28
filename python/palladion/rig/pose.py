@@ -89,7 +89,10 @@ class Controls:
         where they stand whatever the body does; of a joint there are two of, x is outwards.
         `{"right hand": "fist"}` is a drawing, `{"mouth": {"oh": .6}}` some way to one from the first; `{"face": "happy"}` is
         an expression and `{"face": {"happy": .5, "surprised": .3}}` some way to two. `{"right hand": {"at": (2, 1)}}` is where a hand, a
-        foot or a mark is (`places`), `{"gaze": {"at": clock, "head": .3}}` what the eyes are on and how much of the way the head goes with them. What comes later in the dict goes over what came before. `figure`: whose pose it is; its own points
+        foot or a mark is (`places`), `{"gaze": {"at": clock, "head": .3}}` what the eyes are on and how much of the way the head goes with them.
+        `{"left shoulder": {"against": door}}` has the outline of what is drawn there lie on a straight side of a thing, or `{"head": {"against": her["left shoulder"]}}` on somebody, wherever that goes: the body leans and bends
+        to it and the feet stay (`against`); `None` leaves it. Beside it, 0 to 1: "pushes", how hard it works at what is to move, and "rubs", how much what slides along there is held back; `"moves": True` has the thing go before it.
+        What comes later in the dict goes over what came before. `figure`: whose pose it is; its own points
         are meant by their names, and so by a copy's pose for the copy's. `"sit"` alone is how the figure stands in its drawings of that name (`stances`), and what is
         said `beside` it is from there: a turn and a shift are so much more, a stretch so many times what it is, a place and a drawing as said."""
         if isinstance(says, str) and says in self.stances:

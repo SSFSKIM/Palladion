@@ -48,13 +48,13 @@ def misses(act, only: Mapping | None = None) -> dict:
                 out[hand, t] = off
     for name in dict.fromkeys(c[0] for p in act._poses.values() for c, v in p.items() if c[1] == "rests" and v == 1):
         for t in (t for t in moments if act._poses[t].get((name, "rests")) == 1 and (only is None or (name, t) in only)):
-            far, long = figure._short_of(name, _instead(figure, ways, t))
+            far, long = figure._short_of(name, instead(figure, ways, t))
             if far > SEEN * long:
                 out[name, t] = far, long
     return out
 
 
-def _instead(figure, ways: Mapping, t: float) -> dict:
+def instead(figure, ways: Mapping, t: float) -> dict:
     """What the figure's values are at a second of an act."""
     return {figure._said[k].node.read("value", 0).owner: float(w(np.array([t]))[0]) for k, w in ways.items() if k in figure._said}
 
@@ -68,7 +68,7 @@ def _off(figure, hand: str, ways: Mapping, t: float) -> tuple[float, float]:
     turn, part = node.read("angle"), figure._reaching(hand).get("part", (0.0, 0.0))
     c, d = X.cos(turn), X.sin(turn)
     at = [node.read("translation", i) + v for i, v in enumerate((c * part[0] - d * part[1], d * part[0] + c * part[1]))]
-    x, y, tx, ty, much, a, b, m, n = now([*at, *to, much, *world], "where a hand is", instead=_instead(figure, ways, t)).tolist()
+    x, y, tx, ty, much, a, b, m, n = now([*at, *to, much, *world], "where a hand is", instead=instead(figure, ways, t)).tolist()
     figure._unsettled = unsettled
     long = sum(math.hypot(*s.bone(j)) for j in (hand, s.parent[hand]))
     dx, dy = tx - x, ty - y
