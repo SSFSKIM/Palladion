@@ -105,7 +105,7 @@ inline void register_overlay(Registry& r, bool tiled) {
 /// `last`: what is done to it when all is there.
 inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool raster = true, bool tiled = false,
                                                        const ShutterOptions& shutter = {}, bool both_sorts = false,
-                                                       std::optional<bool> beside = {}, bool codes = false, void (*last)(Registry&) = nullptr, bool air = false) {
+                                                       std::optional<bool> beside = {}, bool codes = false, bool air = false, void (*last)(Registry&) = nullptr) {
   Registry r;
   register_today_kinds(r);
   exprnodes::register_kind(r);
