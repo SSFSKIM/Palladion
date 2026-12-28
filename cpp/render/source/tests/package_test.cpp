@@ -42,6 +42,7 @@
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "scene_build.h"
+#include "table_build.h"
 
 namespace palladion::render::source::test {
 namespace {
@@ -1317,6 +1318,37 @@ TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
       // The mean over the shutter, which is what the lamp gives in its middle, a quarter of a frame after its opening.
       if (!small && flickers) EXPECT_NEAR(d->scene3->lamps[0].value.at(0).strength, 325, 1e-2);
     }
+}
+
+// Things that are copied leave a dense surface beside them at its two moments, whether their rows stand still or move.
+TEST_F(PackageTest, CopiesAskForNoMoreMoments) {
+  for (const bool go : {false, true}) {
+    eval::test::Rows p;
+    p.t().root = p.frames(10);
+    p.camera();
+    p.light(0, schema::LightKind::Directional);
+    const auto u = p.b.param(0), v = p.b.param(1), none = p.b.constant(0);
+    p.surface(0, u, v, u * v * p.b.time(), 400);
+    const auto rows = p.table(2);
+    if (go) p.formula(rows, "at", {p.b.time(), none, none}, eval::test::Kind::Place);
+    else p.constants(rows, "at", eval::test::Kind::Place, 3, {0, 0, 0, 1, 0, 0});
+    p.constants(rows, "turn", eval::test::Kind::Turn, 4, {0, 0, 0, 1, 0, 0, 0, 1});
+    p.constants(rows, "size", eval::test::Kind::Number, 1, {1, 1});
+    schema::CopiesT c;
+    c.table = rows, c.place = 0, c.turn = 1, c.size = 2;
+    schema::NodeKindUnion kind;
+    kind.Set(std::move(c));
+    p.mesh(p.add(std::move(kind), 0, "Copies"));
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
+    ASSERT_TRUE(d) << eval::test::messages(diag);
+    ASSERT_TRUE(std::ranges::any_of(d->scene3->runs, [](const auto& placed) { return placed.run->copied; }));
+    EXPECT_EQ(scene::scene3_steps(*d), 2u) << (go ? "moving" : "still");
+  }
 }
 
 // Light that shines between the two moments alone is in neither of their descriptions, nor what stands in its way: a frame that has

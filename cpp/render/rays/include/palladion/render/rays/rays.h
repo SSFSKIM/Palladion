@@ -124,8 +124,15 @@ struct CopiesOf {
   std::uint32_t first;            // its first instance, which others may have with it: of a row, at most one of them shows
   std::uint32_t index, what;      // Placed's
   std::uint32_t work;             // of Casters::works
+  // Of a frame of two moments (Choice::between), those are of the nearer step, and these of the other one; with how much of the way
+  // from the first to the last has gone by, under 0 before that and over 1 after it. A row that both show is there as scene::Between
+  // has it, and one that the nearer one alone shows stays (view3d/between.slang).
+  std::uint32_t other, other_which;
+  float gone;
+  std::uint32_t alone;  // 1: nothing of it is in between
+  float other_space[12], other_below[12];
 };
-static_assert(sizeof(CopiesOf) == 128);
+static_assert(sizeof(CopiesOf) == 240);
 
 /// A formula surface's points in the product that has them.
 struct Sheet {
