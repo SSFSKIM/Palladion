@@ -121,7 +121,8 @@ python3 -u cpp/render/source/tests/steps.py build/steps --films recap_native pai
 
 It builds the packages itself, unless `--packages DIR` holds them. It begins nothing that would end after its minutes, and
 writes `steps.json` (everything) and `steps.txt` (the tables) again after every film; `left_out` names what had no time.
-Its programs share the pipelines that they make (`PLD_PIPELINE_CACHE`), as a daemon's jobs do, so only the first ones compile.
+Its programs share the pipelines that they make (`PLD_PIPELINE_CACHE`), as a daemon's jobs do, so only the first ones compile;
+`--pipelines DIR` finds what `pld-source-warm` left there (by `PLD_OVERLAY`, once for each executor).
 The tables have the slowest lap in brackets behind each middle. The commit stands at the top, with how the machine was kept
 awake (`caffeinate`, by the script itself). `load` and `heat` stand beside each film: the load average, and macOS's own thermal
 pressure (0 nominal, 1 moderate, 2 heavy, 3 trapping), the most that was read after its runs in flight. It tells no

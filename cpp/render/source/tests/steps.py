@@ -141,24 +141,28 @@ class Runs:
         self.out, self.args, self.began, self.n = out, args, time.monotonic(), 0
         self.end = self.began + 60 * args.minutes
         self.start = 6.0  # seconds that a program takes beside its measured stretch, as the last ones did
-        (out / "pipelines").mkdir()
+        self.pipelines = (args.pipelines or out / "pipelines").resolve()
+        self.pipelines.mkdir(parents=True, exist_ok=True)
 
     def left(self):
         return self.end - time.monotonic()
 
     def program(self, name, argv, likely, hashes=False, first=0, seconds=None):
         """Runs one of this build's programs, if the time that it is likely to take beside its start is there, and gives its result."""
-        if self.left() < likely + self.start + 5:
+        if self.left() < 1.25 * likely + 1.5 * self.start + 5:
             raise Late
         began = time.monotonic()
         self.n += 1
         path = self.out / f"{self.n:03}-{name}.json"
-        env = dict(rate.environment(False, self.out, copy=False), PLD_FIRST=str(first), PLD_PIPELINE_CACHE=str(self.out / "pipelines"),
+        env = dict(rate.environment(False, self.out, copy=False), PLD_FIRST=str(first), PLD_PIPELINE_CACHE=str(self.pipelines),
                    **({"PLD_HASHES": "1"} if hashes else {}), **({"PLD_SECONDS": str(seconds)} if seconds else {}),
                    **(rate.lavapipe() if self.args.cpu else {}))
         argv = [str(path) if a is Ellipsis else str(a) for a in argv]
         with path.with_suffix(".log").open("w") as log:
-            code = subprocess.run(argv, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=max(1, self.left())).returncode
+            try:
+                code = subprocess.run(argv, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=max(1, self.left())).returncode
+            except subprocess.TimeoutExpired:  # it took longer than was likely, and the time is over
+                raise Late from None
         if code:
             raise RuntimeError(f"{path.stem}: exit {code}: {path.with_suffix('.log').read_text()[-1200:]}")
         got = json.loads(path.read_text())
@@ -346,6 +350,7 @@ def main():
     parser.add_argument("--frames", type=int, help="at most so many of a film: a check, not a rate")
     parser.add_argument("--no-encode", action="store_true", help="no finished files")
     parser.add_argument("--packages", type=Path, help="built ones: NAME.pldn and NAME.json there are taken as they are, and others are put there")
+    parser.add_argument("--pipelines", type=Path, help="a directory where another run or pld-source-warm left the pipelines it made")
     parser.add_argument("--build-only", action="store_true", help="the packages alone, into --packages")
     parser.add_argument("--cpu", action="store_true", help="on lavapipe: a check of the program")
     args = parser.parse_args()
@@ -364,9 +369,9 @@ def main():
                   sizes={h: {} for h in sizes}, left_out=[], failed=[])
 
     def save():
-        for name, text in (("steps.json", json.dumps(report) + "\n"), ("steps.txt", tables(report))):
+        for name, text in (("steps.json", lambda: json.dumps(report) + "\n"), ("steps.txt", lambda: tables(report))):
             fresh = out / f".{name}"
-            fresh.write_text(text)
+            fresh.write_text(text())
             fresh.replace(out / name)
 
     with tempfile.TemporaryDirectory(prefix="n5-steps-") as scratch:
@@ -404,7 +409,7 @@ def main():
                 what(row)
             except Late:
                 report["left_out"].append(f"{name} at {height}p" + (" (in part)" if row else ""))
-            except (RuntimeError, ValueError, KeyError, OSError, subprocess.SubprocessError) as e:
+            except Exception as e:  # one film's trouble costs no other its place
                 report["failed"].append(f"{name} at {height}p: {type(e).__name__}: {str(e)[-1000:]}")
                 print("failed:", report["failed"][-1], flush=True)
             row.update(seconds=round(time.monotonic() - began, 1), load=round(os.getloadavg()[0], 1), heat=heat(), start_s=round(runs.start, 1))
