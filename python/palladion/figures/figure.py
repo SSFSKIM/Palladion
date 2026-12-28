@@ -1746,13 +1746,12 @@ class Figure:
             soon = np.minimum(said[name] * course.steps, 1.0)
             for limb in course.limbs:
                 ends[limb] = np.maximum(ends.get(limb, 0.0), soon * soon * (3 - 2 * soon))
-        for (limb, a), at in puts.items():  # a foot that the one has elsewhere than the other steps there, and isn't pushed over the ground
-            for b in others[:others.index(a)]:
-                d = at * said[b][:, None] - puts.get((limb, b), 0.0) * said[a][:, None]
-                ends[limb, "move"][:, 2] += STEPS_OVER * 4 * np.sqrt((d[:, 0] ** 2 + d[:, 1] ** 2) + 1e-12) / np.maximum(both, 1e-9)
-            for b in others[others.index(a) + 1:]:
-                if (limb, b) not in puts:
-                    ends[limb, "move"][:, 2] += STEPS_OVER * 4 * np.sqrt((at[:, 0] ** 2 + at[:, 1] ** 2) + 1e-12) * said[b] / np.maximum(both, 1e-9)
+        shares = {name: said[name] / np.maximum(both, 1e-9) for name in others} if puts else {}
+        for limb in dict.fromkeys(limb for limb, _ in puts):  # a foot that the one has elsewhere than the other steps there, and isn't pushed over the ground
+            for i, a in enumerate(others):
+                for b in others[:i]:
+                    d = puts.get((limb, a), np.zeros((n, 3))) * shares[b][:, None] - puts.get((limb, b), np.zeros((n, 3))) * shares[a][:, None]
+                    ends[limb, "move"][:, 2] += STEPS_OVER * 4 * np.sqrt(d[:, 0] ** 2 + d[:, 1] ** 2 + 1e-12)
         off = [said[name] for name in said if self.card.courses[name].settles and name != "eats"]
         lies = np.minimum(sum(off), 1.0) if off else 0.0
         return ends, lies

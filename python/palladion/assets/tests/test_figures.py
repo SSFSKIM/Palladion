@@ -314,6 +314,13 @@ def test_from_sitting_to_lying_it_goes_down_and_not_twice_as_far(scene):  # noqa
     assert min(ends) - .02 < between.min() and between.max() < max(ends) + .1
 
 
+def test_one_who_will_sit_and_lie_stands_on_its_feet_before(scene):  # noqa: F811
+    F = P.Figure(asked(scene, "four-legged")).plain
+    S, stood = F.posed({"stands": {}, "sits": {"sits": 1}, "lies": {"lies": 1}, "eats": {"eats": 1}}), F.state({})
+    for limb in F.card.limbs.values():
+        assert np.linalg.norm(S.matrix(limb.bones[-1])[0, :3, 3] - stood.matrix(limb.bones[-1])[0, :3, 3]) < 1e-3
+
+
 def test_a_leg_between_two_ways_to_fold_goes_on_without_a_leap(scene):  # noqa: F811
     F = P.Figure(asked(scene, "four-legged")).plain
     S = F.act({0: {"sits": 1}, 2: {"sits": 0, "lies": 1}}, alive=0).state(np.linspace(0, 2.2, 89))
