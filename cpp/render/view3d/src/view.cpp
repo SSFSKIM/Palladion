@@ -2543,7 +2543,7 @@ bool draw(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipelines& p
   return draw_chunks(c, e, pipelines, push, f, all, Copied::SeenThrough, first, step);
 }
 
-void record_build(RecordContext& c, const raster_step::Pipelines& meshes, gpu::Pipeline* cards, U view, U step, const raster_step::Target& t, bool blended, bool lit) {
+void record_build(RecordContext& c, const raster_step::Pipelines& meshes, gpu::Pipeline* cards, U view, U step, const raster_step::Target& t, bool blended, bool lit, const WaysOf& ways) {
   const auto& f = frame(c.frame);
   auto* e = c.list.render(c.pass, {&raster_step::kOverOpaque, 1}, {0, 0, c.width + 2 * t.margin, c.height + 2 * t.margin});
   if (!e) return;
@@ -2556,6 +2556,7 @@ void record_build(RecordContext& c, const raster_step::Pipelines& meshes, gpu::P
   e->bump({8, view * sizeof(Header), pool_words(c.sizes, c.tmpl.uses[9].slot.index), 8, 0, gpu::BumpForm::Guarded});
   const ChunkRange all[] = {f.translucent()};
   const auto listed = f.listed();
+  if (ways && !(push.glyphs = ways(*e))) return;  // a mesh has no glyphs
   if (!draw_chunks(c, *e, meshes, push, f, blended ? std::span<const ChunkRange>(listed) : std::span<const ChunkRange>(all), Copied::SeenThrough, kGlassUses + lit, step)) return;
   if (!f.view3d.glyphs.empty()) {
     push.glyphs = addr(2), push.curves = addr(3), push.words = addr(4);

@@ -13,7 +13,10 @@ static const uint PLAIN = 5u;        // in each of two views all of it moves as 
 static const uint COVERED = 6u;      // nothing but cards is seen
 static const uint AMONG_CARDS = 7u;  // something of the views may lie before one of them
 static const uint AMONG_STILL = 8u;  // the same where neither they nor the views' things move
-static const uint kKinds = 9u;
+// Only where some see-through surfaces part from others, for the tiles that would be GLASS:
+static const uint PARTED = 9u;       // each is looked up by its own motion, and the picture is made at the moments that takes. What marks a tile for
+                                     // it is no part of the kind: other reasons for more moments than the views' instants can be added (csKinds)
+static const uint kKinds = 10u;
 
 // A tile's word: the instants of each view in the first two bytes; for each view that its solid light moves as one (1) and
 // that its transparent light does (2), from bit 16; what follows here; and its kind.
@@ -63,5 +66,5 @@ uint withCards(uint kind, uint cards) {
 // Its list, and so its kernel: the kinds once more for the tiles that no overlay has anything in at any moment. A kernel that
 // merely contains the code for an overlay takes 1.4 to 1.9 times as long (L4) where there is none. A tile with cards is never
 // one of those (`word` has kOverCards then).
-static const uint kTileLists = 18u;  // 2 kKinds
-uint listOf(uint word, uint kind, bool bare) { return bare && (word & kOverCards) == 0u && kind < COVERED ? kKinds + kind : kind; }
+static const uint kTileLists = 20u;  // 2 kKinds
+uint listOf(uint word, uint kind, bool bare) { return bare && (word & kOverCards) == 0u && (kind < COVERED || kind == PARTED) ? kKinds + kind : kind; }

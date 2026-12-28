@@ -4,6 +4,10 @@
 import palladion.shader;
 #endif
 #include "tier1_geometry.slang"
+#if defined(VIEW_LIT_THROUGH) && !defined(VIEW_GATED) && !defined(VIEW_AIR)
+#define KEEP_WAYS  // engine.shutter.glass'
+#include "through_ways.slang"
+#endif
 #include "tier1_abuf.slang"
 
 [shader("vertex")]
@@ -82,6 +86,9 @@ void see(VSOut i, bool front, uint coverage) {
 #endif
     bool shown;
     const float4 seen = seeColour(i, front, m, shown);
+#ifdef KEEP_WAYS
+    if (kWays) sWay = throughWay(i.triangle, i.pos.xy, float2(gScene.step.size.xy));
+#endif
     keepSeen(i, seen, dp, m, shown);
 }
 // Metal: once for each covered sample from its first atomic on, so the first of them alone keeps it (tier1_build.slang). No depth

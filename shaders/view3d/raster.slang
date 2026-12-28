@@ -11,7 +11,7 @@ struct Raster {
     Mesh* meshes;
     uint first;  // one less than the number of the command's first triangle; of cards, the first vertex
     uint bits;
-    CardGlyph* glyphs;
+    [MayBeNullIn("fsSee fsSeeGated")] CardGlyph* glyphs;  // of meshes, where kWays: through_ways.slang's
     float4* curves;
     uint* words;
     Atomic<uint>* heads;

@@ -275,6 +275,42 @@ double longest_way(const regions::Box& box, const float (&mvp)[16], U width, U h
   return longest;
 }
 
+// ShutterData::parts, of one view: by how far the ways lie apart that the corners of the see-through draws' boxes go. In the frame's px.
+bool may_part(const FrameData& f, std::span<const DrawMotion> motions, const Part& part, const ClipOf& clip) {
+  const auto& scene = *f.source->scene3;
+  const double limit = parts_limit(f.width, f.height);
+  double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
+  const auto take = [&](double x, double y) {
+    lo[0] = std::min(lo[0], x), hi[0] = std::max(hi[0], x), lo[1] = std::min(lo[1], y), hi[1] = std::max(hi[1], y);
+  };
+  const auto still = [&](U draw) { return std::ranges::all_of(std::as_bytes(motions.subspan(draw, 1)), [](std::byte b) { return b == std::byte{}; }); };
+  for (const auto& placed : scene.runs)
+    for (U i = placed.run->opaque; i < placed.run->draws.size(); ++i) {
+      const U draw = placed.first + i;
+      const auto& d = placed.run->draws[i];
+      const bool changing = changes(d);
+      if (!changing && still(draw)) {
+        take(0, 0);
+        continue;
+      }
+      if (changing || d.copied || f.view3d.list->surface(draw)) return true;  // where its places are the processor doesn't know
+      float to[16];
+      std::ranges::copy(clip(d.model[d.model.size() == 1 ? 0 : part.step]), to);
+      const auto& end = motions[draw].end;
+      longest_way(f.mesh(draw).bounds, to, f.width, f.height, [&](double x, double y, double z) {
+        const auto a = shift(end[0][0], end[0][1], end[0][2], x, y, z), b = shift(end[1][0], end[1][1], end[1][2], x, y, z);
+        take((b[0] - a[0]) * part.scale, (b[1] - a[1]) * part.scale);
+        return 0.;
+      });
+      if (std::hypot(hi[0] - lo[0], hi[1] - lo[1]) > limit) return true;
+    }
+  for (const auto& card : f.view3d.cards) {
+    if (!still(card.draw)) return true;
+    take(0, 0);
+  }
+  return std::hypot(std::max(hi[0] - lo[0], 0.), std::max(hi[1] - lo[1], 0.)) > limit;
+}
+
 // The boxes in the scene's space of what stands still, and round them the boxes of sixteen that follow one another, and of
 // sixteen of those, up to one. All of it has one motion, and the longest way in a box is no shorter than in one within it: where a
 // box asks for no wider margin than there is, nothing in it does (longest_way's round_others). A frame has thousands, and a few boxes answer for them.
@@ -990,8 +1026,9 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     return;
   }
   if (pass == MotionOfGlass) {
-    const GlassPush p{address(SlotRef::own(slot(view, Motions))), width, height, part(view, steps).scale, tolerance(c.height), address(SlotRef::own(Own)) + own_lists,
-                      address(SlotRef::own(glass.shared(Seen))), range, 0, handle(glass.layer(view, GlassNear)), handle(slot(view, Motion)), handle(glass.layer(view, GlassMotion)), handle(glass.shared(Shapes))};
+    const GlassPush p{.draws = address(SlotRef::own(slot(view, Motions))), .width = width, .height = height, .scale = part(view, steps).scale, .tolerance = tolerance(c.height),
+                      .own = address(SlotRef::own(Own)) + own_lists, .seen = address(SlotRef::own(glass.shared(Seen))), .range = range, .near = handle(glass.layer(view, GlassNear)),
+                      .solid = handle(slot(view, Motion)), .motion = handle(glass.layer(view, GlassMotion)), .shapes = handle(glass.shared(Shapes))};
     e->dispatchIndirect(c.pipelines[CsGlassMotion], &p, sizeof p, use(SlotRef::own(glass.shared(Seen))), 0);
     e->end();
     return;
@@ -1236,6 +1273,7 @@ Params params_of(const void* frame, U width, U height, U steps, const ShutterOpt
   const auto& f = regions::FrameContext::from(frame);
   const float scale = float(f.height()) / 2160;  // the distances are a 4K picture's
   Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, 4, kViews, with.follows ? kFollows : 0, with.fits, (width - f.width()) / 2, 2 * scale, 0, {}, {}, {}, kApartOnScreen, kSlow, std::max(1.F, float(std::min(f.width(), f.height())) / 1080), 0};
+  p.parts = float(parts_limit(f.width(), f.height()));
   if (f.settings.moving_places == schema::MovingPlaces::full) p.slow = std::numeric_limits<float>::max();
   if (f.settings.moving_places == schema::MovingPlaces::none) p.slow = 0;
   const auto& eye = camera_of(frame, part(0, steps).step);
@@ -1285,6 +1323,22 @@ CopiedChunks copied_chunks(const RecordContext& c, const gpu::PassEncoder& e) {
   const Address product = e.address(Named{c}.use(SlotRef::input(Surfaces, std::int32_t(list.size()) - 1)));
   return {view.chunk_count(), product + 4 * Address(Copies::of_frame(c.frame, view).head.chunks_at)};
 }
+std::optional<ChangingShape> changing_shape(RecordContext& c, const gpu::PassEncoder& e, U draw, const Part& p, U port, Address ends) {
+  const auto& data = *regions::FrameContext::from(c.frame).producers.view;
+  const auto& list = c.nodes.front()->inputs.at(port);
+  const auto* surface = data.view3d.list->surface(draw);
+  std::size_t same = 0;
+  while (list[same].node != list[surface->group].node) ++same;
+  const Address streams = e.address(c.use(SlotRef::input(port, std::int32_t(same))));
+  Address corners = streams + surface->triangles(p.step);
+  if (surface->is_mesh()) {
+    const gpu::Pin faces = data.residents()->pin(c, data.residence->faces.at(surface->faces));
+    if (!faces.ok()) return {};
+    corners = faces.address;
+  }
+  const U steps = data.view3d.steps3d;
+  return ChangingShape{ends, streams + surface->vertices(p.step), streams + surface->vertices(p.from), streams + surface->vertices(p.to), corners, steps == 3 ? 1.f : steps == 2 ? .5f : 0.f};
+}
 void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, gpu::Pipeline* copies, U view, U steps, U width, U height, bool translucent, U under) {
   const auto& f = regions::FrameContext::from(c.frame);
   const auto& s = *f.producers.shutter;
@@ -1295,29 +1349,19 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, gpu::Pipeline* cop
   const bool any = std::ranges::any_of(s.changing, [&](U draw) { return f.description->scene3->draw(draw).translucent == translucent; });
   auto* e = c.list.render(c.pass, targets, s.changing.empty() ? gpu::RenderArea{} : gpu::RenderArea{0, 0, width, height});
   if (!e) return;
-  const auto& list = c.nodes.front()->inputs.at(Surfaces);
   const Part p = part(view, steps);
+  const auto& list = c.nodes.front()->inputs.at(Surfaces);
   const Address nearest = under ? e->handle(c.uses.back()[0]) : 0;
   for (std::size_t i = 0; any && i < s.changing.size(); ++i) {
     const U draw = s.changing[i];
     if (f.description->scene3->draw(draw).translucent != translucent || f.description->scene3->draw(draw).copied) continue;
-    const auto* surface = data.view3d.list->surface(draw);
-    std::size_t same = 0;
-    while (list[same].node != list[surface->group].node) ++same;
-    const Address streams = e->address(c.use(SlotRef::input(Surfaces, std::int32_t(same))));
+    const auto shape = changing_shape(c, *e, draw, p, Surfaces, e->address(c.uses[targets.size()][0]) + s.motions[view].size() * sizeof(DrawMotion) + i * sizeof(DrawEnds));
+    if (!shape) return;  // the recording is refused
     const auto& models = f.description->scene3->draw(draw).model;
-    Address corners = streams + surface->triangles(p.step);
-    if (surface->is_mesh()) {
-      const gpu::Pin faces = data.residents()->pin(c, data.residence->faces.at(surface->faces));
-      if (!faces.ok()) return;  // the recording is refused
-      corners = faces.address;
-    }
     const bool mirrored = ClipOf(*f.description, data.width, data.height, p.step).mirrors(models[models.size() == 1 ? 0 : p.step]);
-    const ShapePush push{e->address(c.uses[targets.size()][0]) + s.motions[view].size() * sizeof(DrawMotion) + i * sizeof(DrawEnds),
-                         streams + surface->vertices(p.step), streams + surface->vertices(p.from), streams + surface->vertices(p.to),
-                         corners, p.scale, draw_code(draw),
-                         data.view3d.double_sided(draw) ? 0u : 1u + mirrored, under, steps == 3 ? 1.f : steps == 2 ? .5f : 0.f, 0, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
-    e->draw(pipeline, &push, sizeof push, surface->indices());
+    const ShapePush push{shape->ends, shape->now, shape->from, shape->to, shape->indices, p.scale, draw_code(draw),
+                         data.view3d.double_sided(draw) ? 0u : 1u + mirrored, under, shape->ahead, 0, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
+    e->draw(pipeline, &push, sizeof push, data.view3d.list->surface(draw)->indices());
   }
   // All copies there are, those that stand still too, each where its place at the three steps says.
   const auto moving = std::ranges::find_if(s.changing, [&](U draw) { return f.description->scene3->draw(draw).copied && f.description->scene3->draw(draw).translucent == translucent; });
@@ -1378,8 +1422,8 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   const auto margin_of = [&](double way) { return std::min(most_margin(f.height), tiles(U(std::min(way + 2, 65535.))) * kTile); };
   bool unknown = false;
   const auto still = [](const DrawMotion& m) { return std::ranges::all_of(std::as_bytes(std::span(&m, 1)), [](std::byte b) { return b == std::byte{}; }); };
-  const Part parts[kViews] = {part(0, v.steps3d), part(1, v.steps3d)};
-  const ViewPart own[kViews] = {{parts[0].step, parts[0].from, parts[0].to}, {parts[1].step, parts[1].from, parts[1].to}};
+  const Part halves[kViews] = {part(0, v.steps3d), part(1, v.steps3d)};
+  const ViewPart own[kViews] = {{halves[0].step, halves[0].from, halves[0].to}, {halves[1].step, halves[1].from, halves[1].to}};
   std::vector<U> moving_glass;
   if (wide && views == 2) {
     const auto differs = [&](const auto& call) {
@@ -1421,7 +1465,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   }
   boxes.close();
   for (U k = 0; k < views; ++k) {
-    const Part& p = parts[k];
+    const Part& p = halves[k];
     if (views > 1) motions[k] = std::move(both[k]);
     const auto holds = [&](U draw) { return views == 1 ? !poses.draws[draw].count : still(motions[k][draw]); };
     const ClipOf clip(*f.source, f.width, f.height, p.step);
@@ -1462,6 +1506,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
       place(models[models.size() == 1 ? 0 : p.step], to);
       longest_of(f.mesh(draw).bounds, to, draw);
     }
+    if (views > 1 && !parts) parts = may_part(f, motions[k], p, clip);
     for (const auto& card : v.cards) {
       if (holds(card.draw)) continue;
       regions::Box box{{INFINITY, INFINITY, 0}, {-INFINITY, -INFINITY, 0}};
@@ -1493,7 +1538,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   // is known only on the GPU, or perspective makes this bound unsafe, open the whole second view.
   if (!moving_glass.empty()) {
     const U across = tiles(f.width + 2 * margin), down = tiles(f.height + 2 * margin);
-    const auto& p = parts[1];
+    const auto& p = halves[1];
     const ClipOf clip(*f.source, f.width, f.height, p.step);
     swept.resize((across * down + 31) / 32);
     for (U draw : moving_glass) {
@@ -1558,6 +1603,8 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
     if (views > 1)
       for (U draw : changing) motions[k][draw].end[0][2][3] = kChanges;
   }
+  ways = views > 1 && std::ranges::any_of(changing, [&](U draw) { return f.source->scene3->draw(draw).translucent; });
+  parts |= ways;
 }
 
 void register_shutter(Registry& r, const ShutterOptions& with) {

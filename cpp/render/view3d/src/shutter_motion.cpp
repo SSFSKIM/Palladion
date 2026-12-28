@@ -95,7 +95,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Asked& a) {
     return compute(std::move(uses), dispatches, price);
   };
   const auto pass = [&](Pass which) -> PassTemplate {
-    if (const auto of = tiles_of(which)) return tile_sort::uses(*of, tiles_at(a), a.layers(), false);
+    if (const auto of = tiles_of(which)) return tile_sort::uses(*of, tiles_at(a), a.layers() + a.glass, false);  // and once for what parts
     switch (which) {
       case ClearLists: return fill(product(ViewLists, Write, copy));
       case ClearKinds: return fill(product(ViewKinds, Write, copy));
@@ -129,7 +129,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Asked& a) {
         return p;
       }
       case MoveGlass: {
-        auto p = compute({own(Motions, Read, cs), product(ViewLists, ReadWrite, cs), {layer(GlassTiles), Read, indirect}, {layer(GlassNear), Read, cs}, product(ViewMotion, Read, cs),
+        auto p = compute({own(Motions, Read, cs), product(ViewLists, ReadWrite, cs), {layer(GlassTiles), Read, cs | indirect}, {layer(GlassNear), Read, cs}, product(ViewMotion, Read, cs),
                           product(ViewGlass, ReadWrite, cs)}, 1, 100'000);
         if (a.shapes) p.uses.push_back(own(Shapes, Read, cs));
         return p;
@@ -140,7 +140,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Asked& a) {
         return p;
       }
       case Search: {
-        auto p = lists({product(ViewLists, Read, cs), product(ViewKinds, ReadWrite, cs), product(ViewQueue, Read, indirect)}, a.layers(), 1'000'000);
+        auto p = lists({product(ViewLists, Read, cs), product(ViewKinds, ReadWrite, cs), product(ViewQueue, Read, indirect)}, a.layers() + a.glass, 1'000'000);  // and what parts
         for (U k : {ViewNear, ViewMotion}) p.uses.push_back(product(k, Read, cs)), p.uses.push_back({first(k), Read, cs});
         return p;
       }
@@ -183,7 +183,7 @@ Sizes sizes(const SizeContext& c, bool shapes) {
   if (!s.error.empty()) return s;
   const auto& data = data_of(c.frame);
   const Asked a = asked(*c.nodes.front(), shapes);
-  const Address n = tile_count(c.width, c.height), lists = n * kLists * 2;
+  const Address n = tile_count(c.width, c.height), lists = n * (kLists * 2 + (data.parts ? kPartedLists : 0));
   s.slots.assign(shapes ? kAll : kRigid, 0);
   s.extents.assign(s.slots.size(), {0, 0});
   s.slots[Motions] = motion_bytes(data, a.later);
@@ -208,7 +208,7 @@ Sizes sizes(const SizeContext& c, bool shapes) {
 std::vector<std::vector<Address>> outputs(const SizeContext& c) {
   const Address n = tile_count(c.width, c.height);
   const bool later = c.nodes.front()->inputs.size() > First;
-  return {{(kOpenWords + n) * 4, 0, 0, 0, n * (2 * kLists + kOwn) * kList, n * 4, later ? tile_sort::queue_bytes(n) : has_layer(c.frame) ? regions::tile_list::bytes(1, U(n)) : 16}};
+  return {{(kOpenWords + n) * 4, 0, 0, 0, lists_bytes(n, data_of(c.frame).parts), n * 4, later ? tile_sort::queue_bytes(n) : has_layer(c.frame) ? regions::tile_list::bytes(1, U(n)) : 16}};
 }
 
 void upload(const CpuContext& c, const ShutterOptions& with, bool shapes) {
@@ -279,8 +279,10 @@ void record(RecordContext& c, bool shapes) {
     return;
   }
   if (pass == MoveGlass) {
-    const GlassPush p{by.address(SlotRef::own(Motions)), c.width, c.height, q.scale, tolerance(data.view->height), own + view * Address(n) * kList, by.address(layer(GlassTiles)),
-                      depth_range(c.frame, q.step), 0, by.handle(layer(GlassNear)), by.handle(out(ViewMotion)), by.handle(out(ViewGlass)), shapes ? by.handle(SlotRef::own(Shapes)) : 0};
+    GlassPush p{.draws = by.address(SlotRef::own(Motions)), .width = c.width, .height = c.height, .scale = q.scale, .tolerance = tolerance(data.view->height),
+                .own = own + view * Address(n) * kList, .seen = by.address(layer(GlassTiles)), .range = depth_range(c.frame, q.step), .near = by.handle(layer(GlassNear)),
+                .solid = by.handle(out(ViewMotion)), .motion = by.handle(out(ViewGlass)), .shapes = shapes ? by.handle(SlotRef::own(Shapes)) : 0};
+    if (data.parts) p.all = p.seen + glass_ways_at(n), p.apart = lists + parted_at(n) + (kPartedLists + view) * Address(n) * kList;
     e->dispatchIndirect(c.pipelines[CsGlassMotion], &p, sizeof p, by.use(layer(GlassTiles)), 0);
     e->end();
     return;
@@ -298,7 +300,7 @@ void record(RecordContext& c, bool shapes) {
     return;
   }
   if (const auto of = tiles_of(pass)) {
-    tile_sort::record(by, c.pipelines.subspan(Tiles, tile_sort::kPipelines), *of, tiles_at(a), {.tiles = n, .layers = a.layers(), .view = view, .own = own - lists});
+    tile_sort::record(by, c.pipelines.subspan(Tiles, tile_sort::kPipelines), *of, tiles_at(a), {.tiles = n, .layers = a.layers(), .view = view, .own = own - lists, .parts = data.parts});
     e->end();
     return;
   }
@@ -309,8 +311,8 @@ void record(RecordContext& c, bool shapes) {
   p.lists = lists, p.kinds = by.if_named(out(ViewKinds)), p.queue = by.if_named(out(ViewQueue));
   switch (pass) {
     case Search:
-      for (U k : {tile_sort::kGeneral, tile_sort::kGlass}) {
-        if (k == tile_sort::kGlass && !a.glass) continue;
+      for (U k : {tile_sort::kGeneral, tile_sort::kGlass, tile_sort::kParted}) {
+        if ((k == tile_sort::kGlass && !a.glass) || (k == tile_sort::kParted && !data.parts)) continue;
         p.which = k, e->dispatchIndirect(c.pipelines[CsSearch], &p, sizeof p, by.use(out(ViewQueue)), regions::tile_list::arguments(k));
       }
       break;
