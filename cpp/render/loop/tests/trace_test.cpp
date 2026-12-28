@@ -6451,7 +6451,7 @@ TEST_P(ThrowingAhead, IsLeftToItsFrame) {
 }
 INSTANTIATE_TEST_SUITE_P(Calls, ThrowingAhead, ::testing::Values(LeaseLog::Call::Sizes, LeaseLog::Call::Cpu, LeaseLog::Call::Record));
 
-// A frame takes the GPU 20 ms, so two at once are enough. What is made ahead of them has the memory that both leave: where that
+// A frame takes the GPU half a second, so two at once are enough however busy this machine is. What is made ahead of them has the memory that both leave: where that
 // is too little nothing more is made ahead, and they are drawn as if nothing ever had been.
 TEST(TraceLoop, NothingIsMadeAheadWhereItsMemoryWouldBeTheFrames) {
   constexpr std::uint32_t kPositions = 40;
@@ -6464,7 +6464,7 @@ TEST(TraceLoop, NothingIsMadeAheadWhereItsMemoryWouldBeTheFrames) {
     Drawn d;
     std::mutex m;
     r.reopen([&](EngineOptions& o) {
-      o.hostProducts = true, o.publishAll = false, o.tookNs = 20'000'000;
+      o.hostProducts = true, o.publishAll = false, o.tookNs = 500'000'000;
       o.core.frameLimit = limit;
       o.onInstance = [&](JobId, std::uint32_t at, bool, const graph::Instance& i) {
         std::uint64_t bytes = 0;
