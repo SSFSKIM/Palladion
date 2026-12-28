@@ -321,6 +321,8 @@ Settled 2026-12-27 for the 54th landing, on the form that `C5-cut-open` built (`
 
 *What it costs* (a film of 4 s, three bodies cut open by moving planes, 48 processors in use by others): the measured light took 0.92 s with stated colours, 1.19 with layers, rings and noise, 1.18 with a number that moves through the whole film; 12 to 19 ms when built again. The light now waits for the shaders to be compiled, so a shader seen for the first time adds its compile to the build, where the two used to run side by side.
 
+*What stands for a shader where it isn't asked by place* (the 55th landing). A mirror, wide gloss and the plain look of a Mac need one look of the whole surface, and took the stated colour, which nobody had stated: a blue. The build now asks the shader at up to 64 places evenly by area and keeps the mean of what it draws (`Baked.stand_ins`): colour and metalness by the light sent back, roughness and glow plainly, at each of the moments a changing one needs. A stated `color=` stays what the shader is given as its base, and isn't what stands for it. A shader that can't be asked is a grey as bright as its base, and the report names it (`SHADER_NOT_TOLD`). One look for a whole surface is right for a small or even thing, and coarse for a wall with a picture in a near mirror: there, what a ray meets should ask the shader by place. `lookMet` in `shaders/view3d/met.slang` is where that belongs.
+
 *Where it stops.* It answers for light that surfaces and cut faces send. What glows inside a volume is the part above ([Glowing things that move](#glowing-things-that-move)).
 
 ### A picture as the sky
