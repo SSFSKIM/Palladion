@@ -339,6 +339,7 @@ TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
 TEST(Lights, AFillsNumberIsForWhatSurfacesSendOnAndNotForAGlowItself) {
   for (const bool changes : {false, true}) {
     std::map<double, double> at;
+    std::string where;
     for (const double much : {0., .5, 1.}) {
       Package s;
       s.camera();
@@ -358,18 +359,12 @@ TEST(Lights, AFillsNumberIsForWhatSurfacesSendOnAndNotForAGlowItself) {
       const auto bytes = frame(*b);
       const auto* sent = root(bytes).tier1()->sent();
       ASSERT_TRUE(sent) << much;
-      double sum = 0, floors = 0;  // of the places on the floor, what arrives there from above
-      std::string where;
-      for (std::uint32_t k = 0; k < sent->places()->size(); ++k) {
-        const S::Vec3f& p = *sent->places()->Get(k);
-        where += " (" + std::to_string(p.x()) + ", " + std::to_string(p.y()) + ", " + std::to_string(p.z()) + ")";
-        if (std::fabs(p.z()) < .1) sum += double(sent->values()->Get(k * 15)) + double(sent->values()->Get(k * 15 + 3)), ++floors;
-      }
-      ASSERT_GT(floors, 0) << where;
-      at[much] = sum / floors;
+      for (const double x : {-.4, 0., .4}) at[much] += sent_at(*sent, {x, .1, 0}, {0, 0, 1})[1] / 3;
+      for (std::uint32_t k = 0; k < sent->places()->size(); ++k)
+        where += std::to_string(much) + ": " + std::to_string(sent->places()->Get(k)->z()) + " has " + std::to_string(sent->values()->Get(k * 15 + 5)) + " " + std::to_string(sent->values()->Get(k * 15 + 8)) + "\n";
     }
     EXPECT_GT(at[0], .3) << changes;
-    EXPECT_GT(at[1], 1.15 * at[0]) << changes;
+    EXPECT_GT(at[1], 1.15 * at[0]) << changes << "\n" << where;
     EXPECT_NEAR(at[.5], (at[0] + at[1]) / 2, .04 * at[1]) << changes;
   }
 }
