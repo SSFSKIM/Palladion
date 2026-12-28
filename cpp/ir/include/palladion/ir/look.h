@@ -78,15 +78,15 @@ constexpr const EdgesName* edges_of(std::string_view name) {
   return nullptr;
 }
 
-// How many views of the scene motion blur in 3D is drawn from, as a command names it, the default first (render/view3d/shutter.h): one, for each
-// frame that has such a view, and two for the others; or two for all.
-enum class BlurViews : std::uint8_t { one, two };
+// How many views of the scene motion blur in 3D is drawn from, as a command names it, the default first (render/view3d/shutter.h): two for all
+// frames; or one for each that has such a view, and two for the others.
+enum class BlurViews : std::uint8_t { two, one };
 struct BlurViewsName {
   BlurViews id;
   std::string_view name;
 };
-inline constexpr std::array kBlurViews = {BlurViewsName{BlurViews::one, "one"}, BlurViewsName{BlurViews::two, "two"}};
-constexpr std::string_view kBlurViewsNames = "one, two";
+inline constexpr std::array kBlurViews = {BlurViewsName{BlurViews::two, "two"}, BlurViewsName{BlurViews::one, "one"}};
+constexpr std::string_view kBlurViewsNames = "two, one";
 constexpr const BlurViewsName* blur_views_of(std::string_view name) {
   for (const BlurViewsName& v : kBlurViews)
     if (v.name == name) return &v;

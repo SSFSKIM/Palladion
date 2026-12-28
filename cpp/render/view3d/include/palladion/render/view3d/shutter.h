@@ -36,7 +36,7 @@
 // blurred as the nearer one is. A surface given as a formula that changes its shape is drawn once more in each view for
 // the motion of its corners (shape.slang).
 //
-// From one view (ShutterOptions::middle, kOneView): a preset's choice, and a film's default. The view stands in the middle of the
+// From one view (ShutterOptions::middle, kOneView): a preset's choice, two views are the default. The view stands in the middle of the
 // shutter, and each moment asks it where a thing was by that thing's own pose then, three of them over the shutter or as many as a turn
 // takes; what changes its shape has a way for each pixel (shaders/regions/shutter_pose.slang). It is lit once, by the mean of what the
 // light is over the shutter. Moving copies are in it too. What it can't show as two views do:

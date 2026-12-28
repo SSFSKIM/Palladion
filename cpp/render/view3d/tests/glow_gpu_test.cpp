@@ -263,7 +263,7 @@ TEST_P(GlowGpu, AVeilOfWhatMovesIsTheMeanOfItsMoments) {
   f.glare = .02f;
   as_its_moments(draw, f, {
       {"an arc crosses behind a post and a pane", {{{{-3.4f, .5f, 0}, {.2f, .2f, .1f}, {4, 0, 0}, kBlack, 900}, {{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}, {{.6f, .5f, 1}, {.7f, .8f, .05f}, {}, {.02f, .02f, .02f, .1f}}}}},
-  }, 16, .15);  // they lie 10 px apart, and a veil is steepest beside its light
+  }, 16, GetParam() ? .75 : .15);  // they lie 10 px apart, and a veil is steepest beside its light; the post hides the arc from one view (.68)
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
