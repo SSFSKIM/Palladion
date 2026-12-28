@@ -59,7 +59,7 @@ struct View {  // what a pass is told, in a row of its table: cpp/render/glow's 
     uint2* rest;         // of a pixel's other surfaces, by Surface::index: three halves of light, and how much is let by
     uint* glints;        // what a gloss sees: view3d/lamps_of.slang's LitGlow says how it lies
     // Own
-    uint4* tiles;        // two a tile: where its list begins, how many cells are in it, the depth from which on a surface is of the second
+    uint4* tiles;        // two a tile: where its list begins, how many cells are in it, and how a surface is told to be of the second: view3d/surfaces.slang's ofSecond
     Listed* listed;      // the cells of the tiles' lists
     Field* fields;       // of each list
     Block* blocks;
@@ -87,6 +87,7 @@ static const uint K = 0, S = 1, More = 2, Whole = 3, Way = 4, Asked = 5, Seen = 
 static const float kOpen = .15;       // a cell is taken whole where its size is under this part of how far off it is
 static const float kCorners = .35;    // over this, a leaf's pieces are summed up corner by corner
 static const float kAstride = 2.5;    // a cell that the place's horizon cuts counts as so much nearer
+static const float kTurned = .8;      // a tile's normals that agree less than this part in two
 static const float kFair = .05, kFairMost = 4, kFairLeast = 3;  // what gives little may be told more roughly
 static const float kSmooth = .12;     // a cell is far where a tile is under this part of the way to it
 static const float kReach = .2, kWidest = 24, kBend = .1, kSure = 1, kDense = 20, kLeast = 3, kAlike = .6;
@@ -356,7 +357,7 @@ void csTiles(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
         const Surface s = surfaceOf(int2(p), 0);
         if (s.lit) z = s.depth, at = surfacePoint(eye(), int2(p), s), turn = s.normal;
     }
-    // Two lists where a tile holds things at two depths: one cut would be too coarse for either.
+    // Two lists where a tile holds things at two depths, or that face two ways: one cut would be too coarse for either.
     gTotal[lane] = z;
     GroupMemoryBarrierWithGroupSync();
     float zLow = 1e30, zHigh = 0, next = 1e30;
@@ -367,9 +368,24 @@ void csTiles(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
     uint widest = 0;
     for (uint k = 1; k < 64; ++k) if (gNear[k] > gNear[widest]) widest = k;
     const bool apart = gNear[widest] > .4 * (zHigh - zLow) && gNear[widest] > 8 * v.camera.pixel * (v.camera.perspective != 0 ? zHigh : 1);
-    const float split = apart ? gTotal[widest] + .5 * gNear[widest] : zHigh > 1.2 * zLow ? sqrt(zLow * zHigh) : 1e30;
+    float split = apart ? gTotal[widest] + .5 * gNear[widest] : zHigh > 1.2 * zLow ? sqrt(zLow * zHigh) : 1e30;
+    // Where a ball stands on a floor there is none at its foot: there the two part by the ways they face. Of its two normals that differ most each
+    // draws those nearer to it.
+    gTurn[lane] = z > 0 ? turn : 0;
     GroupMemoryBarrierWithGroupSync();
-    const bool mine = z > 0 && (z >= split) == ((me & 1) != 0);
+    float3 mean = 0, one = 0, other = 0;
+    for (uint k = 0; k < 64; ++k) mean += gTurn[k];
+    float least = 1e30;
+    for (uint k = 0; k < 64; ++k) if (gTotal[k] > 0 && dot(gTurn[k], mean) < least) least = dot(gTurn[k], mean), one = gTurn[k];
+    least = 1e30;
+    for (uint k = 0; k < 64; ++k) if (gTotal[k] > 0 && dot(gTurn[k], one) < least) least = dot(gTurn[k], one), other = gTurn[k];
+    uint facing_ = 0;
+    if (!apart && least < kTurned) {
+        facing_ = octahedral(normalize(other - one), 15) | 1u << 31;
+        split = .5 * dot(fromOctahedral(facing_, 15), one + other);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const bool mine = z > 0 && ofSecond(asuint(split), facing_, z, turn) == ((me & 1) != 0);
     gLow[lane] = mine ? at : 1e30, gHigh[lane] = mine ? at : -1e30, gTurn[lane] = mine ? turn : 0;
     for (uint by = 32; by > 0; by /= 2) {
         GroupMemoryBarrierWithGroupSync();
@@ -381,8 +397,8 @@ void csTiles(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
     if (lo.x > hi.x || v.head->cells == 0) {
         if (lane == 0) {
             uint* t = v.glints + 4 * (id.y * across.x + id.x / 128);
-            g.view->tiles[me] = uint4(0, 0, asuint(split), 0), t[1 + (me & 1)] = 0;
-            if ((me & 1) == 0) t[0] = asuint(split), t[3] = 0;
+            g.view->tiles[me] = uint4(0, 0, asuint(split), facing_), t[1 + (me & 1)] = 0;
+            if ((me & 1) == 0) t[0] = asuint(split), t[3] = facing_;
         }
         return;
     }
@@ -401,7 +417,7 @@ void csTiles(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
     }
     GroupMemoryBarrierWithGroupSync();
     if (lane == 0) {
-        const float3 far = max(gTurn[0] * 1.15, 1e-4 * min(zLow, split));
+        const float3 far = max(gTurn[0] * 1.15, 1e-4 * zLow);
         Field* f = g.view->fields + me;
         f->mid = mid, f->leans = leans + .1, f->x = ax / far.x, f->y = ay / far.y, f->z = n / far.z, f->reach = length(far), f->half_ = reach;
     }
@@ -481,7 +497,7 @@ void csTiles(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
     if (lane == 0) {
         uint* t = v.glints + 4 * (id.y * across.x + id.x / 128);
         t[1 + (me & 1)] = shown == 0 ? 0 : glints | shown << 25;
-        if ((me & 1) == 0) t[0] = asuint(split), t[3] = 0;
+        if ((me & 1) == 0) t[0] = asuint(split), t[3] = facing_;
     }
     // Each as an ellipse, and what it sends to where the lines of sight through the tile's corners meet the surfaces' plane: the next tile's meet it there, too.
     uint* to = v.glints + 4 * across.x * across.y;
@@ -503,7 +519,7 @@ void csTiles(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
         const float2 px = float2(t) + float2(k & 1, k >> 1 & 1) * kTile;
         const float3 aside = eye_.across * px.x + eye_.down * px.y, o = eye_.origin + (eye_.perspective != 0 ? 0 : aside), sight_ = eye_.ahead + (eye_.perspective != 0 ? aside : 0);
         const float down = dot(sight_, n), z_ = abs(down) > 1e-6 ? dot(mid - o, n) / down : zHigh;
-        const float low = (me & 1) != 0 ? split : zLow, high = (me & 1) != 0 ? zHigh : min(zHigh, split);
+        const float low = (me & 1) != 0 && facing_ == 0 ? split : zLow, high = (me & 1) != 0 || facing_ != 0 ? zHigh : min(zHigh, split);
         const float3 at_ = o + sight_ * clamp(z_, .8 * low, 1.25 * high);
         const uint i = gGlints[k >> 2];
         float3 way, d;
@@ -512,7 +528,7 @@ void csTiles(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
     }
     if (first + many > v.listedRoom) many = 0;  // the frame is drawn again with more room
     for (uint k = lane; k < many; k += 64) { const uint i = gOut[k]; g.view->listed[first + k].cell = i, g.view->listed[first + k].name = v.lit[i].name; }
-    if (lane == 0) g.view->tiles[me] = uint4(first, many, asuint(split), 0);
+    if (lane == 0) g.view->tiles[me] = uint4(first, many, asuint(split), facing_);
 }
 // Whether a cell counts among a tile's far ones: so far off that what it gives goes evenly from one end of the tile to the other, and above
 // the horizon of all that lies in it.
@@ -692,9 +708,11 @@ float2 sent(Pick a, Spot s, out float far, out bool under, out float3 color) {
     }
     return float2(hit, open);
 }
-// The list of what a pixel sees at a depth.
-uint listOf(uint2 px, float depth) {
-    const uint at = 2 * (px.y / kTile * ((size().x + kTile - 1) / kTile) + px.x / kTile), mine = at + (depth >= asfloat(g.view->tiles[at].z) ? 1 : 0);
+// The list of what a pixel sees at a depth, facing so.
+uint listOf(uint2 px, float depth, float3 normal) {
+    const uint at = 2 * (px.y / kTile * ((size().x + kTile - 1) / kTile) + px.x / kTile);
+    const uint2 by = g.view->tiles[at].zw;
+    const uint mine = at + (ofSecond(by.x, by.y, depth, normal) ? 1 : 0);
     return g.view->tiles[mine].y == 0 ? mine ^ 1 : mine;  // a pixel between the tile's samples
 }
 // A place's light with nothing else in the way, and of its cells about `many` asked by rays: those whose part lies over a number
@@ -702,7 +720,7 @@ uint listOf(uint2 px, float depth) {
 Heard look(uint2 px, Spot s, float2 lots, uint many, uint salt, bool first, bool whole = true) {
     Heard o = {};
     const View v = *g.view;
-    const uint list_ = listOf(px, s.depth);
+    const uint list_ = listOf(px, s.depth, s.normal);
     const uint2 l = uint2(v.tiles[list_].x, min(v.tiles[list_].y, kMost));
     if (l.y == 0) return o;
     Field* f = v.fields + list_;
@@ -949,7 +967,7 @@ void csDown(uint3 id: SV_DispatchThreadID) {
 // what of both is let by, from those. What they count for; `alone`: how far they say that it asks for itself.
 float readAt(int2 px, Spot s, out float3 light_, out float3 whole, out float lets, out float alone, out float few) {
     light_ = 0, whole = 0, lets = 0, alone = 0, few = 0;
-    const uint list_ = listOf(uint2(px), s.depth);
+    const uint list_ = listOf(uint2(px), s.depth, s.normal);
     if (g.view->tiles[list_].y == 0) return 1;
     Field* f = g.view->fields + list_;
     const bool so = leansSo(f, s.normal), some = f->near > 0 || !so;

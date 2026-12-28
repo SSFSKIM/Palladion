@@ -58,8 +58,8 @@ struct LitGlow {
     DescriptorHandle<Texture2D<float4>> first;
     uint room;
     float scale;
-    uint* glints;  // what a gloss sees of it: for each 16 x 16 pixels the depth from which on a surface is of the second of two lists, and of each list the first
-                   // and, from the 25th bit on, how many; then the Glints
+    uint* glints;  // what a gloss sees of it: for each 16 x 16 pixels ofSecond's first number, of each of two lists the first and, from the 25th bit on, how many,
+                   // and ofSecond's second number; then the Glints
 };
 // Some of what glows, as a place about its tile sees it: an ellipse that faces it.
 struct Glint {
@@ -159,11 +159,11 @@ float lobeOverEllipse(Lobe lobe, float3 to, float3 a, float3 b) {
     return flux * ballCosine(up, flux) / size;
 }
 // What a lobe finds of what glows, by so many times what the lobe's own colour is: nothing in the way.
-float3 glintsIn(LitGlow g, SurfaceCamera* camera, int2 p, float depth, Scattering s, Lobe lobe) {
+float3 glintsIn(LitGlow g, SurfaceCamera* camera, int2 p, Surface at, Scattering s, Lobe lobe) {
     if (uint64_t(g.glints) == 0u) return 0.0;
     const uint2 tiles = (uint2(camera->width, camera->height) + 15u) / 16u, tile = min(uint2(p) / 16u, tiles - 1u);
     uint* t = g.glints + 4u * (tile.y * tiles.x + tile.x);
-    uint list = depth >= asfloat(t[0]) ? t[2] : t[1];
+    uint list = ofSecond(t[0], t[3], at.depth, at.normal) ? t[2] : t[1];
     if (list >> 25 == 0u) list = t[1] | t[2];  // a pixel between those that the lists were made for: one of the two is empty
     const float2 in = (float2(p) + .5) / 16.0 - float2(tile);
     Glint* all = (Glint*)(g.glints + 4u * tiles.x * tiles.y);
