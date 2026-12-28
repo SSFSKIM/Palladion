@@ -514,6 +514,9 @@ std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<
       return V3{q[0] + b.moved[0], q[1] + b.moved[1], q[2]};
     };
     if (says_nothing(of)) {
+      for (const Marks& one : marks)
+        for (const U at : {k, to})
+          if (Map in; !inverse(placed(*one.of, d.scene3->origin, at), in)) return {};  // flat at one of them, and nothing there
       const Slabs all = reaches(d, of, marks, size, a, k);
       for (int i = 0; i < 9; ++i) {
         const double x = i % 3 - 1, y = i / 3 - 1;

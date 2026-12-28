@@ -317,6 +317,7 @@ void airedBetween(ViewRef r, float2 at, bool apart, out float4 c, out float3 d) 
         const uint2 to = uint2(t & 1u, t >> 1);
         const float2 of = lerp(1.0 - f, f, float2(to));
         const float share = of.x * of.y;
+        if (share < 1e-3) continue;  // along a row or a column half of them are nothing
         const int3 on = int3(min(from + int2(to), int2(g.p->size) - 1), 0);
         float4 a = r.ow.Load(on);
         const float4 s = r.s.Load(on);
@@ -1002,8 +1003,7 @@ void expose<let layered : bool, let places : uint>(Source from, float2 at, Momen
         readAt<layered>(from, at, c, d, across, down, shows, bare);
         if (bare && moment.through == 1.0) sum.bare += moment.share;
 #ifdef AIRED
-        sum.less += moment.share * moment.through * gShort;
-        const float its = gMore;
+        const float2 its = float2(gMore, gShort);
 #endif
         sum.way = max(sum.way, moment.whole);
         if (from.there(clamped(at))) {  // what has no samples left has no places of its own
@@ -1022,13 +1022,16 @@ void expose<let layered : bool, let places : uint>(Source from, float2 at, Momen
                         float3 d2;
                         bool shows2, bare2;
                         readAt<layered>(from, at + side / 3.0 * moment.way, c2, d2, across, down, shows2, bare2);
+#ifdef AIRED
+                        sum.less += moment.share / 3.0 * moment.through * gShort;
+#endif
                         gather(sum.all, placeFrom(c2, d2, moment.through, layered, moment.uneven), moment.share / 3.0);
                     }
                 }
             }
         }
 #ifdef AIRED
-        gMore = its;
+        gMore = its.x, sum.less += moment.share / float(reads) * moment.through * its.y;
 #endif
         gather(sum.all, placeFrom(c, d, moment.through, layered, moment.uneven), moment.share / float(reads));
     }
