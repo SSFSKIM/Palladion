@@ -38,6 +38,11 @@ def test_a_field_that_only_rows_read_brings_its_shader():
     rows = pl.Rows(x=[1., 2.], place=lambda r: (r.x, 0, z(r.x, 0)), size=lambda r: 1 + z(r.x, 1, width=.5))
     got = scene_of(pl.Copies(pl.Cube(), rows))
     assert got.count(fb.NodeKind.SampledField) == got.count(fb.NodeKind.Shader) == 1
+    with pytest.raises(ValueError, match="made by a shader"):
+        float(rows[1].place[2])
+    stored = pl.Field([0., .25, .125], x=(0, 2))
+    rows = pl.Rows(x=[.5, 1.5], place=lambda r: (r.x, 0, stored(r.x)))
+    assert float(rows[1].place[2]) == .1875
 
 
 def test_places_and_cells():
