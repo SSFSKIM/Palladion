@@ -184,14 +184,17 @@ namespace {
 // which is what their pictures would add up to, or as it is in the middle where a lamp turns or moves. Not under an
 // overlay that changes too: what it covers at a step is of that step's light (I4).
 bool lamps_only(const scene::FrameDescription& d, const TodayRoots& roots) {
-  return roots.two_views && !roots.ids && scene::scene3_steps(d) > 1 && scene::moving_steps(d) == 1 && d.overlay.size() <= 1;
+  if (!roots.two_views || roots.ids || scene::scene3_steps(d) == 1 || scene::moving_steps(d) > 1 || d.overlay.size() > 1) return false;
+  return roots.one_walk || !d.scene3 || std::ranges::none_of(d.scene3->densities, [](const scene::Density& a) { return a.cloud && a.lit; });
 }
 }  // namespace
 
 Views views_of(const scene::FrameDescription& d, const TodayRoots& roots) {
   const std::size_t steps = scene::scene3_steps(d);
   if (steps == 1 || lamps_only(d, roots)) return Views::One;
-  return looked_up(d, roots) && (!(roots.lit || !d.scene3->lines.empty()) || roots.wide[0]) ? Views::Two : Views::Each;  // engine.shutter alone draws no lines
+  // What engine.shutter draws itself has no light, no lines and nothing in its air.
+  const bool wide = roots.lit || !d.scene3->densities.empty() || !d.scene3->lines.empty();
+  return looked_up(d, roots) && (!wide || roots.wide[0]) ? Views::Two : Views::Each;
 }
 
 void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::optional<NodeRef> ids) {
@@ -204,7 +207,7 @@ void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::o
 
 bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
   const scene::Scene3& s3 = *d.scene3;
-  if (!roots.two_views || roots.ids || s3.bodies() || (s3.runs.empty() && s3.cards.empty() && s3.lines.empty() && !scene::lit(s3))) return false;
+  if (!roots.two_views || roots.ids || (s3.runs.empty() && s3.cards.empty() && s3.lines.empty() && !scene::lit(s3))) return false;
   const std::size_t steps = scene::scene3_steps(d);
   const std::size_t over = d.overlay.size();
   return (steps == 2 || (steps >= 4 && steps % 4 == 0)) && scene::moving_steps(d) > 1 && (over < 3 || over == 4 || over == 8);
@@ -281,15 +284,21 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // Painted surfaces are told what light arrives; a wide view then says whose step's light that is.
   const bool painted = std::ranges::any_of(worn, [](const auto& c) { return c->point == schema::ShaderPoint::PaintedSurface; });
   const auto say = [](Params& what, const TodayRoots::Placed& p) { what.push_back(Value::u32(p.how)), what.push_back(Value::u32(p.opaque)), what.push_back(Value::u32(p.sheer)); };
+  const auto and_sent = [&](std::vector<Input> around, std::uint32_t light) {
+    if (roots.sent) around.push_back(Input::of(roots.sent(b, light)));
+    return around;
+  };
   // Each view contributes only the places that appear for the first time. Inputs keep
   // earlier tables alive, not their point pools, even across a replay of a suffix.
   std::vector<Input> marks, through_marks;
-  const auto materials = [&](bool wide, Params what, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, std::uint32_t light, bool whole) {
+  // `numbers`: another step than the view's, whose numbers the shaders are asked with too.
+  const auto materials = [&](bool wide, Params what, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, std::uint32_t light, bool whole,
+                             std::optional<std::uint32_t> numbers = {}) {
     std::vector<Input> textures = worn_textures();
     std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}};
     TodayRoots::Placed placed;
     if (painted) {
-      of.push_back(shares), of.push_back(around), of.resize(8);
+      of.push_back(shares), of.push_back(and_sent(around, wide ? light : what[2].u)), of.resize(10);
       auto& changes = of.emplace_back();
       if (whole && roots.changes && !shares.empty())
         for (const NodeRef n : roots.changes(b, seen, what[2].u, shares)) changes.push_back(Input::of(n));
@@ -298,6 +307,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       say(what, placed);
       of.push_back(placed.once ? marks : std::vector<Input>{});
       of.push_back(std::move(placed.casts));
+    } else if (wide) {
+      what.push_back(Value::u32(numbers ? *numbers + 1 : 0));
     }
     of.push_back(std::move(textures));
     const Input out = Input::of(b.add(painted ? wide ? "engine.materials.lit.wide" : "engine.materials.lit" : wide ? "engine.materials.wide" : "engine.materials", std::move(what), std::move(of)));
@@ -309,7 +320,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const bool seen_through = std::ranges::any_of(s3.runs, [](const auto& placed) {
     return placed.run->shaded && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& d) { return d.shader && d.translucent; });
   });
-  const auto through = [&](bool wide, Params what, NodeRef seen, const std::array<std::vector<Input>, 3>& front, std::uint32_t light, bool whole) {
+  const auto through = [&](bool wide, Params what, NodeRef seen, const std::array<std::vector<Input>, 4>& front, std::uint32_t light, bool whole) {
     if (!seen_through) return std::vector<Input>{};
     std::vector<Input> textures;
     for (const auto& c : worn)
@@ -318,8 +329,11 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (roots.placed) placed = roots.placed(b, what[2].u, whole);
     if (wide) what.push_back(Value::u32(light));
     say(what, placed);
+    std::vector<Input> sent = and_sent({}, wide ? light : what[2].u);
+    std::vector<Input> nearest = front[0];
+    if (!front[3].empty()) nearest.pop_back();  // no clear solid wears one
     const Input out = Input::of(b.add(wide ? "engine.materials.through.wide" : "engine.materials.through", std::move(what),
-                                     {surfaces, {Input::of(seen)}, {}, {}, {}, front[0], front[1], front[2], {}, placed.once ? through_marks : std::vector<Input>{},
+                                     {surfaces, {Input::of(seen)}, {}, std::move(sent), {}, std::move(nearest), front[1], front[2], {}, {}, {}, placed.once ? through_marks : std::vector<Input>{},
                                       std::move(placed.casts), std::move(textures)}));
     if (placed.once) through_marks.push_back(out);
     return std::vector<Input>{out};
@@ -339,25 +353,28 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (taken && !*taken) *taken = {seen, std::move(shares), step};
     return out;
   };
-  const auto mirrored = [&](NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, const std::vector<Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
+  const auto mirrored = [&](NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, const std::vector<Input>& materials, const std::vector<Input>& hidden, std::uint32_t step, std::uint32_t light, bool whole) {
     std::vector<Input> out;
     if (!around.empty() && roots.mirrored)
-      if (const auto n = roots.mirrored(b, surfaces, seen, shares, around.front().node, materials, step, light, whole)) out.push_back(Input::of(*n));
+      if (const auto n = roots.mirrored(b, surfaces, seen, shares, around.front().node, and_sent({}, light), materials, hidden, step, light, whole)) out.push_back(Input::of(*n));
     return out;
   };
-  // The same of the nearest transparent surfaces of the view `what`, of those that fade and of glass: the products for
-  // engine.lit3d's last three ports.
+  // The same of the nearest transparent surfaces of the view `what`, of those that fade and of glass; and of clear solids, what is seen in
+  // them, by the view itself (`lit`: its shares, the light from all round, what is mirrored and what is thrown). The products for engine.lit3d's four ports of them.
   using Fronts = std::array<First, 2>;
+  using LitBy = std::array<std::vector<Input>, 4>;
   // `drawn`: the view's own surfaces, with its raster; `opened`: a wide view's port that says where it is drawn.
   using Opened = std::optional<std::vector<Input>>;
-  const auto fronts = [&](const char* kind, NodeRef drawn, const Params& what, std::uint32_t step, bool whole, Fronts* taken = nullptr, const Opened& opened = {}) {
-    std::array<std::vector<Input>, 3> out;
-    for (const bool glass : {false, true}) {
+  const auto fronts = [&](const char* kind, NodeRef drawn, const Params& what, const LitBy& lit, std::uint32_t step, std::uint32_t light, bool whole, Fronts* taken = nullptr, const Opened& opened = {}) {
+    std::array<std::vector<Input>, 4> out;
+    enum { Fading, Glass, Clear };  // view3d's FrontClass
+    for (const std::uint32_t glass : {Fading, Glass, Clear}) {
+      if (glass == Clear && !roots.clear) continue;
       float opacity = 0;
       for (const auto& placed : s3.runs)
         if (placed.run->opaque < placed.run->draws.size())
           for (const scene::Draw3& d : placed.run->draws)
-            if (d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, std::min(d.material.base_color[3], 1.f));
+            if (d.translucent && (scene::bends(d) ? Clear : d.glass ? Glass : Fading) == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, std::min(d.material.base_color[3], 1.f));
       if (!(opacity > 0)) continue;
       Params of = what;
       of.push_back(Value::u32(glass));
@@ -365,6 +382,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (opened) of_view.push_back(*opened);
       of_view.push_back({Input::of(drawn)});
       out[0].push_back(Input::of(b.add(kind, std::move(of), std::move(of_view))));
+      if (glass == Clear) {
+        out[3].push_back(Input::of(roots.clear(b, surfaces, out[0].back().node, drawn, lit[0], and_sent(lit[1], light), lit[2], lit[3], step, light, whole && !opened)));
+        continue;
+      }
       const auto [shares, around] = arriving(out[0].back().node, step, whole, taken ? &(*taken)[glass] : nullptr, opacity);
       out[1].insert(out[1].end(), shares.begin(), shares.end());
       out[2].insert(out[2].end(), around.begin(), around.end());
@@ -375,6 +396,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const auto bodies = [&](std::uint32_t step) {
     std::vector<Input> out;
     if (!s3.bodies()) return out;
+    step = std::min(step, std::uint32_t(all) - 1);  // past them: the view whose light is their mean
     const bool drawn = std::ranges::any_of(s3.densities, [](const scene::Density& a) { return a.shader != nullptr; });
     if (drawn && !roots.walk_of) throw std::invalid_argument("what shaders draw in space: who made this frame's graph doesn't say which step's walk a step reads");
     if (s3.clouds()) {
@@ -386,6 +408,22 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (a.shader)
         out.push_back(Input::of(b.add("engine.space", {Value::of(view.hash), Value::of(scene::density_hash(s3, a)), Value::of(a.shader->hash), Value::u32(roots.walk_of(std::uint32_t(out.size()), step)), Value::u32(std::uint32_t(out.size())), Value::u32(std::uint32_t(a.shape[0]))},
                                       {made(*a.shader)})));
+    return out;
+  };
+  // What a view's clear solids hide; the front surfaces are the node that `fronts` adds.
+  const auto hidden = [&](const char* kind, NodeRef drawn, Params what, const Opened& opened) {
+    std::vector<Input> out;
+    if (!roots.clear || !roots.hides || !roots.mirrored) return out;
+    what.push_back(Value::u32(2));  // view3d's kFrontClear
+    std::vector<std::vector<Input>> of{surfaces};
+    if (opened) of.push_back(*opened);
+    of.push_back({Input::of(drawn)});
+    out.push_back(Input::of(b.add("engine.hidden", {}, {{Input::of(b.add(kind, std::move(what), std::move(of)))}})));
+    return out;
+  };
+  const auto thrown = [&](NodeRef seen, std::uint32_t step, std::uint32_t light) {
+    std::vector<Input> out;
+    if (roots.thrown) out.push_back(Input::of(roots.thrown(b, surfaces, seen, step, light)));
     return out;
   };
   const auto view_params = [&](std::size_t k) {
@@ -416,15 +454,17 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       // What lies over the opaque things is held against their raster, and an edge is cleaned from it.
       const bool over = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
       const NodeRef seen = b.add(over || clean ? "engine.surfaces.drawn" : "engine.surfaces", found, {surfaces});
-      const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k), under = alike ? 0 : step;
+      const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k), under = alike ? 0 : step, lit = (alike ? found : what)[2].u;
       auto [shares, around] = arriving(seen, under, lamps_alone);
-      std::array<std::vector<Input>, 3> front;
-      if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", seen, found, under, lamps_alone);
-      std::vector<Input> made, clear;
-      if (!worn.empty()) made = materials(false, what, seen, shares, around, 0, lamps_alone), clear = through(false, what, seen, front, 0, lamps_alone);
-      auto mirror = mirrored(seen, shares, around, made, step, step, lamps_alone);
-      std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror), std::move(front[0]), std::move(front[1]), std::move(front[2])};
-      if (!worn.empty()) of.push_back(std::move(made)), of.push_back(std::move(clear));
+      std::array<std::vector<Input>, 4> front;
+      std::vector<Input> made, worn_through;
+      if (!worn.empty()) made = materials(false, what, seen, shares, around, 0, lamps_alone);
+      auto mirror = mirrored(seen, shares, around, made, hidden("engine.surfaces.front", seen, found, {}), step, what[2].u, lamps_alone);
+      auto throws = thrown(seen, under, lit);  // by the light that the view is lit with, the shutter's mean where lamps alone change
+      if (!shares.empty() || !around.empty() || roots.clear) front = fronts("engine.surfaces.front", seen, found, {shares, around, mirror, throws}, under, lit, lamps_alone);
+      if (!worn.empty()) worn_through = through(false, what, seen, front, 0, lamps_alone);
+      std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), and_sent(std::move(around), what[2].u), std::move(mirror), std::move(front[0]), std::move(front[1]), std::move(front[2]), std::move(front[3]), std::move(throws)};
+      if (!worn.empty()) of.push_back(std::move(made)), of.push_back(std::move(worn_through));
       of.push_back(cards), of.push_back(bodies(what[2].u));
       v3[k] = b.add(kind, drawn_by, std::move(of));
     }
@@ -498,13 +538,15 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (world->drawn) fresh.push_back(Input::of(b.add("engine.layers2d", *world->drawn, {kept(world->drawn_layers), paints(world->drawn_paints), world->drawn_views ? flat_views : std::vector<Input>{}, blurred()})));
     for (const auto& c : world->copies)
       copies.push_back(Input::of(c.drawn ? b.add(kLens2dDrawn, c.params, {fresh}) : b.add(kLens2d, c.params, {kept(c.layers)})));
-    std::vector<Input> planes;
+    std::vector<Input> planes, before;  // those that the lens blurs, as they are before it
     for (const auto& p : world->planes) {
       const NodeRef sharp = b.add(kPlanes2d, p.params, {{Input::of(b.add("engine.cards2d", *world->cards))}});
       planes.push_back(Input::of(p.blurred ? b.add(kLens2dPlane, p.params, {{Input::of(sharp)}}) : sharp));
+      if (p.blurred) before.push_back(Input::of(sharp));
     }
     std::vector<std::vector<Input>> reads{kept(world->layers), std::move(copies), std::move(fresh)};
     const char* const kind = planes.empty() ? kWorld2d : kWorld2dPlanes;
+    planes.insert(planes.end(), before.begin(), before.end());
     if (!planes.empty()) reads.push_back(std::move(planes));
     comp = b.add(kind, {Value::of(world->hash), Value::f32s(view.background), Value::f32s(view.frame_size)}, std::move(reads));
     if (!ov.empty() && ov[0]) comp = b.add(kOver2d, {}, {{Input::of(comp)}, {Input::of(*ov[0])}});
@@ -516,27 +558,36 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     First taken;
     Fronts taken_fronts;
     bool shaded = false;
-    const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
+    // Shaders whose numbers change within the shutter are asked twice at what the first view shows: a tile where nobody can tell the
+    // answers apart needs no second view for them, and shows the first moment's, in every frame alike.
+    const bool repaints = !worn.empty() && !scene::repainted(s3, first, second).empty();
+    std::vector<Input> answers;  // of the first view's then
+    const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr, LitBy* keeps = nullptr, const Opened& opened = {}) {
       auto [shares, around] = arriving(seen, step, true, taken);
       shaded = shaded || !shares.empty() || !around.empty();
       std::vector<Input> made;
-      if (!worn.empty()) made = materials(true, what(step), seen, shares, around, steps / 2, true);
-      auto mirror = mirrored(seen, shares, around, made, step, steps / 2, false);
-      std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror)};
-      if (!worn.empty()) of.resize(8), of.push_back(std::move(made)), of.push_back({});
+      const bool twice = repaints && answers.empty();
+      if (!worn.empty()) made = materials(true, what(step), seen, shares, around, steps / 2, true, twice ? std::optional(second) : std::nullopt);
+      if (twice) answers = made;
+      auto mirror = mirrored(seen, shares, around, made, opened ? hidden("engine.surfaces.front.wide", seen, what(step), opened) : std::vector<Input>{}, step, steps / 2, false);
+      auto throws = thrown(seen, step, steps / 2);
+      if (keeps) *keeps = {shares, around, mirror, throws};
+      std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), and_sent(std::move(around), steps / 2), std::move(mirror), {}, {}, {}, {}, std::move(throws)};
+      if (!worn.empty()) of.push_back(std::move(made)), of.push_back({});
       return Input::of(b.add(worn.empty() ? "engine.lit3d.wide" : "engine.lit3d.materials.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, std::move(of)));
     };
     // What is transparent in a view, by itself; `opened`: the tiles it is drawn in, or none for all.
     const bool layered = (roots.cards_in_views && !s3.cards.empty()) || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
     std::vector<Input> glass;
-    const auto layer = [&](NodeRef seen, const Input& light, std::uint32_t step, const std::vector<Input>& opened) {
+    const auto layer = [&](NodeRef seen, const Input& light, const LitBy& by, std::uint32_t step, const std::vector<Input>& opened) {
       if (!layered) return;
-      std::array<std::vector<Input>, 3> front;
-      if (shaded) front = fronts("engine.surfaces.front.wide", seen, what(step), step, true, &taken_fronts, opened);
+      std::array<std::vector<Input>, 4> front;
+      if (shaded || roots.clear) front = fronts("engine.surfaces.front.wide", seen, what(step), by, step, steps / 2, true, &taken_fronts, opened);
       std::vector<Input> worn_through = through(true, what(step), seen, front, steps / 2, true);
-      std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, {}, {}, {}, std::move(front[0]), std::move(front[1]), std::move(front[2]), {light}};
+      std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, {}, and_sent({}, steps / 2), {}, std::move(front[0]), std::move(front[1]), std::move(front[2]), std::move(front[3]), {}, {light}};
       const bool wears = !worn_through.empty();
       if (wears) of.push_back(std::move(worn_through));
+      of.push_back(bodies(step));
       glass.push_back(Input::of(b.add(wears ? "engine.shutter.glass.materials" : "engine.shutter.glass", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, std::move(of))));
     };
     // All of the first view; by what it shows the second one, in the tiles where it is wanted.
@@ -544,36 +595,46 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     all.push_back(Value::u32(ov.size() > 1 ? std::uint32_t(ov.size()) : 0));
     const char* const wide = layered || !cards.empty() ? "engine.surfaces.wide.drawn" : "engine.surfaces.wide";
     const NodeRef one = b.add(wide, what(first), {surfaces, {}});
-    const Input light = lit(one, first, &taken);
-    layer(one, light, first, {});
-    const Input need = Input::of(b.add("engine.shutter.need", all, {surfaces, {Input::of(one)}, glass}));
+    LitBy by;
+    const Input light = lit(one, first, &taken, &by, std::vector<Input>{});
+    layer(one, light, by, first, {});
+    const Input need = Input::of(b.add("engine.shutter.need", all, {surfaces, {Input::of(one)}, glass, answers}));
     const NodeRef two = b.add(wide, what(second), {surfaces, {need}});
-    const Input later = lit(two, second, &taken);
-    layer(two, later, second, {need});
-    const Input motion = Input::of(b.add("engine.shutter.motion", std::move(all), {surfaces, {Input::of(two)}, layered ? std::vector<Input>{glass[1]} : std::vector<Input>{}, {need}}));
+    const Input later = lit(two, second, &taken, &by, std::vector<Input>{need});
+    layer(two, later, by, second, {need});
+    const Input motion = Input::of(b.add("engine.shutter.motion", std::move(all), {surfaces, {Input::of(two)}, layered ? std::vector<Input>{glass[1]} : std::vector<Input>{}, {}, {need}}));
     const NodeRef under = b.add("engine.surfaces.under.wide", what(first), {surfaces, {motion}, {need}});
     const Input below = lit(under, first);
     // The first view, which is drawn whole, about a quarter into the shutter.
     seen = {{}, light, layered ? glass[0] : Input::absent(), over(ov.size() / 4), need, {}, {}, cards};
     // The lines are in no view: they are laid by the picture's tiles, against what the views say stands there at each moment (view3d's lines_tiles.h, solids.h).
-    std::vector<Input> drawn;
-    if (!s3.lines.empty()) {
+    // And what the air makes of the light, which the views hold as it leaves things (view3d's air_over.h).
+    std::vector<Input> drawn, aired;
+    const bool air = !s3.densities.empty();
+    if (!s3.lines.empty() || air) {
       const Params whole{Value::of(view.hash), Value::of(s3.hash), Value::u32(steps), Value::u32(roots.margin)};
       const Input stands = Input::of(b.add("engine.solids.tiles", whole, {{need, motion}, {Input::of(one), Input::of(two)}}));
-      std::vector<Input> asked;
+      std::vector<Input> asked, walked;
       std::vector<Params> kinds;
+      for (std::uint32_t k = 0; air && k < steps; ++k)
+        for (const Input& n : bodies(k)) walked.push_back(n);
       for (const bool shown : {false, true})
         if (std::ranges::any_of(s3.lines, [&](const scene::Lines& l) { return (l.domain == schema::RadiometricDomain::DisplayReferred) == shown; })) {
           kinds.push_back({Value::of(view.hash), Value::of(s3.hash), Value::u32(shown)});
           asked.push_back(Input::of(b.add("engine.lines.tiles", kinds.back(), {{lines}, {stands}})));
         }
+      if (air) asked.push_back(Input::of(b.add("engine.air.tiles", whole, {{need, motion}, {stands}, walked})));
       const Input solids = Input::of(b.add("engine.solids", whole, {{need, motion}, {Input::of(one), Input::of(two)}, {stands}, glass, asked}));
-      for (std::size_t k = 0; k < kinds.size(); ++k) drawn.push_back(Input::of(b.add("engine.lines.drawn", kinds[k], {{lines}, {asked[k]}, {solids}, cards})));
+      for (std::size_t k = 0; k < kinds.size(); ++k) {
+        const Input raw = Input::of(b.add(air ? "engine.lines.drawn.air" : "engine.lines.drawn", kinds[k], {{lines}, {asked[k]}, {solids}, cards}));
+        drawn.push_back(air ? Input::of(b.add("engine.air.before", kinds[k], {{raw}, {asked.back()}, walked})) : raw);
+      }
+      if (air) aired.push_back(Input::of(b.add("engine.air.over", whole, {{need, motion}, {stands}, {asked.back()}, {solids}, {light}, walked})));
     }
-    seen->lined = drawn;  // what glows begins from them too
+    seen->lined = drawn, seen->aired = aired;  // what glows begins from them too
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
                  {surfaces, {need, motion}, {light, later, below}, {Input::of(under)}, std::move(overlay_in), std::move(glass),
-                  cards.empty() ? std::vector<Input>{} : std::vector<Input>{Input::of(one), Input::of(two)}, cards, std::move(drawn)});
+                  cards.empty() ? std::vector<Input>{} : std::vector<Input>{Input::of(one), Input::of(two)}, cards, std::move(drawn), std::move(aired)});
   } else if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
                                     Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},

@@ -56,7 +56,7 @@ from . import manim_math as mm
 from . import cuts
 from .cuts import CutsMixin
 from .effects import EffectsMixin
-from .membership import CHANGES, follow, link, linked, reading
+from .membership import about_to, follow, link, linked, reading
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
@@ -541,7 +541,11 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
 
     def family_members_with_points(self) -> list:
         its = None if at_line.plain_reads.HOOK[0] is None else at_line.family_asked(self)
-        return [m for m in (self.get_family() if its is None else its) if m._has_own_points()]
+        return [m for m in (self.get_family() if its is None else its) if not m._holds_points() and m._has_own_points()]
+
+    def _holds_points(self) -> bool:
+        """Whether what points it has are those of its members, which a family lists beside it."""
+        return False
 
     def sort(self, point_to_num_func=lambda p: p[0], submob_func=None) -> Mobject:
         if submob_func is None:
@@ -695,15 +699,25 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
 
         return Always(self)
 
-    def attach_to(self, other):
-        """Goes along with `other` from here on, as if held by it: it keeps how it lies there while `other` moves, turns, grows
+    def attach_to(self, other, *, upright: bool = False):
+        """Goes along with `other` from this line on, as if held by it: it keeps how it lies there while `other` moves, turns, grows
         or leans, also in depth, until `detach()`. What is done to it meanwhile is done there. It joins no group and keeps its
-        place in the order. Of a group it goes along with the first that draws. Returns this handle."""
-        return self._attached(other)
+        place in the order. Of a group it goes along with the first that draws. Returns this handle.
+
+        A part of a figure carries it too, `hat.attach_to(girl["head"])`; a figure's hand may take it from there, and put back it
+        goes along again. What hands have to do with keeps its size.
+
+        `upright=True`: it doesn't turn. What of it touches `other` stays at its place there, a bird's feet on a branch, a lamp's
+        hook on a ship's ceiling. The place alone, and nothing of a turn, follows `tray.live.get_center()`."""
+        from palladion.rig import attached
+
+        return attached.attach(self, other, upright) if upright or attached.by_hands(self, other) else self._attached(other)
 
     def detach(self):
         """Goes along with nothing any more (`attach_to`), and stays where it is. Returns this handle."""
-        return self._attached(None)
+        from palladion.rig import attached
+
+        return attached.detach(self) if attached.by_hands(self) else self._attached(None)
 
     def _attached(self, other):
         from palladion.animation import attach
@@ -1033,6 +1047,8 @@ def take(handles, item) -> None:
         seen.add(id(h))
         if "_taken_by" not in h.__dict__:
             h._taken_by = item
+            if hasattr(h, "_hold_inside"):
+                h._hold_inside()
         if h.node is not None:
             _register_taker(h)
         stack.extend(h._taken_with())  # what exists beside its members, taken with it (a lazy equation's parts)
@@ -1130,8 +1146,7 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     if _QUIET[0]:
         return
     at_line.stop(handle)
-    for told in CHANGES:
-        told()
+    about_to()
     held = handle.__dict__
     if "_taken_by" not in held and ((node := held.get("node")) is None or id(node) not in _MARKED_NODES):
         taken = None  # as `_marked` finds of a node that never was

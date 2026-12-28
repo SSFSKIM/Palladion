@@ -28,8 +28,9 @@ U takes(float opacity) {
   return U(by > 0 ? std::min(std::round(-std::log2(by) * kHalf), double(kAll)) : kAll);
 }
 
-Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Draw3&)>& asks) {
+Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Draw3&)>& asks, bool lamps) {
   Takes out;
+  const auto by = [&](const scene::Draw3& d) { return !d.clear ? d.material.base_color[3] : lamps && scene::bends(d) ? 1 - std::sqrt(std::max(1 - d.material.base_color[3], 0.f)) : scene::clear_takes(d); };
   const auto open = [&](const scene::Draw3& d) { return (d.translucent || scene::has_holes(d)) && asks(d); };
   const auto some = [&](const auto& placed) {
     const scene::Run3& run = *placed.run;
@@ -47,7 +48,7 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
         images.hash(m.image).u32(U(m.kind)).raw(m.to_image.data(), sizeof m.to_image).u32(U(m.wrap_u)).u32(U(m.wrap_v));
         images.u32(m.pixelated).u32(m.uv_set).f32(d.cut).f32(d.translucent ? d.material.base_color[3] : 1).f32(d.shape ? d.shape->uv_area : 0);
       }
-    const U word = !open(d) ? 0 : out.images > first ? kImaged | first : d.translucent ? takes(d.material.base_color[3]) : kAll;
+    const U word = !open(d) ? 0 : out.images > first ? kImaged | first : d.translucent ? takes(by(d)) : kAll;
     if (!open(d) || d.cut_by.empty()) return out.words.push_back(word);
     out.words.push_back(kImaged | kOpened | U(out.cuts.size()));
     out.cuts.push_back({U(out.words.size()) - 1, word});
@@ -71,9 +72,10 @@ bool Takes::at_most(U most) const {
   return std::ranges::all_of(words, [&](U w) { return w <= most; });
 }
 
-std::size_t Takes::bytes() const { return aligned(words.size() * 4) + images * sizeof(abi::RayImage) + cuts.size() * sizeof(abi::RayCuts); }
+std::size_t Takes::bytes(std::size_t moments) const { return aligned(words.size() * 4) + images * sizeof(abi::RayImage) + moments * cuts.size() * sizeof(abi::RayCuts); }
 
-void Takes::put(const FrameData* f, U step, std::byte* base, std::size_t at) const {
+void Takes::put(const FrameData* f, U step, std::byte* base, std::size_t at, std::span<const U> moments) const {
+  if (moments.empty()) moments = {&step, 1};
   if ((images || !cuts.empty()) && !f) throw std::invalid_argument("view3d: surfaces that let light through in part, of no frame's data");
   const std::size_t records = at + aligned(words.size() * 4), opened = records + images * sizeof(abi::RayImage);
   static_assert(sizeof(abi::RayImage) % 16 == 0 && sizeof(abi::RayCuts) % 16 == 0);
@@ -88,21 +90,24 @@ void Takes::put(const FrameData* f, U step, std::byte* base, std::size_t at) con
     U w = words[i];
     if ((w & (kImaged | kOpened)) == (kImaged | kOpened)) {
       const U n = w & ~(kImaged | kOpened);
-      const std::size_t to = opened + n * sizeof(abi::RayCuts);
+      const std::size_t to = opened + n * moments.size() * sizeof(abi::RayCuts);
       const scene::Scene3& s = *f->source->scene3;
       const scene::Draw3& d = s.draw(U(i));
-      abi::RayCuts r{};
-      for (const U c : d.cut_by) {
-        const scene::Cutter& cutter = s.cutters.at(c);
-        const auto into = scene::into_cutter(cutter, d, step);
-        if (!into || r.count == 4) continue;
-        r.shape[r.count] = U(cutter.shape);
-        for (std::size_t col = 0; col < 4; ++col)
-          for (std::size_t row = 0; row < 3; ++row) r.places[r.count].rows[row][col] = float((*into)[3 * col + row]);
-        ++r.count;
+      const U next = told(cuts[n].next, U(i));
+      for (std::size_t m = 0; m < moments.size(); ++m) {
+        abi::RayCuts r{};
+        for (const U c : d.cut_by) {
+          const scene::Cutter& cutter = s.cutters.at(c);
+          const auto into = scene::into_cutter(cutter, d, moments[m]);
+          if (!into || r.count == 4) continue;
+          r.shape[r.count] = U(cutter.shape);
+          for (std::size_t col = 0; col < 4; ++col)
+            for (std::size_t row = 0; row < 3; ++row) r.places[r.count].rows[row][col] = float((*into)[3 * col + row]);
+          ++r.count;
+        }
+        r.next = next;
+        std::memcpy(base + to + m * sizeof r, &r, sizeof r);
       }
-      r.next = told(cuts[n].next, U(i));
-      std::memcpy(base + to, &r, sizeof r);
       w = kImaged | kOpened | U(to / 16);
     } else {
       w = told(w, U(i));

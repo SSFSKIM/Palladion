@@ -69,7 +69,9 @@ common["form"] = {
     "properties": {
         "extent": TRIPLE, "exact": {"enum": list(form.EXACT)}, "origin": LINE, "front": {"const": form.FRONT},
         "card": {"$ref": "#/$defs/name"}, "of": LINE,
+        "lands": {"const": False, "description": "Only flies, with two wings; no legs to animate."},
         "wings": {"type": "integer", "minimum": 2, "description": "How many wings a creature has that open. Its extent is from tip to tip then."},
+        "hooves": {"type": "boolean", "description": "Whether a four-legged creature goes on hooves, as no mesh says: it lies down otherwise than one on paws."},
         "parts": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["name"],
             "properties": {"name": {"type": "string", "pattern": r"^[^/#\x00-\x1f]+(?![\s\S])"}, "of": LINE,
@@ -176,7 +178,7 @@ requests = schema(
                 **CHAIN,
             },
             "allOf": [
-                {"if": {"properties": {"kind": {"enum": ["image", "video"]}}}, "then": {"properties": {"spec": {"required": ["prompt"]}}}},
+                {"if": {"properties": {"kind": {"const": "video"}}}, "then": {"properties": {"spec": {"required": ["prompt"]}}}},
                 {"if": {"properties": {"kind": {"const": "video"}}},
                  "then": {"properties": {"spec": {"required": ["duration_s"], "properties": {
                      "duration_s": {"type": "integer", "minimum": 2, "maximum": 30}}}}}}],
@@ -231,6 +233,7 @@ MADE = {
             "container": LINE, "gives": {"const": "solid"}, "extent": {"oneOf": [_NULL, TRIPLE]},
             "triangles": {"oneOf": [_NULL, COUNT]}, "joints": {"oneOf": [_NULL, COUNT]}, "unread": {"oneOf": [_NULL, LINE]},
             "shapes": {"type": "array", "items": LINE},
+            "signs": {"type": "array", "items": {"type": "object", "additionalProperties": LINE}},
             "parts": {"type": "array", "items": {
                 "type": "object", "additionalProperties": False, "required": ["name", "triangles", "closed", "crosses_itself"],
                 "properties": {"name": LINE, "triangles": COUNT, "closed": _OUTCOME, "crosses_itself": _OUTCOME}}},

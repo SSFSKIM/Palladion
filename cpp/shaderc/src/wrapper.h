@@ -68,6 +68,7 @@ constexpr std::uint32_t kUsesFrom = 16;
 /// And past room for more of those: set where the code can give an opacity.
 constexpr std::uint32_t kStatesPlace = 1u << 23;  // where it states where its light is asked (material_points.slang)
 constexpr std::uint32_t kLetsThrough = 1u << 24;
+constexpr std::uint32_t kAffineShares = 1u << 29;  // eval::kAffineShares
 constexpr std::uint32_t kLampWords = 12, kArrivingWords = kMostLamps * kLampWords + 21;
 enum RayWord : std::uint32_t { kRayFrom = 0, kRayTowards = 3, kRayNear = 6, kRayFar, kRayWidth, kRaySpread, kRayOpening, kRaySharp, kRayFirst, kRaySeed, kRayAsks, kRayWords };  // kRayAsks: 1 where the kernel is to say whether it is asked once
 /// Of a shape's paint: the place, its share of the box, and what each changes by to the next pixel in x and y; then these.
@@ -122,6 +123,12 @@ constexpr std::uint32_t kFewEntries = 8;
 /// That type for a field, or nothing where there is none.
 std::string table_type(const wire::FieldT& field, const Table& table);
 
+/// What of a kernel that is shipped a text is (splice.h): all of it; the engine's part, with a stand-in for the author's type; or what
+/// the author's text comes to, two functions that take the stand-in's place.
+enum class Role { Whole, Shell, Part };
+/// The author's code as the shell calls it: the type's one function on the values at an address; and how many words those take, after
+/// which the engine's own lie.
+constexpr const char *kAsk = "pldAsk", *kOwnWords = "pldOwnWords";
 struct Kernel {
   Point point;
   Format format;  // a DataTexel's
@@ -131,7 +138,10 @@ struct Kernel {
   bool placed = false;                  // an ILitAtPlace
   std::uint32_t seed = 0, reads = 0;    // its random numbers' source; and of one that is shipped what it reads, kAskedOnce and a Matter's kReadsDepth among it
   std::uint32_t told = 0;               // of a painted surface's kernel that is shipped: material_points.slang's `told`
+  bool before_packing = false;
   std::string formulas, asked;          // the code of its formulas, and the statements that give its Params theirs; or nothing (formula_code)
+  Role role = Role::Whole;
+  bool first = false;                   // of a surface's that is shipped: the kernel for the first answers alone, kFirst after the name of the other's
 };
 /// A field of Params that is a formula (palladion.shader's Formula1 to Formula4): which of the request's it is, or below 0 where none is given:
 /// -1 for the first of those, and so on.
@@ -154,8 +164,8 @@ constexpr const char* kEntry = "csPackage";
 /// `far`: read the values through their address; of a surface's shader, the kernel that is shipped.
 /// `tables` has a row for each field.
 std::string wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far);
-/// Of a surface's shader whose points are asked again, the kernel for their first answers alone, kFirst after the name of the other's.
-std::string first_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
+/// The author's functions for the shells of that kernel, or of its place's.
+std::string part_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool place);
 /// Of an ILitAtPlace, the kernel that asks its `place`. The one that is examined is pushed a surface's point as `eval`'s is, whose
 /// words for `own`, `normal`, `uv`, `uv2`, `color` and `value` are those of a PlacePoint, and stores PlaceSaid.
 std::string place_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far);

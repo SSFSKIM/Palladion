@@ -3,6 +3,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include "palladion/eval/shaders.h"
@@ -86,6 +87,7 @@ struct LooksAt {
   Bytes draws, codes, lamps, heads, insides, deeps, looks, values;
   bool tiles = false;  // of flat copies: nothing is read of their meshes
   bool casts = false;  // whether a painted one is told which lamps' shares it doesn't look at
+  std::optional<U> numbers{};  // the step whose numbers the shaders have, where it isn't the view's
 };
 /// Of the shutter's step `k`.
 void put_looks(const FrameData&, U k, const LooksAt& at, std::byte* to);

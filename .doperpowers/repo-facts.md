@@ -294,7 +294,7 @@ requirements and never relaxes a plan.
     On a pull request it runs only for a landing's branch, or while the pull request carries the label `hosted`, which counts
     from the next push. Any other pull request's jobs are skipped and take none of the runners that all of the owner's
     projects share. For one run on any branch: `gh workflow run gate --ref <branch>`; its result stands on the commit, where
-    `tools/land` reads it. A push to `main` of documents alone (`docs/`, the root's `CLAUDE.md`) starts none.
+    `tools/land` reads it. A push to `main` of documents alone (`docs/`, `.doperpowers/`, the root's `CLAUDE.md`) starts none.
     A landing's pull request keeps what its runs compile, on both hosted platforms and also when a run fails or is
     superseded, so its next run compiles only what changed; its branch is known by its name, `c1/<nn>-landing`.
     Rerun one lane locally with `tools/gate run premerge --host linux --as linux --skip-consumers
@@ -503,7 +503,7 @@ first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a 
 3. Land: `tools/land <branch> --message "<body, ending with your session line>"`. It refuses:
    - a main checkout with changes, or a local `main` ahead of `origin/main`;
    - a head missing any green premerge context;
-   - a head that lacks a commit of `origin/main` touching anything outside `docs/` and the root's `CLAUDE.md`, unless
+   - a head that lacks a commit of `origin/main` touching anything but documents (`docs/`, `.doperpowers/`, the root's `CLAUDE.md`), unless
      merging `origin/main` changes nothing in the head but documents that nobody reads (`ci/areas.toml` `[reads]`). So a
      head that contains the landing before it needs no second run once that one is on `main`.
    It merges with a merge commit pinned to the tested head.
@@ -512,13 +512,23 @@ first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a 
    anyway.
 4. When palladion-l4 cannot be brought up (no capacity), the pick hands the `l4` and `cross` roles
    to their standby, palladion-l4-spot2 (`ci/hosts.toml`), and that run posts both contexts: nothing
-   is owed. Only when neither can be brought up does `--owe l4` land without those contexts; the
-   debt is written on the pull request and must be cleared before the child closes. A timed node
-   never falls back to the standby on its own: timings are kept on palladion-l4, and a series on the
-   standby is one named with `--machine`.
+   is owed. A timed node never falls back to the standby on its own: timings are kept on
+   palladion-l4, and a series on the standby is one named with `--machine`.
+   A landing may owe the contexts of one machine, and nothing else may be waived:
+   - `--owe mac` lands while the Mac's checks are late (the owner allowed it on 2026-12-28, knowing that `main` may be
+     broken on a Mac meanwhile). It excuses `premerge (mac)` alone; `premerge (cross)`, which reads the
+     Mac's pictures and the L4's, must be green. `--owe l4` lands without `premerge (l4)` and `premerge (cross)` when neither
+     L4 can be brought up. Never both: Linux and one GPU backend are green on the head.
+   - Give the gate's run at that head with `--run-dir <its directory>`: the pull request's comment and the merge commit
+     then name the jobs that had passed there, those that were red, with their tests, and those that hadn't run.
+   - The debt is paid within 24 hours: by the next landing's gate on that machine, or by a run at `main`
+     (`tools/gate run premerge --host mac` on a clean worktree of it). A red found by it is mended before anything else.
+     The head of landings writes on the same pull request what paid it: the run, its commit and its result.
 5. Documents go to `main` directly under the same lock, always with `-k` (without it the
    lock file is unlinked on exit and the next two writers lock different files):
-   `lockf -k -t 300 "$(git rev-parse --path-format=absolute --git-common-dir)/palladion-land.lock" <command>`.
+   `lockf -k -t 300 "$(git rev-parse --path-format=absolute --git-common-dir)/palladion-land.lock" <command>`;
+   on Linux `flock -w 300` in place of `lockf -k -t 300`. The lock holds within one machine's clone. Between machines
+   git decides: a push that comes second is refused, so rebase on `origin/main` and push again.
 
 ## The L4 on demand
 

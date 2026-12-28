@@ -42,7 +42,6 @@
 #include <array>
 #include <cstdint>
 #include <memory>
-#include <string>
 #include <vector>
 
 #include "palladion/graph/registry.h"
@@ -72,8 +71,12 @@ struct ShutterData {
   /// Draws whose shader numbers differ between the views: one bit per draw for opaque and
   /// transparent surfaces separately. Empty where that layer needs no second view for paint.
   std::vector<std::uint32_t> paint[2];
-  /// Tiles swept by moving, changing glass in the second half. The first view can see none of it.
+  /// And of the opaque ones those that want a second view only where their shaders' answers can be told apart (scene::repainted,
+  /// MaterialsTold). They are not in `paint`.
+  std::vector<std::uint32_t> repainted;
+  /// Tiles swept by changing glass or newly exposed by a cut in the second half. The first view can see none of it.
   std::vector<std::uint32_t> swept;
+  std::vector<std::uint32_t> rims[2];  // prepare_rims
   std::vector<std::uint32_t> changing;  // the draws whose shape changes, ascending: their motion is drawn (shape.slang)
   std::vector<DrawEnds> ends[2];        // theirs
   /// Of a frame with a step in the middle of its shutter (scene::with_middle), for one view there: `margin` is what that view
@@ -91,7 +94,8 @@ struct ShutterData {
 ///
 /// engine.shutter.need and engine.shutter.motion are what the lookup does before it needs light, each for one view. Inputs:
 /// the scene's surfaces given as a formula, as engine.view3d has them; the view's surfaces; its engine.shutter.glass where
-/// the frame has something transparent; and for the second view the first one's product. Parameters: the view's and the
+/// the frame has something transparent; of the first view what its shaders answer (kMaterialsForm, with MaterialsTold) where
+/// ShutterData::repainted has any: those want a second view where that says so alone; and for the second view the first one's product. Parameters: the view's and the
 /// scene's hashes and the steps, as engine.shutter; the views' size, margin and all; and how many overlays there are, 0 for
 /// one that holds. The product, in form kShutterForm, of the views' size:
 ///   tiles          as surfaces.h says: need()'s where the second view is wanted; motion()'s, in ascending order, where
@@ -115,8 +119,9 @@ struct ShutterData {
 ///
 /// engine.shutter.lookup: engine.shutter's parameters. Inputs: the formulas; the two products; the two views'
 /// light and then, or not at all, the light of the layer under the first; that layer's surfaces; the overlays, as
-/// engine.shutter has them; the two views' engine.shutter.glass, or none; and engine.lines.drawn for each kind of lines
-/// that the frame has (lines_tiles.h), which are in no view. engine.shutter draws no frame that has lines.
+/// engine.shutter has them; the two views' engine.shutter.glass, or none; the pictures of each kind of lines, which are in
+/// no view (lines_tiles.h); and, where something is in the air, engine.air.over. Then engine.air.before has already taken
+/// the lines through the air up to their own distances (air_over.h). engine.shutter draws no frame that has lines or air.
 /// Known: the light of a surface is its mean over the shutter and goes with it (rays/shadows). Where something passes under a
 /// shadow that stands still, the shadow's edge is drawn out by as much as the thing moves, where the steps have it sharp: at 180
 /// degrees by half of its way from one frame to the next, 16 px at 1080p for what crosses the picture in two seconds.
@@ -127,10 +132,13 @@ enum ShutterGlassComponent : std::uint32_t { GlassLight, GlassDisplay, GlassNear
 enum ShutterViewComponent : std::uint32_t { ViewTiles, ViewNear, ViewMotion, ViewGlass, ViewLists, ViewKinds, ViewQueue };  // kShutterForm's
 
 /// Whether the node draws the frame at this size: no more draws and cards than kCodedDraws, a picture of no more tiles than
-/// one dispatch takes, and under overlays that differ one of at most about 8,000 px a side.
+/// one dispatch takes, under overlays that differ one of at most about 8,000 px a side, and nothing in the air of a frame that moves
+/// before a card that can only be read as a picture.
 bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
-/// What of it the node does not draw, to a person; empty where it does.
-std::string shutter_refuses(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
+/// What of it the node does not draw: nothing in 3D, too many things to tell apart, something in the air of a frame that moves with a
+/// card that can only be read as a picture (card_as_picture), or a picture that is too large, or is under 2D that changes while the shutter is open.
+enum class ShutterRefuses : std::uint8_t { Nothing, No3d, Many, Air, Large, LargeUnder2d };
+ShutterRefuses shutter_refuses(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
 /// The steps of the two views, of a description with so many.
 std::array<std::uint32_t, 2> shutter_steps(std::uint32_t steps);
 /// How a view of a step keeps depths in halves: draw_code.slang's `range`. Of one that begins at the eye, as fine as one

@@ -1,0 +1,51 @@
+{
+  "approval": {"at": "2026-12-26T15:20:32Z", "blob": "sha256:ba64d3a416dab300d8447cf22c787286f1138109dbcf253a163a3736b807edac", "by": "policy:speech-auto"},
+  "blob": "sha256:ba64d3a416dab300d8447cf22c787286f1138109dbcf253a163a3736b807edac",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 4096008000, "sample_rate": 24000, "samples": 139320},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-1e1c31bffcfd4f7e922841e8ae374731",
+    "cost": {"amount": "34", "unit": "credits"},
+    "delivered_at": "2026-12-26T15:20:32Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:5888e11f8d4b7225dca1ae7448166842580330e8dcbb62472ff6a9f616046f03",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "YuA9x1dgvxBAP5jY4im2", "request-id": "0cRi1xNcgRXLkW49V5WJ"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "For a fast one, a single step costs far more than its share of heat. It stays still.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:5888e11f8d4b7225dca1ae7448166842580330e8dcbb62472ff6a9f616046f03",
+  "size": 278684,
+  "speech": {
+    "alignment_blob": "sha256:0a5b80f45968341c1a757b730e31efbe75ebe266305d9f2619291dd1f6f377b4",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 131241600, "w": "For"},
+      {"c0": 4, "c1": 5, "t0": 163699200, "t1": 179928000, "w": "a"},
+      {"c0": 6, "c1": 10, "t0": 220852800, "t1": 426182400, "w": "fast"},
+      {"c0": 11, "c1": 15, "t0": 474868800, "t1": 647035200, "w": "one,"},
+      {"c0": 16, "c1": 17, "t0": 762048000, "t1": 802972800, "w": "a"},
+      {"c0": 18, "c1": 24, "t0": 860126400, "t1": 1097913600, "w": "single"},
+      {"c0": 25, "c1": 29, "t0": 1122609600, "t1": 1318766400, "w": "step"},
+      {"c0": 30, "c1": 35, "t0": 1384387200, "t1": 1622174400, "w": "costs"},
+      {"c0": 36, "c1": 39, "t0": 1663099200, "t1": 1810569600, "w": "far"},
+      {"c0": 40, "c1": 44, "t0": 1867723200, "t1": 1998964800, "w": "more"},
+      {"c0": 45, "c1": 49, "t0": 2023660800, "t1": 2105510400, "w": "than"},
+      {"c0": 50, "c1": 53, "t0": 2137968000, "t1": 2228284800, "w": "its"},
+      {"c0": 54, "c1": 59, "t0": 2252980800, "t1": 2441376000, "w": "share"},
+      {"c0": 60, "c1": 62, "t0": 2466072000, "t1": 2514758400, "w": "of"},
+      {"c0": 63, "c1": 68, "t0": 2564150400, "t1": 2768774400, "w": "heat."},
+      {"c0": 69, "c1": 71, "t0": 3211185600, "t1": 3309264000, "w": "It"},
+      {"c0": 72, "c1": 77, "t0": 3342427200, "t1": 3555518400, "w": "stays"},
+      {"c0": 78, "c1": 84, "t0": 3587976000, "t1": 3850459200, "w": "still."}
+    ]
+  },
+  "tier": "final"
+}

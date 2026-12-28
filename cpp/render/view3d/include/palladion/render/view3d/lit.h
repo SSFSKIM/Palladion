@@ -5,7 +5,8 @@
 //
 //   inputs   the scene's surfaces given as a formula, as engine.view3d has them; engine.surfaces' product for the same view
 //            and step; the products that hold lamps' shares, in order, or none; and how much of the light from all round
-//            arrives (cpp/render/sky), or nothing, where nothing is in its way; and what rays have found of the part that is
+//            arrives (cpp/render/sky), or nothing, where nothing is in its way, and beside that, last, what the scene's surfaces
+//            send on (sent_grid.h) where it has that; and what rays have found of the part that is
 //            mirrored, or nothing. Then the first three of these four of the nearest transparent
 //            surfaces, or nothing: engine.surfaces.front's products, those that fade before those of glass, where the frame
 //            has them (FrameData::front); the products of lamps' shares made from the first, then from the second; and of
@@ -143,11 +144,14 @@ inline constexpr char kWideLit[] = "engine.lit3d.wide";
 
 /// The two again for a frame where a package's shader gives surfaces their material (cpp/render/materials): kinds of their own,
 /// so that no other frame's kernels have it in them. Each has one port more, `materials`, after engine.lit3d's: a product in
-/// kMaterialsForm made from the same surfaces, or nothing. Of the wide one the three ports before it are always empty.
+/// kMaterialsForm made from the same surfaces, or nothing. Of the wide one the ports of transparent surfaces are always empty.
 inline constexpr char kMaterialLit[] = "engine.lit3d.materials", kWideMaterialLit[] = "engine.lit3d.materials.wide";
 inline constexpr char kMaterialLitClean[] = "engine.lit3d.materials.clean";  // as kLitClean is of kLit
 /// What makes it, of kSurfaces' product and of kWideSurfaces': engine.view3d's port and parameters (a wide one's), the
 /// surfaces, and the textures that shaders of the package make for those materials, in the order of scene::material_calls.
+/// The wide one has one parameter more, last: 0, or one more than another step. Then the draws of scene::repainted between the two are asked
+/// with that step's numbers too, at the same points, and MaterialsTold has a word for each tile of 16 x 16 px: 1 where the answers can be
+/// told apart (shaders/view3d/told.slang).
 inline constexpr char kMaterials[] = "engine.materials", kWideMaterials[] = "engine.materials.wide";
 /// And of a frame where some of those shaders are painted surfaces' (ShaderPoint::PaintedSurface), which are told how much light
 /// arrives: the same product. Its ports are kMaterialLit's, those of transparent surfaces always empty and in the place of `materials`
@@ -182,8 +186,8 @@ constexpr std::uint32_t scene_of(std::uint32_t scenes, std::uint32_t node) { ret
 /// Answer::packed.
 ///   first  RGBA32Uint  a pixel's first surface
 ///   rest   16 bytes    the others', by Surface::index
-inline constexpr char kMaterialsForm[] = "materials.v2";
-enum MaterialsComponent : std::uint32_t { MaterialsFirst, MaterialsRest, MaterialsMarks, MaterialsLight };
+inline constexpr char kMaterialsForm[] = "materials.v3";
+enum MaterialsComponent : std::uint32_t { MaterialsFirst, MaterialsRest, MaterialsMarks, MaterialsLight, MaterialsTold };
 
 /// Whether nodes of a kind clean edges.
 inline bool cleans(std::string_view kind) { return kind == kClean || kind == kLitClean || kind == kMaterialLitClean; }

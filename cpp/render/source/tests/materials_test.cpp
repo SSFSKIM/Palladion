@@ -10,6 +10,7 @@
 #include <functional>
 #include <numbers>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -325,6 +326,16 @@ struct Board : IPaintedSurface {
         return c;
     }
     static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(seen(p, at.own.xy)); }
+};
+// A control for repeated points: ask for a fitted quantity with a zero coefficient so the engine writes the
+// whole point. Unlike a materialPlace the first word then names the destination even at a second surface.
+struct BoardWritten : IPaintedSurface {
+    struct Params { float rings, cells, line, zero; };
+    static const uint reads = 0u, lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const Board.Params q = { p.rings, p.cells, p.line };
+        return shown(Board.seen(q, at.own.xy) + p.zero * light.together.value);
+    }
 };
 // The same drawn from what the corners of a mesh hold; by one who asks for one place a pixel; and as each pixel shows it.
 struct Contours : IPaintedSurface {
@@ -1017,6 +1028,53 @@ struct Face : IPaintedSurface {
   }
 }
 
+TEST_F(Materials, AChangeThatNobodySeesShowsTheFirstMoment) {
+  // A plate that sends light of its own, whose amount and the place where it goes dark are others at the shutter's two moments.
+  struct Paint { double light, faster, edge, along; };  // at the frame's start, and what an exposure adds
+  const auto drawn = [](const Paint& paint, Pictures& out) {
+    const auto scene = built({.more = [=](eval::test::Package& s, U, U) {
+      const U n = s.mesh(0);
+      s.resources.back() = eval::test::mesh_data({-9, -6, 2, 9, -6, 2, 0, 12, 2}, {0, 1, 2});
+      const U shader = s.shader(At::SurfaceMaterial, "Half", R"(import palladion.shader;
+struct Half : ISurfaceMaterial {
+    struct Params { float3 light; float edge; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) { return Material::lightOnly(at.own.x < p.edge ? p.light : 0.0); }
+};)");
+      s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+      const auto zero = s.b.constant(0.);
+      const auto over = [&](double from, double by) { return s.b.constant(from) + s.b.time() * 60. * s.b.constant(by); };
+      const U light = s.shader_value(shader, "light", {0, 0, 0}), edge = s.shader_value(shader, "edge", {0});
+      for (const U v : {light, edge}) s.pkg->composition->nodes[v]->properties.clear();
+      const auto amount = over(paint.light, paint.faster);
+      s.base(light, P::ShaderElement, eval::test::expr({amount.id, amount.id, amount.id, zero.id}));
+      s.base(edge, P::ShaderElement, eval::test::expr({over(paint.edge, paint.along).id, zero.id, zero.id, zero.id}));
+    }});
+    ASSERT_NO_FATAL_FAILURE(draw(scene, {.steps = 8, .two_views = true}, out));
+    ASSERT_EQ(out.size(), 1u);
+  };
+  constexpr double kLight = .1, kCreeps = .005;  // from moment to moment .0025, three quarters of a code or so
+  Pictures creeps, first, middle, runs, flashes;
+  ASSERT_NO_FATAL_FAILURE(drawn({kLight, kCreeps, 20, 0}, creeps));
+  ASSERT_NO_FATAL_FAILURE(drawn({kLight + kCreeps / 4, 0, 20, 0}, first));
+  ASSERT_NO_FATAL_FAILURE(drawn({kLight + kCreeps / 2, 0, 20, 0}, middle));
+  EXPECT_NE(first[0], middle[0]);  // or the next line says nothing
+  EXPECT_EQ(creeps[0], first[0]);
+  // What can be seen has both: all of a light that doubles, and the pixels that an edge runs over.
+  ASSERT_NO_FATAL_FAILURE(drawn({0, 2 * kLight, 20, 0}, flashes));
+  Pictures mean;
+  ASSERT_NO_FATAL_FAILURE(drawn({kLight, 0, 20, 0}, mean));
+  ASSERT_NO_FATAL_FAILURE(drawn({kLight, 0, -.25, 1}, runs));  // dark from 0 on at the first moment, and from .5 on at the second
+  const auto each = mean[0].size() / (kWide * kHigh);
+  const auto at_x = [&](const Pictures& of, int off) { return int(of[0][(kHigh / 2 * kWide + kWide / 2 + off) * each]); };
+  EXPECT_NEAR(at_x(flashes, 0), at_x(mean, 0), 1);
+  std::set<int> between;
+  for (int x = -int(kWide) / 4; x < int(kWide) / 4; ++x) between.insert(at_x(runs, x));
+  EXPECT_NEAR(at_x(runs, -int(kWide) / 4), at_x(mean, 0), 1);
+  EXPECT_LT(at_x(runs, int(kWide) / 4), at_x(mean, 0) / 2);
+  EXPECT_GE(between.size(), 3u);  // light, dark, and half of it
+}
+
 TEST_F(Materials, APictureIsTheSameDrawnInParts) {
   Pictures whole, parts;
   ASSERT_NO_FATAL_FAILURE(draw({.by = By::Same}, whole));
@@ -1107,6 +1165,16 @@ TEST_F(Materials, APaintedSurfaceShowsItsColourWhateverTheExposure) {
     EXPECT_GT(ink, blurred ? 1000u : 1500u) << exposure << (blurred ? ", while it moves" : "");
     EXPECT_EQ(wrong, 0u) << exposure << (blurred ? ", while it moves" : "");
   }
+}
+
+TEST_F(Materials, RepeatedPaintAtACardEdgeReachesItsOwnSurface) {
+  const auto none = [](eval::test::Package&) -> std::vector<U> { return {}; };
+  Values values = {{"rings", {5.3}}, {"cells", {6.7}}, {"line", {0.08}}};
+  Pictures compact, written;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Board", values, +none)}, compact));
+  values.emplace_back("zero", std::vector<double>{0});
+  ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("BoardWritten", values, +none)}, written));
+  EXPECT_EQ(compact, written);  // include the multisurface pixels which the comparison to a dense reference excludes
 }
 
 TEST_F(Materials, AHardEdgeInAMaterialIsDrawnWithoutSteps) {
@@ -1366,6 +1434,18 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const
     s.shader_value(shader, "on", on), s.shader_value(shader, "out", {0, -std::sin(kLean), std::cos(kLean)});
     s.shader_value(shader, "given", {double(has == Has::Told)}), s.shader_value(shader, "moves", {double(moves)});
   };
+}
+
+// A cap that gets a new mesh every step must not ask for the light at the cutter's origin, where
+// its visibility matrix puts it while another mesh is showing. A shader sees the body, not the cutter.
+TEST_F(Materials, ASlidingSectionKeepsItsLightAndItsBodysMaterial) {
+  if (device->deviceClass() != gpu::DeviceClass::VulkanCore || !device->facts().rays.enabled) GTEST_SKIP();
+  Pictures steps, colour, matter;
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = block(Has::Colours, true)}, steps));
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = block(Has::Colours, true), .two_views = true}, colour));
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = block(Has::Matter, true), .two_views = true}, matter));
+  expect_alike(colour, matter);
+  EXPECT_LT(off(steps.at(0), colour.at(0)).second, 3.);
 }
 
 TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
@@ -1842,7 +1922,7 @@ TEST_F(Materials, ANormalMapLiesAlikeWithTheMeshsTangentsAndWithout) {
 TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
   namespace st = shapes::testing;
   const auto blobs = std::make_shared<st::Blobs>();
-  const auto dress = [&](const std::string& type) {
+  const auto dress = [&](const std::string& type, double at = .5) {
     return [=](eval::test::Package& s, U, U card) {
       constexpr U kCells = 8;
       st::Mesh mesh = st::grid(kCells, kCells);
@@ -1878,7 +1958,7 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
       of.sample_step = eval::kFlicksPerSecond, of.between = schema::ShapeBetween::Mixed;
       auto& surface = *s.pkg->composition->nodes[card]->kind.AsSurface();
       surface.source.Set(std::move(of));
-      s.base(card, P::SampleTime, constant({.5}));
+      s.base(card, P::SampleTime, constant({at}));
       const U shader = s.shader(At::SurfaceMaterial, type, kLook);
       s.shader_value(shader, "base", {0.2, 0.5, 0.3});
       if (type == "Same") s.shader_value(shader, "metal", {0}), s.shader_value(shader, "rough", {0.6});
@@ -1889,6 +1969,11 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices"), .blobs = blobs}, told));
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same"), .blobs = blobs}, same));
   expect_alike(told, same);
+  // With all the light, too, where the first sample is no longer what is seen: rays' structure of it is refitted from that one.
+  if (!device->facts().rays.enabled) return;
+  Pictures followed;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same", 1), .blobs = blobs, .sums = 1}, followed));
+  EXPECT_GT(*std::ranges::max_element(followed.at(0)) - *std::ranges::min_element(followed.at(0)), 60);
 }
 
 // ---- What lets light through -------------------------------------------------------------------------------------------

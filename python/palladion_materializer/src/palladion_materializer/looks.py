@@ -36,21 +36,25 @@ class Look:
     blobs: tuple[str, ...]  # what lies on it, in its order: the hashes that ``approve`` takes
     why: str = ""
     lock_dir: Path | None = None  # what an approval is written into
+    of: tuple[str, str, str] | None = None  # project, scene and asset
+    note: str = ""  # what its recipe couldn't tell and an eye can
 
     def as_json(self) -> dict:
-        return {"asset": self.asset, "page": str(self.page) if self.page else None, "blobs": list(self.blobs), **({"why": self.why} if self.why else {})}
+        return {"asset": self.asset, "page": str(self.page) if self.page else None, "blobs": list(self.blobs), **({"why": self.why} if self.why else {}), **({"look_at": self.note} if self.note else {})}
 
     def line(self) -> str:
         if self.page is None:
             return f"look: {self.asset}: no page of it ({self.why}); `candidates --export` copies it out: {self.blobs[0]}"
-        return f"look: {self.asset}: {self.page}: " + ", ".join(f"{k} {b}" if len(self.blobs) > 1 else b for k, b in enumerate(self.blobs, 1))
+        return f"look: {self.asset}: {self.page}: " + ", ".join(f"{k} {b}" if len(self.blobs) > 1 else b for k, b in enumerate(self.blobs, 1)) + (f"; {self.note}" if self.note else "")
 
     def to_choose(self, command: str) -> list[str]:
         """What is typed to choose it, whole, a line for each that lies on the page."""
+        if self.page is None and ("MODEL_NOT_DRAWN_YET:" in self.why or "MODEL_INVALID:" in self.why):
+            return [f"{self.asset}: choose another piece or mend the source first: {self.why}"]
         lines = [f"{command} approve {shlex.quote(self.asset)} {b} {where(self.lock_dir)}" for b in self.blobs]
         page = f" ({shown(self.page)})" if self.page is not None else ""
         if len(lines) == 1:
-            return [f"to take {self.asset} as it is{page}:", f"  {lines[0]}"]
+            return [f"to take {self.asset} as it is{page}:" + (f" {self.note}" if self.note else ""), f"  {lines[0]}"]
         return [f"to take one of the {len(lines)} of {self.asset}{page}:", *(f"  {k}: {line}" for k, line in enumerate(lines, 1))]
 
 
@@ -80,19 +84,19 @@ def looks(m: Materializer, rows: Iterable[L.Row], out: Path, python: str, env: M
     for (*_, asset), takes in pictures.items():
         to = out / f"{pages[_thing(takes[0])]}.png"
         _side_by_side([m.store.get(r.blob) for r in takes], to)
-        done.append(Look(asset, to, tuple(r.blob for r in takes), lock_dir=_lock_of(m, takes[0], near)))
+        done.append(Look(asset, to, tuple(r.blob for r in takes), lock_dir=_lock_of(m, takes[0], near), of=_thing(takes[0])))
     count = Counter(map(_thing, made))
     for r in made:
         to, why = out / (pages[_thing(r)] + (f"-{r.blob[7:15]}" if count[_thing(r)] > 1 else "") + ".png"), ""
         if (sheet := (r.extra or {}).get("sheet")) is None:
             m.say(f"{r.asset}: its page is being drawn")
             with tempfile.TemporaryDirectory(prefix="palladion-look-") as at:
-                page, why = _drawn(m, r, Path(at), python, env)
+                page, why = _drawn(m, r.blob, r.media, Path(at), python, env, (r.call["spec"].get("form") or {}).get("card"))
                 sheet = None if page is None else _kept(m, r, page)
         if sheet is not None:
             to.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(m.store.get(sheet), to)
-        done.append(Look(r.asset, to if sheet is not None else None, (r.blob,), why, _lock_of(m, r, near)))
+        done.append(Look(r.asset, to if sheet is not None else None, (r.blob,), why, _lock_of(m, r, near), _thing(r), ((r.extra or {}).get("tools") or {}).get("look at", "")))
     return done
 
 
@@ -120,17 +124,9 @@ def _pages(waiting: Iterable[L.Row]) -> dict[tuple[str, str, str], str]:
     return {t: name if many[name] == 1 else f"{name}-{t[1][:40]}-{hashlib.sha256('/'.join(t).encode()).hexdigest()[:8]}" for t, name in plain.items()}
 
 
-def _drawn(m: Materializer, row: L.Row, at: Path, python: str, env: Mapping[str, str] | None) -> tuple[Path | None, str]:
-    it = at / "it"
-    if files.is_list(row.media):
-        for f in files.read_files(row.blob, m.store)["files"]:
-            to = it / f["path"]
-            to.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(m.store.get(f["blob"]), to)
-    else:
-        it = at / "it.glb"
-        shutil.copyfile(m.store.get(row.blob), it)
-    body = (row.call["spec"].get("form") or {}).get("card")
+def _drawn(m: Materializer, blob: str, media: dict, at: Path, python: str, env: Mapping[str, str] | None, body=None) -> tuple[Path | None, str]:
+    it = at / ("it" if files.is_list(media) else "it.glb")
+    files.copy_out(blob, media, m.store, it)
     try:
         ran = subprocess.run([python, "-m", "palladion.assets.sheet", str(it), "--out", str(at / "out"), *(["--body", body] if body else [])],
                              env=None if env is None else dict(env), cwd=os.sep, capture_output=True, text=True, timeout=LONGEST_S)
@@ -141,6 +137,47 @@ def _drawn(m: Materializer, row: L.Row, at: Path, python: str, env: Mapping[str,
         said = (ran.stderr or ran.stdout).strip().splitlines()
         return None, "the engine did not draw it: " + (said[-1] if said else f"status {ran.returncode}")
     return page, ""
+
+
+def show_taken(m: Materializer, out: Path, lock, rid: str) -> None:
+    """Where to see a picture that nobody was asked about, before what is made of it is there."""
+    entry = lock.read_asset(rid)
+    to = out / "taken" / f"{rid}.{entry['media']['container']}"
+    to.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(m.store.get(entry["blob"]), to)
+    m.say(f"{rid}: made from this picture: {shown(to)}")
+
+
+def show_unfit(m: Materializer, out: Path, python: str | None, env: Mapping[str, str], lock, rid: str,
+               picture: str | None, mesh: str | None) -> None:
+    """Show the locked inputs even on a clone with no ledger. Offer only other takes of the very same picture request."""
+    if picture and (entry := lock.read_asset(picture)):
+        blobs = [entry["blob"]]
+        for row in m.ledger.find("client_request_id = ?", (entry["provenance"]["client_request_id"],)):
+            for take in m.ledger.find("project=? AND scene=? AND asset=? AND state IN (?, ?, ?)",
+                                      (row.project, row.scene, picture, L.LOCKED, L.SUPERSEDED, L.DELIVERED)):
+                if take.blob not in blobs and L.same_take(row, take) and m.store.has(take.blob):
+                    blobs.append(take.blob)
+        page = out / "unfit" / f"{picture}.png"
+        _side_by_side([m.store.get(b) for b in blobs], page)
+        m.say(f"{rid}: picture 1 is the one used: {shown(page)}")
+        for n, blob in enumerate(blobs[1:], 2):
+            m.say(f"To use picture {n} instead:\n  {m.command} approve {shlex.quote(picture)} {blob} {where(lock.path.absolute())}")
+    if mesh and (entry := lock.read_asset(mesh)):
+        if python is not None:
+            with tempfile.TemporaryDirectory(prefix="palladion-look-") as at:
+                sheet, why = _drawn(m, entry["blob"], entry["media"], Path(at), python, env)
+                if sheet:
+                    page = out / "unfit" / f"{mesh}.png"
+                    page.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(sheet, page)
+                    m.say(f"{rid}: the mesh from all sides: {shown(page)}")
+                    return
+                m.say(why)
+        # A clone may have no ledger row for it. Copy what the lock names, not what this host bought.
+        to = out / "unfit" / (mesh if files.is_list(entry["media"]) else f"{mesh}.glb")
+        files.copy_out(entry["blob"], entry["media"], m.store, to)
+        m.say(f"{rid}: the mesh: {shown(to)}")
 
 
 def _kept(m: Materializer, row: L.Row, page: Path) -> str:

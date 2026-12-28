@@ -26,6 +26,8 @@ from palladion import expr as X
 SIDES = ("left", "right")
 #: How far from the back's line a shoulder and a hip lie before and behind the picture, for a figure seen from the side; in legs.
 SHOULDERS, HIPS = .19, .16
+#: By how much two bones may turn from one to the other that are drawn as one straight limb, 3 degrees of two as long as each other.
+IN_LINE = .026
 #: What a quarter turn takes of the square of how far apart two shoulders are that are seen from the front.
 NEARER = .6
 
@@ -64,7 +66,8 @@ class Reach:
     bones that keep their length would have its middle joint shoot out; its bones are up to a third of the width shorter meanwhile.
 
     `part`: what of the end goes to `to`, as it was drawn against the joint, a palm. `level`, (an angle, an amount): what the end's own turn is told
-    against, by so much this angle and else its bone."""
+    against, by so much this angle and else its bone. `bent`, (an angle, an angle, a length, an amount): by so much its two bones are turned so far from their rest, wherever `to` is,
+    and the second is so long, of what it is."""
 
     end: str
     to: Sequence
@@ -77,6 +80,7 @@ class Reach:
     eases: tuple | None = None
     part: tuple | None = None
     level: tuple | None = None
+    bent: tuple | None = None
 
 
 def hanging(out: float) -> Callable:
@@ -288,15 +292,20 @@ class Skeleton:
 
     def bends(self, end: str) -> int:
         """The side the joint before `end` lies on at rest, 1 left of the way to `end`; 0 where the two bones are in a line."""
+        turned = self._turned(end)
+        return (turned > 0) - (turned < 0) if abs(turned) > 1e-6 else 0
+
+    def _turned(self, end: str) -> float:
+        """How far the bone to `end` turns to the left from the one before it, against how long both are."""
         (ax, ay), (bx, by) = self.bone(self.parent[end]), self.bone(end)
-        turned = bx * ay - by * ax
-        return (turned > 0) - (turned < 0) if abs(turned) > 1e-6 * (ax * ax + ay * ay + bx * bx + by * by) else 0
+        return (bx * ay - by * ax) / (ax * ax + ay * ay + bx * bx + by * by or 1.0)
 
     def drawn_side(self, end: str) -> float:
-        """The side the joint before `end` goes to when nobody says one: where it was drawn, and of a straight limb outwards."""
-        (ax, ay), (bx, by) = self.bone(self.parent[end]), self.bone(end)
-        whole, out = math.atan2(ay + by, ax + bx), self.profile or self.side[end]
-        return float(self.bends(end) or (1 if -out * math.sin(whole) - 1.3 * math.cos(whole) >= 0 else -1))
+        """The side the joint before `end` goes to when nobody says one: where it was drawn, and of a limb that is as straight as a hand draws one outwards; seen from the side a
+        knee goes forwards and an elbow back."""
+        (ax, ay), (bx, by), elbow = self.bone(self.parent[end]), self.bone(end), self.parent[end].split()[-1] == "elbow"
+        whole, out = math.atan2(ay + by, ax + bx), (-self.profile if elbow else self.profile) or self.side[end]
+        return float((abs(self._turned(end)) > IN_LINE and self.bends(end)) or (1 if -out * math.sin(whole) - 1.3 * math.cos(whole) >= 0 else -1))
 
     def find(self, name: str) -> tuple[str, ...]:
         """The joints a name stands for: a joint, or those a chain moves; a stretch of another chain, those it leads to."""
@@ -376,6 +385,10 @@ class Skeleton:
             for e in first.get(j, ()):
                 r, q = by_end[e], self.parent[e]
                 (to_q, k_q), (to_e, k_e) = self._two(r, place, base, stretch, m, angle(e, turn))
+                if r.bent is not None:
+                    up, on, long, much = r.bent
+                    to_q, to_e = to_q + much * _wrap(up - to_q, m), to_e + much * _wrap(on - to_e, m)
+                    k_q, k_e = k_q + much * (stretch.get(q, 1.0) - k_q), k_e + much * (long * stretch.get(e, 1.0) - k_e)
                 if kids[j] == [q]:  # the limb is all that hangs from it, and turns with it
                     total = over(total, to_q - angle(q, swing), r.weight)
                 else:

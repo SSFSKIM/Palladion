@@ -1,0 +1,5 @@
+## zinc | L1a | style
+A texture plate for the same film: the bare side of the galvanised zinc pail of this picture, seen flat from the front and very near, filling the whole 16:9 picture: nothing but a flat dark zinc wall with its frost-like crystals (spangle), large feathery fern-shaped crystals, twenty or thirty of them in all sizes, lying in every direction, some catching light on their edges, others nearly black. Light: very low, cool grey-violet, raking from straight above, so that the upper edge of the picture is a little brighter and it falls off to near-black at the bottom. No rim, no handle, no floor, no orange, no other object.
+
+## nh | nh_in | up
+What it shows: a smith's brick hearth at night, very near: a small bed of black coals with dull red glowing embers (deep red, hex 8C1E0A to FF3000) lying in the middle under the dark iron hood, a few embers glowing brighter orange-red, thin smoke, brick wall in the dark lit dull red.

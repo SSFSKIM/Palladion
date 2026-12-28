@@ -1,22 +1,30 @@
 #include "compile.h"
 
+#include <sys/resource.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <csignal>
 #include <cctype>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <regex>
+#include <span>
 #include <stdexcept>
 #include <utility>
 
 #include "modules.h"
 #include "palladion/shaderc/passes.h"
 #include "palladion/shaderc/spirv.h"
+#include "said.h"
+#include "splice.h"
+#include "trim.h"
 #include "wrapper.h"
 
 namespace palladion::shaderc {
@@ -26,6 +34,7 @@ using Slang::ComPtr;
 using slang::TypeReflection;
 
 constexpr const char* kWrapperFile = "pld_wrapper.slang";
+const std::string kMetalHead = "#pragma METAL fp contract(off)\n";
 /// How often a line of sight asks something in space that is no march: for whole, halves of it 14 times, and 6 more where it has no
 /// end (palladion.space, drawAlong). One whose answer is the same for every part of the ray only once more for each of two.
 constexpr std::uint64_t kAskedRay = 21, kAskedWithoutPlace = 3;
@@ -53,11 +62,24 @@ std::string code_of(const std::string& s) {
 
 std::uint32_t line_at(const std::string& s, std::size_t at) { return 1 + std::uint32_t(std::count(s.begin(), s.begin() + std::ptrdiff_t(at), '\n')); }
 
+int answers_to = -1;  // where this process's answer is written
+
+double seconds_of(clockid_t clock) {
+  timespec t{};
+  ::clock_gettime(clock, &t);
+  return double(t.tv_sec) + 1e-9 * double(t.tv_nsec);
+}
+double processor_of(int who) {
+  rusage r{};
+  ::getrusage(who, &r);
+  return double(r.ru_utime.tv_sec + r.ru_stime.tv_sec) + 1e-6 * double(r.ru_utime.tv_usec + r.ru_stime.tv_usec);
+}
+
 class Job {
  public:
   using Files = std::map<std::string, std::string, std::less<>>;
-  Job(slang::ISession& session, Files& files, const wire::CompileT& request, std::string ours = "")
-      : session_(session), files_(files), q_(request), ours_(std::move(ours)), out_(std::make_unique<wire::CompiledT>()) {
+  Job(slang::IGlobalSession& compiler, slang::ISession& session, Files& files, const Shells& shells, const wire::CompileT& request, std::string ours = "")
+      : compiler_(compiler), session_(session), files_(files), shells_(shells), q_(request), ours_(std::move(ours)), out_(std::make_unique<wire::CompiledT>()) {
     out_->kernel = "";
     main_ = q_.files.empty() ? std::string() : q_.files[0]->path;
     const std::string code = q_.files.empty() ? std::string() : code_of(q_.files[0]->text);
@@ -67,12 +89,68 @@ class Job {
   }
 
   std::unique_ptr<wire::CompiledT> run() {
-    if (words() && types() && fields()) code();
+    // From no more of the file than the type needs, beside the check of all of it; and from all of it where the first did not come out well,
+    // so that a fault is found and told in one way alone.
+    std::optional<Beside> quick;
+    if (std::string less = q_.files.empty() || !text_.empty() ? std::string() : trimmed(q_.files[0]->text, code_of(q_.files[0]->text), q_.type_name); !less.empty())
+      quick.emplace(*this, [this, less] {
+        files_[main_] = less;
+        Job job(compiler_, session_, files_, shells_, q_);
+        job.text_ = less, job.began_ = began_;
+        const auto got = job.run();
+        flatbuffers::FlatBufferBuilder b;
+        b.Finish(wire::Compiled::Pack(b, got.get()));
+        return std::string(reinterpret_cast<const char*>(b.GetBufferPointer()), b.GetSize());
+      });
+    const auto told = [&](const char* name, bool (Job::*part)()) {
+      const Step step(*this, name);
+      return (this->*part)();
+    };
+    if (told("read words", &Job::words) && told("read types", &Job::types) && told("read fields", &Job::fields)) {
+      if (const std::string answer = quick && !faulty() ? quick->get() : std::string(); !answer.empty())
+        if (std::unique_ptr<wire::CompiledT> got(flatbuffers::GetRoot<wire::Compiled>(answer.data())->UnPack()); !got->codes.empty()) {
+          for (auto& m : got->messages) say(m->text, m->file, m->line, m->error);
+          got->messages = std::move(out_->messages);
+          got->stages.insert(got->stages.begin(), std::make_move_iterator(out_->stages.begin()), std::make_move_iterator(out_->stages.end()));
+          got->processor = processor_of(RUSAGE_SELF) + processor_of(RUSAGE_CHILDREN);
+          return got;
+        }
+      code();
+    }
     if (std::any_of(out_->messages.begin(), out_->messages.end(), [](const auto& m) { return m->error; })) out_->codes.clear(), out_->examined.clear();
+    out_->processor = processor_of(RUSAGE_SELF) + processor_of(RUSAGE_CHILDREN);
     return std::move(out_);
   }
 
  private:
+  /// A stage of the answer, for as long as it lives (shaderc.fbs Stage).
+  class Step {
+   public:
+    Step(Job& job, std::string name) : job_(job), of_(std::make_unique<wire::StageT>()) {
+      of_->name = std::move(name);
+      of_->from = seconds_of(CLOCK_MONOTONIC) - job.began_;
+      double all = 0;
+      job.compiler_.getCompilerElapsedTime(&all, &optimiser_);
+    }
+    Step(const Step&) = delete;
+    ~Step() {
+      if (of_) job_.out_->stages.push_back(ended());
+    }
+    void words(std::size_t bytes) { of_->words = std::uint32_t(bytes / 4); }
+    std::unique_ptr<wire::StageT> ended() {
+      double all = 0, optimiser = 0;
+      job_.compiler_.getCompilerElapsedTime(&all, &optimiser);
+      of_->wall = seconds_of(CLOCK_MONOTONIC) - job_.began_ - of_->from;
+      of_->processor = seconds_of(CLOCK_PROCESS_CPUTIME_ID) - processor_, of_->optimiser = optimiser - optimiser_;
+      return std::move(of_);
+    }
+
+   private:
+    Job& job_;
+    std::unique_ptr<wire::StageT> of_;
+    double processor_ = seconds_of(CLOCK_PROCESS_CPUTIME_ID), optimiser_ = 0;
+  };
+
   bool say(std::string text, std::string file = {}, std::uint32_t line = 0, bool error = true) {
     auto m = std::make_unique<wire::MessageT>();
     m->error = error;
@@ -85,13 +163,13 @@ class Job {
     return !error;
   }
 
+  struct Row {
+    std::string code, severity, file, text;
+    std::uint32_t line = 0;
+  };
   /// The compiler's messages, each a row: code, severity, file, line, column, their ends, text. An error's own row says
   /// what is wrong in general and its span what is wrong there.
   void take(slang::IBlob* rows) {
-    struct Row {
-      std::string code, severity, file, text;
-      std::uint32_t line = 0;
-    };
     std::vector<Row> all;
     const std::string s = blob_text(rows);
     for (std::size_t i = 0; i < s.size();) {
@@ -107,20 +185,22 @@ class Job {
       i = end + 1;
       if (f.size() == 8) all.push_back({f[0], f[1], f[2], f[7], std::uint32_t(std::strtoul(f[3].c_str(), nullptr, 10))});
     }
+    const auto theirs = [&](const Row& r) { return std::any_of(q_.files.begin(), q_.files.end(), [&](const auto& f) { return f->path == r.file; }); };
     bool placed = false;
     std::string general;
     for (std::size_t k = 0; k < all.size(); ++k) {
       const Row& r = all[k];
       const bool error = r.severity == "error" || r.severity == "fatal error";
       if (!error && r.severity != "warning") continue;
-      if (r.code == "E39999" || r.code == "E40003") continue;  // that an import failed, or that it stops: another row says why
+      // That an import failed, or that it stops: another row says why. E39999 is also a call that fits no function, and that is the reason itself.
+      if ((r.code == "E39999" && r.text.starts_with("import")) || r.code.ends_with("E40003")) continue;
       std::string text = r.text;
       if (k + 1 < all.size() && all[k + 1].severity == "span" && !all[k + 1].text.empty()) text = all[k + 1].text;
       while (!text.empty() && (text.back() == '.' || text.back() == '\n')) text.pop_back();
-      const bool theirs = std::any_of(q_.files.begin(), q_.files.end(), [&](const auto& f) { return f->path == r.file; });
-      if (!theirs && error && r.code == "E36107") {  // of a function some target lacks: a note of it says which, and where it is used
+      const auto from = all.begin() + std::ptrdiff_t(k) + 1, until = std::find_if(from, all.end(), [](const Row& n) { return n.severity != "note" && n.severity != "span"; });  // its notes
+      if (!theirs(r) && error && r.code == "E36107") {  // of a function some target lacks: a note of it says which, and where it is used
         const auto use = std::find_if(all.begin() + std::ptrdiff_t(k), all.end(), [&](const Row& n) {
-          return n.severity == "note" && n.text.starts_with("see using of '") && std::any_of(q_.files.begin(), q_.files.end(), [&](const auto& f) { return f->path == n.file; });
+          return n.severity == "note" && n.text.starts_with("see using of '") && theirs(n);
         });
         if (use != all.end()) {
           const std::string name = use->text.substr(14, use->text.rfind('\'') - 14);
@@ -133,13 +213,44 @@ class Job {
           continue;
         }
       }
-      if (theirs) say(text + wanted(text, r.file, r.line), r.file, r.line, error), placed |= error;
-      else if (error && general.empty()) general = text;
+      const std::string clear = r.code == "E31211" ? kSlope : spelled(text);  // its own words are of the kernel's threads
+      if (theirs(r)) {
+        const std::string takes = r.code == "E39999" ? candidates({from, until}, text.find("arguments to call") != text.npos) : std::string();
+        say(clear + wanted(text, r.file, r.line) + (takes.empty() ? "" : "; " + takes) + (error ? offered(clear) : ""), r.file, r.line, error), placed |= error;
+      } else if (error) {
+        // In code that is not the author's, for something in theirs: a note may say what.
+        if (const auto use = std::find_if(from, until, theirs); use != until) say(clear + offered(clear), use->file, use->line), placed = true;
+        else if (general.empty()) general = clear;
+      }
     }
     if (!placed && !general.empty()) {
       const bool closed = general.find("not accessible") != general.npos;
-      say(general + (closed ? "; in a file that marks its names public, the shader, its Params and each field are public too" : ""));
+      say(general + (closed ? "; in a file that marks its names public, the shader, its Params and each field are public too" : kNoPlace));
     }
+  }
+
+  /// What the functions are that a call did not fit, by the notes of its message: the engine's and the author's as they are declared, and where `any`
+  /// is asked for, the compiler's own first one.
+  std::string candidates(std::span<const Row> notes, bool any) const {
+    std::vector<std::string> all;
+    std::string builtin;
+    for (const Row& n : notes) {
+      if (n.severity != "note" || !n.text.starts_with("candidate: ")) continue;
+      std::string how;
+      for (const auto& f : q_.files)
+        if (f->path == n.file) how = declared_at(f->text, n.line);
+      for (const EngineModule& m : modules())
+        if (m.path == n.file) how = declared_at(m.text, n.line);
+      if (how.empty()) {
+        if (builtin.empty()) builtin = spelled(n.text.substr(11)), builtin.erase(0, builtin.starts_with("func ") ? 5 : 0);
+      } else if (all.size() < 4 && std::ranges::find(all, how) == all.end()) {
+        all.push_back(how);
+      }
+    }
+    if (all.empty() && any && !builtin.empty()) all.push_back(builtin);
+    std::string s;
+    for (const std::string& one : all) s += (s.empty() ? "it is `" : " or `") + one + "`";
+    return s;
   }
 
   /// After "member 'eval' does not match interface requirement": which interface, and what it asks for, in the module's own words.
@@ -187,12 +298,12 @@ class Job {
     ComPtr<slang::IBlob> d;
     slang::IModule* author = session_.loadModule(main_.c_str(), d.writeRef());
     take(d);
-    if (!author) return out_->messages.empty() ? say("does not compile") : false;
+    if (!author) return out_->messages.empty() ? say(kNoReason) : false;
     // A module of ours that sees both the author's names and the interfaces.
     const std::string look = std::string(q_.space ? "import palladion.space;\n" : "import palladion.shader;\n") + "import \"" + main_ + "\";\n";
     seen_ = session_.loadModuleFromSourceString((ours_ + "pld_look").c_str(), (ours_ + "pld_look.slang").c_str(), look.c_str(), d.writeRef());
     take(d);
-    if (!seen_) return out_->messages.empty() ? say("does not compile") : false;
+    if (!seen_) return out_->messages.empty() ? say(kNoReason) : false;
     layout_ = seen_->getLayout(0, d.writeRef());
     TypeReflection* type = layout_->findTypeByName(q_.type_name.c_str());
     if (!type || type->getKind() != TypeReflection::Kind::Struct) {
@@ -376,21 +487,33 @@ class Job {
     return std::regex_search(code, found, std::regex("\\b" + name + "\\s*(\\[[^\\]]*\\]\\s*)*[;,=]")) ? line_at(code, std::size_t(found.position(0))) : declared_;
   }
 
-  /// The wrapper round the type, linked. Null after its message.
-  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker, First };
+  /// The texts round the type that are compiled. Shell and Part together are Far (splice.h), and those of a place PlaceFar; of an asker, Shell and Part;
+  /// FirstShell and Part are First, a surface's kernel for its first answers alone. BeforePacking is Near with the answer as the author's code gives it.
+  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker, Shell, Part, PlaceShell, PlacePart, First, FirstShell, BeforePacking };
+  static bool is_far(Of of) { return of == Of::Far || of == Of::PlaceFar || of == Of::Asker || of == Of::Part || of == Of::PlacePart || of == Of::First; }
+  std::string text_of(Of of, std::size_t asker = 0, bool marked = false) const {
+    const bool place = of == Of::Place || of == Of::PlaceFar || of == Of::PlaceShell || of == Of::PlacePart, shell = of == Of::Shell || of == Of::PlaceShell || of == Of::FirstShell, far = is_far(of) || shell;
+    Kernel kernel{point_, format_, is_far(of) && !in_place_.empty() ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, (out_->reads & ~(kLetsThrough | kUsesBase | kDrawsByPlace)) | std::uint32_t(out_->lamps) << 8, of == Of::BeforePacking, {}, {}};  // no more than is told: a shell is one for all that say the same
+    kernel.first = of == Of::First || of == Of::FirstShell;
+    if (!shell) formula_code(kernel, formulas_, q_.formulas, marked);
+    kernel.role = shell ? Role::Shell : of == Of::Part || of == Of::PlacePart ? Role::Part : Role::Whole;
+    if (kernel.role == Role::Part) return part_wrapper(kernel, out_->fields, tables_, place);
+    if (of == Of::Passes) return passes_wrapper(kernel, out_->fields, tables_);
+    if (point_ == kMatter) return far ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : matter_wrapper(kernel, out_->fields, tables_);
+    return place ? place_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
+  }
+  /// One of them, linked. Null after its message.
   ComPtr<slang::IComponentType> linked(Of of, std::size_t asker = 0, bool marked = false) {
-    const bool place = of == Of::Place || of == Of::PlaceFar, far = of == Of::Far || of == Of::PlaceFar || of == Of::Asker || of == Of::First, in_place = far && !in_place_.empty();
-    Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, out_->reads | std::uint32_t(out_->lamps) << 8, {}, {}};
-    formula_code(kernel, formulas_, q_.formulas, marked);
-    const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : of == Of::First ? first_wrapper(kernel, out_->fields, tables_) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : point_ == kMatter ? matter_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
-    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker", "first"};
-    const std::string name = names[int(of)] + (of == Of::Asker ? std::to_string(asker) : "") + (in_place ? "_in_place" : "") + (marked ? "_marked" : "");
+    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker", "shell", "part", "place_shell", "place_part", "first", "first_shell", "before_packing"};
+    const std::string text = text_of(of, asker, marked);
+    const std::string name = names[int(of)] + (point_ == kMatter && of != Of::Near ? std::to_string(asker) : "") + (is_far(of) && !in_place_.empty() ? "_in_place" : "") + (marked ? "_marked" : "");
+    const Step step(*this, "link " + name);
     ComPtr<slang::IBlob> d;
     slang::IModule* m = session_.loadModuleFromSourceString((ours_ + "pld_" + name).c_str(), (ours_ + name + "/" + kWrapperFile).c_str(), text.c_str(), d.writeRef());
     take(d);
     ComPtr<slang::IEntryPoint> entry;
     if (!m || SLANG_FAILED(m->findEntryPointByName(kEntry, entry.writeRef()))) {
-      if (out_->messages.empty()) say("does not compile");
+      if (out_->messages.empty()) say(kNoReason);
       return nullptr;
     }
     slang::IComponentType* parts[] = {m, entry};
@@ -398,12 +521,13 @@ class Job {
     session_.createCompositeComponentType(parts, 2, both.writeRef(), d.writeRef());
     if (both) both->link(all.writeRef(), d.writeRef());
     if (!all) take(d);
+    called_[all.get()] = name;
     return all;
   }
 
   /// The kernel that is shipped, or one of those that ask a Matter, with the arrays of Params read where they lie. An author's text that does with one what a type
   /// of tables.slang does not allow, as to hand it on whole, is taken as it is, and copies them.
-  ComPtr<slang::IComponentType> linked_far(Of of = Of::Far, std::size_t asker = 0) {
+  ComPtr<slang::IComponentType> linked_far(Of of, std::size_t asker = 0) {
     in_place_.clear();
     if (std::string text = in_place(); !text.empty()) {
       const std::size_t name = main_.rfind('/') == main_.npos ? 0 : main_.rfind('/') + 1;
@@ -428,7 +552,7 @@ class Job {
     std::vector<bool> whole(tables_.size());
     std::vector<std::size_t> declared(tables_.size());
     std::string out = in_place_but(whole, declared);
-    const std::string code = out.empty() ? std::string() : code_of(q_.files[0]->text);
+    const std::string code = out.empty() ? std::string() : code_of(text_.empty() ? q_.files[0]->text : text_);
     bool any = false;
     for (std::size_t k = 0; k < tables_.size() && !out.empty(); ++k) {
       if (!tables_[k].in_place) continue;
@@ -469,7 +593,7 @@ class Job {
 
   /// in_place(), but for the fields that `whole` says. `declared`: where the text declares each that it takes.
   std::string in_place_but(const std::vector<bool>& whole, std::vector<std::size_t>& declared) {
-    const std::string& text = q_.files[0]->text;
+    const std::string& text = text_.empty() ? q_.files[0]->text : text_;
     const std::string code = code_of(text);
     std::size_t import = code.npos;  // past it
     for (std::size_t at = find_word(code, "import"); at != code.npos && import == code.npos; at = find_word(code, "import", at + 1)) {
@@ -566,26 +690,35 @@ class Job {
 
   static constexpr SlangInt kShipped = 0, kMetal = 1, kPlain = 2;  // the session's targets
   std::string emit(slang::IComponentType* program, SlangInt target) {
+    Step step(*this, called_[program] + (target == kMetal ? " metal" : target == kPlain ? " unoptimised" : " spirv"));
     ComPtr<slang::IBlob> code, d;
     program->getEntryPointCode(0, target, code.writeRef(), d.writeRef());
+    if (code && target != kMetal) step.words(code->getBufferSize());
     take(d);
     if (!code && out_->messages.empty()) say(target == kMetal ? "gives no Metal code" : "gives no SPIR-V");
     return blob_text(code);
   }
 
-  /// The code for one target, made in a child beside this process's own: the compiler is one thread's. Its messages stay
-  /// there, as the SPIR-V made here has the same.
+  /// What is made of a text in a child beside this process's own work: the compiler is one thread's. Its messages stay there, as what is made here has
+  /// the same, or is made again where that failed. One that nobody asked for the answer of is ended.
   class Beside {
    public:
-    Beside(Job& job, slang::IComponentType* program, SlangInt target) : job_(job), program_(program), target_(target) {
+    Beside(Job& job, std::function<std::string()> make) : job_(job), make_(std::move(make)) {
       int fd[2];
       if (::pipe(fd)) return;
       child_ = ::fork();
       if (child_ == 0) {
         ::close(fd[0]);
+        if (answers_to >= 0) ::close(answers_to);  // or who waits for the end of that answer waits for this process too
+        answers_to = fd[1];
+        job_.out_->stages.clear();
+        wire::CompiledT mine;
         const std::string text = quietly();
-        for (std::size_t k = 0; k < text.size();) {
-          const ssize_t n = ::write(fd[1], text.data() + k, text.size() - k);
+        mine.examined.assign(text.begin(), text.end()), mine.stages = std::move(job_.out_->stages);
+        flatbuffers::FlatBufferBuilder b;
+        b.Finish(wire::Compiled::Pack(b, &mine));
+        for (std::size_t k = 0; k < b.GetSize();) {
+          const ssize_t n = ::write(fd[1], b.GetBufferPointer() + k, b.GetSize() - k);
           if (n <= 0) ::_exit(1);
           k += std::size_t(n);
         }
@@ -595,7 +728,11 @@ class Job {
       if (child_ < 0) ::close(fd[0]);
       else from_ = fd[0];
     }
-    ~Beside() { take(); }
+    ~Beside() {
+      if (done_ || child_ <= 0) return;
+      ::kill(child_, SIGKILL), ::close(from_);
+      ::waitpid(child_, nullptr, 0);
+    }
     Beside(const Beside&) = delete;
 
     /// Empty where there is none.
@@ -610,31 +747,88 @@ class Job {
     /// What the child wrote, once; false: it could not.
     bool take() {
       if (std::exchange(done_, true) || child_ < 0) return child_ >= 0;
+      std::string all;
       char some[1 << 16];
-      for (ssize_t n; (n = ::read(from_, some, sizeof some)) > 0;) text_.append(some, std::size_t(n));
+      for (ssize_t n; (n = ::read(from_, some, sizeof some)) > 0;) all.append(some, std::size_t(n));
       ::close(from_);
       int status = 0;
       ::waitpid(child_, &status, 0);
-      if (status) text_.clear();
+      if (!status && !all.empty()) {
+        const std::unique_ptr<wire::CompiledT> theirs(flatbuffers::GetRoot<wire::Compiled>(all.data())->UnPack());
+        text_.assign(theirs->examined.begin(), theirs->examined.end());
+        for (auto& s : theirs->stages) job_.out_->stages.push_back(std::move(s));
+      }
       return !status || (WIFSIGNALED(status) && WTERMSIG(status) == SIGXCPU);
     }
 
     std::string quietly() {
       auto before = std::exchange(job_.out_->messages, {});
-      std::string text = job_.emit(program_, target_);
+      std::string text = make_();
       if (std::any_of(job_.out_->messages.begin(), job_.out_->messages.end(), [](const auto& m) { return m->error; })) text.clear();
       job_.out_->messages = std::move(before);
       return text;
     }
 
     Job& job_;
-    slang::IComponentType* program_;
-    SlangInt target_;
+    const std::function<std::string()> make_;
     pid_t child_ = -1;
     int from_ = -1;
     bool done_ = false;
     std::string text_;
   };
+  std::function<std::string()> emits(const ComPtr<slang::IComponentType>& program, SlangInt target) {
+    return [this, program, target] { return emit(program, target); };
+  }
+  std::function<std::string()> makes(Of of, SlangInt target, std::size_t asker = 0) {
+    return [this, of, target, asker] {
+      const auto program = is_far(of) ? linked_far(of, asker) : linked(of, asker);
+      return program ? emit(program, target) : std::string();
+    };
+  }
+
+  std::vector<std::uint32_t> shell_of(Of of, std::size_t asker) {
+    return shells_.get(text_of(of, asker), [&] {
+      const auto program = linked(of, asker);
+      return words_of(program ? emit(program, kShipped) : std::string());
+    });
+  }
+
+  /// The SPIR-V of a kernel that is shipped: `part`, the author's code alone, put into the engine's, which is kept from one edit to the next; or where
+  /// the two do not fit, or none is there, all of it compiled at once, which is there where `compiled` is. Empty after its message.
+  std::string ship(Of whole, std::optional<Beside>& part, bool differ, std::size_t asker = 0, Beside* compiled = nullptr) {
+    Fault why;
+    const auto own = part ? parse(words_of(part->get()), why, true) : std::nullopt;
+    if (own) {
+      const Of of = whole == Of::PlaceFar ? Of::PlaceShell : whole == Of::First ? Of::FirstShell : Of::Shell;
+      const auto shell = [&] {
+        const Step step(*this, "shell");
+        auto before = std::exchange(out_->messages, {});
+        auto words = shell_of(of, asker);
+        for (const auto& m : out_->messages) std::fprintf(stderr, "pld-shaderc: the engine's part of a kernel: %s\n", m->text.c_str());
+        out_->messages = std::move(before);
+        return parse(words, why, true);
+      }();
+      const Step step(*this, "splice");
+      std::string no = shell ? "" : "the engine's part does not compile";
+      if (const auto all = shell ? spliced(*shell, *own, {kAsk, kOwnWords}, {"walkMet"}, no) : std::nullopt)
+        if (const auto p = parse(*all, why, true)) return as_bytes(shipped(*p, differ));
+      std::fprintf(stderr, "pld-shaderc: \"%s\" is compiled whole: %s\n", q_.type_name.c_str(), no.empty() ? why.what.c_str() : no.c_str());
+    }
+    std::string code = compiled ? compiled->get() : std::string();
+    if (code.empty()) code = makes(whole, kShipped, asker)();
+    if (code.empty()) return {};
+    const auto p = parse_any(words_of(code));
+    return p ? as_bytes(shipped(*p, differ)) : std::string();
+  }
+
+  std::vector<Fault> scanned(const Module& m, const Given& with) {
+    const Step step(*this, "scan");
+    return scan(m, with);
+  }
+  Work priced(const Module& plain, const Given& with) {
+    const Step step(*this, "price");
+    return work(plain, with);
+  }
 
   static std::vector<std::uint32_t> words_of(const std::string& bytes) {
     std::vector<std::uint32_t> words(bytes.size() / 4);
@@ -642,7 +836,46 @@ class Job {
     return words;
   }
 
+  /// Metal's text alone of each kernel (shaderc.fbs Compile.spirv). What is wrong with the shader otherwise is the other answer's to say.
+  void metal_only() {
+    const Block block = block_of(out_->fields, repeats_, point_);
+    if (block.painted || point_ == kMatter || (block.surface && may_be_asked_once())) {  // what it looks at decides what it is handed, or which kernels it has
+      std::optional<Beside> raw;
+      if (block.painted && !placed_) raw.emplace(*this, makes(Of::BeforePacking, kShipped));
+      const auto pushed = linked(Of::Near);
+      Fault why;
+      const auto m = pushed ? parse(words_of(emit(pushed, kShipped)), why) : std::nullopt;
+      if (!m) return;
+      const Given with = given(block);
+      if (!scanned(*m, with).empty()) return;
+      if (point_ == kMatter) looks_at(*m, with);
+      else if (!reads(*m, with, block)) return;
+      if (raw) affine(*raw, with);
+    }
+    struct One {
+      std::vector<std::unique_ptr<wire::CodeT>>& to;
+      std::string kernel;
+      std::unique_ptr<Beside> text;
+    };
+    std::vector<One> all;
+    const auto from = [&](Of of, std::size_t asker = 0) { return std::make_unique<Beside>(*this, makes(of, kMetal, asker)); };
+    for (std::size_t a = 0; point_ == kMatter && a < std::size(kAskers); ++a)
+      if (q_.asks >> a & 1u) all.push_back({out_->codes, kAskers[a].kernel(), from(Of::Asker, a)});
+    if (point_ != kMatter) all.push_back({out_->codes, "", from(block.far ? Of::Far : Of::Near)});
+    if (asked_again(block)) all.push_back({out_->codes, kernel_name(point_, format_, repeats_) + std::string(kFirst), from(Of::First)});
+    if (placed_) all.push_back({out_->places, "", from(Of::PlaceFar)});
+    out_->kernel = point_ == kMatter ? kAskers[0].kernel() : kernel_name(point_, format_, repeats_);
+    for (One& x : all) {
+      const std::string& text = x.text->get();
+      if (text.empty()) return no_metal();
+      auto& c = *x.to.emplace_back(std::make_unique<wire::CodeT>());
+      const std::string code = kMetalHead + text;
+      c.metal = true, c.entry = kEntry, c.kernel = x.kernel, c.code.assign(code.begin(), code.end());
+    }
+  }
+
   void code() {
+    if (!q_.spirv) return metal_only();
     if (point_ == kMatter) return matter();
     const Block block = block_of(out_->fields, repeats_, point_);
     if (block.far && !block.surface && block.textures > block.most_textures()) {
@@ -650,42 +883,47 @@ class Job {
           std::to_string(block.most_textures()) + " at the most");
       return;
     }
-    const auto counting = repeats_ ? linked(Of::Passes) : nullptr;
-    const auto pushed = linked(Of::Near);
     const bool later = block.painted;  // once it is known what of its light it looks at, as that alone lies there
-    auto shipping = !block.far ? pushed : pushed && !later ? linked_far() : nullptr;
-    if (!pushed || (!shipping && !later) || (repeats_ && !counting)) return;
+    // What of the kernels that are shipped is the author's alone waits for nothing.
+    std::optional<Beside> part, all, metal, metal_first, place_part, place_near, place_plain, counts, counts_plain, raw;
+    if (!whole_ && (block.surface || block.paint || block.space)) part.emplace(*this, makes(Of::Part, kShipped));
+    if (block.far && !part && !later) all.emplace(*this, makes(Of::Far, kShipped));
+    if (repeats_) counts.emplace(*this, makes(Of::Passes, kShipped)), counts_plain.emplace(*this, makes(Of::Passes, kPlain));
+    if (q_.metal && block.far && !later) metal.emplace(*this, makes(Of::Far, kMetal));
+    if (placed_) {
+      if (!whole_) place_part.emplace(*this, makes(Of::PlacePart, kShipped));
+      place_near.emplace(*this, makes(Of::Place, kShipped)), place_plain.emplace(*this, makes(Of::Place, kPlain));
+    }
+    if (block.painted && !placed_) raw.emplace(*this, makes(Of::BeforePacking, kShipped));
+    const auto pushed = linked(Of::Near);
+    if (!pushed) return;
     out_->kernel = kernel_name(point_, format_, repeats_);
-    std::optional<Beside> counts, counts_plain;
-    if (counting) counts.emplace(*this, counting, kShipped), counts_plain.emplace(*this, counting, kPlain);
-    std::optional<Beside> metal;
-    if (q_.metal && shipping) metal.emplace(*this, shipping, kMetal);
+    if (q_.metal && !block.far) metal.emplace(*this, emits(pushed, kMetal));
     std::optional<Beside> marked, marked_rule;
     mark(marked, Of::Near);
-    if (counting) mark(marked_rule, Of::Passes);
-    Beside plain(*this, pushed, kPlain);
+    if (repeats_) mark(marked_rule, Of::Passes);
+    Beside plain(*this, emits(pushed, kPlain));
     const std::string spirv = emit(pushed, kShipped);
     const std::vector<std::uint32_t> words = words_of(spirv);
     Fault why;
     std::optional<Module> m;
     if (missing(marked) || missing(marked_rule)) return;
+    if (counts && counts->get().empty()) return void(makes(Of::Passes, kShipped)());  // for its messages
     if (!words.empty()) {
       m = parse(words, why);
       if (!m) fault(why);
     }
     if (m) {
       const Given with = given(block);
-      const std::vector<Fault> faults = scan(*m, with);
+      const std::vector<Fault> faults = scanned(*m, with);
       for (const Fault& f : faults) fault(f);
       if (faults.empty() && (block.surface || block.paint) && !reads(*m, with, block)) return;
-      if (faults.empty() && later) {
-        if (!(shipping = linked_far())) return;
-        if (q_.metal) metal.emplace(*this, shipping, kMetal);
-      }
+      if (faults.empty() && raw) affine(*raw, with);
+      if (faults.empty() && later && q_.metal) metal.emplace(*this, makes(Of::Far, kMetal));
       const auto loops = faults.empty() ? parse(words_of(plain.get()), why, true) : std::nullopt;
       if (loops) {
         if (block.surface && draws_by_place(*loops, with)) out_->reads |= kDrawsByPlace;
-        const Work all = work(*loops, with);
+        const Work all = priced(*loops, with);
         for (const Fault& f : all.faults) fault(f);
         for (const Fault& f : all.advice) fault(f, false);
         if (block.space && without_place(*m, with)) out_->reads |= kWithoutPlace;
@@ -702,47 +940,74 @@ class Job {
       c->code.assign(code.begin(), code.end());
       out_->codes.push_back(std::move(c));
     };
+    std::string first;
     if (m) {
       out_->examined.assign(spirv.begin(), spirv.end());
       if (block.far) {
-        if (!shipping) return;  // after its faults
-        if (auto p = parse_any(words_of(emit(shipping, kShipped)))) push(false, as_bytes(shipped(*p, block.surface)));
+        if (faulty()) return;
+        // The two kernels of a surface take one part, and the engine's part of each is there from the second edit on.
+        const bool two = asked_again(block);
+        std::optional<Beside> other;
+        if (two && !part) other.emplace(*this, makes(Of::First, kShipped));
+        else if (two && !shells_.has(text_of(Of::FirstShell))) other.emplace(*this, [this] { return as_bytes(shell_of(Of::FirstShell, 0)); });
+        if (two && q_.metal) metal_first.emplace(*this, makes(Of::First, kMetal));
+        if (const std::string code = ship(Of::Far, part, block.surface, 0, all ? &*all : nullptr); !code.empty()) push(false, code);
+        if (two) {
+          if (other && part) (void)other->get();
+          first = ship(Of::First, part, true, 0, part ? nullptr : &*other);
+        }
       } else {
         push(false, as_bytes(shipped(*m)));
       }
     }
     if (counts) count(words_of(counts->get()), words_of(counts_plain->get()), block);
-    if (placed_ && m) place();
+    if (placed_ && m) place(*place_near, *place_plain, place_part);
     if (metal) {
-      if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
-      else push(true, "#pragma METAL fp contract(off)\n" + text);
+      if (const std::string& text = metal->get(); text.empty()) no_metal();
+      else push(true, kMetalHead + text);
     }
-    if (block.surface && m && !(out_->reads & kAskedOnce)) first();
+    if (!first.empty()) push(false, first), out_->codes.back()->kernel = out_->kernel + kFirst;
+    if (metal_first) {
+      if (const std::string& text = metal_first->get(); text.empty()) no_metal();
+      else push(true, kMetalHead + text), out_->codes.back()->kernel = out_->kernel + kFirst;
+    }
   }
 
-  /// A kernel for the first answers alone, beside the one for all places that a point may be asked at (wrapper.cpp's first_surface).
-  void first() {
-    const auto shipping = linked_far(Of::First);
-    if (!shipping) return;
-    std::optional<Beside> metal;
-    if (q_.metal) metal.emplace(*this, shipping, kMetal);
-    const auto push = [&](bool metal_code, std::string_view code) {
-      auto c = std::make_unique<wire::CodeT>();
-      c->metal = metal_code, c->entry = kEntry, c->kernel = out_->kernel + kFirst, c->code.assign(code.begin(), code.end());
-      out_->codes.push_back(std::move(c));
-    };
-    if (auto p = parse_any(words_of(emit(shipping, kShipped)))) push(false, as_bytes(shipped(*p, true)));
-    if (metal) {
-      if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
-      else push(true, "#pragma METAL fp contract(off)\n" + text);
+  /// A surface's shader whose points may be asked at more than one place has a second kernel, for the first answers alone (wrapper.cpp, first_surface).
+  bool asked_again(const Block& block) const { return block.surface && !(out_->reads & kAskedOnce); }
+  /// Whether `reads` may say so: false where every one in its files is 0 or made of the mesh's four names, and of no other, which may stand for anything. What it is, reads() finds out, for which the
+  /// examined kernel has to be there.
+  bool may_be_asked_once() const {
+    static const std::regex any("\\breads\\s*="), plain("\\breads\\s*=\\s*(0u?|kReads(Uv2?|Color|Value)(\\s*\\|\\s*kReads(Uv2?|Color|Value))*)\\s*[;,]");
+    for (const auto& f : q_.files) {
+      const std::string code = code_of(f->text);
+      const auto count = [&](const std::regex& of) { return std::distance(std::sregex_iterator(code.begin(), code.end(), of), std::sregex_iterator()); };
+      if (count(any) != count(plain)) return true;
     }
+    return false;
+  }
+
+  /// Whether a painted answer is proved to go straight with its lamps' shares, by which what arrives there is gathered. What `raw` has wrong, if anything,
+  /// is not the author's to hear.
+  void affine(Beside& raw, const Given& with) {
+    if (out_->reads & kLetsThrough) return;
+    Fault why;
+    if (const auto m = parse(words_of(raw.get()), why); m && scan(*m, with).empty() && affine_shares(*m, with)) out_->reads |= kAffineShares;
+  }
+
+  bool faulty() const {
+    return std::any_of(out_->messages.begin(), out_->messages.end(), [](const auto& m) { return m->error; });
+  }
+
+  void no_metal() {
+    if (!faulty()) say("does not compile for Metal, and does for Vulkan");
   }
 
   /// The wrapper again with the formulas that the script doesn't give marked, where there are any (formula_code): only to be looked at, since
   /// a constant of that kind moves what else the kernel is laid out by.
   void mark(std::optional<Beside>& to, Of of) {
     if (std::ranges::none_of(formulas_, [](const FormulaField& f) { return f.which < 0; })) return;
-    if (const auto program = linked(of, 0, true)) to.emplace(*this, program, kShipped);
+    if (const auto program = linked(of, 0, true)) to.emplace(*this, emits(program, kShipped));
   }
   /// Whether the code hangs on the answer of one of those, about which it then speaks. One that is asked behind `given` is gone from the
   /// code: whether it is there is known as this is compiled.
@@ -763,29 +1028,59 @@ class Job {
   /// What a body is made of: it is asked at one place, held to what every shader is, and what it looks at is found out; then each kernel
   /// that asks it is made, with that and no more.
   void matter() {
+    std::optional<Beside> part;
+    if (!whole_) part.emplace(*this, makes(Of::Part, kShipped));
     const auto pushed = linked(Of::Near);
     if (!pushed) return;
     std::optional<Beside> marked;
     mark(marked, Of::Near);
-    Beside plain(*this, pushed, kPlain);
+    Beside plain(*this, emits(pushed, kPlain));
     const std::string spirv = emit(pushed, kShipped);
     Fault why;
     if (missing(marked)) return;
     const auto m = parse(words_of(spirv), why);
     if (!m) return fault(why);
     const Given with = given(block_of(out_->fields, false, kMatter));
-    const std::vector<Fault> faults = scan(*m, with);
+    const std::vector<Fault> faults = scanned(*m, with);
     for (const Fault& f : faults) fault(f);
     if (!faults.empty()) return;
     const auto loops = parse(words_of(plain.get()), why, true);
     if (!loops) return fault(why);
-    const Work all = work(*loops, with);
+    const Work all = priced(*loops, with);
     for (const Fault& f : all.faults) fault(f);
     for (const Fault& f : all.advice) fault(f, false);
     out_->operations = all.operations, out_->texture_reads = all.reads;
     if (!all.faults.empty()) return;
-    const std::vector<bool> used = pushed_leaves_read(*m, with);
-    out_->reads = (used[kInDepth] ? kReadsDepth : 0) | (used[kInOne] ? kGivesWay : 0) | (used[kInColor] || used[kInColor + 1] || used[kInColor + 2] ? kUsesBase : 0) | (draws_by_place(*loops, with) ? kDrawsByPlace : 0);
+    const std::size_t own = out_->fields.size();
+    looks_at(*m, with);
+    // What the engine tells of lies behind the author's numbers and before the numbers of grids and the handles: those it moved.
+    if (part && out_->fields.size() > own && std::any_of(out_->fields.begin(), out_->fields.begin() + std::ptrdiff_t(own), [](const auto& f) { return f->type > kBool; }))
+      part.emplace(*this, makes(Of::Part, kShipped));
+    if (draws_by_place(*loops, with)) out_->reads |= kDrawsByPlace;
+    out_->examined.assign(spirv.begin(), spirv.end());
+    out_->kernel = kAskers[0].kernel();
+    for (std::size_t a = 0; a < std::size(kAskers); ++a) {
+      if (!(q_.asks >> a & 1u)) continue;
+      std::optional<Beside> metal;
+      if (q_.metal) metal.emplace(*this, makes(Of::Asker, kMetal, a));
+      const auto push = [&](bool metal_code, std::string_view code) {
+        auto c = std::make_unique<wire::CodeT>();
+        c->metal = metal_code, c->entry = kEntry, c->kernel = kAskers[a].kernel(), c->code.assign(code.begin(), code.end());
+        out_->codes.push_back(std::move(c));
+      };
+      if (const std::string code = ship(Of::Asker, part, true, a); !code.empty()) push(false, code);
+      else return;
+      if (metal) {
+        if (const std::string& text = metal->get(); text.empty()) no_metal();
+        else push(true, kMetalHead + text);
+      }
+    }
+  }
+
+  /// What a Matter's code looks at, by which the kernels that ask it are made: its `reads`, and among its fields what the engine tells of.
+  void looks_at(const Module& m, const Given& with) {
+    const std::vector<bool> used = pushed_leaves_read(m, with);
+    out_->reads = (used[kInDepth] ? kReadsDepth : 0) | (used[kInOne] ? kGivesWay : 0) | (used[kInColor] || used[kInColor + 1] || used[kInColor + 2] ? kUsesBase : 0);
     if (used[kInPlace] || used[kInPlace + 1] || used[kInPlace + 2] || used[kInWidth]) {
       out_->fields.push_back(std::make_unique<wire::FieldT>()), tables_.emplace_back();
       out_->fields.back()->name = kRestField, out_->fields.back()->type = kFloat, out_->fields.back()->size = 4, out_->fields.back()->elements = 3;
@@ -795,48 +1090,27 @@ class Job {
       out_->fields.push_back(std::make_unique<wire::FieldT>()), tables_.emplace_back();
       out_->fields.back()->name = f.name, out_->fields.back()->type = kFloat, out_->fields.back()->size = std::uint8_t(f.size);
     }
-    out_->examined.assign(spirv.begin(), spirv.end());
-    out_->kernel = kAskers[0].kernel();
-    for (std::size_t a = 0; a < std::size(kAskers); ++a) {
-      if (!(q_.asks >> a & 1u)) continue;
-      const auto shipping = linked_far(Of::Asker, a);
-      if (!shipping) return;
-      std::optional<Beside> metal;
-      if (q_.metal) metal.emplace(*this, shipping, kMetal);
-      const auto push = [&](bool metal_code, std::string_view code) {
-        auto c = std::make_unique<wire::CodeT>();
-        c->metal = metal_code, c->entry = kEntry, c->kernel = kAskers[a].kernel(), c->code.assign(code.begin(), code.end());
-        out_->codes.push_back(std::move(c));
-      };
-      if (auto p = parse_any(words_of(emit(shipping, kShipped)))) push(false, as_bytes(shipped(*p, true)));
-      if (metal) {
-        if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
-        else push(true, "#pragma METAL fp contract(off)\n" + text);
-      }
-    }
   }
 
   /// The kernel that asks where the light is asked, held to what every kernel is.
-  void place() {
-    const auto pushed = linked(Of::Place), shipping = linked(Of::PlaceFar);
-    if (!pushed || !shipping) return;
-    std::optional<Beside> metal;
-    if (q_.metal) metal.emplace(*this, shipping, kMetal);
-    std::optional<Beside> marked;
+  void place(Beside& near, Beside& plain, std::optional<Beside>& part) {
+    std::optional<Beside> metal, marked;
+    if (q_.metal) metal.emplace(*this, makes(Of::PlaceFar, kMetal));
     mark(marked, Of::Place);
-    Beside plain(*this, pushed, kPlain);
-    const std::string spirv = emit(pushed, kShipped);
+    std::string spirv = near.get();
+    if (spirv.empty()) spirv = makes(Of::Place, kShipped)();  // for its messages
+    if (spirv.empty()) return;
     Fault why;
     if (missing(marked)) return;
     const auto m = parse(words_of(spirv), why);
     if (!m) return fault(why);
     const Given with = given(block_of(out_->fields, false, kMaterial));  // it is told what stands there and no light
-    const std::vector<Fault> faults = scan(*m, with);
+    const std::vector<Fault> faults = scanned(*m, with);
     for (const Fault& f : faults) fault(f);
     if (!faults.empty()) return;
     const auto loops = parse(words_of(plain.get()), why, true);
     if (!loops) return fault(why);
-    const Work all = work(*loops, with);
+    const Work all = priced(*loops, with);
     for (const Fault& f : all.faults) fault(f);
     if (!all.faults.empty() || !without(pushed_leaves_read(*m, with), "place")) return;
     // It is priced with the other: both run once at each point.
@@ -846,11 +1120,11 @@ class Job {
       c->metal = metal_code, c->entry = kEntry, c->code.assign(code.begin(), code.end());
       out_->places.push_back(std::move(c));
     };
-    if (auto p = parse_any(words_of(emit(shipping, kShipped)))) push(false, as_bytes(shipped(*p, true)));
+    if (const std::string code = ship(Of::PlaceFar, part, true); !code.empty()) push(false, code);
     out_->examined_place.assign(spirv.begin(), spirv.end());
     if (metal) {
-      if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
-      else push(true, "#pragma METAL fp contract(off)\n" + text);
+      if (const std::string& text = metal->get(); text.empty()) no_metal();
+      else push(true, kMetalHead + text);
     }
   }
 
@@ -872,13 +1146,13 @@ class Job {
   bool without_place(const Module& m, const Given& with) {
     const std::vector<bool> used = pushed_leaves_read(m, with);
     if (used[kRayNear] || used[kRayFar]) return false;
-    say("looks at neither `ray.near` nor `ray.far`, so all of its light lies before every solid, and motion blur works it out anew at each step of the shutter: what is met at a "
+    say("looks at neither `ray.near` nor `ray.far`, so all of its light lies before every solid, and motion blur works it out up to eight times a frame where the camera moves in its box or near it: what is met at a "
         "distance `s` counts where `s >= ray.near && s < ray.far`",
         {}, 0, false);
     return true;
   }
 
-  /// Whether something in space is asked for a line of sight once (palladion.space, askedOnce), by a ray and a Params of zeros. One
+  /// Whether something in space is asked for a line of sight once (palladion.space, alongOf), by a ray and a Params of zeros. One
   /// that gives nothing then is taken for a formula, whose dispatches are smaller than they need to be.
   bool asked_once(const Module& m, const Given& with, const Block& block) {
     std::vector<std::uint32_t> push(block.leaves());
@@ -903,6 +1177,7 @@ class Job {
   /// lacks the rest.
   bool reads(const Module& m, const Given& with, const Block& block) {
     if (block.paint) return reads_stroke(m, with, block);
+    const Step step(*this, "reads");
     std::vector<std::uint32_t> push(block.leaves());
     push[kPointAsks] = 1;
     const Outcome o = Runner(m, with).run(push, {0, 0, 0}, {}, 1000);
@@ -937,12 +1212,12 @@ class Job {
     Fault why;
     const auto m = parse(words, why);
     if (!m) return fault(why);
-    const std::vector<Fault> faults = scan(*m, with);
+    const std::vector<Fault> faults = scanned(*m, with);
     for (const Fault& f : faults) fault(f);
     if (!faults.empty()) return;
     const auto loops = parse(plain, why, true);
     if (!loops) return fault(why);
-    const Work all = work(*loops, with);
+    const Work all = priced(*loops, with);
     for (const Fault& f : all.faults) fault(f);
     const std::string bytes = as_bytes(words);
     out_->passes.assign(bytes.begin(), bytes.end());
@@ -985,15 +1260,22 @@ class Job {
     }
   }
 
-  static constexpr const char* kNoMetal = "does not compile for Metal, and does for Vulkan";
+  static constexpr const char* kNoReason = "does not compile, and the compiler says neither why nor where: this is only the line of its type, and what was changed last is the likeliest cause";
+  static constexpr const char* kNoPlace = "; the compiler names no line of the shader's own for it, so this is the line of its type";
   static constexpr const char* kSlope = "takes a derivative (ddx, Sample), and neighbouring pixels are not together where it runs; what a pixel covers is passed in, for SampleGrad or resolved()";
 
+  slang::IGlobalSession& compiler_;
   slang::ISession& session_;
   Files& files_;  // what the session finds
+  const Shells& shells_;
+  const bool whole_ = std::getenv("PALLADION_SHADER_WHOLE") != nullptr;  // for measurements: every kernel compiled at once, none put together
   const wire::CompileT& q_;
   const std::string ours_;  // before the names of the modules made here, which the session keeps
   std::unique_ptr<wire::CompiledT> out_;
+  double began_ = seconds_of(CLOCK_MONOTONIC);
+  std::map<slang::IComponentType*, std::string> called_;  // the kernels by what they are linked as
   std::string main_;
+  std::string text_;  // what is compiled of its text, where that is not all of it
   std::uint32_t declared_ = 0;
   slang::IModule* seen_ = nullptr;
   slang::ProgramLayout* layout_ = nullptr;
@@ -1096,10 +1378,13 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   d.compilerOptionEntryCount = std::uint32_t(options.size());
   if (SLANG_FAILED(global_->createSession(d, session_.writeRef()))) throw std::runtime_error("the Slang compiler makes no session");
   ComPtr<slang::IBlob> why;
+  shells_ = std::make_unique<Shells>(Shells::folder(), std::string(reinterpret_cast<const char*>(kGenerator.data()), kGenerator.size()) + global_->getBuildTagString());
   slang::IModule* published = session_->loadModule("palladion/shader", why.writeRef());
   slang::IModule* engine = published ? session_->loadModule("palladion/graph/rounding", why.writeRef()) : nullptr;
   if (engine) engine = session_->loadModule("palladion/graph/material_points", why.writeRef());
-  if (engine) engine = session_->loadModule("palladion/graph/found_points", why.writeRef());
+  for (const char* name : {"found_points", "tables", "skin_depth", "space_rays"})
+    if (engine) engine = session_->loadModule((std::string("palladion/graph/") + name).c_str(), why.writeRef());
+  if (engine) engine = session_->loadModule("palladion/space", why.writeRef());
   if (!engine) throw std::runtime_error("the engine's shader modules do not compile: " + blob_text(why));
   // One shader through to both targets, so that what the compiler loads when it first needs it is there for every child.
   wire::CompileT warm;
@@ -1109,7 +1394,7 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   warm.type_name = "PldWarm";
   warm.frame_height = 8;
   for (const auto& f : warm.files) files_->all[f->path] = f->text;
-  const auto done = Job(*session_, files_->all, warm, "warm/").run();
+  const auto done = Job(*global_, *session_, files_->all, *shells_, warm, "warm/").run();
   if (done->codes.empty()) throw std::runtime_error("the Slang compiler does not compile: " + (done->messages.empty() ? std::string("no message") : done->messages[0]->text));
 }
 
@@ -1117,7 +1402,9 @@ Compiler::~Compiler() = default;
 
 std::unique_ptr<wire::CompiledT> Compiler::compile(const wire::CompileT& q) {
   for (const auto& f : q.files) files_->all.emplace(f->path, f->text);  // the engine's own stay
-  return Job(*session_, files_->all, q).run();
+  return Job(*global_, *session_, files_->all, *shells_, q).run();
 }
+
+void answer_goes_to(int fd) { answers_to = fd; }
 
 }  // namespace palladion::shaderc

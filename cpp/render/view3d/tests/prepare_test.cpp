@@ -230,6 +230,132 @@ TEST(View3dPrepare, TheAirIsSeenWhereASurfaceThereIs) {
     }
 }
 
+// Whoever asks the air at some moment of a shutter gets what a frame of that moment alone has, from a frame described at two steps, at three or at eight;
+// as many moments as it takes that nothing goes farther than it is soft; and a tile's list has all that any of them has there.
+TEST(View3dPrepare, TheAirOfAShutterIsThatOfEachOfItsMoments) {
+  constexpr double kTurn = .06, kSpin = .3;  // radians over the shutter
+  const auto frame_at = [&](std::vector<double> times) {
+    scene::View view = looking(kLooks[1]);
+    const scene::CameraStep lens = view.steps[0];
+    view.steps.clear();
+    std::vector<scene::Pose> swings, goes;
+    for (const double t : times) {
+      const double a = kTurn * (t - .5), c = std::cos(a), s = std::sin(a);
+      scene::CameraStep eye = lens;  // it looks along y, goes to the right and turns
+      const double at[3] = {.4 * t, -6, 1};
+      const double right[3] = {c, s, 0}, up[3] = {0, 0, 1}, back[3] = {s, -c, 0};
+      eye.view_from_world = {};
+      for (int k = 0; k < 3; ++k) {
+        eye.view_from_world[std::size_t(4 * k)] = right[k], eye.view_from_world[std::size_t(4 * k + 1)] = up[k], eye.view_from_world[std::size_t(4 * k + 2)] = back[k];
+        eye.view_from_world[12] -= right[k] * at[k], eye.view_from_world[13] -= up[k] * at[k], eye.view_from_world[14] -= back[k] * at[k];
+      }
+      eye.view_from_world[15] = 1;
+      view.steps.push_back(eye);
+      const double b = kSpin * t;
+      scene::Pose swing;  // a cone from (0, 0, 2) down, which swings about y
+      swing.turn = {float(std::cos(b)), 0, float(std::sin(b)), 0, 0, 1, 0, 0, float(3 * std::sin(b)), 0, float(-3 * std::cos(b)), 0, 0, 0, 0, 1};
+      swing.at = {0, 0, 2};
+      swings.push_back(swing);
+      scene::Pose go;
+      go.turn = {.2f, 0, 0, 0, 0, .2f, 0, 0, 0, 0, .2f, 0, 0, 0, 0, 1};
+      go.at = {-1 + 1.5 * t, 0, 1};
+      goes.push_back(go);
+    }
+    scene::DescriptionBuilder b;
+    b.view(view);
+    scene::Density haze{.kind = scene::Density::Kind::Haze, .covers = true, .color = {.1f, .1f, .1f}, .amount = .02f, .shape = {2, 0}};
+    haze.pose = {scene::Pose(identity)};
+    scene::Density cone{.kind = scene::Density::Kind::Cone, .color = {1, 1, 1}, .amount = 1, .shape = {.05f, 0}}, halo{.kind = scene::Density::Kind::Halo, .color = {1, .5f, 0}, .amount = 1, .shape = {.1f, 0}};
+    cone.pose = swings, halo.pose = goes;
+    b.density(haze), b.density(cone), b.density(halo), b.overlay_step({});
+    return b.finish();
+  };
+  const AirPicture picture{200, 100, 0};
+  constexpr std::size_t kLayers = 3;
+  struct Read {
+    abi::AirHead head;
+    abi::AirLayer layer[kLayers];
+    abi::AirRow row[kLayers];
+  };
+  for (const auto& times : {std::vector{.25, .75}, {.25, .5, .75}, {.0625, .1875, .3125, .4375, .5625, .6875, .8125, .9375}}) {
+    SCOPED_TRACE(times.size());
+    const auto frame = frame_at(times);
+    const AirShutter air(*frame, picture);
+    EXPECT_GE(air.moments(), 16u);  // the halo goes some 40 px and is one or two soft
+    EXPECT_LE(air.moments(), 64u);
+    std::vector<std::byte> bytes(air.bytes()), wider(air.bytes());
+    air.put(1, 0, 0, bytes);
+    air.put(1, 0, 0, wider, [](double, double) { return 20.; });
+    abi::AirShutter all;
+    std::memcpy(&all, bytes.data(), sizeof all);
+    ASSERT_EQ(all.moments, air.moments());
+    abi::AirNeed needs[kLayers];
+    std::memcpy(needs, bytes.data() + std::size_t(4) * all.needs, sizeof needs);
+    EXPECT_GT(needs[2].way, 20);
+    EXPECT_LT(needs[2].soft, 3);
+    std::vector<std::uint32_t> table(13 * 7), grown(13 * 7);
+    for (std::uint32_t k = 0; k < all.moments; ++k) {
+      const double t = (k + .5) / all.moments;
+      const auto alone = frame_at({t});
+      std::vector<std::byte> one(air_bytes(*alone, picture));
+      put_air(*alone, picture, 0, 1, 0, 0, one);
+      Read got, want;
+      const std::size_t at = sizeof all + std::size_t(4) * all.stride * k;
+      std::memcpy(&got, bytes.data() + at, sizeof got), std::memcpy(&want, one.data(), sizeof want);
+      for (std::size_t i = 0; i < kLayers; ++i) {
+        const auto same = [&](const float* a, const float* b, int n, double within) { for (int j = 0; j < n; ++j) EXPECT_NEAR(a[j], b[j], within * std::max(1.f, std::fabs(b[j]))) << "moment " << k << ", layer " << i << ", " << j; };
+        same(got.layer[i].colour, want.layer[i].colour, 3, 1e-5);
+        same(&got.layer[i].gain, &want.layer[i].gain, 4, 4e-3);
+        same(got.row[i].p, want.row[i].p, 16, 4e-3);
+      }
+      std::vector<std::uint32_t> has(table.size());
+      std::memcpy(has.data(), one.data() + 4 * want.head.table, 4 * has.size());
+      std::memcpy(table.data(), bytes.data() + at + 4 * got.head.table, 4 * table.size());
+      for (std::size_t b = 0; b < has.size(); ++b) EXPECT_EQ(has[b] & ~table[b], 0u) << "moment " << k << ", tile " << b;
+    }
+    std::memcpy(grown.data(), wider.data() + wider.size() - (bytes.size() - sizeof all - 4 * all.stride * all.moments - sizeof needs), 4 * grown.size());
+    std::size_t few = 0, more = 0;
+    for (std::size_t b = 0; b < table.size(); ++b) {
+      few += std::popcount(table[b]), more += std::popcount(grown[b]);
+      EXPECT_EQ(table[b] & ~grown[b], 0u);
+    }
+    EXPECT_LT(few, 3 * table.size());
+    EXPECT_GT(more, few);
+  }
+}
+
+// What comes into the picture fast is in every tile of its way, though it stands beside the picture at the end before.
+TEST(View3dPrepare, LightThatFliesIntoThePictureIsInAllTilesOfItsWay) {
+  const auto frame_at = [](const std::vector<double>& times) {
+    scene::DescriptionBuilder b;
+    scene::View view;
+    view.frame_size = {16, 8};
+    view.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Perspective, .9f, 0, .1f, 100.f});
+    b.view(view);
+    scene::Density halo{.kind = scene::Density::Kind::Halo, .color = {1, .5f, 0}, .amount = 1, .shape = {.1f, 0}};
+    for (const double t : times) {
+      scene::Pose p;
+      p.turn = {.2f, 0, 0, 0, 0, .2f, 0, 0, 0, 0, .2f, 0, 0, 0, 0, 1};
+      p.at = {-40 + 80 * t, 0, 0};
+      halo.pose.push_back(p);
+    }
+    b.density(halo), b.overlay_step({});
+    return b.finish();
+  };
+  const AirPicture picture{640, 320, 0};
+  const auto frame = frame_at({.25, .75});
+  const AirShutter air(*frame, picture);
+  std::vector<std::byte> bytes(air.bytes());
+  air.put(1, 0, 0, bytes);
+  abi::AirShutter all;
+  std::memcpy(&all, bytes.data(), sizeof all);
+  std::vector<std::uint32_t> table(40 * 20);
+  std::memcpy(table.data(), bytes.data() + std::size_t(4) * all.needs + sizeof(abi::AirNeed), 4 * table.size());
+  std::size_t in = 0;
+  for (std::uint32_t x = 0; x < 40; ++x) in += table[10 * 40 + x] != 0;
+  EXPECT_EQ(in, 40u);
+}
+
 // The shader reads a surface's colour from its position before the model (tier1_geometry.slang, vsMesh): the same sum
 // here, for a model that flattens the surface within the shutter.
 TEST(View3dPrepare, AColourByValueStaysOnTheSurfaceWhateverItsModel) {
@@ -633,6 +759,47 @@ TEST(View3dPrepare, SurfacesKeepTheirDrawIndicesAndStepCounts) {
   EXPECT_EQ(l.surfaces[0].vertices(0), 0u);
   EXPECT_EQ(l.surfaces[1].vertices(1), l.surfaces[0].layout.bytes() + l.surfaces[1].layout.draw_offset(1));
   EXPECT_EQ(l.surfaces[1].triangles(1), l.surfaces[0].layout.bytes() + l.surfaces[1].layout.index_offset(1));
+}
+
+// What the card makes a grid of is the places among themselves and their light over the largest number: neither where the camera
+// stands nor how bright all of it is.
+TEST(View3dPrepare, TheGridOfWhatSurfacesSendOnIsThePlacesAlone) {
+  const auto sending = [](double x, float bright, bool changes) {
+    scene::Scene3 s;
+    s.origin = {x, 2 * x, -x};
+    ir::SentValue v;
+    for (int k = 0; k < 5; ++k) {
+      s.sent.reaches.push_back(.5f + .1f * float(k));
+      for (int c = 0; c < 3; ++c) v.at[size_t(k)][size_t(c)] = {bright * float(k + 1), bright * .5f, 0, -bright, bright * .25f};
+    }
+    const double step = ir::sent_step(s.sent.reaches);
+    for (int k = 0; k < 5; ++k) {  // as the frame has them (eval/src/frame_light.h); the first lies next to the middle between two
+      const double at[3] = {k * 1.1 + step * .5000001, k * k * .3, 2.5 - k};
+      auto& to = s.sent.places.emplace_back();
+      for (size_t c = 0; c < 3; ++c) to[c] = float(std::nearbyint(at[c] / step) * step - s.origin[c]);
+    }
+    s.sent.light.values = {v};
+    if (changes) {
+      ir::SentValue w = v;
+      w.at[0][0][0] = 0;
+      s.sent.light.values.push_back(w), s.sent.light.steps = {0, 1, 1, 0};
+    }
+    return s;
+  };
+  const SentPlaces one = SentPlaces::of(sending(0, 1, false), 0);
+  EXPECT_EQ(one.at.size(), 5u);
+  EXPECT_EQ(one.most, 5.f);
+  const SentPlaces moved = SentPlaces::of(sending(8, 1, false), 0), brighter = SentPlaces::of(sending(0, 4, false), 0);
+  EXPECT_EQ(moved.hash, one.hash);
+  for (size_t x = 0; x < 3; ++x) EXPECT_EQ(moved.middle[x] - one.middle[x], (x == 1 ? -2 : x ? 1 : -1) * 8.f);
+  EXPECT_EQ(brighter.hash, one.hash);
+  EXPECT_EQ(brighter.most, 20.f);
+  const scene::Scene3 changing = sending(0, 1, true);
+  EXPECT_EQ(SentPlaces::of(changing, 0).hash, one.hash);
+  EXPECT_NE(SentPlaces::of(changing, 1).hash, one.hash);
+  const SentPlaces mean = SentPlaces::of(changing, 4);  // past the steps
+  EXPECT_FLOAT_EQ(mean.light[0][0] * mean.most, .5f);
+  EXPECT_FALSE(sends(scene::Scene3{}));
 }
 
 // The images follow every other record, a head and an entry for each, and a draw without one has a record as before.

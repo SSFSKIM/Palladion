@@ -144,7 +144,7 @@ void put_looks(const FrameData& d, U k, const LooksAt& at, std::byte* to) {
   }
   for (const auto& call : d.calls()) {
     std::byte* by = to + at.values + call.values * sizeof(U);
-    const auto& words = call.of->words_at(k);
+    const auto& words = call.of->words_at(at.numbers.value_or(k));
     std::memcpy(by, words.data(), words.size() * sizeof(U));
     by += words.size() * sizeof(U);
     std::size_t texture = 0, sampler = 0;

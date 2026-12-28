@@ -278,7 +278,7 @@ class ImageMobject(_Picture):
     What `scene.image(...)` gave is a picture too, its plate until it is bought.
 
     `crop=(x, y, width, height)`, in pixels from the upper left, takes that much of it as if it were the whole: one part of a
-    sheet of them. `arm.at_pixel(x, y)` is where a pixel of the whole picture is."""
+    sheet of them. `arm.at_pixel(x, y)` is where a pixel is, counted in the whole sheet as those of `crop` are."""
 
     _whole = _hugged = None
 

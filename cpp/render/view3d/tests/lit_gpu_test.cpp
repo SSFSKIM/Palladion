@@ -287,6 +287,7 @@ std::pair<Scene, Case> whole(Scene s, Case c) {
   s.fov = 2 * std::atan(std::tan(s.fov / 2) * float(c.height + 2 * c.margin) / float(c.height));
   s.translucent = false, s.steps = 1, s.camera_step = c.step, s.lamp_step = c.light;
   c.width += 2 * c.margin, c.height += 2 * c.margin, c.margin = c.step = c.light = 0;
+  s.air = false;  // a view with a margin says how light things are where they stand; the shutter lays the air over them
   return {s, c};
 }
 

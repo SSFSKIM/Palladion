@@ -1,0 +1,60 @@
+{
+  "approval": {"at": "2026-12-27T03:13:30Z", "blob": "sha256:1c6c65a8181cd4ee716ff3f78e171b40f0fcf0573e7e738a3919f11d9424f9a4", "by": "policy:speech-auto"},
+  "blob": "sha256:1c6c65a8181cd4ee716ff3f78e171b40f0fcf0573e7e738a3919f11d9424f9a4",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 5799943800, "sample_rate": 24000, "samples": 197277},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 2,
+    "client_request_id": "pldn-be2ec6212f9703b50305f307f95b17df",
+    "cost": {"amount": "52", "unit": "credits"},
+    "delivered_at": "2026-12-27T03:13:29Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:927eed3cfd49754bd7a81df8724fdf1208f04e322999f44ab55875429cb7caea",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "S44xLLG0V3HVF30SdGkr", "request-id": "r8ytfqhqk3BFujxd1dGL"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Here is one litre. See how it climbs: slowly through the belly, where a slice is wide. Each new film of water is one of our discs.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:927eed3cfd49754bd7a81df8724fdf1208f04e322999f44ab55875429cb7caea",
+  "size": 394598,
+  "speech": {
+    "alignment_blob": "sha256:722c64a4c7512b43e2d6b289935d4c86c14a68d94fba42ce89aa9abad1c33089",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 213091200, "w": "Here"},
+      {"c0": 5, "c1": 7, "t0": 245548800, "t1": 311169600, "w": "is"},
+      {"c0": 8, "c1": 11, "t0": 360561600, "t1": 483336000, "w": "one"},
+      {"c0": 12, "c1": 18, "t0": 515793600, "t1": 827668800, "w": "litre."},
+      {"c0": 19, "c1": 22, "t0": 999129600, "t1": 1138838400, "w": "See"},
+      {"c0": 23, "c1": 26, "t0": 1171296000, "t1": 1245384000, "w": "how"},
+      {"c0": 27, "c1": 29, "t0": 1286308800, "t1": 1334995200, "w": "it"},
+      {"c0": 30, "c1": 37, "t0": 1368158400, "t1": 1695556800, "w": "climbs:"},
+      {"c0": 38, "c1": 44, "t0": 1851494400, "t1": 2113272000, "w": "slowly"},
+      {"c0": 45, "c1": 52, "t0": 2146435200, "t1": 2301667200, "w": "through"},
+      {"c0": 53, "c1": 56, "t0": 2326363200, "t1": 2375755200, "w": "the"},
+      {"c0": 57, "c1": 63, "t0": 2400451200, "t1": 2621304000, "w": "belly,"},
+      {"c0": 64, "c1": 69, "t0": 2695392000, "t1": 2842862400, "w": "where"},
+      {"c0": 70, "c1": 71, "t0": 2866852800, "t1": 2883787200, "w": "a"},
+      {"c0": 72, "c1": 77, "t0": 2916244800, "t1": 3161793600, "w": "slice"},
+      {"c0": 78, "c1": 80, "t0": 3186489600, "t1": 3244348800, "w": "is"},
+      {"c0": 81, "c1": 86, "t0": 3293035200, "t1": 3604204800, "w": "wide."},
+      {"c0": 87, "c1": 91, "t0": 3957004800, "t1": 4120704000, "w": "Each"},
+      {"c0": 92, "c1": 95, "t0": 4169390400, "t1": 4284403200, "w": "new"},
+      {"c0": 96, "c1": 100, "t0": 4333795200, "t1": 4513723200, "w": "film"},
+      {"c0": 101, "c1": 103, "t0": 4546886400, "t1": 4587811200, "w": "of"},
+      {"c0": 104, "c1": 109, "t0": 4636497600, "t1": 4849588800, "w": "water"},
+      {"c0": 110, "c1": 112, "t0": 4890513600, "t1": 4939905600, "w": "is"},
+      {"c0": 113, "c1": 116, "t0": 4980830400, "t1": 5071147200, "w": "one"},
+      {"c0": 117, "c1": 119, "t0": 5095137600, "t1": 5128300800, "w": "of"},
+      {"c0": 120, "c1": 123, "t0": 5160758400, "t1": 5242608000, "w": "our"},
+      {"c0": 124, "c1": 130, "t0": 5283532800, "t1": 5595408000, "w": "discs."}
+    ]
+  },
+  "tier": "final"
+}

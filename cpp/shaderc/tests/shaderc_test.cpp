@@ -12,10 +12,15 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
+#include <regex>
+#include <set>
 #include <thread>
+#include <tuple>
 
+#include "edits.h"
 #include "palladion/shaderc/asked.h"
 #include "palladion/shaderc/client.h"
 #include "palladion/shaderc/kernels.h"
@@ -993,6 +998,38 @@ TEST(Shaderc, AMaterialIsHeldToWhatItSaysItReads) {
   EXPECT_EQ(compiled_says(material("return metalRough(0.5, 0.0, p.x);")), "look.slang:2: E is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is\n");
 }
 
+TEST(Shaderc, AWrongUseOfAnEnginesTypeIsToldAtItsLineAndWithWhatTheTypeHas) {
+  const auto why = [](const std::string& body) { return said(surface(material("        " + body, "float x; Tex2D t; Sampler s;", "kReadsUv"))->compiled->messages); };
+  const std::string end = " return metalRough(1.0, 0.0, 0.5);", normal = "at.tangentNormal(float3(0.0, 0.0, 1.0))";
+  const std::string spread = "; a SpreadNormal has float3 direction, float spread\n", look = "; a Material has emitting(), withNormal(), occluded(), withOpacity(), lightOnly()\n";
+  // What fits no function. The compiler has one code for that and for an import that failed, whose rows say nothing.
+  EXPECT_EQ(why("const float3 n = normalize(" + normal + ");" + end), "look.slang:6: no overload for 'normalize' applicable to arguments of type (SpreadNormal)" + spread);
+  EXPECT_EQ(why("const float3 n = 2.0 * " + normal + ";" + end), "look.slang:6: no overload for '*' applicable to arguments of type (float, SpreadNormal)" + spread);
+  EXPECT_EQ(why("return metalRough(at.base, 0.0, 0.5) + float3(1.0);"), "look.slang:6: no overload for '+' applicable to arguments of type (Material, float3)" + look);
+  EXPECT_EQ(why("return metalRough(at.base, 0.5);"), "look.slang:6: not enough arguments to call (got 2, expected 3); it is `Material metalRough(float3 base, float metal, float roughness)`\n");
+  EXPECT_EQ(why("return metalRough(at.base, 0.0, 0.5).withNormal(at.normal, at.uv, 3.0);"),
+            "look.slang:6: no overload for 'withNormal' applicable to arguments of type (float3, float2, float); it is `Material withNormal(SpreadNormal n)` or `Material withNormal(float3 direction, float spread = 0.0)`\n");
+  EXPECT_EQ(why("const float3 a = clamp(at.base);" + end), "look.slang:6: not enough arguments to call (got 1, expected 3); it is `clamp<float, 3>(float3, float3, float3) -> float3`\n");
+  EXPECT_EQ(why("const float3 a = lerp(at.base, float2(1.0), 0.5);" + end), "look.slang:6: no overload for 'lerp' applicable to arguments of type (float3, float2, float)\n");
+  EXPECT_EQ(why("const float3x3 m = 1.0; const float3 a = m * at.normal;" + end), "look.slang:6: no overload for '*' applicable to arguments of type (float3x3, float3); a product with a matrix is mul(a, b)\n");
+  // One type where another is wanted, and what a type has not or keeps.
+  EXPECT_EQ(why("const float3 n = " + normal + ";" + end), "look.slang:6: expected an expression of type 'float3', got 'SpreadNormal'" + spread);
+  EXPECT_EQ(why("return at.base;"), "look.slang:6: expected an expression of type 'Material', got 'float3'; a Material is made by metalRough(float3 base, float metal, float roughness)\n");
+  EXPECT_EQ(why("return metalRough(at.sample(p.s, p.t).xyz, 0.0, 0.5);"), "look.slang:6: expected an expression of type 'Tex2D', got 'Sampler'\nlook.slang:6: expected an expression of type 'Sampler', got 'Tex2D'\n");
+  EXPECT_EQ(why("return metalRough(at.base, 0.0, 0.5).withGlow(1.0);"), "look.slang:6: 'withGlow' is not a member of 'Material'" + look);
+  const std::string has = why("return metalRough(at.colour, 0.0, 0.5);");
+  EXPECT_TRUE(has.starts_with("look.slang:6: 'colour' is not a member of 'MaterialPoint'; a MaterialPoint has float3 position, positionX, positionY, ")) << has;
+  EXPECT_NE(has.find("float4 color, colorX, colorY"), has.npos);
+  EXPECT_EQ(has.find("tangent,"), has.npos) << "what is there for the engine";
+  EXPECT_EQ(why("Material m = metalRough(at.base, 0.0, 0.5); m.roughness = 0.2; return m;"), "look.slang:6: 'roughness' is not accessible from the current context" + look);
+  EXPECT_NE(why("return metalRough(p.t.Sample(p.s, at.uv).xyz, 0.0, 0.5);").find("look.slang:6: takes a derivative"), std::string::npos);
+  // Of what the compiler gives no place, the nearest that is known.
+  EXPECT_EQ(why("float a[3] = {1.0, 2.0, p.x}; return metalRough(a[5], 0.0, 0.5);"),
+            "look.slang:2: array index '5' is out of bounds for array of size '3'; the compiler names no line of the shader's own for it, so this is the line of its type\n");
+  // An imported file's own fault is told there.
+  EXPECT_NE(compiled_says("import palladion.shader;\nimport noise.cells;\nstatic const float kOne = cell(1.0, 2.0);\n" + effect("return c;")).find("look.slang:3: too many arguments to call (got 2, expected 1); it is `float cell(float2 p)`"), std::string::npos);
+}
+
 TEST(Shaderc, WhetherAMaterialDrawsByItsPlaceIsFoundInItsCode) {
   const auto draws = [](const std::string& text) {
     const auto r = surface(text);
@@ -1041,12 +1078,46 @@ TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
   EXPECT_EQ(c.kernel, painted_kernel());
   EXPECT_EQ(c.codes.size(), 4u);
   EXPECT_EQ(surface(painted("return shown(1.0);", "0", "float x;", "kAskedOnce"))->compiled->codes.size(), 1u) << "asked once, it has the first alone";
-  EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether);
+  EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether | (1u << 29));
   EXPECT_EQ(surface(painted("return shown(step(light.shine, 1.0, 0.1));", "0"))->compiled->reads, 1u << 22);
   const auto why = [](const std::string& text) { return said(surface(text)->compiled->messages); };
   EXPECT_EQ(why(painted("return shown(light.lamps[1].arrives.value);")), "look.slang:2: reads more of light.lamps than its `lamps`, which is 1: the others would be dark\n");
   EXPECT_EQ(why(painted("return shown(1.0);", "5")), "look.slang:2: has `lamps` of 5; a surface names 0 to 4, and the light of the others is in light.together and light.rest\n");
   EXPECT_EQ(why(painted("return shown(at.uv.xyx);")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
+}
+
+TEST(Shaderc, OnlyAnAffineAnswerCanUseUnfittedShares) {
+  const auto raw = [](const std::string& body) {
+    const auto r = surface(painted(body, "3"));
+    EXPECT_EQ(said(r->compiled->messages), "") << body;
+    return (r->compiled->reads & (1u << 29)) != 0;
+  };
+  EXPECT_TRUE(raw(R"(
+        float3 sum = light.around + light.rest;
+        [ForceUnroll] for (int i = 0; i < 3; ++i) {
+            const ArrivingLamp l = light.lamps[i];
+            sum += l.light * l.arrives.value * saturate(dot(at.normal, l.toLamp)) * p.x;
+        }
+        return asLight(sum * p.x + light.open.value * at.base);)"));
+  EXPECT_FALSE(raw("return shown(step(0.4, light.lamps[0].arrives.value));"));
+  EXPECT_FALSE(raw("return shown(step(0.4, at.own.x) * light.lamps[0].arrives.value);"));
+  EXPECT_FALSE(raw("return shown(floor(2.0 * frac(at.own.x)) * light.lamps[0].arrives.value);"));
+  EXPECT_FALSE(raw("return shown(float(int(at.position.y) & 1) * light.lamps[0].arrives.value);"));
+  const auto filtered = surface(painted(R"(
+        MaterialPoint w = at;
+        w.uv = 1.0 - abs(1.0 - 2.0 * frac(at.position.xy));
+        w.uvX = at.positionX.xy;
+        w.uvY = at.positionY.xy;
+        return asLight(w.sample(p.t, p.s).rgb * light.lamps[0].arrives.value);)", "1", "Tex2D t; Sampler s;"));
+  ASSERT_EQ(said(filtered->compiled->messages), "");
+  EXPECT_NE(filtered->compiled->reads & (1u << 29), 0u);
+  EXPECT_FALSE(raw("return shown(at.own.x > 0.4 ? light.open.value : 0.0);"));
+  EXPECT_FALSE(raw("return shown(step(light.open, 0.4, 0.01));"));
+  EXPECT_FALSE(raw("return shown(light.lamps[0].arrives.value * light.lamps[1].arrives.value);"));
+  EXPECT_FALSE(raw("return shown(p.x / (1.0 + light.open.value));"));
+  EXPECT_FALSE(raw("return shown(light.lamps[0].arrives.slope.x);"));
+  EXPECT_FALSE(raw("return shown(light.lamps[0].arrives.value > 0.5 ? p.x : 0.0);"));
+  EXPECT_FALSE(raw("return shown(saturate(light.together.value));"));
 }
 
 TEST(Shaderc, APlanetsNormalIsNoFault) {  // a surface has a point at its middle as good as never
@@ -1616,6 +1687,277 @@ TEST(Shaderc, WhatAShaderDoesToTheCompilerEndsThere) {
   EXPECT_NE(own.process(), was);
   Client none("/nowhere/pld-shaderc");
   EXPECT_THROW(none.ask(compile(kLook, "Grade")), std::runtime_error);
+}
+
+/// A compiler whose kept parts of the engine's kernels lie in a folder of its own, which is empty.
+class KeptApart {
+ public:
+  KeptApart() {
+    if (const char* had = std::getenv("XDG_CACHE_HOME")) had_ = had;
+    ::setenv("XDG_CACHE_HOME", folder_.c_str(), 1);
+    (void)own.version();  // it is started with that
+    had_.empty() ? ::unsetenv("XDG_CACHE_HOME") : ::setenv("XDG_CACHE_HOME", had_.c_str(), 1);
+  }
+  ~KeptApart() { std::filesystem::remove_all(folder_); }
+  Client own;
+  const std::string folder_ = [] {
+    std::string f = (std::filesystem::temp_directory_path() / "pld-shells-XXXXXX").string();
+    return std::string(::mkdtemp(f.data()));
+  }();
+
+ private:
+  std::string had_;
+};
+
+TEST(ShadercEdits, AnEditMakesNoMoreCodeThanItDid) {
+  // The compiler's time goes by how much code it makes, and that is the same on a busy machine. What an edit makes once the engine's part of
+  // the kernel is kept, and what the first makes with that part, each with a quarter to spare: a change that doubles one says here what it costs
+  // every author. `edit-times` shows where it went; whoever makes the engine's own part larger with good reason writes the new figure.
+  KeptApart x;
+  for (const edits::Sample& s : edits::samples()) {
+    const auto first = x.own.ask(edits::edited(s, 0, false)), next = x.own.ask(edits::edited(s, 1, false));
+    ASSERT_TRUE(first->compiled && next->compiled) << s.name;
+    ASSERT_EQ(said(first->compiled->messages) + said(next->compiled->messages), "") << s.name;
+    EXPECT_LE(edits::made(*first->compiled), s.first * 5 / 4) << s.name;
+    EXPECT_LE(edits::made(*next->compiled), s.next * 5 / 4) << s.name;
+    for (const auto& stage : next->compiled->stages) EXPECT_TRUE(stage->name.find("shell ") == stage->name.npos && stage->name.find("far ") == stage->name.npos) << s.name << " is not put together from what is kept: " << stage->name;
+  }
+}
+
+TEST(ShadercEdits, WhatIsShippedDoesNotHangOnWhatWasKept) {
+  KeptApart x, y;
+  const auto codes = [](Client& c, const edits::Sample& s, int edit) {
+    const auto r = c.ask(edits::edited(s, edit, false));
+    std::vector<std::vector<std::uint8_t>> all;
+    for (const auto& k : r->compiled->codes) all.push_back(k->code);
+    for (const auto& k : r->compiled->places) all.push_back(k->code);
+    return all;
+  };
+  for (const edits::Sample& s : edits::samples()) {
+    (void)codes(x.own, s, 1);
+    const auto kept = codes(x.own, s, 2), made = codes(y.own, s, 2);
+    ASSERT_FALSE(kept.empty()) << s.name;
+    EXPECT_EQ(kept, made) << s.name;
+  }
+  // A file that was cut off, as by a full disk, is made anew.
+  for (const auto& f : std::filesystem::directory_iterator(x.folder_ + "/palladion/shells")) std::filesystem::resize_file(f.path(), std::filesystem::file_size(f.path()) / 2);
+  const edits::Sample paint = edits::samples()[2];
+  EXPECT_EQ(codes(x.own, paint, 3), codes(y.own, paint, 3));
+}
+
+/// The first kernel that is shipped of a type E, whether it was put together from two, and how many words of numbers it is given.
+std::optional<Module> shipped_of(Client& c, const char* text, bool wire::CompileT::*kind, bool& together, std::uint32_t* words = nullptr) {
+  const auto r = c.ask(edits::edited({"", text, kind, 0, 0}, 0, false));
+  EXPECT_EQ(said(r->compiled->messages), "");
+  if (r->compiled->codes.empty()) return std::nullopt;
+  together = std::ranges::none_of(r->compiled->stages, [](const auto& x) { return x->name.starts_with("far") || x->name.starts_with("asker"); });
+  if (words)
+    for (const auto& f : r->compiled->fields)
+      if (f->type <= 3) *words += f->size * f->elements;
+  const std::vector<std::uint8_t>& code = r->compiled->codes[0]->code;
+  const std::string path = ::testing::TempDir() + "pld_joined_" + std::to_string(::getpid()) + ".spv";
+  std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(code.data()), std::streamsize(code.size()));
+  EXPECT_EQ(std::system((std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 --scalar-block-layout " + path).c_str()), 0);
+  std::remove(path.c_str());
+  std::vector<std::uint32_t> w(code.size() / 4);
+  std::memcpy(w.data(), code.data(), w.size() * 4);
+  Fault why;
+  auto m = parse(w, why, true);
+  EXPECT_TRUE(m) << why.what;
+  return m;
+}
+
+TEST(ShadercEdits, WhatTheEngineTellsAMatterMovesItsTextures) {
+  // The body's place lies between the author's numbers and the handles, which each lie on 8 bytes.
+  bool together = false;
+  std::uint32_t words = 0;
+  const auto m = shipped_of(client(), R"(import palladion.shader;
+struct E : IMatter {
+    struct Params { float many[137]; Tex2D one, two; int2 to; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        const float3 a = p.one.Load(int3(p.to, 0)).rgb, b = p.two.Load(int3(p.to, 0)).rgb;
+        return Matter(lerp(a, b, frac(at.place.x)) * p.many[EDIT > 1.0 ? 136 : 0]);
+    }
+};
+)", &wire::CompileT::matter, together, &words);
+  ASSERT_TRUE(m);
+  EXPECT_TRUE(together);
+  std::map<std::uint32_t, std::set<std::uint32_t>> lie;
+  for (const Instruction& i : m->instructions)
+    if (const auto o = m->operands(i); i.op == 72 && o[2] == 35) lie[o[0]].insert(o[3]);  // OpMemberDecorate, Offset
+  std::string far;  // where the last two of a struct that reaches so far lie
+  for (const auto& [_, at] : lie)
+    if (*at.rbegin() > 500) far += std::to_string(*std::next(at.rbegin())) + " " + std::to_string(*at.rbegin()) + "\n";
+  EXPECT_GE(words, 139u + 12u);
+  const std::uint32_t handles = 4 * (words + words % 2);
+  EXPECT_EQ(far, std::to_string(handles) + " " + std::to_string(handles + 8) + "\n");
+}
+
+TEST(ShadercEdits, AShadersOwnVariableBeginsOnceForAThread) {
+  // What the type leaves in one is there when it is asked again, in a kernel put together as in one compiled whole.
+  bool together = false;
+  const auto m = shipped_of(client(), R"(import palladion.shader;
+static uint count = 4242u;
+struct E : IPaint {
+    struct Params { float x; };
+    static const uint reads = 0;
+    static float4 eval(Params p, PaintPoint at, uint seed) { count += 3u; return float4(float3(frac(float(count) * 0.1 * EDIT)), 1.0) * p.x; }
+};
+)", &wire::CompileT::paint, together);
+  ASSERT_TRUE(m);
+  EXPECT_TRUE(together);
+  std::uint32_t function = 0, begins = 0;
+  for (const Instruction& i : m->instructions) {
+    if (i.op == 54) function = i.result;
+    if (i.op != 62 || m->constants[m->operands(i)[1]] != std::vector<std::uint32_t>{4242}) continue;  // OpStore
+    ++begins;
+    EXPECT_EQ(function, m->entry);
+  }
+  EXPECT_EQ(begins, 1u);
+}
+
+TEST(ShadercEdits, AVariableCalledAsOneOfTheEnginesIsAnother) {
+  // palladion.space keeps what a march has told in one of this name.
+  bool together = true;
+  const auto m = shipped_of(client(), R"(import palladion.space;
+static uint gTold = 4242u;
+struct E : IAlongRay {
+    struct Params { float3 ink; };
+    static Along eval(Params p, Ray ray, uint seed) {
+        March m = march(ray.inBall(0.0, 1.0), 16);
+        for (int i = 0; i < 16 && m.goes; ++i) {
+            gTold += 1u;
+            m.add(p.ink * float(gTold & 7u), EDIT);
+        }
+        return m.along;
+    }
+};
+)", &wire::CompileT::space, together);
+  ASSERT_TRUE(m);
+  EXPECT_FALSE(together) << "and the kernel is compiled whole";
+}
+
+TEST(ShadercEdits, WhatIsWrongInALongFileIsToldAtOnce) {
+  // The work begun on the short text is given up with all that it began, and the answer doesn't wait for its end.
+  std::string others;
+  for (int k = 0; k < 60; ++k) others += "float other" + std::to_string(k) + "(float a, float b) { return lerp(a, b, 0.5) * smoothstep(0.1, 0.9, a); }\n";
+  const std::string slow = "float slow(float x) { [ForceUnroll] for (int k = 0; k < 400; ++k) x = x * x + frac(sin(x * float(k)) * 43758.5); return x; }\n";
+  const auto took = [&](const std::string& text) {
+    const auto from = std::chrono::steady_clock::now();
+    const std::string says = compiled_says(text);
+    return std::pair(std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count(), says);
+  };
+  const auto [well, none] = took(effect("return c * slow(p.x);", "float x;", others + slow));
+  const auto [wrong, says] = took(effect("return c * slow(p.x);", "float x;", others + "float bad(float a) { return a * q; }\n" + slow));
+  EXPECT_EQ(says, "look.slang:62: undefined identifier 'q'\n");
+  EXPECT_LT(wrong, 0.5 * well) << well;
+}
+
+TEST(ShadercEdits, MetalsTextAskedForAloneIsTheSame) {
+  const auto metal = [](const wire::CompiledT& c) {
+    std::vector<std::tuple<std::string, bool, std::vector<std::uint8_t>>> all;
+    for (const auto* of : {&c.codes, &c.places})
+      for (const auto& k : *of)
+        if (k->metal) all.emplace_back(k->kernel.empty() ? c.kernel : k->kernel, of == &c.places, k->code);
+    return all;
+  };
+  // And of two that say that they are asked once, which have the kernel for first answers alone.
+  std::vector<edits::Sample> all = edits::samples();
+  std::vector<std::string> once;
+  for (const edits::Sample& s : all)
+    if (s.kind == &wire::CompileT::material) once.push_back(std::regex_replace(std::string(s.text), std::regex("reads = 0"), "reads = kAskedOnce"));
+  ASSERT_EQ(once.size(), 2u);
+  once.push_back(std::regex_replace(once[0], std::regex("reads = kAskedOnce"), "kReadsOnce = kAskedOnce;\n    static const uint reads = kReadsOnce"));  // by another name
+  for (const std::string& text : once) all.push_back({"asked once", text.c_str(), &wire::CompileT::material, 0, 0});
+  for (const edits::Sample& s : all) {
+    auto both = edits::edited(s, 5, true), alone = edits::edited(s, 5, true);
+    alone.compile->spirv = false;
+    const auto a = client().ask(both), b = client().ask(alone);
+    ASSERT_EQ(said(a->compiled->messages), "") << s.name;
+    EXPECT_FALSE(metal(*a->compiled).empty()) << s.name;
+    EXPECT_EQ(metal(*a->compiled), metal(*b->compiled)) << s.name;
+    EXPECT_EQ(metal(*b->compiled).size(), b->compiled->codes.size() + b->compiled->places.size()) << s.name;
+    std::multiset<std::string> of_spirv, of_metal;
+    for (const auto& k : a->compiled->codes) (k->metal ? of_metal : of_spirv).insert(k->kernel);
+    EXPECT_EQ(of_spirv, of_metal) << s.name;
+    if (s.name == std::string("asked once")) EXPECT_EQ(of_spirv.size(), 1u);
+  }
+}
+
+TEST(ShadercEdits, AFileOfManyShadersIsCheckedWhole) {
+  // The kernels are made from what the type names, and what is wrong elsewhere is told as ever.
+  std::string others;
+  for (int k = 0; k < 60; ++k) others += "float other" + std::to_string(k) + "(float a, float b) { return lerp(a, b, 0.5) * smoothstep(0.1, 0.9, a); }\n";
+  const std::string one = "float mine(float a) { return a * 0.5; }\n", long_one = effect("return c * mine(p.x);", "float x;", others + one), short_one = effect("return c * mine(p.x);", "float x;", std::string(60, '\n') + one);
+  const auto a = client().ask(compile(long_one, "E")), b = client().ask(compile(short_one, "E"));
+  ASSERT_EQ(said(a->compiled->messages), "");
+  ASSERT_FALSE(a->compiled->codes.empty());
+  EXPECT_EQ(a->compiled->codes[0]->code, b->compiled->codes[0]->code);
+  EXPECT_EQ(a->compiled->line, b->compiled->line);
+  const std::string wrong = effect("return c * mine(p.x);", "float x;", others + "float bad(float a) { return a * q; }\n" + one);
+  EXPECT_EQ(compiled_says(wrong), "look.slang:62: undefined identifier 'q'\n");
+  // What it names by another name than a call's is there: a struct through an alias, a function through an extension.
+  EXPECT_EQ(compiled_says(effect("Two t; t.a = p.x; return c * t.sum();", "float x;", others + "struct One { float a; };\ntypealias Two = One;\nfloat twice(float a) { return a + a; }\nextension One { float sum() { return twice(a); } }\n")), "");
+  // A fault that is met as the code is read, in a function it does name.
+  const std::string deep = compiled_says(effect("return c * mine(p.x);", "float x;", others + "float mine(float a) { return a / 0.0 * float(int(a) / 0); }\n"));
+  EXPECT_NE(deep.find("look.slang:62: "), deep.npos) << deep;
+}
+
+TEST(Shaderc, WhatOneClientWasAnsweredTheNextOneFinds) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::path(::testing::TempDir()) / ("answers-" + std::to_string(::getpid()));
+  fs::remove_all(dir), fs::create_directories(dir / "kept");
+  struct Gone { fs::path at; ~Gone() { fs::remove_all(at); } } const gone{dir};
+  const auto packed = [](wire::ReplyT r) {
+    if (r.compiled) r.compiled->stages.clear(), r.compiled->processor = 0;  // how long it took
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(wire::Reply::Pack(b, &r));
+    return std::string(reinterpret_cast<const char*>(b.GetBufferPointer()), b.GetSize());
+  };
+  const auto files = [&] {
+    std::vector<fs::path> out;
+    for (const auto& f : fs::directory_iterator(dir / "kept")) out.push_back(f.path());
+    return out;
+  };
+  const wire::RequestT asks = compile(kLook, "Grade");
+  std::string first, version;
+  {
+    Client one;
+    one.keep_in((dir / "kept").string());
+    first = packed(*one.ask(asks)), version = one.version();
+    EXPECT_GT(one.process(), 0);
+  }
+  ASSERT_EQ(files().size(), 2u) << "the answer and the version";
+  const auto next = [&](const wire::RequestT& q) {  // whether it asked its compiler, and the answer
+    Client c;
+    c.keep_in((dir / "kept").string());
+    EXPECT_EQ(c.version(), version);
+    std::string r = packed(*c.ask(q));
+    return std::pair(c.process() > 0, std::move(r));
+  };
+  EXPECT_EQ(next(asks), std::pair(false, first));
+  EXPECT_TRUE(next(compile(kLook + "// one more word\n", "Grade")).first);
+  // One cut short is none, and is whole again after it.
+  for (const fs::path& f : files()) fs::resize_file(f, fs::file_size(f) / 2);
+  EXPECT_EQ(next(asks), std::pair(true, first));
+  EXPECT_EQ(next(asks), std::pair(false, first));
+  // What the machine had a part in is asked again.
+  const std::size_t had = files().size();
+  ::setenv("PLD_SHADERC_FAULT", "crash", 1);
+  {
+    Client c;
+    c.keep_in((dir / "kept").string());
+    EXPECT_EQ(c.ask(compile(kLook + "// and another\n", "Grade"))->ended, wire::Ended::Crashed);
+  }
+  ::unsetenv("PLD_SHADERC_FAULT");
+  EXPECT_EQ(files().size(), had);
+  // Another program's are not this one's.
+  const fs::path other = dir / "another";
+  std::ofstream(other) << "#!/bin/sh\nexit 1\n";
+  fs::permissions(other, fs::perms::owner_all);
+  Client none(other.string());
+  none.keep_in((dir / "kept").string());
+  EXPECT_THROW(none.ask(asks), std::runtime_error);
 }
 
 TEST(Shaderc, RequestsAreAnsweredSideBySide) {

@@ -1,0 +1,50 @@
+{
+  "approval": {"at": "2026-12-26T05:34:56Z", "blob": "sha256:46d740709db75ea79d472ccc9c501bf84c9e41e34711853a68103bb4315841a9", "by": "policy:speech-auto"},
+  "blob": "sha256:46d740709db75ea79d472ccc9c501bf84c9e41e34711853a68103bb4315841a9",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 3833848200, "sample_rate": 24000, "samples": 130403},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-9baf45e11449e73c6988c76aaac49fa9",
+    "cost": {"amount": "35", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:34:56Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:1ff0d3a636eba2110fd9707fe14e9d654a38da7d96bdb47ca1fc0149ee1fffd0",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "Fi4HH132YMSiygv0q2L0", "request-id": "zb0M9Bydc8DohvBVM0LE"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Shrink the steps to nothing, and every way can pay again: the old curve climbs for ever.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:1ff0d3a636eba2110fd9707fe14e9d654a38da7d96bdb47ca1fc0149ee1fffd0",
+  "size": 260850,
+  "speech": {
+    "alignment_blob": "sha256:ef6f5e2951dbf8846d8c7139d605ebcb1931f27426dc80156f3683aa338c80dc",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 6, "t0": 0, "t1": 270244800, "w": "Shrink"},
+      {"c0": 7, "c1": 10, "t0": 327398400, "t1": 376790400, "w": "the"},
+      {"c0": 11, "c1": 16, "t0": 409248000, "t1": 614577600, "w": "steps"},
+      {"c0": 17, "c1": 19, "t0": 647035200, "t1": 687960000, "w": "to"},
+      {"c0": 20, "c1": 28, "t0": 745819200, "t1": 982900800, "w": "nothing,"},
+      {"c0": 29, "c1": 32, "t0": 1097913600, "t1": 1187524800, "w": "and"},
+      {"c0": 33, "c1": 38, "t0": 1228449600, "t1": 1375920000, "w": "every"},
+      {"c0": 39, "c1": 42, "t0": 1409083200, "t1": 1540324800, "w": "way"},
+      {"c0": 43, "c1": 46, "t0": 1581249600, "t1": 1663099200, "w": "can"},
+      {"c0": 47, "c1": 50, "t0": 1704024000, "t1": 1818331200, "w": "pay"},
+      {"c0": 51, "c1": 57, "t0": 1859256000, "t1": 2113272000, "w": "again:"},
+      {"c0": 58, "c1": 61, "t0": 2293905600, "t1": 2375755200, "w": "the"},
+      {"c0": 62, "c1": 65, "t0": 2432908800, "t1": 2588846400, "w": "old"},
+      {"c0": 66, "c1": 71, "t0": 2646000000, "t1": 2916244800, "w": "curve"},
+      {"c0": 72, "c1": 78, "t0": 2949408000, "t1": 3244348800, "w": "climbs"},
+      {"c0": 79, "c1": 82, "t0": 3276806400, "t1": 3350188800, "w": "for"},
+      {"c0": 83, "c1": 88, "t0": 3391819200, "t1": 3580214400, "w": "ever."}
+    ]
+  },
+  "tier": "final"
+}

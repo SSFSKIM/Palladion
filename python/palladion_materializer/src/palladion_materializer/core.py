@@ -23,10 +23,13 @@ from . import faults
 from .adapters.base import (
     Adapter,
     Ambiguous,
+    CONTESTED,
+    COST,
     Call,
     Failed,
     Found,
     Input,
+    LISTED,
     NotCreated,
     Running,
     UNUSABLE,
@@ -48,6 +51,7 @@ from .codes import (
     UNKNOWN_PENDING_RECONCILE,
     MaterializerError,
 )
+from . import signs
 from .conditioning import ON_DELIVERY, Conditioner, ConditioningUnavailable, FrameSource
 from .config import ConfigError, load_config
 from .durable import fsync_dir, write_atomic
@@ -59,6 +63,7 @@ from .formats.jsonio import dump_bytes
 from .formats.lockfile import LockDirectory, honour_entry, lock_dir_for, named_blobs, pins_of, read_blobs, validate_entry
 from .formats.manifest import DEFAULT_CAP, request_hash, request_identity, sha256_id, submission_hash, under, validate_manifest
 from .formats.project import PROJECT_FILE, assets_script, project_of_directory, refuse_shadowed
+from .formats.recipes import DEFAULT as RECIPES
 from .formats.status import LOCKED as S_LOCKED
 from .formats.status import PLACEHOLDER as S_PLACEHOLDER
 from .formats.status import REJECTED as S_REJECTED
@@ -239,6 +244,11 @@ def _pin(i: Input) -> dict:
     return {**out, "container": files.CONTAINER} if i.whole is not None else out
 
 
+def _begins(at: Path) -> bytes:
+    with open(at, "rb") as f:
+        return f.read(16)
+
+
 def _failure(row: L.Row, failed: Failed) -> dict:
     """What a row keeps of why it failed, beside the reason."""
     return {**({"cost_amount": failed.cost.amount, "cost_unit": failed.cost.unit} if failed.cost is not None else {}),
@@ -296,11 +306,15 @@ class Materializer:
         self.say = say  # what happens as it happens, a line each: a purchase or a queue may take an hour
         self.say_aside: Callable[[str], None] | None = None  # what is of no scene at work, where ``say`` names that; none: ``say``
         self.where_to_look: Callable[[str], str] = lambda project: ""  # the command that shows what waits for a choice in a project
+        self.show_unfit: Callable[[LockDirectory, str, str | None, str | None], None] | None = None
+        self.show_taken: Callable[[LockDirectory, str], None] | None = None  # a picture that a program judged in a person's place
         self.command = "palladion-materializer"  # as it is typed again, with the state and the stores that it was told
         self.typed: Callable[[Path], str] = lambda lock_dir: f"{self.command} materialize"  # as it is typed for that lock directory
         self.chain: list[dict] = []  # the requests at hand, in order: what a step waits for is there
         self._waits: dict[int, tuple[str, float, float]] = {}  # an attempt that is waited for: what was said last, when, since when
         self._to_choose: set[tuple[str, str, str]] = set()
+        self.chain_of: tuple[str, str] | None = None  # whose they are: project and scene
+        self.once_chosen: dict[tuple[str, str, str], str] = {}  # of a picture (project, scene, asset) that waits to be picked: what is bought then, and for how much
 
     def close(self) -> None:
         self.ledger.close()
@@ -438,12 +452,19 @@ class Materializer:
     def _chosen_by(self, row: L.Row) -> str:
         """How it is chosen, once for all takes of one thing: nobody need wait for the rest to be made."""
         which = row.project, row.scene, row.asset
+        self._priced(row)
         first = which not in self._to_choose
         self._to_choose.add(which)
         return f"; to choose while the rest goes on: {look}" if first and (look := self.where_to_look(row.project)) else ""
 
+    def _priced(self, row: L.Row) -> None:
+        """Notes what choosing it buys, by the requests of its own scene: another may have a thing of the same name, made by somebody else."""
+        if self.chain_of == (row.project, row.scene) and (costs := self.then_bought(row.asset)):
+            self.once_chosen[row.project, row.scene, row.asset] = costs
+
     def _awaits(self, row: L.Row, note: str) -> Outcome:
         """The outcome of a candidate that was there before: nothing is made for it."""
+        self._priced(row)
         if (row.project, row.scene, row.asset) not in self._to_choose:
             self.say(f"{row.asset} waits to be chosen{self._chosen_by(row)}")
         return self._outcome(row, note)
@@ -472,8 +493,8 @@ class Materializer:
         adapter = self.adapters.get((row.provider, row.model))
         if adapter is None:
             return False, f"no adapter for {row.provider} {row.model} here"
-        if adapter.account != row.account:
-            return False, "the configured account for this provider is not the one this attempt was reserved under; nothing was sent"
+        if adapter.account != row.account:  # such as one that was brought here from elsewhere: it stays as it is
+            return False, hasattr(adapter, "lacks") and adapter.lacks(row.model) or "the configured account for this provider is not the one this attempt was reserved under; nothing was sent"
         if s == L.RESERVED:
             if not submit:  # never sent by a walk or a waiter: only the reserving invocation sends
                 self.ledger.transition(row.id, L.RESERVED, L.ABANDONED, note="left unsent by its reserving invocation")
@@ -495,11 +516,16 @@ class Materializer:
             if isinstance(res, Ambiguous):  # a stored job no longer answers as one: leave it for recovery
                 self.ledger.transition(row.id, L.SUBMITTED, L.UNKNOWN, note=res.reason)
                 return True, ""
+            if row.kind == "mesh" and row.id in self._waits:  # tens of MB are read through, stored and pushed: minutes on a busy machine
+                self._still(row, "is done; its files are fetched, checked and stored")
             return self._fetch(row, adapter, res.provider_ids)
         if s == L.UNKNOWN:
             if UNUSABLE in row.provider_ids:  # a charged delivery ruled unusable: only a person closes it
                 return False, "the delivery cannot be used; resolve --charged-lost --cost with what was charged"
-            rec = adapter.recover(replace(self._view(row), others=self._others(row)))
+            if CONTESTED in row.provider_ids:  # which of the two is whose, no provider can say again
+                return False, self._contested(row)
+            view = replace(self._view(row), others=self._others(row))
+            rec = adapter.recover(view)
             if isinstance(rec, Found):
                 ids = {**row.provider_ids, **rec.provider_ids}
                 if ids != row.provider_ids:
@@ -511,14 +537,18 @@ class Materializer:
                     try:
                         self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, provider_ids=ids,
                                                note="recovered by client request id", check=check)
+                    except L.ProviderIdBound as e:
+                        if "job" not in rec.provider_ids:
+                            return False, f"recovery found a result another attempt holds or may have made ({e}); left to a person"
+                        return False, self._contested(self._contest(row, rec.provider_ids["job"], str(e)))
                     except L.StateConflict as e:  # the binding transaction says it is, or may be, another attempt's
                         return False, f"recovery found a result another attempt holds or may have made ({e}); left to a person"
                     return True, ""
                 # Recovery names the job already stored, the one that stopped answering: that is
                 # progress only if it answers now. The row keeps its job id (in M3 the relay
                 # archive is the fetch source for this case); it is never resubmitted.
-                if not isinstance(adapter.poll(self._view(row)), Ambiguous):
-                    self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, note="the stored job answers again")
+                if not isinstance(now := adapter.poll(self._view(row)), Ambiguous):
+                    self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, provider_ids={**row.provider_ids, **now.provider_ids}, note="the stored job answers again")
                     return True, ""
                 if time.monotonic() >= deadline:
                     return False, f"the provider's job {ids} no longer answers polls; left UNKNOWN with its id (rerun, or resolve)"
@@ -527,13 +557,25 @@ class Materializer:
             if isinstance(rec, NotCreated):
                 self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, note=f"recovery proved nothing was created: {rec}", not_created=1)
                 return False, ""
-            return False, ""
+            return False, f"{adapter.lost(view)}. As it is typed: {self.command} resolve {row.asset} --found <its task_id> --by <who found it> --note <where>" if hasattr(adapter, "lost") else ""
         raise AssertionError(s)
 
+    def _contest(self, row: L.Row, job: str, why: str) -> L.Row:
+        """Keeps with an attempt the job that is its own and that another one holds: a job exists for it, whatever else is found or not."""
+        return self.ledger.transition(row.id, (L.SUBMITTING, L.UNKNOWN), L.UNKNOWN, provider_ids={**row.provider_ids, CONTESTED: job}, note=f"its own job is taken: {why}")
+
+    def _contested(self, row: L.Row) -> str:
+        job = row.provider_ids[CONTESTED]
+        other = next((o for o in self.ledger.find("provider = ? AND id != ?", (row.provider, row.id)) if o.provider_ids.get("job") == job), None)
+        by = f"attempt {other.client_request_id} of {other.project}/{other.scene} {other.asset} ({other.state})" if other is not None else "another attempt"
+        return (f"{row.provider}'s job {job} is that of attempt {row.client_request_id} of {row.asset}, and {by} holds it. One of the two was given the wrong job, and both were paid for: "
+                f"`resolve --found <its task_id>` for the job that is this one's all the same, or `resolve --charged-lost --cost`. Nothing is sent again")
+
     def _submit(self, row: L.Row, adapter: Adapter) -> tuple[bool, str]:
-        row = self.ledger.transition(row.id, L.RESERVED, L.SUBMITTING, submitted_at=L.now())
         call = Call.from_json(row.call)
-        self.say(f"{_called(row)} is {'being made here' if row.kind == made.KIND else 'asked for'}")
+        costs = self._price(call.spec) if row.kind != made.KIND else None
+        self.say(f"{_called(row)} is {'being made here' if row.kind == made.KIND else 'asked for'}" + (f" of {row.provider}, for {costs} USD" if costs else ""))
+        row = self.ledger.transition(row.id, L.RESERVED, L.SUBMITTING, submitted_at=L.now())  # the last before it: an error of ours from here on is an unknown purchase
         try:
             reply = adapter.submit(call)
         except NotCreated as e:
@@ -563,12 +605,17 @@ class Materializer:
             self.ledger.transition(row.id, L.SUBMITTING, L.FAILED, note=res.reason, **_failure(row, res))
             return False, res.reason
         if self.models[(row.provider, row.model)].asynchronous:
-            self.ledger.transition(row.id, L.SUBMITTING, L.SUBMITTED, provider_ids={**row.provider_ids, **res.provider_ids})
+            try:
+                self.ledger.transition(row.id, L.SUBMITTING, L.SUBMITTED, provider_ids={**row.provider_ids, **res.provider_ids})
+            except L.ProviderIdBound as e:  # one of the two was bound wrongly: a person decides, and nothing is sent again
+                return False, self._contested(self._contest(row, res.provider_ids["job"], str(e)))
             return True, ""
         return self._fetch(row, adapter, res.provider_ids)
 
     def _fetch(self, row: L.Row, adapter: Adapter, provider_ids: Mapping[str, str]) -> tuple[bool, str]:
         ids = {**row.provider_ids, **provider_ids}
+        if row.state == L.SUBMITTED and ids != row.provider_ids:  # what the finished job said of itself is kept: the next to ask may be told less
+            self.ledger.update(row.id, provider_ids=ids)
         view = View(Call.from_json(row.call), ids, self._read_journal(row.id), row.submitted_at)
         try:
             d = adapter.fetch(view)  # a failure parks the row as a retryable error: fetching never charges
@@ -578,6 +625,8 @@ class Materializer:
             return False, _Note(f"the delivery cannot be used ({e}); resolve --charged-lost --cost with what was charged",
                                 UNKNOWN_PENDING_RECONCILE)
         blob, media = self._put(d)
+        if view.call.signs:
+            media["signs"] = signs.merge(media.get("signs", []), view.call.signs)
         extra = {k: v for k, v in (("tools", d.tools), ("machine", d.machine)) if v}
         if d.sheet is not None:
             extra["sheet"] = self.store.put_file(d.sheet)
@@ -585,11 +634,15 @@ class Materializer:
         if d.alignment is not None:
             speech = dict(d.speech, alignment_blob=self.store.put_bytes(d.alignment))
         faults.point("fetch:after-put")
+        more = {}
+        if d.cost.listed:
+            more = {COST: LISTED}
+            self.say(f"{_called(row)}: {row.provider} didn't say what it took. {d.cost.amount} {d.cost.unit} is {LISTED}")
         self.ledger.transition(
             row.id, (L.SUBMITTING, L.SUBMITTED), L.FETCHED,
             blob=blob, size=self.store.get(blob).stat().st_size, media=media, speech=speech,
-            cost_amount=d.cost.amount, cost_unit=d.cost.unit, provider_ids={**ids, **d.provider_ids},
-            delivered_at=L.now(), **({"extra": {**(row.extra or {}), **extra}} if extra else {}),
+            cost_amount=d.cost.amount, cost_unit=d.cost.unit, provider_ids={**ids, **d.provider_ids, **more},
+            note=f"cost: {LISTED}" if more else None, delivered_at=L.now(), **({"extra": {**(row.extra or {}), **extra}} if extra else {}),
         )
         return True, ""
 
@@ -884,7 +937,7 @@ class Materializer:
     def _validate(self, manifest: Mapping[str, Any]) -> dict:
         return validate_manifest(dict(manifest), self.capabilities)
 
-    def status(self, request: Mapping[str, Any], lock: LockDirectory, *, hydrate_missing: bool = True, remember: bool = True) -> BindingStatus:
+    def status(self, request: Mapping[str, Any], lock: LockDirectory, *, hydrate_missing: bool = True, remember: bool = True, here: bool = True) -> BindingStatus:
         """The binding status, computed from one read of the entry; ``base`` is that read's digest.
 
         A write that follows from this status names ``base`` as its expected
@@ -899,9 +952,9 @@ class Materializer:
             if not needs_frames or self.conditioner.frame_source is not None:
                 fresh = self.conditioner.input_fresh(request, lock, remember=remember)
         try:
-            return replace(binding_status(request, entry, self.store, self.capabilities, input_fresh=fresh), base=base)
+            return replace(binding_status(request, entry, self.store, self.capabilities, input_fresh=fresh, here=here), base=base)
         except ConditioningUnavailable as e:
-            st = binding_status(request, entry, self.store, self.capabilities)
+            st = binding_status(request, entry, self.store, self.capabilities, here=here)
             return replace(st, reason=str(e), inputs_unchecked=True, base=base)
 
     def _unready(self, request: Mapping[str, Any], lock: LockDirectory, *, fetch: bool) -> str | None:
@@ -915,7 +968,10 @@ class Materializer:
         for i in sorted(under(request["id"], depends_on({"requests": self.chain}))) if steps and here else ():
             if i in steps and (st := now(i)).status == S_STALE:
                 return f"nothing is made of what is of before a change ({st.reason}): take it again or accept it. {i} is stale: {self.typed(lock.path)} --renew {own}"
+        above = depends_on({"requests": self.chain})
         for i, s in steps.items() if request["kind"] != made.KIND else ():
+            if request["id"] in under(i, above):
+                continue  # it is made of what is bought here
             if s["kind"] == made.KIND and any(x["source"] in sources for x in made.sources(s)) and not (here and lock.read_asset(i) and now(i).status != S_STALE):
                 return f"{i} is made of the same input and comes first: it costs nothing, and says whether that can be used"
         return None
@@ -928,6 +984,11 @@ class Materializer:
         anew = regenerate  # nothing that is paid for already answers
         if refused:  # another take in place of these: only while one of them is what is bound, by the very read that the write will name
             regenerate = self._replaceable(st) and st.entry["blob"] in refused
+        if st.status == LOCK_BLOB_MISSING and (regenerate or renew):  # what is replaced needn't be here
+            st = self.status(request, lock, hydrate_missing=False, remember=persist, here=False)
+            anew = regenerate = regenerate or (st.status == S_LOCKED and kind == made.KIND)  # its recipe makes it once more, which costs nothing
+            if st.status == S_LOCKED and not regenerate:  # nothing about it has changed: only its file is lost, and another costs
+                return Outcome(rid, "rejected", LOCK_BLOB_MISSING, f"{st.entry['blob']} is neither here nor in the remote, and it is what was asked for: --regenerate {rid} has another made")
         if st.status in S_REJECTED:
             return Outcome(rid, "rejected", st.status, st.reason)
         if st.entry is not None and st.status == S_PLACEHOLDER and not regenerate:  # bound as a step; it is here, and paid for
@@ -967,7 +1028,8 @@ class Materializer:
         if (why := self._unready(request, lock, fetch=persist)) is not None:
             return Outcome(rid, "waiting", message=why, tier=tier)
         try:
-            pins = self.conditioner.freeze(request, model_caps, lock, persist=persist)
+            marks = []
+            pins = self.conditioner.freeze(request, model_caps, lock, persist=persist, collect=marks if persist else None)
         except ConditioningUnavailable as e:
             return Outcome(rid, "waiting", message=str(e), tier=tier)
         if persist and pins and self.remote is not None:
@@ -980,10 +1042,13 @@ class Materializer:
         else:
             inputs = [Input(p["role"], p["kind"], p["key"], p["blob"], p["blob"], p.get("width"), p.get("height"),
                             p.get("frame"), p.get("index")) for p in pins]
+        for i in inputs if kind != made.KIND and (model_caps.takes or model_caps.most_bytes) else ():
+            if self.store.has(i.sent) and (why := caps.unfit(model_caps, _begins(at := self.store.get(i.sent)), at.stat().st_size)):
+                return Outcome(rid, "refused", message=f"{spec['provider']} would not take its {i.role}: {why}. Nothing was sent", tier=tier)
         rhash = request_hash(request)
         entry = st.entry if kind != made.KIND else None
         extra = {k: request[k] for k in ("asked", "approve") if k in request}
-        call = Call("", kind, tier, spec, rendition, tuple(inputs))
+        call = Call("", kind, tier, spec, rendition, tuple(inputs), tuple(marks))
         est = adapter.reserve_estimate(call)
         call_json = call.as_json()
         del call_json["client_request_id"]
@@ -999,7 +1064,7 @@ class Materializer:
             lock_base=st.base,
             needs_go_ahead=kind not in ("speech", made.KIND) and tier == "final",
             takes=request.get("takes", 1), extra=extra or None,
-            max_in_flight=model.max_in_flight, regenerate=anew, max_processing_s=model.max_processing_s,
+            max_in_flight=model.max_in_flight, one_by_one=model.one_by_one, regenerate=anew, max_processing_s=model.max_processing_s,
             refused=refused,
         ), adapter
 
@@ -1049,9 +1114,12 @@ class Materializer:
         report = self.walk()
         self.conditioner.declared = kind_of
         lock = LockDirectory.create(lock_dir, project, scene)
+        if regenerate:
+            manifest = self._unjudged(manifest, lock, ids)
         order = self.chain = topo_order(manifest, shows)
+        self.chain_of = project, scene
         deps = depends_on(manifest, shows)
-        renewed = {x for i in ids or () for x in (i, *(s for s in under(i, deps) if _step_of(manifest, s) == i))} if renew else set()
+        renewed = self._renewed(manifest, ids or (), deps) if renew else set()
         standing = {} if renew else self._standing(order, lock, project, scene, report, ids, kinds, regenerate)
         open_: set[str] = set()  # of what is renewed: not bound anew yet
 
@@ -1062,7 +1130,7 @@ class Materializer:
 
         lent = set() if regenerate else self._lent(order, lock, asked)
         for request in order:
-            rid = request["id"]
+            rid, left_out = request["id"], []
             if kinds is not None and request["kind"] not in kinds or not (asked(request) or rid in lent):
                 continue
             before_it = open_ & set(deps[rid])
@@ -1070,15 +1138,54 @@ class Materializer:
                 open_.add(rid)
                 report.add(Outcome(rid, "waiting", message=f"{', '.join(sorted(before_it))} is to be bound anew first"))
                 continue
+            if regenerate:
+                request, left_out = self._on_what_is_there(request, lock, ids)
             o = self._materialize_one(request, lock, project, scene, regenerate=regenerate, renew=rid in renewed,
                                       shows=[(b, kind_of[b]) for b in shows.get(rid, ())], bound_before=before)
             if request["kind"] == made.KIND:
                 o = self._fitted(o, request, order, lock, project, scene, report, regenerate=regenerate, renew=rid in renewed,
                                  may=lambda s: (kinds is None or s["kind"] in kinds) and (asked(s) or s["id"] in lent))
+                if o.called and o.outcome == "locked" and RECIPES[request["recipe"]["name"]].yields and self.show_taken:
+                    self.show_taken(lock, rid)
+            if left_out:
+                o.message = f"{o.message + '; ' if o.message else ''}without {' and '.join(left_out)}, which it can do without: --renew {rid} gets it"
             report.add(o)
             if rid in renewed and o.outcome not in ("locked", "adopted"):
                 open_.add(rid)
         return report
+
+    @staticmethod
+    def _unjudged(manifest: Mapping[str, Any], lock: LockDirectory, ids: Iterable[str] = ()) -> dict:
+        """What is asked for, past every judge (``RecipeSpec.yields``) that a chain got after something was made of it: what would have been judged is
+        the source of all that goes by the judge's word. It is one chain for all who walk it: a step in its middle that looked for the judge would wait
+        for ever, and what is of another picture than now would not be known as that."""
+        if not lock.header_path.is_file():
+            return dict(manifest)
+        requests, deps = manifest["requests"], depends_on(manifest)
+        there = {r["id"] for r in requests if lock.read_asset(r["id"]) is not None}
+        made_of = {x for i in there for x in under(i, deps)}
+        judges = {r["id"]: next(i["source"] for i in r["inputs"] if i["role"] == "picture") for r in requests
+                  if r["kind"] == made.KIND and RECIPES[r["recipe"]["name"]].yields and r["id"] in made_of - there - set(ids)}
+
+        def past(source: dict) -> dict:
+            while "scope" not in source and source.get("id") in judges:
+                source = judges[source["id"]]
+            return source
+
+        return {**manifest, "requests": [{**r, **{k: [{**i, "source": past(i["source"])} for i in r[k]] for k in ("inputs", "conditioning") if r.get(k)}}
+                                         for r in requests if r["id"] not in judges]}
+
+    def _on_what_is_there(self, request: dict, lock: LockDirectory, ids: Iterable[str] = ()) -> tuple[dict, list[str]]:
+        """A thing that stands, as its recipe can be asked for it without a purchase: its chain may have got a step since, whose result the recipe
+        can do without, and that nobody has asked for here. Such an input is left out; which were, is told. Nothing is left out of a thing that isn't
+        there yet, or that had such an input the last time, or whose author named its inputs himself (no ``asked``): that waits."""
+        entry = lock.read_asset(request["id"]) if request["kind"] == made.KIND and "asked" in request and lock.header_path.is_file() else None
+        if entry is None or entry["kind"] != made.KIND:
+            return request, []
+        takes, had = RECIPES[request["recipe"]["name"]].inputs, {i["role"] for i in entry["inputs"]}
+        off = [i for i in request["inputs"] if takes[i["role"]][1] == 0 and i["role"] not in had and "id" in (s := i["source"]) and "scope" not in s
+               and s["id"] not in ids and lock.read_asset(s["id"]) is None]
+        return ({**request, "inputs": [i for i in request["inputs"] if i not in off]} if off else request), [i["source"]["id"] for i in off]
 
     def _own_names(self, manifest: Mapping[str, Any], lock_dir: str | os.PathLike[str]) -> None:
         """An id is a scene's or the project's, never both (``ASSET_SCOPE_CONFLICT``), and an asset of the project takes
@@ -1115,7 +1222,9 @@ class Materializer:
             if st.status in S_REJECTED:
                 o = Outcome(rid, "rejected", st.status, st.reason)
             elif st.status == S_STALE:
-                o = Outcome(rid, "stale", STALE_CONDITIONING, st.reason + "; renew or accept")
+                bought = [c for s in steps if (c := self._price(s.get("spec", {}))) and self.status(s, lock, hydrate_missing=False).status != S_LOCKED]
+                costs = f", for {format(sum(map(Decimal, bought)), 'f')} USD" if bought else ""
+                o = Outcome(rid, "stale", STALE_CONDITIONING, f"{st.reason}; what was made before stands until you say otherwise. Renew it{costs}: {self.typed(lock.path)} --renew {rid}. Or accept it as it is")
             elif st.status == S_PLACEHOLDER and st.entry is not None:  # it was bound as a step, and needs a name now
                 o = Outcome(rid, "candidate", blob=st.entry["blob"], message=st.reason + "; no call")
             elif st.status == S_LOCKED:
@@ -1209,14 +1318,22 @@ class Materializer:
                 st = replace(st, newer=True)
         return st
 
+    @staticmethod
+    def _renewed(manifest: Mapping[str, Any], ids: Iterable[str], deps: Mapping[str, list[str]]) -> set[str]:
+        """The things that are named and the steps of each."""
+        return {x for i in ids for x in (i, *(s for s in under(i, deps) if _step_of(manifest, s) == i))}
+
     def _materialize_one(self, request: dict, lock: LockDirectory, project: str, scene: str, *, regenerate: bool, renew: bool = False,
                          shows: Iterable[tuple[str, str]] = (), bound_before: Mapping[str, str] = {}) -> Outcome:
         o = self._take_one(request, lock, project, scene, regenerate=regenerate, renew=renew, shows=shows, bound_before=bound_before)
-        # Several takes to choose from are one call after another; the reservation says when there are enough.
+        # Several takes to choose from are one call after another; the reservation says when there are enough, those that an earlier run asked for too.
         for _ in range(request.get("takes", 1) - 1):
-            if regenerate or o.outcome != "candidate" or not o.called:
+            if regenerate or o.outcome != "candidate":
                 break
-            o = self._take_one(request, lock, project, scene, regenerate=False, renew=renew, shows=shows, bound_before=bound_before)
+            more = self._take_one(request, lock, project, scene, regenerate=False, renew=renew, shows=shows, bound_before=bound_before)
+            if more.outcome == "candidate" and not more.called:
+                break
+            o = more
         return o
 
     def _fitted(self, o: Outcome, request: dict, order: list[dict], lock: LockDirectory, project: str, scene: str, report: Report, *,
@@ -1224,25 +1341,36 @@ class Materializer:
         """What came of a thing whose recipe named an input that it can't use (``Failed.unfit``). Where that is a take of a bought step of its own that
         nobody chose, the step is asked for again as if that take weren't bound, and the recipe runs again: until it can, or the ledger permits no more.
         Everything that keeps a paid take or a person's word is the ordinary path's (``_prepare``, ``Ledger.reserve``), told which blobs are refused.
-        The ledger has which were, so a run that was cut short goes on where it was; a clone with a ledger of its own counts anew, up to the step's cap."""
+        The ledger has which were, so a run that was cut short goes on where it was; a clone with a ledger of its own counts anew, up to the step's cap.
+        A recipe that ``yields`` takes what there is in the end, and what is wrong with that is said."""
         from .looks import where  # it imports this module
 
         rid, steps, deps = request["id"], {r["id"]: r for r in order}, depends_on({"requests": order})
+        whose, yields = request.get("for", rid), RECIPES[request["recipe"]["name"]].yields
+
+        def all_the_same(its: str, why: str) -> Outcome:
+            self.say(f"{its} is used all the same: {why}. For another: {self.typed(lock.path)} --regenerate {its}, and then --renew {whose}")
+            recipe = request["recipe"]
+            return self._materialize_one({**request, "recipe": {**recipe, "parameters": {**recipe["parameters"], yields: True}}}, lock, project, scene,
+                                         regenerate=regenerate, renew=renew)
+
         while o.outcome == "failed" and (row := self.ledger.find("client_request_id = ?", (o.attempt,))[0]).extra and "unfit" in row.extra:
             why, role = o.message, row.extra["unfit"]
             source = next(i["source"] for i in request["inputs"] if i["role"] == role)
             step = steps.get(source.get("id")) if "scope" not in source else None
-            if (step is None or step.get("for") != rid or step["kind"] == made.KIND or "seed" in step["spec"] or step.get("approve") != "on-delivery"
+            if (step is None or step.get("for") != whose or step["kind"] == made.KIND or "seed" in step["spec"] or step.get("approve") != "on-delivery"
                     or (st := self.status(step, lock)).entry is None):
                 self.say(f"{rid}: failed, {why}")  # the author's own
                 return o
             its = step["id"]
             old = next((r for r in order if r["id"] in {its, *under(its, deps)} and self.status(r, lock).status == S_STALE), None)
+            if yields and old is None and (not self._replaceable(st) or not may(step)):
+                return all_the_same(its, why)
             if old is not None or not self._replaceable(st) or not may(step):
                 self.say(f"{rid}: failed, {why}")
                 if old is not None:  # what is stale waits for the author, and so does whatever would be bought from it
-                    whose = dict.fromkeys((old.get("for", old["id"]), rid))
-                    return replace(o, message=f"{why}. {old['id']} is stale: {self.typed(lock.path)} --renew {' '.join(whose)}")
+                    again = dict.fromkeys((old.get("for", old["id"]), whose))
+                    return replace(o, message=f"{why}. {old['id']} is stale: {self.typed(lock.path)} --renew {' '.join(again)}")
                 return replace(o, message=f"{why}. Another {its} may do: {self.typed(lock.path)} --regenerate {its} {rid}")
             refused = frozenset(i["blob"] for r in self.ledger.find("project = ? AND scene = ? AND asset = ? AND state = ? AND request_hash = ?",
                                                                     (project, scene, rid, L.FAILED, row.request_hash))
@@ -1251,6 +1379,8 @@ class Materializer:
                 take = st.entry["provenance"]["attempt"]
                 self.say(its + (f", take {take}," if take > 1 else "") + f" can't be used: {why}")
             got = self._take_one(step, lock, project, scene, regenerate=regenerate, renew=False, shows=(), bound_before={}, refused=refused)
+            if got.outcome == "unfit" and yields:
+                return all_the_same(its, f"{why}. {got.message}")
             if got.outcome == "unfit":
                 return self._none_fits(o, rid, step, deps, steps, lock, got.message)
             report.outcomes[:] = [x for x in report.outcomes if x.asset != its] + [got]
@@ -1274,6 +1404,25 @@ class Materializer:
         self.say(f"{rid}: failed, as no take of {its} can be used")
         beneath = [i for i in steps if i in under(its, deps) and steps[i].get("for") == rid]
         again = [i for i in beneath if steps[i].get("approve") == "on-delivery"]
+        if step["kind"] == "skeleton":
+            picture = next((i for i in beneath if steps[i]["kind"] == "image" and i not in again), None)
+            mesh = next((i for i in beneath if steps[i]["kind"] == "mesh"), None)
+            body = (steps[rid].get("form") or {}).get("card")
+            pose = {"four-legged": "four legs long enough to see a gap between every pair, down to the feet",
+                    "bird": "two legs with a gap down to the feet and the beak clear of the breast",
+                    "songbird": "two legs with a gap down to the feet and the beak clear of the breast",
+                    "fish": "fins spread clear of the body and the tail extended",
+                    "snake": "the whole body uncoiled, head to tail"}.get(body, "arms away from the sides and a gap between the legs")
+            if not (steps[rid].get("form") or {}).get("lands", True):
+                pose = "both wings spread clear of the body, from shoulder to tip"
+            self.say(f"{rid}: parts may be hidden or grown together. Look for {pose}; head and any tail clear of the body.")
+            if self.show_unfit:
+                self.show_unfit(lock, rid, picture, mesh)
+            if picture:
+                self.say(f'If none will do, change the description to ask for "{pose}" and run the script through {self.command} run again.')
+            else:
+                self.say("Separate those parts in the source file and run again.")
+            self.say(f"Then renew from the new input:\n  {typed} --renew {rid}")
         said = [f"{o.message}. {spent}",
                 "The fault may be in what they are made from" + (f", {' and '.join(beneath)}: look there for what is hidden, missing or grown together" if beneath else ""),
                 f"For another {again[0] if again else its}: {typed} --regenerate {' '.join([*again, its, rid])}"]
@@ -1288,7 +1437,7 @@ class Materializer:
                                  bound_before=bound_before, refused=refused)
         if isinstance(prepared, Outcome):
             return prepared
-        r, _adapter = prepared
+        r, adapter = prepared
         failed = self._not_created.get((project, scene, r.asset, r.tier), 0)
         if failed >= NOT_CREATED_PER_INVOCATION:
             return Outcome(r.asset, "refused", ATTEMPT_CAP_EXCEEDED,
@@ -1296,6 +1445,14 @@ class Materializer:
                            tier=r.tier)
         deadline = time.monotonic() + self.wait_s
         while True:
+            if (lacks := getattr(adapter, "lacks", None)) and isinstance(self.ledger.reserve(r, dry_run=True), L.Would):
+                try:
+                    how, why = "refused", lacks(r.model)
+                except Exception as e:  # noqa: BLE001 - it can't be asked now
+                    how, why = "error", f"{type(e).__name__}: {e}"
+                if why is not None:
+                    self.say(f"{r.asset}: {how}, {' '.join(why.split())[:300]}")
+                    return Outcome(r.asset, how, message=f"{why}; nothing was sent, and no attempt is used up: run again", tier=r.tier)
             faults.point("reserve:before")
             res = self.ledger.reserve(r)
             if not isinstance(res, L.Busy) or time.monotonic() >= deadline:
@@ -1328,8 +1485,24 @@ class Materializer:
                 return self._adopt(row, lock, r.lock_base)
         return outcome
 
-    def plan(self, manifest: Mapping[str, Any], lock_dir: str | os.PathLike[str]) -> list[dict]:
-        """Status of each request and what a run would do, with no side effect."""
+    def _price(self, spec: Mapping[str, Any]) -> str | None:
+        """What a call costs by its provider's list, in dollars, where that is known before."""
+        known = self.capabilities.get((spec.get("provider"), spec.get("model")))
+        return caps.price(known, spec) if known is not None else None
+
+    def then_bought(self, asset: str) -> str:
+        """What is bought once a picture of a thing is picked, and for how much: whoever picks says yes to it."""
+        whose = next((r.get("for") for r in self.chain if r["id"] == asset), None)
+        steps = [(r, c) for r in self.chain if whose is not None and r.get("for") == whose and (c := self._price(r.get("spec", {})))]
+        if not steps:
+            return ""
+        lacks = dict.fromkeys(filter(None, (a.lacks(r["spec"]["model"]) for r, _ in steps if hasattr(a := self.adapters.get((r["spec"]["provider"], r["spec"]["model"])), "lacks"))))
+        total = format(sum(Decimal(c) for _, c in steps), "f")
+        return f"from the one you take {' and '.join(dict.fromkeys(r['spec']['provider'] for r, _ in steps))} makes {' and '.join(r['id'] for r, _ in steps)}, for {total} USD in all" + "".join(f"; but {why}" for why in lacks)
+
+    def plan(self, manifest: Mapping[str, Any], lock_dir: str | os.PathLike[str], renew: Iterable[str] = ()) -> list[dict]:
+        """Status of each request and what a run would do, with no side effect. ``renew``: the things that a renewal is asked for; what waits
+        for a step that is taken again first says what it will cost then."""
         manifest = self._validate(manifest)
         self.scope(manifest["project"], manifest["scene"], lock_dir, record=False)
         lock = LockDirectory(lock_dir)
@@ -1341,11 +1514,16 @@ class Materializer:
         out = []
         self.conditioner.declared = kinds
         order = self.chain = topo_order(manifest, {} if ring else shows)
+        self.chain_of = manifest["project"], manifest["scene"]
         standing = self._standing_ids(order, lock, manifest["project"], manifest["scene"]) if exists or self.ledger.find() else set()
+        deps = depends_on(manifest, shows)
+        if unknown := sorted(set(renew) - set(kinds)):
+            raise UsageError(f"no such asset(s) in the manifest: {', '.join(unknown)}")
+        renewed, open_ = self._renewed(manifest, renew, deps), set()
         lent = self._lent(order, lock, lambda r: r["id"] not in standing and r.get("for") not in standing)
         for request in order:
             rid = request["id"]
-            if request.get("for") in standing and rid not in lent:
+            if request.get("for") in standing and rid not in lent and rid not in renewed:
                 out.append({"id": rid, "kind": request["kind"], "status": "STEP", "would": "nothing"})  # its thing stands
                 continue
             st = self.status(request, lock, hydrate_missing=False, remember=False) if exists else binding_status(request, None, self.store, self.capabilities)
@@ -1357,18 +1535,25 @@ class Materializer:
             if rid in ring:  # what materialize refuses before anything is frozen or reserved
                 out.append(dict(item, would="refused", code=CONDITIONING_CYCLE))
                 continue
-            prepared = self._prepare(request, lock, manifest["project"], manifest["scene"], regenerate=False, persist=False,
-                                     shows=[(b, kinds[b]) for b in shows.get(rid, ())], bound_before=bound_now)
+            try:
+                prepared = Outcome(rid, "waiting") if rid in renewed and open_ & set(deps[rid]) else self._prepare(
+                    request, lock, manifest["project"], manifest["scene"], regenerate=False, persist=False, renew=rid in renewed,
+                    shows=[(b, kinds[b]) for b in shows.get(rid, ())], bound_before=bound_now)
+            except MaterializerError as e:  # a fresh clone: what it is made from is in the remote, which a plan doesn't fetch from
+                if e.code != LOCK_BLOB_MISSING:
+                    raise
+                prepared = Outcome(rid, "waiting", e.code, e.message)
             if isinstance(prepared, Outcome):
                 item["would"] = prepared.outcome
+                if prepared.outcome in ("waiting", "refused") and (costs := self._price(request.get("spec", {}))):
+                    item["estimate"] = {"amount": costs, "unit": "USD"}  # what it will cost once what it waits for is there
                 if prepared.code:
                     item["code"] = prepared.code
             else:
                 r, _ = prepared
                 res = self.ledger.reserve(r, dry_run=True)
                 if isinstance(res, L.Would):
-                    there = len(self.ledger.find("project = ? AND scene = ? AND asset = ? AND submission_hash = ? AND state = ?",
-                                                 (r.project, r.scene, r.asset, r.submission_hash, L.DELIVERED)))
+                    there = len(self.ledger.answers(r, L.DELIVERED))
                     calls = min(r.takes - there, r.cap - res.ordinal + 1)
                     item.update(would="call", tier=r.tier, attempt=res.ordinal,
                                 estimate={"amount": str(Decimal(r.estimate[0]) * calls), "unit": r.estimate[1]})
@@ -1378,6 +1563,8 @@ class Materializer:
                     item.update(would="refused", code=res.code, tier=r.tier)
                 else:
                     item.update(would=type(res).__name__.lower(), tier=r.tier)
+            if rid in renewed and item["would"] not in ("locked", "adopted"):
+                open_.add(rid)
             out.append(item)
         return out
 
@@ -1499,8 +1686,9 @@ class Materializer:
         return self._outcome(self.ledger.get(row.id))
 
     def resolve(self, asset: str, outcome: str, by: str, note: str, *, client_request_id: str | None = None,
-                cost: str | None = None) -> Outcome:
-        """A person's ruling on an unknown outcome: ``not-created`` (FAILED) or ``charged-lost`` (LOST).
+                cost: str | None = None, job: str | None = None) -> Outcome:
+        """A person's ruling on an unknown outcome: ``not-created`` (FAILED), ``charged-lost`` (LOST), or ``found``: ``job`` is the
+        provider's name for the job, which it was seen under there, and the result is fetched as if the reply had never been lost.
 
         ``charged-lost`` needs ``cost``, what the provider charged in the attempt's unit (read
         off the account): an estimate is never booked as spend.
@@ -1525,6 +1713,8 @@ class Materializer:
             if UNUSABLE in fresh.provider_ids:
                 raise UsageError(f"{asset}: the provider delivered this attempt's result (unusable); it was charged: "
                                  "--charged-lost --cost")
+            if CONTESTED in fresh.provider_ids:
+                raise UsageError(f"not --not-created: {self._contested(fresh)}")
 
         if outcome == "not-created":
             try:
@@ -1533,6 +1723,8 @@ class Materializer:
             except UsageError:
                 self.ledger.release(row.id)
                 raise
+        elif outcome == "found":
+            return self._found(row, job, by, note)
         elif outcome == "charged-lost":
             row = self.ledger.transition(row.id, L.UNKNOWN, L.LOST, release=True, by=by, note=note, resolution=rec,
                                          cost_amount=cost, cost_unit=row.estimate_unit)
@@ -1540,6 +1732,21 @@ class Materializer:
             self.ledger.release(row.id)
             raise UsageError(f"unknown resolution {outcome!r}")
         return self._outcome(row)
+
+    def _found(self, row: L.Row, job: str | None, by: str, note: str) -> Outcome:
+        """Binds the job that a person names to an attempt whose reply was lost, once the provider knows it and no other attempt has it."""
+        adapter = self.adapters.get((row.provider, row.model))
+        try:
+            if hasattr(adapter, "named") and (lacks := adapter.lacks(row.model)):
+                raise UsageError(lacks)
+            if not hasattr(adapter, "named") or adapter.account != row.account or UNUSABLE in row.provider_ids:
+                raise UsageError(f"{row.asset}: a job of {row.provider} can't be bound by its name here")
+            ids = adapter.named(job or "", self._view(row))
+            self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, provider_ids={**{k: v for k, v in row.provider_ids.items() if k != CONTESTED}, **ids}, by=by, note=note)
+        except Exception as e:  # noqa: BLE001 - it stays as it is, for the next word of whoever rules on it
+            self.ledger.release(row.id)
+            raise UsageError(str(e)) from None
+        return self._drive(row.id, wait=True)
 
     def settle_lost(self, client_request_id: str, cost: str, by: str, note: str) -> L.Row:
         """Set the measured charge of a ``LOST`` attempt (one booked at an estimate, or corrected later).
@@ -1564,6 +1771,8 @@ class Materializer:
             raise UsageError("accept refuses speech: an edited utterance is UNBOUND and is synthesized again under the cap")
         self.scope(manifest["project"], manifest["scene"], lock_dir)
         lock = LockDirectory(lock_dir)
+        manifest = self._unjudged(manifest, lock, (asset,))
+        request = self._request(manifest, asset)
         st = self.status(request, lock)
         if st.status in S_REJECTED:
             return Outcome(asset, "rejected", st.status, st.reason)
@@ -1595,6 +1804,7 @@ class Materializer:
     def _accept_made(self, request: Mapping[str, Any], st: BindingStatus, by: str, lock: LockDirectory) -> Outcome:
         """Keeps a made entry for what is asked now. What it was made of stays as it is written: what is
         asked now is recorded beside it, and later requests are compared with that."""
+        request, _ = self._on_what_is_there(request, lock)
         pins = self.conditioner.freeze(request, self._caps(request), lock)
         inputs = [{**p, "id": i["source"].get("id")} for p, i in zip(pins, request["inputs"], strict=True)]
         push(self.store, self.remote, dict.fromkeys(p["blob"] for p in pins))

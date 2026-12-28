@@ -105,13 +105,26 @@ struct TodayRoots {
   };
   std::function<Placed(GraphBuilder&, std::uint32_t step, bool whole)> placed{};
   /// Of the light that `around` said it of, what a surface mirrors, by rays along its lobe (cpp/render/sky/mirror.h), for the
-  /// opaque surfaces of a view alone. `formulas`: the scene's surfaces given as a formula; `shares`: what `shares` gave; `light`: the step whose light it is.
-  std::function<std::optional<NodeRef>(GraphBuilder&, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, std::uint32_t step, std::uint32_t light, bool whole)> mirrored{};
-  /// Where either is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
+  /// opaque surfaces of a view alone. `formulas`: the scene's surfaces given as a formula; `shares`: what `shares` gave; `light`: the step whose light it is, and `sent` what
+  /// `sent` below made of that.
+  std::function<std::optional<NodeRef>(GraphBuilder&, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& sent, const std::vector<Input>& materials, const std::vector<Input>& hidden, std::uint32_t step, std::uint32_t light, bool whole)> mirrored{};
+  /// Of a scene that says what its surfaces send on: adds what those that light its surfaces read that by, of the light of a step or, past
+  /// them, of their mean (view3d::kSentGrid). It is the last of every port `around` of theirs, whatever else is in that.
+  std::function<NodeRef(GraphBuilder&, std::uint32_t light)> sent{};
+  /// Where `shares` or `around` is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
   /// of those that fade and one of those of glass, where the step has them.
   /// The edges of a sharp frame's 3D, which is one view, are cleaned: by the kinds of cpp/render/view3d that have .clean at
   /// their end, where the registry has them.
   bool edges = false;
+
+  /// What is seen in the clear solids of a view (scene::bends), by rays through them (cpp/render/clear): `front` is an engine.surfaces.front
+  /// of them alone, `seen` the view's opaque surfaces, the next three what the three above say of those, and `thrown` what that function gave. None:
+  /// they are films.
+  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas, NodeRef front, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, const std::vector<Input>& mirrored, const std::vector<Input>& thrown, std::uint32_t step, std::uint32_t light, bool whole)> clear{};
+  /// Whether they hide all behind them, so that what surfaces there mirror isn't worked out (view3d::kHidden).
+  bool hides = false;
+  /// And the light of lamps that they send on to the surfaces `seen`. None: they throw a shadow and no light.
+  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas, NodeRef seen, std::uint32_t step, std::uint32_t light)> thrown{};
   /// Adds the node that says which copies of its things the view shows (view3d::kCopies), of a frame that has some: every
   /// reader of the frame's surfaces reads it after them.
   std::function<NodeRef(GraphBuilder&)> copies{};
@@ -125,6 +138,9 @@ struct TodayRoots {
   /// And of a frame in which something is walked through: the step whose walk serves this one (view3d::walk_of), of those by
   /// their order; each its own without.
   std::function<std::uint32_t(std::uint32_t body, std::uint32_t step)> walk_of{};
+  /// One walk of each serves the whole shutter, by light that is the mean of it (view3d::one_walk): a frame with lit clouds in which only the
+  /// light changes is one view then, and else one for each step.
+  bool one_walk = false;
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
   /// not drawn from their paths there, where the registry has the nodes for it. The caller gives build_today what they are
   /// made by.
@@ -193,8 +209,10 @@ struct Seen {
   Params what{};
   std::vector<Input> surfaces{};
   std::vector<Input> cards{};
-  /// The pictures of the frame's lines over the whole shutter, which are in none of the views (engine.lines.drawn).
+  /// The pictures of the frame's lines over the whole shutter, which are in none of the views (engine.lines.drawn, or engine.lines.drawn.air and engine.air.before).
   std::vector<Input> lined{};
+  /// What the air makes of the views' light over the whole shutter, where something is in it (engine.air.over).
+  std::vector<Input> aired{};
 };
 /// What finishes a frame's picture (loop::add_finish over the description's): given the composite, what adds the package's
 /// effects over a picture, and what the composite saw, it returns what is shown. Of a frame without 3D only
