@@ -2474,7 +2474,7 @@ class Figure:
         hands = self._controls.hands
         told = within is not None and (not isinstance(within, Mapping) or within.get("hands", WITHIN["hands"]) != WITHIN["hands"] or any(h in within for h in hands))
         said_of_head = within is not None and (not isinstance(within, Mapping) or "head" in within)
-        usual = WITHIN if self._controls.has - self._controls.words else {**WITHIN, **dict.fromkeys(self._controls.words, WITHIN[...])}  # the words of one without a face are of its body
+        usual = WITHIN if self._controls.has_face else {**WITHIN, **dict.fromkeys(self._controls.words, WITHIN[...])}  # the words of one without a face are of its body
         within = {n: v for n, v in _by_part(usual, within).items() if n != "hands" or hands}
         overlap = {n: v for n, v in _by_part(OVERLAP, overlap).items() if n != "hands" or hands}
         ways = act(keys, start, overlap=overlap, push=push, within=within, begins=begins) if any(len(p) for p in keys.values()) else {}
@@ -2889,7 +2889,7 @@ class Figure:
         for part in ("eyes", "brows", "mouth"):
             says[part] = [n for n in c.shapes[part] if n == "rest" or not c.lacks(part, n)]
         says["one side"] = [f"{s} {n}" for n in ("eye", "brow") for s in ("left", "right")]
-        if not c.has - c.words and all(says[p] == ["rest"] for p in ("eyes", "brows", "mouth")):
+        if not c.has_face and all(says[p] == ["rest"] for p in ("eyes", "brows", "mouth")):
             says = {}  # one without a face
         says["its own words"] = sorted(w for w in c.words if not c.lacks(w))
         says["single controls of the face"] = [n for n in (*SIDED, *WHOLE) if not c.lacks(n)]
