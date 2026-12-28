@@ -260,6 +260,7 @@ class _Asked:
         self.it, self.s, self.frame, self.start, self.how, self.answers = rig._itself, rig.skeleton, frame, start, how, answers
         self.others: Mapping = {}
         self.touching: list | None = None
+        self.anew = False  # whether he is at once as the first pose has him
         self.gave: list = []
 
     def _moments(self, keys: Mapping[float, Mapping], ways: Mapping) -> list[_Moment]:
@@ -725,7 +726,10 @@ class _Asked:
             if was is not None and not fixed and after is not None and after.force[:, 2].sum() > .05 > m.force[:, 2].sum() and self._stays(m, after):
                 sets = self._stand(after, was)
                 was, fixed, set_for = was._replace(feet=sets.feet, there=sets.there), True, after  # who is about to lift something sets his feet before he goes down to it
-            fixed |= m is set_for or was is None and not (0 in keys and (m.work > .05 or m.put.any()) or self.how.get("set"))  # where an act begins he stands as he stands
+            if was is None:  # where an act begins he stands as he stands, but for what a pose has him do from the first
+                self.anew = bool(self.how.get("set")) or 0 in keys and (m.work > .05 or bool(m.put.any()))
+                fixed = not self.anew
+            fixed |= m is set_for
             stands.append(self._stand(m, was, fixed, goes_on))
             self._step(stands, spans, caught[0] if caught is not None else None)
             caught = None
@@ -888,7 +892,8 @@ class _Asked:
                 when = np.concatenate([it.times for it in through])
                 tips = np.concatenate([[self._tips_up(it.b.feet[k, i], it.b.sockets[k, i]) * min(max(m.much, 0.0), 1.0) * float(it.told.bears[k, i]) for k, m in enumerate(it.moments)] for it in through])
                 if its or np.ptp(tips) > 1e-6 or tips[0] != self.start.get((ANSWERS, (foot, "tips")), 0.0):
-                    out[ANSWERS, (foot, "tips")] = _Tips(_line(when, tips), its)
+                    way = _Tips(_line(when, tips), its)
+                    out[ANSWERS, (foot, "tips")] = self._from_where_it_is(foot, way, "tips")
         return out
 
     def _turns(self, keys: Mapping[float, Mapping], through: Sequence["_Stretch"], ways: Mapping) -> dict:
@@ -1008,7 +1013,7 @@ class _Asked:
         them = [ways.get(c) or _still(self.start.get(c, 0.0)) for c in lean]
         for top, elbow, _ in frame.arms:
             j = top if frame.own else elbow
-            out[ANSWERS, (j, "turn")] = _Sum(them, -HANGS * s.side[j])
+            out[ANSWERS, (j, "turn")] = self._from_where_it_is(j, _Sum(them, -HANGS * s.side[j]))
         n, times, shares, chins = len(frame.above), [], [], []
         them_ = [(float(when), m, ((it.told.force[k] * it.told.on[k][:, None]).sum(0) + it.told.works[k]) / HARDEST) for it in through for k, (when, m) in enumerate(zip(it.times, it.moments))]
         looks = self.others.get(AT) or _still(float(now([t.node.read("value", 0)], "what it looks at")[0]) if (t := self.it._all_said().get(AT)) is not None else 0.0)
@@ -1019,8 +1024,12 @@ class _Asked:
             chins.append(-frame.profile * LOADED * load * min(m.much, 1.0) / n if n else 0.0)
             times.append(when)
         for j in frame.above:
-            out[ANSWERS, (j, "turn")] = _Sum(them, _line(times, shares), _line(times, chins))
+            out[ANSWERS, (j, "turn")] = self._from_where_it_is(j, _Sum(them, _line(times, shares), _line(times, chins)))
         return out
+
+    def _from_where_it_is(self, joint: str, way, what: str = "turn"):
+        """A way of a joint that begins where that is, but where a pose has it elsewhere from the first."""
+        return way if self.anew else _From(way, self.start.get((ANSWERS, (joint, what)), 0.0))
 
 
 class _Turned:
@@ -1541,7 +1550,8 @@ class _Tips:
         t = np.asarray(t, float)
         out = self.way(t)
         for a, b, *_ in self.steps:
-            u = np.clip((t - a + .10) / (b - a + .10), 0.0, 1.0)
+            begins = max(a - .10, min(a, 0.0))  # nor does it before the act begins
+            u = np.clip((t - begins) / (b - begins), 0.0, 1.0)
             up = .55 * np.sin(np.pi * np.minimum(1.35 * u, 1.0)) ** 2 * (1 - u)
             out = np.where((u > 0) & (u < 1), out * (1 - np.sin(np.pi * u)) + up, out)
         return out

@@ -18,8 +18,8 @@ from .balance import _ROWS, WAYS, Bearing, Body, Told, comes_down, edges, legs_m
 FALLS_AT = 6.1
 #: How dear it is that a way changes its speed, by `WAYS`, a second for each second: the longer a part takes to anywhere, the dearer.
 HEAVY = np.array([.020, .022, .021, .016, .012, .024, .006, .011, .020, .012, .012, .012, .012, .02, .02, .02, .02])
-#: Hips that are to gather more speed than so many legs a second for each second do that hardly at all: how dear what is more is.
-AT_ONCE = 18.0, .12
+#: No part gathers more speed than so much, by `WAYS`, a second for each second, or hardly: how dear what is more is.
+AT_ONCE = np.array([18, 18, 18, 70, 70, 70, 70, 70, 70, 12, 12, 12, 12, 99, 99, 99, 99.0]), np.array([.12, .12, .12, .04, .04, .04, .04, .04, .04, .14, .14, .14, .14, 0, 0, 0, 0])
 #: How much more so of a shoulder whose arm hangs: nobody throws his arms up to keep his balance where a pose has him out of it.
 IDLE = 14.0
 #: From what share of its weight on it is dear to have the body gather speed upwards or let it down, and how dear.
@@ -98,8 +98,8 @@ def _goes(body: Body, told: Told, step: float, start: np.ndarray, speed: np.ndar
         # The ways' own changes of speed.
         X = np.concatenate([begins[1][None], x, x[-1:]])[:, ways]
         gathers = X[2:] - 2 * X[1:-1] + X[:-2]
-        much = np.abs(gathers) / step ** 2 - AT_ONCE[0]
-        more = AT_ONCE[1] / step ** 2 * ((much > 0) & (ways < 3))
+        much = np.abs(gathers) / step ** 2 - AT_ONCE[0][ways]
+        more = AT_ONCE[1][ways] / step ** 2 * (much > 0)
         r = np.concatenate([r, heavy * gathers + more * step ** 2 * np.sign(gathers) * np.maximum(much, 0.0)], 1)
         E = np.eye(m) * (heavy + more)[:, None]
         J = np.concatenate([J, -2 * E * mask], 1)

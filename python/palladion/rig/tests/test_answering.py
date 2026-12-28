@@ -317,6 +317,8 @@ def test_a_foot_that_is_away_goes_on_from_there(acts) -> None:
     was = dict.fromkeys(FEET, 0.0)
     for poses in acts:
         s.play(a := P.Act(g, poses))
+        for c, w in a._ways.items():  # as does all else that the body does
+            assert c[0] != "answers" or c[1][1] not in ("x", "y", "turn", "tips") or float(w(np.zeros(1))[0]) == pytest.approx(a._start.get(c, 0.0), abs=.003)
         for foot in FEET:
             x = goes(g, a, foot, t)
             assert x[0] == pytest.approx(was[foot], abs=1e-6) and np.abs(np.diff(x)).max() < .2 * LEG  # by a step, and no sooner than one can
