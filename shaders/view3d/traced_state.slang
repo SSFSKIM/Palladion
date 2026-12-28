@@ -19,7 +19,8 @@ struct Quarters {
 // does that mirrors a lamp, what is seen is the look of each place, and their mean: the line is held to white before it is averaged with
 // the dark beside it. So the samples on such places are summed apart as well, by their luminance: those whose first surface has more than
 // kGlint of light that no chance is in, its own and what its lamps would bring with nothing in their way. By what a sample found it
-// can't be told: light that is met by chance looks the same.
+// can't be told: light that is met by chance looks the same. Nor where a sample has come by a see-through thing: whether it met or passed
+// that was chance too, and the look is of both together.
 static const float kGlint = 1.0;
 struct Lights {
     float4 of[4];
@@ -50,8 +51,8 @@ struct More {              // samples for a place: all that it gets, or a piece 
 };
 struct Pieces { uint first, count; };  // of a place, in a row; no count: it is in no pieces
 // What a piece found of its 64 pixels: all the pieces' squares, then their light, then what is shown.
-Lights* pieceLight(float* pieces) { return (Lights*)(pieces + kPieces * 64u); }
-Quarters* pieceShown(float* pieces) { return (Quarters*)(pieceLight(pieces) + kPieces * 64u); }
+Lights* pieceLight(float2* pieces) { return (Lights*)(pieces + kPieces * 64u); }
+Quarters* pieceShown(float2* pieces) { return (Quarters*)(pieceLight(pieces) + kPieces * 64u); }
 struct Work {
     uint count;            // of More
     uint pieces;           // and of those that have a piece, how many were asked for

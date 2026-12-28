@@ -226,6 +226,17 @@ struct Film : eval::test::Rows {
     t().root = par({frames(2)});
     return done();
   }
+  /// In the dark a pane that glows, of which an eighth is met, a plate that glows as much as is seen of the pane, and a line that glows, a fifth of a
+  /// pixel wide where a metre is ten.
+  std::shared_ptr<const scene::OpenedScene> bright() {
+    eye_above();
+    const auto glows = [&](U n, double light) { base(n, P::Specular, constant({0})), base(n, P::Emission, constant({light, light, light})); };
+    glows(block({-3, 0, 0}, {1, 1, .01}, {0, 0, 0}, .125), 6.4);
+    glows(block({3, 0, 0}, {1, 1, .01}, {0, 0, 0}), .125 * 6.4 * (1 + .875));  // the pane has two sides
+    glows(block({.05, 0, -.01}, {.01, 2, .01}, {0, 0, 0}), 50);
+    t().root = par({frames(2)});
+    return done();
+  }
   /// Three blocks over a floor, each with a colour, a metalness, a roughness and a glow of its own: as three things, or as copies of one.
   std::shared_ptr<const scene::OpenedScene> three(bool copies) {
     using eval::test::Kind;
@@ -614,6 +625,37 @@ TEST(TracedFrames, EachPartOfALightHasItsOwnShare) {
     EXPECT_NEAR(bright[2][0], bright[0][0], 1);
     EXPECT_LT(bright[2][1], 1) << "chalk is lit by a light that gives it nothing to scatter";
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// What is seen of a place goes through the look before it is averaged with the places beside it: a line thinner than a pixel is no brighter than
+// white for its share of that, whatever it sends. But a see-through thing is at the same places as what is behind it, however bright it is
+// where a sample happens to meet it.
+TEST(TracedFrames, ALineIsHeldToWhiteAndAPaneIsNot) {
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
+  const auto scene = Film().bright();
+  ASSERT_TRUE(scene);
+  FramesAsk ask;
+  ask.width = 160, ask.height = 90, ask.enough = {0, 1024};
+  Pixels seen;
+  seen.keep(ask);
+  const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask);
+  ASSERT_EQ(made.failure, "");
+  const auto mean = [&](int left, int right) {
+    double sum = 0;
+    for (int y = 40; y < 50; ++y)
+      for (int x = left; x < right; ++x) sum += seen.bytes.at(std::size_t(y * 160 + x) * 4 + 1);
+    return sum / (10 * (right - left));
+  };
+  const double pane = mean(45, 55), plate = mean(105, 115), line = mean(80, 81);
+  std::printf("[traced] a pane %.2f, a plate as bright %.2f, a line of white a fifth of a pixel wide %.2f\n", pane, plate, line);
+  EXPECT_GT(plate, 150);
+  EXPECT_NEAR(pane, plate, 1.5);
+  EXPECT_NEAR(line, 124, 5);  // .2 as sRGB encodes it
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

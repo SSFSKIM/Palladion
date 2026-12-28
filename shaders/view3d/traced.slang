@@ -75,9 +75,9 @@ struct Traced {
     Shaded* shaded;
     Lights* light;
     [MayBeNull] Quarters* shown;  // with `has` & 4
-    float* squares;        // of each pixel's samples' brightness, summed
+    float2* squares;       // of each pixel's samples' brightness, summed: of all, and of the glints among them
     More* more;            // the samples there are to follow
-    float* pieces;         // what is summed in pieces
+    float2* pieces;        // what is summed in pieces
     Work* work;
     Things seen;           // all that a view shows of surfaces, in either way
     Things casters, veils; // what throws a lamp's shadow, opaque and not
@@ -102,6 +102,7 @@ static const uint kSpot = 0u, kMoment = 1u, kLens = 2u, kSteps = 4u, kEachStep =
 struct Path {
     EvenNumbers numbers;
     uint bit;              // the moment's, as the structures have it
+    uint veiled;           // whether it has come by something see-through, which it met or passed by chance
     TracedMoment* moment;
 };
 // A number for each layer that a path meets on its way: copies of a thing have its draw and its triangles.
@@ -118,18 +119,22 @@ uint drawOf(uint first, uint geometry) {
     return geometry == 0u ? first : things[things[3u * first + 2u] + geometry - 1u];
 }
 // The first thing on a way that is not passed.
-Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint step) {
+Hit firstOn(float3 from, float3 way, float begin, float end, inout Path path, uint step) {
     Hit o = { 1.0, 1.0, 1.0, 1e9, 0u, 0u, 0.0 };
     RayDesc r = rayOf(from, way, end);
     r.TMin = begin;
 #ifdef GLASS
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(g.seen, RAY_FLAG_NONE, path.bit, r);
+    float veil = end;
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex(), triangle = q.CandidatePrimitiveIndex();
-            if (meets(takes(draw, triangle, q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), path, q.CandidateInstanceIndex(), draw, triangle, step)) q.CommitNonOpaqueTriangleHit();
+            const uint take = takes(draw, triangle, q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0);
+            if (take != 0u && take < kTakesAll) veil = min(veil, q.CandidateTriangleRayT());
+            if (meets(take, path, q.CandidateInstanceIndex(), draw, triangle, step)) q.CommitNonOpaqueTriangleHit();
         }
+    if (veil < end && (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT || veil <= q.CommittedRayT())) path.veiled = 1u;
 #else
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
     q.TraceRayInline(g.seen, RAY_FLAG_NONE, path.bit, r);
@@ -317,8 +322,9 @@ struct Found {
     uint marks;                 // kLit and the rest
 };
 // Of a sample: it has met something that light falls on; it goes from a surface that spreads light, and what it meets there sends on is
-// what `sends` counts; that has been counted, once and for all; and what the eye sees there is a glint (traced_state.slang).
-static const uint kLit = 1u, kSpread = 2u, kCounted = 4u, kGlints = 8u;
+// what `sends` counts; that has been counted, once and for all; what the eye sees there is a glint (traced_state.slang); and it has been
+// followed to its end, and only looks at its place at another moment.
+static const uint kLit = 1u, kSpread = 2u, kCounted = 4u, kGlints = 8u, kLooksAgain = 16u;
 // A sample on its way.
 struct Walk {
     Path path;
@@ -349,13 +355,11 @@ void tell(inout Walk w, float light) {
     InterlockedAdd(cell->count[k], 1u);
     w.told = 0u;
 }
-Walk begun(uint2 p, uint n) {
+// From the eye through a sample's place of the pixel, `after` so many moments later than its own.
+void aim(inout Walk w, uint2 p, uint quarter, uint after) {
     TracedFrame* f = g.frame;
-    const uint quarter = n & 3u;
-    Walk w;
-    w.path.numbers = { n >> 2, seedOf(f->seed, seedOf(p.x | p.y << 16, quarter)) };
-    w.path.moment = &g.frame->moment[min(uint(w.path.numbers.pair(kMoment).x * float(f->steps)), f->steps - 1u)];
-    w.path.bit = w.path.moment->bit;
+    w.path.moment = &g.frame->moment[(min(uint(w.path.numbers.pair(kMoment).x * float(f->steps)), f->steps - 1u) + after) % f->steps];
+    w.path.bit = w.path.moment->bit, w.path.veiled = 0u;
     const SurfaceCamera camera = w.path.moment->camera;
     const float2 px = float2(p) + (float2(quarter & 1u, quarter >> 1) + w.path.numbers.pair(kSpot)) * .5;
     const float3 aside = camera.across * px.x + camera.down * px.y;
@@ -363,10 +367,26 @@ Walk begun(uint2 p, uint n) {
     w.from = camera.origin + (perspective ? 0.0 : aside), w.way = camera.ahead + (perspective ? aside : 0.0);
     const float along = length(w.way);
     w.way /= along, w.towards = w.way;
-    w.begin = w.path.moment->near * along, w.end = w.path.moment->far * along;
-    w.part = 1.0, w.glint = 0.0, w.step = 0u, w.told = 0u, w.ahead = 0.0, w.hope = 0.0, w.spread = 0.0, w.back = 0u, w.backOf = 0.0, w.backBefore = 0.0, w.gone = 0.0;
+    w.begin = w.path.moment->near * along, w.end = w.path.moment->far * along, w.step = 0u;
+}
+Walk begun(uint2 p, uint n) {
+    TracedFrame* f = g.frame;
+    Walk w;
+    w.path.numbers = { n >> 2, seedOf(f->seed, seedOf(p.x | p.y << 16, n & 3u)) };
+    aim(w, p, n & 3u, 0u);
+    w.part = 1.0, w.glint = 0.0, w.told = 0u, w.ahead = 0.0, w.hope = 0.0, w.spread = 0.0, w.back = 0u, w.backOf = 0.0, w.backBefore = 0.0, w.gone = 0.0;
     w.found = { 0.0, f->background.rgb, 0u };
     return w;
+}
+// What reaches a place while the shutter is open is averaged as light, and the look is of that: a glint that passes over a place is a streak,
+// and only one that stays there is held to white. So a sample that has met a glint looks at the same place at another moment, when it is
+// at its end, and is one of a glint if there is one as well. Whether it goes to look.
+bool looksAgain(inout Walk w, uint2 p, uint n) {
+    const uint steps = g.frame->steps;
+    if (steps == 1u || (w.found.marks & (kGlints | kLooksAgain)) != kGlints) return false;
+    w.found.marks ^= kGlints | kLooksAgain;
+    aim(w, p, n & 3u, 1u + uint(unitOf(scatterBits(w.path.numbers.seed ^ w.path.numbers.index * 0x9e3779b9u)) * float(steps - 1u)) % (steps - 1u));
+    return true;
 }
 float3 skyOf(TracedMoment* now, float up) { return skyRadiance(up, now->overhead.rgb, now->horizon.rgb, now->ground.rgb); }
 uint saysOf(uint draw) { return g.frame->says == 0u ? asuint(1.0) : (MET_WORDS + g.frame->says)[draw]; }
@@ -421,15 +441,17 @@ uint follow(inout Walk w, inout Hit h) {
 bool sendOn(inout Walk w, Hit h, Met m) {
     TracedFrame* f = g.frame;
     TracedMoment* now = w.path.moment;
+    const bool looks = (w.found.marks & kLooksAgain) != 0u;
+    if (looks && m.shown) return false;
     if (m.shown) {
         if (w.step == 0u) w.found.shown = m.colour;
         else w.found.light += w.glint * toLight(m.colour);  // what keeps its own colours is no light: a mirror shows it, and a matte place has nothing of it
         tell(w, 0.0);
         return false;
     }
-    if (w.step == 0u) w.found.marks |= kLit, w.found.shown = 0.0;
+    if (w.step == 0u && !looks) w.found.marks |= kLit, w.found.shown = 0.0;
     w.begin = 0.0, w.end = 1e6, w.gone += h.far;
-    w.found.light += glowOf(w, h.draw, m.s.emitted);
+    if (!looks) w.found.light += glowOf(w, h.draw, m.s.emitted);
     if ((w.found.marks & kSpread) != 0u) {
         w.found.marks ^= kSpread | kCounted;
         w.part *= now->sends;
@@ -453,7 +475,7 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     float sentOn = lightLuminance(m.s.emitted) + lightLuminance(max(lobe.matte + lobe.reflected * lobe.bounces, 0.0)) * guide.light;
     const float2 of = w.path.numbers.pair(at), chance = w.path.numbers.pair(at + 1u);
 
-    float quiet = 0.0;  // the luminance of what the lamps bring with nothing in their way
+    Offered o = {};
     if (f->lamps != 0u) {
         const float2 place = w.path.numbers.pair(at + 2u), picks = w.path.numbers.pair(at + 3u);
         const bool few = f->lamps <= kWeighed;
@@ -476,7 +498,6 @@ bool sendOn(inout Walk w, Hit h, Met m) {
             }
             by = brought > 0.0 ? 1.0 / brought : 0.0;
         }
-        Offered o = {};
         o.pick = picks.y;
         if (by > 0.0)
             for (uint k = few ? 0u : which; k < (few ? f->lamps : which + 1u); ++k) {
@@ -484,14 +505,14 @@ bool sendOn(inout Walk w, Hit h, Met m) {
                 const Shape as = shapeFor(m.s, lobe, lamps[k], least, table);
                 o.lampOf(waysOf(as.s, as.lobe), lamps[k], k, m.from, place, chance.x, by);
             }
-        if (o.all > 0.0) {
-            quiet = lightLuminance(o.light) * o.all;
-            const float3 light = o.light * (o.all * arriving(lamps[o.lamp], o.lamp, m, o.to, w.path));
-            w.found.light += w.part * light, sentOn += lightLuminance(light);
-        }
     }
-
-    if (w.step == 0u && lightLuminance(m.s.emitted) + quiet > kGlint) w.found.marks |= kGlints;
+    // With nothing in the lamps' way.
+    if (w.step == 0u && w.path.veiled == 0u && lightLuminance(m.s.emitted) + lightLuminance(o.light) * o.all > kGlint) w.found.marks |= kGlints;
+    if (looks) return false;
+    if (o.all > 0.0) {
+        const float3 light = o.light * (o.all * arriving(lamps[o.lamp], o.lamp, m, o.to, w.path));
+        w.found.light += w.part * light, sentOn += lightLuminance(light);
+    }
 
     // And a way on, whose light is what things and the sky send: that of lamps is all counted above.
     tell(w, sentOn);
@@ -548,12 +569,15 @@ float3 ended(Walk w, uint n) {
 uint answered(inout Walk w, Hit h, uint4 words) {
     Met m = metAt(h, w.from, w.way, 0.0, w.step != 0u);
     const MaterialRecord r = unpackMaterial(words, m.s.normal);
+    if (r.opacity < 1.0) w.path.veiled = 1u;
     if (r.opacity < 1.0 && byLayer(w.path, 0x300u + w.step, h.instance, h.draw, h.triangle) >= r.opacity) {
         w.begin = asfloat(asuint(h.far) + 8u);
         return kGoesOn;
     }
     past(w, h);
     if (r.alone) {
+        if (w.step == 0u && w.path.veiled == 0u && lightLuminance(r.emitted) > kGlint) w.found.marks |= kGlints;
+        if ((w.found.marks & kLooksAgain) != 0u) return kEnds;
         if (w.step == 0u) w.found.marks |= kLit, w.found.shown = 0.0;
         w.found.light += glowOf(w, h.draw, r.emitted);
         tell(w, lightLuminance(r.emitted));
@@ -634,16 +658,21 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint inde
             ask(g.asks, g.wave & kTurn, slot, askedLook(g.asks, o.hit.draw), o.hit, o.walk.from, seenBy(o.walk, o.hit));
             return;
         }
+        if (looksAgain(o.walk, p, o.n)) {
+            does = kGoesOn;
+            continue;
+        }
         const float3 got = ended(o.walk, o.n);
         const float4 light = float4(got, (o.walk.found.marks & kLit) != 0u ? 1.0 : 0.0), shown = float4(o.walk.found.shown, 0.0);
-        const float bright = brightness(got, o.walk.found.shown);
         const float2 glint = (o.walk.found.marks & kGlints) != 0u ? float2(lightLuminance(got), 1.0) : 0.0;
+        const float bright = brightness(got, o.walk.found.shown);
+        const float2 square = bright * bright * float2(1.0, glint.y);
         const uint q = o.n & 3u;
         if (more.piece == 0u) {
-            g.light[here].of[q] += light, g.light[here].glints[q] += glint, g.squares[here] += bright * bright;
+            g.light[here].of[q] += light, g.light[here].glints[q] += glint, g.squares[here] += square;
             if (both) g.shown[here].of[q] += shown;
         } else {
-            pieceLight(g.pieces)[piece].of[q] += light, pieceLight(g.pieces)[piece].glints[q] += glint, g.pieces[piece] += bright * bright;
+            pieceLight(g.pieces)[piece].of[q] += light, pieceLight(g.pieces)[piece].glints[q] += glint, g.pieces[piece] += square;
             if (both) pieceShown(g.pieces)[piece].of[q] += shown;
         }
         if (++o.n == last) return;
@@ -668,20 +697,20 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint inde
     // The sum of these alone first, so that a long one loses nothing of them.
     Lights light = {};
     Quarters shown = {};
-    float squares = 0.0;
+    float2 squares = 0.0;
     const uint last = more.first + more.count;
     uint n = more.first;
     if (n == last) return;
     Walk w = begun(p, n);
     Hit h;
     for (;;) {
-        if (follow(w, h) == kGoesOn) continue;
+        if (follow(w, h) == kGoesOn || looksAgain(w, p, n)) continue;
         const float3 got = ended(w, n);
         // An array that a number indexes would lie in the slowest memory an L4 has.
         [ForceUnroll] for (uint q = 0u; q < 4u; ++q)
             if (q == (n & 3u)) light.of[q] += float4(got, (w.found.marks & kLit) != 0u ? 1.0 : 0.0), light.glints[q] += (w.found.marks & kGlints) != 0u ? float2(lightLuminance(got), 1.0) : 0.0, shown.of[q] += float4(w.found.shown, 0.0);
         const float bright = brightness(got, w.found.shown);
-        squares += bright * bright;
+        squares += bright * bright * float2(1.0, (w.found.marks & kGlints) != 0u ? 1.0 : 0.0);
         ++n;
         if (more.piece == 0u && ((n - more.first) % kPiece == 0u || n == last)) {
             [ForceUnroll] for (uint q = 0u; q < 4u; ++q) {

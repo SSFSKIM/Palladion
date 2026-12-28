@@ -16,7 +16,7 @@ import palladion.gpu.push;
 struct Show {
     Lights* light;
     [MayBeNull] Quarters* shown;     // 0: beside light there is only the background
-    float* squares;
+    float2* squares;
     Patch* places;
     uint* store;         // sixteen words a pixel, each pixel's own place, after the tiles' light
     uint* state;
@@ -50,7 +50,7 @@ float2 broughtBy(uint2 p) {
     }
     if (uint64_t(g.shown) == 0u) shown = background() * max(float(samplesAt(p)) - light.a, 0.0);
     const float all = brightness(light.rgb, shown);
-    return float2(all, g.squares[at] > 0.0 ? all * all / g.squares[at] : kCarried);
+    return float2(all, g.squares[at].x > 0.0 ? all * all / g.squares[at].x : kCarried);
 }
 // What of a pixel's light is shown.
 float kept(uint2 p) {
