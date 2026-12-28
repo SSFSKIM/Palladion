@@ -2164,6 +2164,18 @@ TEST(TraceLoop, WhatManyFramesReadIsMadeAheadOfThem) {
     for (const auto& m : h.run(3, 3, Class::Master)) EXPECT_FALSE(m.ahead);
   }
 }
+// The core hears of the later ones while it is at work for the first.
+TEST(TraceLoop, JobsThatComeAtOnceEachHaveTheirProductsMadeAhead) {
+  HostRig h;
+  h.ahead = 1;
+  for (JobId id = 1; id <= 8; ++id) h.add(id, id, Class::Master, 6);
+  for (JobId id = 1; id <= 8; ++id) ASSERT_TRUE(h.r.engine->wait(id, 30s));
+  for (JobId id = 1; id <= 8; ++id) {
+    const auto made = h.end(id);
+    EXPECT_EQ(std::ranges::count_if(made, &HostRig::Made::ahead), 1) << id;
+  }
+  EXPECT_EQ(h.r.engine->holding().described, 0u);
+}
 TEST(TraceLoop, AnEditsFrameWritesItsProductsItself) {
   HostRig h;
   // The first of its kind, whose sizes nobody knows, has units of its own.

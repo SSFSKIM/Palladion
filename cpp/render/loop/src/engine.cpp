@@ -2221,7 +2221,9 @@ void Engine::reclaim() {
       for (std::uint32_t local = 0; local < j.job.spec.streams.size(); ++local) {
         const std::uint32_t stream = j.firstStream + local, committed = core_.committed(id, local);
         if (j.job.spec.streams[local].makesFor) {  // done in any order
-          j.picks.erase(j.picks.lower_bound({stream, 0}), j.picks.lower_bound({stream, core_.head(stream).pos}));
+          // The core may not have been told of the job yet.
+          const std::uint32_t passed = core_.positions(id, local) ? core_.head(stream).pos : 0;
+          j.picks.erase(j.picks.lower_bound({stream, 0}), j.picks.lower_bound({stream, passed}));
           continue;
         }
         const auto first = j.described.lower_bound({stream, 0}), last = j.described.lower_bound({stream, committed});
