@@ -3,6 +3,7 @@
 // pictures are compared; and what is known of the frame before it is drawn is written beside the times, since a rule that
 // chooses between the two has nothing else to go by. See video.md, "Which executor on a Mac".
 //   pld-source-steps PACKAGE OUTPUT WIDTH HEIGHT LAPS hardware|cpu FRAME...
+// PLD_SECONDS: no further frame begins once so many have passed.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -379,7 +380,10 @@ int main(int argc, char** argv) try {
     }();
     previews.describe(frames[0]);
     for (Arm& arm : previews.arms) previews.draw(arm, frames[0]);  // the engine's first of its kind
+    const char* bound = std::getenv("PLD_SECONDS");
+    const auto began = Clock::now();
     for (std::size_t i = 0; i < frames.size(); ++i) {
+      if (i && bound && since(began) > Ns(number(bound)) * 1'000'000'000) break;  // what is drawn is told
       const std::int64_t f = frames[i];
       const auto before = f ? previews.describe(f - 1) : nullptr;
       const auto described = previews.describe(f);
