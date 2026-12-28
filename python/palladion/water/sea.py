@@ -41,7 +41,7 @@ from .kept import kept
 from .riding import shaped, slopes_of
 
 SHADERS = Path(__file__).parent / "water.slang"
-SETS, MOMENTS, FOLDING = 6, 16, 4  # as water.slang has them
+SETS, MOMENTS = 6, 16  # as water.slang has them
 EARTH = 6.371e6
 SHEET = (900, 1200)  # columns and rows of the sheet
 PAST_PICTURE = 1.12  # how much further than the picture it reaches
@@ -361,10 +361,14 @@ class Sea(SurfaceHandle):
             """The waves of a state that foam is found from."""
             return story.once(("folds", j, len(states)), lambda: [W.longer(c, l, peaks[j] / 28) for c, l in zip(seas[j][:3], tiles.lengths)])
 
-        told = [story.once(("told", j, len(states)), lambda: kept("figures", (said, chop, peaks[j]), lambda: W.figures(seas[j], tiles.lengths, chop, foamed(j))))
+        def broken(j: int) -> list:
+            """The same as they draw the water together along that state's way."""
+            return story.once(("breaks", j, len(states)), lambda: [W.breaking(c, l, a, states[j].way) for c, l, a in zip(foamed(j), tiles.lengths, tiles.turns)])
+
+        told = [story.once(("told", j, len(states)), lambda: kept("figures", (said, chop, peaks[j], states[j].way), lambda: W.figures(seas[j], tiles.lengths, chop, foamed(j), broken(j))))
                 for j, said in enumerate(self._said())]
         told_asked = [story.once(("told asked", j, len(story.asked)), lambda: kept("figures asked", (a.height, a.length, a.way, a.at, *asked[:2], chop), lambda: W.figures(
-            [asked[2][j]], asked[:1], chop, [asked[2][j]], in_step=True))) for j, a in enumerate(story.asked)]
+            [asked[2][j]], asked[:1], chop, [asked[2][j]], [W.breaking(asked[2][j], *asked[:2], a.way)], in_step=True))) for j, a in enumerate(story.asked)]
         fields, lost = [], np.zeros((5, 12))
         for i, (length, _, cs, sets) in enumerate(kinds):
             waves, those = story.once(("field", i, len(cs)), lambda: _field(np.stack(cs))), [(f, i) for f in told] if i < 4 else [(f, 0) for f in told_asked]
@@ -377,16 +381,20 @@ class Sea(SurfaceHandle):
         every = max(.18, .03 * math.sqrt(max(peaks)))
         # Both shaders bring this tracker to the root. The surface supplies its own time to them once.
         moment = at_opening(X.floor(t / every))  # one choice in a frame; the time since it goes on
-        begins = [story.once(("begins", j, len(states)), lambda: kept("begins", (said, chop, peaks[j], s.speed, s.foam), lambda: _fold(s, foamed(j), tiles, chop)))
+        begins = [story.once(("begins", j, len(states)), lambda: kept("begins", (said, chop, peaks[j], s.way, s.speed, s.foam), lambda: _fold(s, broken(j), tiles, chop)))
                   for j, (s, said) in enumerate(zip(states, self._said()))]
         ago = (moment + 1.0) * every - t
         then = self._sets(ago)
         boxed = [story.once(("small", i, len(states)), lambda: _field(np.stack([f["small"][i] for f in told]))) for i in range(3)]
         fourth = story.once(("small asked", len(story.asked)), lambda: _field(np.stack([f["small"][0] for f in told_asked]))) if asked else boxed[0]
-        boxes = ShaderTexture(SHADERS, "Before", size=(W.SMALL * MOMENTS, W.SMALL * FOLDING), values=dict(
+        ways = [s.way for s in states]
+        wind = mixed([math.cos(a) for a in ways]), mixed([math.sin(a) for a in ways])
+        turns = [(math.cos(a), math.sin(a)) for a in (*tiles.turns[:3], asked[1] if asked else 0.0)]
+        size = W.SMALL * MOMENTS // 4, W.SMALL * (7 if asked else 3)  # as water.slang has them
+        boxes = ShaderTexture(SHADERS, "Before", size=size, values=dict(
             **{name: f.column("waves") for name, f in zip(("one", "two", "three", "four"), (*boxed, fourth))}, sets=filled(then[0]), asked=filled(then[1]),
-            lengths=(*tiles.lengths[:3], asked[0] if asked else 0.0), every=every, depth=depth, chop=chop))
-        past = ShaderTexture(SHADERS, "BeforeCopies", size=(W.SMALL * MOMENTS, 2 * W.SMALL * FOLDING), boxes=boxes)
+            lengths=(*tiles.lengths[:3], asked[0] if asked else 0.0), turns=turns, way=wind, asked_way=turns[3], every=every, depth=depth, chop=chop))
+        past = ShaderTexture(SHADERS, "BeforeCopies", size=(size[0], 2 * size[1]), boxes=boxes)
         # The sheet.
         high = max(1.1 * 4 * math.sqrt(f["variance"]) for f in told)
         top = max([high, *(a.height * .8 for a in story.asked)])
@@ -407,11 +415,10 @@ class Sea(SurfaceHandle):
             return tuple(p)
 
         if given is None or isinstance(given, PaintedMaterial):
-            ways = [s.way for s in states]
             slopes = [max(.5 * story.once(("waves of", s), s.waves).slopes - .5 * f["slopes"], .0012) for s, f in zip(states, told)]
             spare = kinds + [(0.0, 0.0)] * (5 - len(kinds))
             squeeze = np.stack([*(np.max([f["small_lost"][i] for f in told], axis=0) for i in range(3)),
-                                np.max([f["small_lost"][0] for f in told_asked], axis=0) if asked else np.zeros(8)]) * chop**2 / 2
+                                np.max([f["small_lost"][0] for f in told_asked], axis=0) if asked else np.zeros(8)]) * chop**2
             self._look = look = ShaderMaterial(SHADERS, "Water" if given is None else "PaintedWater", smooth=ShaderSampler(wrap="repeat"), past=past, lace=story.once("lace", lambda: ShaderTexture(
                 SHADERS, "Lace", size=(2048, 2048), cells=8)), values=dict(
                 **{f"{name}{i}": fields[i if i < len(fields) else 0][j] for i in range(5) for j, name in enumerate(("moved", "slopes"))},
@@ -421,7 +428,7 @@ class Sea(SurfaceHandle):
                 rain=(self._rain, X.time()), **self._bed(),
                 under=mixed(slopes), body=tuple(self.node.read("base_color", k) for k in range(3)), through="#2f8f86", sun=sun[0], sun_light=sun[1], top=top,
                 foam=(mixed([b[0] for b in begins]), mixed([b[1] for b in begins]), 5.0, mixed([float(np.clip(.1 * math.sqrt(p), .12, 1.6)) for p in peaks])),
-                clock=(t - moment * every, every), wind=(mixed([math.cos(a) for a in ways]), mixed([math.sin(a) for a in ways])),
+                clock=(t - moment * every, every), wind=wind,
                 streaks=mixed([float(np.clip((s.speed - 9) / 11, 0, 1)) * min(s.foam, 1.0) for s in states]), shaped=self._shape_by is not None,
                 cells=(1.0 / nu, 1.0 / nv), **_inks(given), **lay))
         self.__dict__["report"] = (f"peak {np.round(peaks, 1)} m, tiles {np.round([k[0] for k in kinds], 2)}, top {top:.2f} m, every {every:.2f} s, "
@@ -492,7 +499,7 @@ def _fold(s: State, waves: list, tiles: W.Tiles, chop: float) -> tuple[float, fl
     cover = min(3.84e-6 * s.speed**3.41 * .6 * s.foam, .4)
     if cover <= 0:
         return -9.0, .02
-    narrow = W.squeezed(waves, tiles.lengths, tiles.turns, chop)
+    narrow = W.squeezed(waves, tiles.lengths, chop)
     return float(np.quantile(narrow, cover)), max(.3 * float(narrow.std()), 1e-3)
 
 
