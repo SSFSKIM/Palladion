@@ -100,7 +100,7 @@ bool world_alone(const scene::FrameDescription& frame);
 /// A function of the description, its size and the package alone; null: no layer is in the world. It throws
 /// std::invalid_argument for what can't be shown. `cells`: of the kept pictures, for their boxes. `afresh`: contents that are
 /// drawn for the frame all the same. `most_copies`: bytes that the lens copies of kept pictures take together, about; those of
-/// pictures drawn for the frame go with it, and take a gigabyte at most.
+/// pictures drawn for the frame go with it, and take a gigabyte at most. The kept parts of planes take half as much at most.
 std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
                                               const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> afresh = {},
                                               std::uint64_t most_copies = std::uint64_t{1} << 30,

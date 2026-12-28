@@ -123,7 +123,8 @@ struct Filmed {
     for (std::uint32_t k = 1; k < entities.size(); ++k)
       if (const auto of = t.boxes.find(entities.Get(k)->node()); of != t.boxes.end()) boxes[k] = std::move(of->second);
   }
-  Frame described() const { return kit::described(scene, frame, steps, true); }
+  /// `kept`: what stands still is drawn once, as a render of the scene has it.
+  Frame described(bool kept = true) const { return kit::described(scene, frame, steps, kept); }
   coverage2d::CpuResources resources() const {
     return [scene = scene.scene](const ir::Hash& h) {
       if (const auto r = scene->evaluator().resource(h)) return r.value();

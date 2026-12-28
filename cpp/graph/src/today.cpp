@@ -496,7 +496,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       copies.push_back(Input::of(c.drawn ? b.add(kLens2dDrawn, c.params, {fresh}) : b.add(kLens2d, c.params, {kept(c.layers)})));
     std::vector<Input> planes;
     for (const auto& p : world->planes) {
-      const NodeRef sharp = b.add(kPlanes2d, p.params, {{Input::of(b.add("engine.cards2d", *world->cards))}});
+      std::vector<Input> cards, still;
+      if (p.drawn) cards.push_back(Input::of(b.add("engine.cards2d", *world->cards)));
+      for (const auto& k : p.kept) still.push_back(Input::of(b.add(kKept2d, k.params, {{Input::of(b.add("engine.cards2d", k.cards))}})));
+      const NodeRef sharp = b.add(kPlanes2d, p.params, {std::move(cards), std::move(still)});
       planes.push_back(Input::of(p.blurred ? b.add(kLens2dPlane, p.params, {{Input::of(sharp)}}) : sharp));
     }
     std::vector<std::vector<Input>> reads{kept(world->layers), std::move(copies), std::move(fresh)};

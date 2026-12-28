@@ -249,7 +249,8 @@ inline constexpr char kWorld2d[] = "engine.world2d", kLens2d[] = "engine.lens2d"
 /// All that lies in one plane, a picture on the frame's pixels, from engine.cards2d's drawings of what lies there.
 /// And as the lens blurs it. What lays such pictures among the layers does what engine.world2d does besides, and is a kind of
 /// its own, so that a scene without planes has nothing to compile for them.
-inline constexpr char kPlanes2d[] = "engine.planes2d", kLens2dPlane[] = "engine.lens2d.plane", kWorld2dPlanes[] = "engine.world2d.planes";
+/// `kKept2d`: the same of what stands still there as a place near the eye's sees it, for all frames that read it.
+inline constexpr char kPlanes2d[] = "engine.planes2d", kKept2d[] = "engine.planes2d.kept", kLens2dPlane[] = "engine.lens2d.plane", kWorld2dPlanes[] = "engine.world2d.planes";
 struct WorldInputs {
   ir::Hash hash;               // of all the layers: where they lie, and how they are laid down
   std::vector<Params> layers;  // the parts of kept pictures that are read as they are (engine.layer2d)
@@ -266,8 +267,13 @@ struct WorldInputs {
   struct Plane {
     Params params;  // of its engine.planes2d, and of the lens's
     bool blurred = false;
+    bool drawn = true;  // it reads `cards`, the engine.cards2d of all of them that are drawn for the frame,
+    struct Kept {
+      Params params, cards;  // of its kKept2d, and of the engine.cards2d that this is made of
+    };
+    std::vector<Kept> kept;  // and these
   };
-  std::vector<Plane> planes;    // each made of `cards`, the engine.cards2d of all of them
+  std::vector<Plane> planes;
   std::optional<Params> cards;
 };
 

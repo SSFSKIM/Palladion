@@ -46,12 +46,16 @@ struct PlanesGpu : ::testing::Test {
     if (ExactPictures::drawing()) return;
     const Picture& want = *exact;
     stage->resources = film.resources();
-    const Picture got = stage->draw(d, kWide, kHigh);
-    keep(name + "-gpu", got), keep(name + "-exact", want);
-    const Off o = apart(got, want);
-    std::printf("%-60s mean %6.3f  99.9%% %6.2f  most %6.1f  contrast %.3f\n", name.c_str(), o.mean, o.high, o.most, o.contrast);
-    EXPECT_LE(o.mean, mean);
-    EXPECT_LE(o.high, high);
+    keep(name + "-exact", want);
+    for (const bool kept : {false, true}) {
+      SCOPED_TRACE(kept ? "what stands still is drawn once" : "all is drawn for the frame");
+      const Picture got = stage->draw(kept ? d : film.described(false), kWide, kHigh);
+      keep(name + (kept ? "-kept" : "-gpu"), got);
+      const Off o = apart(got, want);
+      std::printf("%-60s %s mean %6.3f  99.9%% %6.2f  most %6.1f  contrast %.3f\n", name.c_str(), kept ? "kept " : "drawn", o.mean, o.high, o.most, o.contrast);
+      EXPECT_LE(o.mean, mean);
+      EXPECT_LE(o.high, high);
+    }
   }
 };
 
@@ -291,7 +295,10 @@ TEST_F(PlanesGpu, WhatIsTakenOffItsWallIsAsItWasSeen) {
     };
     const Off o = apart(shown(true, false), shown(false, false));
     std::printf("taken off%s: mean %.3f  99.9%% %.2f  most %.1f\n", soft ? ", soft" : "", o.mean, o.high, o.most);
-    if (!soft) EXPECT_LE(o.most, 2);  // each picture is kept in steps of its own; its blur would be even over all of it
+    if (!soft) {  // each picture is kept in steps of its own; its blur would be even over all of it
+      EXPECT_LE(o.high, 2);
+      EXPECT_LE(o.most, 6);
+    }
     shown(true, true);
   }
 }

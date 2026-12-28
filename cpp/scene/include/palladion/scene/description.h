@@ -842,6 +842,9 @@ struct Card {
   /// Its content stands still for so many frames about this one that a picture of it, made once, is worth keeping. Said
   /// where the frame is described with kept layers, or for a reader of cards as pictures (Worker::describe).
   bool still = false;
+  /// Of such a layer, where it keeps its place in the scene for as long too: that place, as `plane` has it but from the scene's own
+  /// origin, in numbers that are the same in all those frames, wherever the camera goes.
+  std::optional<std::array<double, 16>> rests;
   std::uint32_t entity = 0;
   Hash leaf;
 };

@@ -62,6 +62,7 @@ std::optional<DrawnCard> plane_card(const scene::PictureContent& content, const 
 }
 
 graph::Params DrawnCards::Maker::params() const { return {graph::Value::of(hash), graph::Value::u32(std::bit_ceil(drawings))}; }
+graph::Params LaterCards::params() const { return {graph::Value::of(hash_), graph::Value::u32(std::bit_ceil(drawings_))}; }
 const DrawnCards::Maker* DrawnCards::find(const ir::Hash& hash) const {
   const auto it = std::ranges::find(makers_, hash, &Maker::hash);
   return it == makers_.end() ? nullptr : &*it;

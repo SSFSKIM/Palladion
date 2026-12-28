@@ -233,6 +233,7 @@ Hash card_leaf(const Card& c, Bytes* preimage) {
   e.count(c.plane).raw(c.plane.data(), sizeof(Mat4) * c.plane.size());
   e.u8(std::uint8_t(c.domain)).hash(c.content ? c.content->hash : Hash{});
   if (c.still) e.u8(1);  // else the bytes from before it
+  if (c.rests) e.u8(3).raw(c.rests->data(), sizeof *c.rests);
   if (const auto& l = c.layer) e.u8(2).f32(l->opacity).f32(l->brightness).u8(std::uint8_t(l->blend)).f32(l->nearest).u32(l->rank).u32(l->ground);
   return e.done();
 }

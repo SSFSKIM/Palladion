@@ -605,7 +605,7 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
   }
   const float unit = float(width) / frame.view->frame_size[0];
   Maker make{width, height, unit, coverage2d::aside_of(*frame.view, unit), resources, cells, afresh, *out, {}, {}, {}, {}, {}, {}};
-  if (leans) out->planes = frame_planes(frame, width, height, resources, paths, soft);
+  if (leans) out->planes = frame_planes(frame, width, height, resources, *cells, most_copies / 2, paths, soft);
   std::vector<Sight> seen;
   for (const auto& l : frame.world) {
     if (!l.leans) {

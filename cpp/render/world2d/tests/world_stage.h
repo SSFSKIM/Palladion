@@ -155,7 +155,7 @@ class Stage {
     data.layers = coverage2d::LayerData::make(contents, store);
     data.coverage = coverage2d::FrameData::make(d, nullptr, nullptr, nullptr, coverage2d::LightSteps::Gpu, nullptr, nullptr, layers, world ? world->drawn : nullptr);
     data.world = world;
-    if (world) data.drawn = world->planes.cards;
+    if (world) data.drawn = world->planes.cards, data.later.assign(world->planes.kept.begin(), world->planes.kept.end());
     const regions::FrameContext context(d, *p->settings, resources, std::move(data));
     std::optional<graph::WorldInputs> inputs;
     if (world) inputs = world_inputs(*world);
@@ -194,7 +194,7 @@ class Stage {
     r->policy = [this](const graph::ProductRequest& q) {
       if (q.label.starts_with(kCopyForm))
         for (const auto& c : q.components) made += c.bytes / 8;
-      return q.label.starts_with(coverage2d::kLayerForm) || (keep_copies && q.label.starts_with(kCopyForm)) ? graph::Answer::Publish : graph::Answer::Keep;
+      return q.label.starts_with(coverage2d::kLayerForm) || q.label.starts_with(kKeptForm) || (keep_copies && q.label.starts_with(kCopyForm)) ? graph::Answer::Publish : graph::Answer::Keep;
     };
     r->own_unit = [](const graph::ProductRequest&) { return false; };
     return r;

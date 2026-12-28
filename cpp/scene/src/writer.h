@@ -624,6 +624,11 @@ class Writer {
   std::vector<std::shared_ptr<const OverlayStep>> steps_;
   std::vector<SeenLayer> world_;
   std::vector<Card> planes_;  // the layers on planes
+  struct PlaneStill {
+    bool still = false;
+    std::optional<std::array<double, 16>> rests;
+  };
+  std::vector<PlaneStill> planes_still_;  // with FrameContext::layers, of each of them Card::still and Card::rests
   std::vector<std::shared_ptr<const OverlayStep>> world_kept_;  // the same of world_: by layer the kept content, or null
   std::vector<std::shared_ptr<const OverlayStep>> layered_;  // with FrameContext::layers, per step: the same with layers, or null
   std::size_t overlay_first_ = 0;  // incomplete_ before the overlay's first step

@@ -241,7 +241,13 @@ graph::WorldInputs world_inputs(const FrameWorld& w) {
   };
   out.layers = params(w.read);
   for (const Copy& c : w.copies) out.copies.push_back({copy_params(c.name), params(c.from), c.drawn != nullptr});
-  for (const PlanePicture& p : w.planes.pictures) out.planes.push_back({plane_params(p), p.blurred});
+  for (const PlanePicture& p : w.planes.pictures) {
+    auto& plane = out.planes.emplace_back(graph::WorldInputs::Plane{plane_params(p), p.blurred, p.cards, {}});
+    for (const ir::Hash& name : p.reads) {
+      const KeptPart& part = **std::ranges::find(w.planes.kept, name, [](const auto& k) -> const ir::Hash& { return k->name(); });
+      plane.kept.push_back({plane_params(part.shape()), part.params()});
+    }
+  }
   if (w.planes.cards) out.cards = w.planes.cards->params().front();
   if (w.drawn) out.drawn_views = std::ranges::any_of(w.drawn->pictures(), [](const auto& p) { return graph::shows_views(*p.frame->overlay[0]); });
   if (w.drawn) out.drawn = coverage2d::layers2d_params(*w.drawn), out.drawn_layers = params(w.drawn->names()), out.drawn_paints = coverage2d::shader_paints(w.drawn->shaders());
@@ -273,7 +279,7 @@ WorldReads read_world(const scene::FrameDescription& frame, int width, int heigh
       if (!store->facts(n)) unknown[std::ranges::any_of(unknown[0], [&](const LayerName* x) { return x->content == n.content; })].push_back(&n);
     for (const auto& some : unknown) store->share(some.size(), [&](std::size_t i) { data->facts(*some[i], resources); });
     std::map<ir::Hash, std::uint64_t> bytes;
-    std::uint64_t all = 0;
+    std::uint64_t all = world->planes.bytes;
     for (const Copy& c : world->copies)
       if (!c.drawn) bytes[c.name.content] += 4 * c.words(), all += 4 * c.words();
     for (const LayerName& n : names) {

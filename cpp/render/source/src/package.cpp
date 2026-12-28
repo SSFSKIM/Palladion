@@ -1182,14 +1182,16 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       }
       if (node.kind->id == coverage2d::kLayerKind) parts.push_back(coverage2d::layer_name(node.params));
       if (node.kind->id == coverage2d::kCardsKind && !data.drawn && data.drawn_steps.empty()) {
-        if (world.world) data.drawn = cards.emplace_back(world.world->planes.cards);
-        else
+        if (world.world) {
+          if (world.world->planes.cards) data.drawn = cards.emplace_back(world.world->planes.cards);
+        } else
           for (const auto& step : pictures.steps)
             if (step && step->drawn) data.drawn_steps.push_back(cards.emplace_back(step->drawn));
       }
       if (node.kind->id == view3d::kLines) data.lines = view3d::ViewLines::of(*description, settings.output_width, settings.output_height, 0, whole);
       if (node.kind->id == view3d::kCopies) data.copies = view3d::Copies::of(data.view, margin);
       if (node.kind->id == graph::kWorld2d || node.kind->id == graph::kWorld2dPlanes) data.world = world.world;
+      if (node.kind->id == graph::kWorld2dPlanes) data.later.assign(world.world->planes.kept.begin(), world.world->planes.kept.end());
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (node.kind->id == shapes::kKind && !data.shapes) data.shapes = shapes::FrameData::make(*description->scene3, samples);

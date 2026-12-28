@@ -357,26 +357,31 @@ struct Several {
   bool folds = false;
   uint64_t bytes = 0;  // of the product
 };
-const DrawnCards& cards_of(const void* frame, const Node& node) {
-  const auto& ctx = regions::FrameContext::from(frame).producers;
+std::pair<const DrawnCards&, const DrawnCards::Maker&> cards_of(const void* frame, const Node& node) {
+  const auto& context = regions::FrameContext::from(frame);
+  const auto& ctx = context.producers;
   const auto& hash = node.params[0].hash;
-  if (ctx.drawn && ctx.drawn->find(hash)) return *ctx.drawn;
+  if (const auto* by = ctx.drawn ? ctx.drawn->find(hash) : nullptr) return {*ctx.drawn, *by};
   for (const auto& step : ctx.drawn_steps)
-    if (step->find(hash)) return *step;
+    if (const auto* by = step->find(hash)) return {*step, *by};
+  for (const auto& later : ctx.later)
+    if (later->hash() == hash) {
+      const DrawnCards& all = later->cards(context.resources);
+      return {all, all.makers().at(0)};
+    }
   throw std::invalid_argument("the frame context holds no such cards (coverage2d::DrawnCards)");
 }
 Several several_of(const void* frame, std::span<const Node* const> nodes) {
   Several out;
   if (nodes.front()->kind->id == kCardsKind) {
-    const DrawnCards& cards = cards_of(frame, *nodes.front());
-    const DrawnCards::Maker* maker = cards.find(nodes.front()->params[0].hash);
-    for (const uint32_t i : maker->cards) {
+    const auto& [cards, maker] = cards_of(frame, *nodes.front());
+    for (const uint32_t i : maker.cards) {
       const DrawnCard& c = cards.cards()[i];
       out.all.push_back({&cards.laid()[i].upload, &c.place, cards.laid()[i].first, cards.laid()[i].words, c.rows.empty() ? nullptr : &c, c.light});
       for (size_t k = 0; k < c.rows.size(); ++k)
         if (c.rows[k].place.drawn_across) out.all.push_back({&cards.laid()[i].rows[k], &c.rows[k].place, 0, 0, nullptr, c.light});
     }
-    out.folds = maker->folds, out.bytes = maker->bytes;
+    out.folds = maker.folds, out.bytes = maker.bytes;
     return out;
   }
   const auto& ctx = regions::FrameContext::from(frame);
@@ -855,7 +860,7 @@ void record(RecordContext& c, const Options& o) {
     const loop::ResidentSet* lie = nullptr;  // (what another picture that the frame draws is painted by is the frame's too)
     if (!all[0].layer && !soft) lie = frame_data(ctx).residents().get();
     else if (c.nodes.front()->kind->id == kLayerKind) lie = layers(ctx).residents().get();
-    else if (c.nodes.front()->kind->id == kCardsKind) lie = cards_of(c.frame, *c.nodes.front()).residents().get();
+    else if (c.nodes.front()->kind->id == kCardsKind) lie = cards_of(c.frame, *c.nodes.front()).first.residents().get();
     return record_places(c, places, c.pipelines[PicturePlaces], lie);
   }
   gpu::PassEncoder* e = c.open();

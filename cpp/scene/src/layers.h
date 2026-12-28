@@ -46,9 +46,10 @@ struct LayerTimes {
   explicit LayerTimes(const OpenedScene::Impl& o);
   std::vector<StillTimes> links, sizes;
   std::vector<StillTimes> masks;  // by Impl::grouped, when it changes whether its mask is shown
-  /// Of a layer in the world, by Impl::layers: what it shows in its own space, and the size of that space (StillFinder).
+  /// Of a layer in the world, by Impl::layers: what it shows in its own space, the size of that space, and where it stands
+  /// on its plane (StillFinder).
   struct World {
-    StillTimes content, size;
+    StillTimes content, size, stand;
   };
   std::vector<World> world;
 };
@@ -151,6 +152,9 @@ class LayerRule {
   /// wrote which draws.
   std::shared_ptr<const OverlayStep> kept_content(std::uint32_t node, const eval::LayerMap& laid, const SeenLayer& seen,
                                                   std::span<const Listed> listed, const Scene& sc, std::int64_t frame, bool check);
+  /// Of layer `node` on a plane: whether its drawing holds still (Card::still), and whether its place does (Card::rests).
+  /// `sized`: the drawing is stretched, or has strokes, by the size of its space.
+  std::pair<bool, bool> holds_still(std::uint32_t node, bool sized, std::int64_t frame);
 
  private:
   const Stretch& about(const StillTimes& times, Held& held, std::int64_t frame) { return held.about(times, shutter_, frame); }
@@ -278,7 +282,7 @@ class LayerRule {
   std::vector<std::size_t> many_;  // likewise: how many pictures it is, as far as this frame has asked
   std::vector<Standing> stands_;  // of the list that find_runs has
   std::vector<std::uint16_t> resident_kinds_;  // kind_of_resident's, one above each; 0: not asked yet
-  std::vector<std::array<Held, 2>> world_;  // by LayerTimes::world: content, size
+  std::vector<std::array<Held, 3>> world_;  // by LayerTimes::world: content, size, stand
   // The runs of the step before, whose pictures need no search while they stay.
   struct Run {
     SharedLayers::Key key;

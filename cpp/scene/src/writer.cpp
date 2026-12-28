@@ -1982,12 +1982,19 @@ bool Writer::add_plane(const eval::FrameLayers::Plane& p, const CardLayer& layer
   collapse(c.plane);
   c.layer = layer;
   c.entity = prep(p.node).entity;
+  if (ctx_.layers) {
+    const bool sized = p.stretch || std::ranges::any_of(c.content->draws, [](const Draw2& d) { return d.stroke.has_value(); });
+    const auto [still, stands] = ctx_.layers->holds_still(p.node, sized, ctx_.frame);
+    PlaneStill& s = planes_still_.emplace_back();
+    s.still = still;
+    if (still && stands) s.rests = p.map[p.map.size() / 2];
+  }
   planes_.push_back(std::move(c));
   return true;
 }
 
 void Writer::plane_eyes() {
-  planes_.clear();
+  planes_.clear(), planes_still_.clear();
   if (!ctx_.stand || !ctx_.stand->any_plane()) return;
   const std::vector<eval::FrameLayers::Seer> eyes = ctx_.stand->eyes();
   if (eyes.empty()) return;
@@ -3689,7 +3696,7 @@ void Writer::layer(std::size_t k) {
 
 std::shared_ptr<const FrameDescription> Writer::layered(const std::shared_ptr<const FrameDescription>& d) const {
   const auto any = [](const auto& some) { return std::ranges::any_of(some, [](const auto& s) { return bool(s); }); };
-  const bool still = std::ranges::any_of(cards3_, &Placed::still);
+  const bool still = std::ranges::any_of(cards3_, &Placed::still) || std::ranges::any_of(planes_still_, &PlaneStill::still);
   if (!still && !any(layered_) && !any(world_kept_)) return nullptr;
   auto out = std::make_shared<FrameDescription>(*d);
   for (std::size_t l = 0; l < world_kept_.size(); ++l)
@@ -3702,6 +3709,11 @@ std::shared_ptr<const FrameDescription> Writer::layered(const std::shared_ptr<co
     auto s = std::make_shared<Scene3>(*d->scene3);
     for (std::size_t c = 0; c < cards3_.size(); ++c)
       if (cards3_[c].still) s->cards[c].still = true, s->cards[c].leaf = card_leaf(s->cards[c]);
+    for (std::size_t k = 0; k < planes_still_.size(); ++k)
+      if (planes_still_[k].still) {
+        Card& c = s->cards[cards3_.size() + k];
+        c.still = true, c.rests = planes_still_[k].rests, c.leaf = card_leaf(c);
+      }
     s->hash = scene3_hash(*s);
     out->scene3 = std::move(s);
   }

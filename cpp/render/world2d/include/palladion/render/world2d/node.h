@@ -5,7 +5,8 @@
 //                   blurs it. Shared: nothing of a frame is in its name.
 //   engine.lens2d.drawn  the same of a picture of engine.layers2d. Its frame's alone.
 //   engine.planes2d (its picture's name)  <- engine.cards2d; all that lies in one plane, laid on one another as light
-//                   (planes.h), and halved for the lens.
+//                   (planes.h), and halved for the lens. Those that stand still it reads from
+//   engine.planes2d.kept  (its part's name)  <- engine.cards2d; the same as a place near the eye's sees them (keys.h). Shared.
 //   engine.lens2d.plane (that name)  <- it; the same as the lens blurs it, another width at every place.
 //   engine.world2d  (the layers' hash, the background, the frame's size)  <- kept parts, copies, pictures drawn for the
 //                   frame; the picture in light, opaque, not cut at white: kWorldPicture, halves.
@@ -24,7 +25,7 @@ namespace palladion::render::world2d {
 
 inline constexpr char kGroup[] = "world2d";
 inline constexpr char kCopyForm[] = "world2d.copy.v1";
-inline constexpr char kPlaneForm[] = "world2d.plane.v1", kPlanePass[] = "planes2d.lay", kHalvePass[] = "planes2d.halve", kLensPlanePass[] = "lens2d.plane";
+inline constexpr char kPlaneForm[] = "world2d.plane.v1", kKeptForm[] = "world2d.kept.v1", kPlanePass[] = "planes2d.lay", kHalvePass[] = "planes2d.halve", kLensPlanePass[] = "lens2d.plane";
 inline constexpr char kFindPass[] = "world2d.find", kLayPass[] = "world2d.lay", kOverPass[] = "world2d.over";
 inline constexpr char kLensPasses[][16] = {"lens2d.light", "lens2d.gather", "lens2d.tiles"};
 

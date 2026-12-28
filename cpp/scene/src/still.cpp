@@ -261,6 +261,23 @@ StillTimes StillFinder::size_of_layer(std::uint32_t layer) {
   return joined();
 }
 
+StillTimes StillFinder::stand_of_layer(std::uint32_t layer) {
+  ++search_;
+  found_.clear();
+  space_ = e_.view_group, scaled_ = eval::kWorldFrame, alone_ = false;
+  std::vector<std::uint32_t> of{std::uint32_t(e_.clip_graph->layer_of(layer))};
+  for (std::size_t k = 0; k < of.size(); ++k) {
+    const eval::LayerPrep& l = e_.layers[of[k]];
+    take_place(l.node, false);
+    take_properties(l.node, std::span<const P>({P::WorldChoice, P::Distance, P::PlaneTurn}));
+    for (const auto& entry : l.entries)
+      if (entry.on >= 0 && std::ranges::find(of, std::uint32_t(entry.on)) == of.end()) of.push_back(std::uint32_t(entry.on));
+  }
+  walk();
+  out_ = found_.scene;
+  return joined();
+}
+
 StillTimes StillFinder::joined() {
   std::sort(out_.begin(), out_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
   StillTimes made(e_.grid);

@@ -5,6 +5,7 @@
 // kLayerForm: one card's words after another's. Those with groups or paints are a node of their own, as their passes are.
 #pragma once
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -97,6 +98,22 @@ class DrawnCards {
   std::vector<Maker> makers_;
   std::shared_ptr<const loop::ResidentSet> residents_;
 };
+
+// Cards for a node of whose product others may be stored: laid out only where that node is made, and once.
+class LaterCards {
+ public:
+  LaterCards(const ir::Hash& hash, uint32_t drawings) : hash_(hash), drawings_(drawings) {}
+  virtual ~LaterCards() = default;
+  virtual const DrawnCards& cards(const CpuResources&) const = 0;  // one maker's
+  const ir::Hash& hash() const { return hash_; }
+  graph::Params params() const;  // of the engine.cards2d that draws them
+
+ private:
+  ir::Hash hash_;      // of all that they follow from
+  uint32_t drawings_;  // with the strips, at most
+};
+// The most strips that a drawing on a plane has.
+inline constexpr uint32_t kMostStrips = std::countr_zero(kMostCells);  // each has twice the cells of the one before it
 
 void register_cards2d(graph::Registry& r, const Options& options = {});
 

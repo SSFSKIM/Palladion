@@ -114,7 +114,7 @@ LayerTimes::LayerTimes(const OpenedScene::Impl& o) {
         if (e.nodes[c].part != S::Part::Source) self(self, c);
     };
     below(below, l.node);
-    world.push_back({finder.find_layer(drawn, l.node), finder.size_of_layer(l.node)});
+    world.push_back({finder.find_layer(drawn, l.node), finder.size_of_layer(l.node), finder.stand_of_layer(l.node)});
   }
 }
 
@@ -239,7 +239,7 @@ void LayerRule::under(const eval::Shutter& shutter) {
 }
 
 std::size_t LayerRule::bytes() const {
-  std::size_t out = sizeof *this + (links_.capacity() + sizes_.capacity() + masks_.capacity() + 2 * world_.capacity()) * sizeof(Held) +
+  std::size_t out = sizeof *this + (links_.capacity() + sizes_.capacity() + masks_.capacity() + 3 * world_.capacity()) * sizeof(Held) +
                     above_.capacity() * sizeof(Above) + widens_.capacity() * sizeof(Widens) +
                     memo_.listed.capacity() * sizeof(Listed) + resident_kinds_.capacity() * sizeof(resident_kinds_[0]) + memo_.runs.capacity() * sizeof(Found) + memo_.steps.capacity() * sizeof(Step) + keep_.capacity() + stands_.capacity() * sizeof(Standing) +
                     memo_.moving.capacity() * sizeof(memo_.moving[0]) + memo_.widened.capacity() * sizeof(Memo::Widened);
@@ -528,6 +528,14 @@ std::shared_ptr<const OverlayStep> LayerRule::kept_content(std::uint32_t node, c
   std::vector<const Draw2*> draws;
   for (const Draw2& d : *made) draws.push_back(&d);
   return make_overlay_step(std::move(draws), {made}, std::nullopt);
+}
+
+std::pair<bool, bool> LayerRule::holds_still(std::uint32_t node, bool sized, std::int64_t frame) {
+  const std::uint32_t l = std::uint32_t(e_.clip_graph->layer_of(node));
+  const LayerTimes::World& of = times().world[l];
+  Stretch still = about(of.content, world_[l][0], frame);
+  if (sized) still = both(still, about(of.size, world_[l][1], frame));
+  return {still.length() > kReach, about(of.stand, world_[l][2], frame).length() > kReach};
 }
 
 std::uint16_t LayerRule::kind_of(std::span<const Draw2* const> draws) {
