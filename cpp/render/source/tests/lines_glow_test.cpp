@@ -6,12 +6,15 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <map>
 #include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "lines_shot.h"
+#include "palladion/render/view3d/lines_halo.h"
+#include "palladion/render/view3d/lines_tiles.h"
 
 namespace palladion::render::source::test {
 namespace {
@@ -324,6 +327,55 @@ TEST_F(LinesGlow, ThatComesInTheShutter) {
     const Picture half = picture(s, "half", how);
     ASSERT_FALSE(HasFatalFailure());
     EXPECT_NEAR(at(s, half, 160, 104)[0] / at(s, whole, 160, 104)[0], .5, .04);
+  }
+}
+
+/// Who has no glow pays for none: the light round lines is made and laid only where one glows.
+TEST_F(LinesGlow, IsMadeWhereALineGlowsAlone) {
+  using Counts = std::map<std::string, int>;
+  const auto counts = [&](const Shot& s, bool views) {
+    const auto made = std::make_shared<Counts>();
+    const char* const kinds[] = {view3d::kLinesHalo, view3d::kHaloAsks, view3d::kLinesDrawn, view3d::kLinesDrawnGlow};
+    std::vector<std::uint8_t> out;
+    drawn(s, device, out,
+          {.views = views,
+           .registry =
+               [&](const graph::RegistrySnapshot& base) {
+                 graph::Registry r(base);
+                 std::string why;
+                 for (const std::string kind : kinds) {
+                   if (!r.implementation(kind, kind)) continue;
+                   graph::Implementation i = *r.implementation(kind, kind);
+                   i.id = i.group = kind + ".counted";
+                   i.exec.plan = [=, plan = i.exec.plan](std::span<const graph::NodeShape> nodes, const graph::PlanContext& pc) { return ++(*made)[kind], plan(nodes, pc); };
+                   EXPECT_TRUE(r.add_implementation(std::move(i), &why)) << why;
+                 }
+                 return r.freeze(&why);
+               },
+           .preset =
+               [&](S::PresetT& p) {
+                 for (auto& line : p.class_preferences)
+                   if (std::ranges::contains(kinds, line->node)) line->implementations = {line->node + ".counted"};
+               }});
+    return *made;
+  };
+  Shot s = walled(false);
+  for (const bool glows : {true, false}) {
+    if (!glows)
+      for (Strand& l : s.strands) l.glow = S::LineGlow::None;
+    s.steps = 8, s.panels[0].goes = {.02, 0, 0};
+    const Counts views = counts(s, true), steps = counts(s, false);
+    s.steps = 1;
+    const Counts still = counts(s, false);
+    ASSERT_FALSE(HasFatalFailure());
+    if (glows) {
+      EXPECT_EQ(views, (Counts{{view3d::kLinesHalo, 1}, {view3d::kHaloAsks, 1}, {view3d::kLinesDrawnGlow, 1}}));
+      EXPECT_EQ(steps, (Counts{{view3d::kLinesHalo, 1}}));
+      EXPECT_EQ(still, steps);
+    } else {
+      EXPECT_EQ(views, (Counts{{view3d::kLinesDrawn, 1}}));
+      EXPECT_TRUE(steps.empty() && still.empty());
+    }
   }
 }
 

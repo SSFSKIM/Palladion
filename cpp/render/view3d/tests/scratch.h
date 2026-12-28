@@ -13,7 +13,6 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/view3d/copies.h"
-#include "palladion/render/view3d/lines_halo.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::view3d::testing {
@@ -45,7 +44,6 @@ inline gpu::Admission serial_admit(gpu::Device& d, const gpu::Reservation& r) {
 inline void register_undeclared(graph::Registry& r) {
   ensure_surface_forms(r);
   coverage2d::ensure_layer_form(r);
-  ensure_halo_form(r);
   graph::Registry source = r;
   register_view3d(source);
   for (const auto& item : source.implementations()) {
