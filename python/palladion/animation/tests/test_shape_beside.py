@@ -526,7 +526,7 @@ def test_a_change_that_begins_in_a_pose_of_the_moment_is_refused(film, over) -> 
 
 
 @pytest.mark.parametrize("also", (lambda h: P.Rotate(h, P.PI / 2), lambda h: h.animate.scale(2)), ids=("turn", "size"))
-def test_parts_that_go_one_after_the_other_beside_a_turn_are_refused_and_one_part_is_right(film, also) -> None:
+def test_parts_that_go_one_after_the_other_come_to_where_the_line_reads_them_beside_a_turn(film, also) -> None:
     s, a = P.Scene(fps=10), sq(0., s=.5)
     s.play(P.Transform(a, sq(0., 2., s=.5), lag_ratio=.4), also(a))
     assert np.allclose(a.get_center(), [0, 2, 0])
@@ -535,6 +535,14 @@ def test_parts_that_go_one_after_the_other_beside_a_turn_are_refused_and_one_par
     assert np.allclose([x0 + x1, y0 + y1], [0, 4], atol=1e-6)
 
     s, h = P.Scene(fps=10), P.VGroup(sq(0.), sq(1.))
+    s.play(P.Transform(h, P.VGroup(sq(0., 2.), sq(1., 2.)), lag_ratio=.4), also(h))
+    assert np.allclose(h.get_center(), [.5, 2, 0])
+    ev = film(s)
+    its = np.array(boxes(ev, last(ev), h))
+    assert np.allclose([its[:, 0].min() + its[:, 2].max(), its[:, 1].min() + its[:, 3].max()], [1, 4], atol=1e-6)
+
+    s, h, v = P.Scene(fps=10), P.VGroup(sq(0.), sq(1.)), P.ValueTracker(0.)
+    h[0].always.set_x(v.value)
     s.play(P.Transform(h, P.VGroup(sq(0., 2.), sq(1., 2.)), lag_ratio=.4), also(h))
     with pytest.raises((DiagnosticError, SceneInvalid), match="Leave out lag_ratio"):
         s.to_wire()
@@ -693,3 +701,32 @@ def test_moves_at_once_beside_a_change_in_a_layer_follow_no_point_of_the_shape(f
     t = P.Transform(a, b)
     s.play(t, a.animate.next_to(P.ORIGIN, P.UP), P.Wiggle(a, run_time=.8).at(t.start + .1))
     film(s)
+
+
+def _dots(*at) -> P.VGroup:
+    return P.VGroup(*(P.Circle(radius=.5, fill_opacity=1, stroke_width=0).shift(x * P.RIGHT + y * P.UP) for x, y in at))
+
+
+@pytest.mark.parametrize("how", ["plain", "lagged", "at once", "in a layer", "a line"])
+@pytest.mark.parametrize("target, ends", [
+    ([(3, 2), (5, 2)], [(-2, 2), (5, 2)]),
+    ([(-1, 2), (1, 2)], [(-2, 2), (1, 2)]),  # its middle stays where it was
+])
+def test_a_part_that_a_value_places_on_one_axis_stays_there_and_goes_with_the_target_on_the_other(
+        how, target, ends, release, tmp_path, pld_ir) -> None:
+    s, v, a = P.Scene(fps=10), P.ValueTracker(-2), _dots((0, 0), (2, 0))
+    a[0].always.set_x(v.value)
+    s.add(P.Layer(a) if how == "in a layer" else a)
+    s.wait(.2)
+    if how == "a line":
+        a.become(_dots(*target))
+        s.wait(.4)
+    else:
+        s.play(P.Transform(a, _dots(*target), run_time=0 if how == "at once" else .4, **({"lag_ratio": .5} if how == "lagged" else {})))
+        s.wait(.4 if how == "at once" else .1)
+    s.play(v.animate.set_value(-1), run_time=.4)
+    s.wait(.4)
+    ev = run(s, tmp_path, pld_ir)
+    for frame, moved in ((6, 0), (13, 1)):
+        got = [p[:, :2].min(0) / 2 + p[:, :2].max(0) / 2 for _, p, _ in ink(ev, frame)]
+        np.testing.assert_allclose(got, [np.add(ends[0], (moved, 0)), ends[1]], atol=.01)
