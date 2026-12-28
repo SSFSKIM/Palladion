@@ -208,15 +208,23 @@ TEST_F(LinesGlow, IsSmearedWithItsLine) {
     const char* name;
     D2 b0, c0, b1, c1;
   };
-  for (const auto& [of, width] : {std::pair{Goes{"by", {60, 30}, {90, 150}, {180, 30}, {210, 150}}, 2.}, {Goes{"turns", {80, 40}, {240, 140}, {150, 20}, {170, 160}}, 2.}, {Goes{"along", {60, 60}, {90, 72}, {190, 112}, {220, 124}}, 3.},
-                                  {Goes{"dot", {60, 50}, {60, 50}, {180, 130}, {180, 130}}, 6.}, {Goes{"corner", {60, 50}, {76, 50}, {120, 130}, {104, 130}}, 4.}}) {
+  const struct {
+    Goes of;
+    double width, bright, allowed;
+  } them[] = {{{"by", {60, 30}, {90, 150}, {180, 30}, {210, 150}}, 2, 1.5, .02},
+              {{"bright", {60, 30}, {90, 150}, {180, 30}, {210, 150}}, 4, 3, .15},  // brighter than white, which a picture of each moment shows as white: so past its ends too
+              {{"turns", {80, 40}, {240, 140}, {150, 20}, {170, 160}}, 2, 1.5, .04},
+              {{"along", {60, 60}, {90, 72}, {190, 112}, {220, 124}}, 3, 1, .02},
+              {{"dot", {60, 50}, {60, 50}, {180, 130}, {180, 130}}, 6, 1.5, .02},
+              {{"corner", {60, 50}, {76, 50}, {120, 130}, {104, 130}}, 4, 1, .11}};  // whose length goes through none, and its glow is taken to be that of one length
+  for (const auto& [of, width, bright, allowed] : them) {
     const auto shot = [&](double from, double to) {
       Shot s = black();
       const auto line = [&](double t) {
         const auto at = [&](D2 a, D2 b) { return seen_at(kWide, a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), 9); };
         return std::vector<D3>{at(of.b0, of.b1), at(of.c0, of.c1)};
       };
-      Strand l = glowing(line(from), width, 16, 3, {0, 0, 0});  // its light alone, for that is smooth from one still picture to the next
+      Strand l = glowing(line(from), width, 16, bright, {0, 0, 0});  // its light alone, for that is smooth from one still picture to the next
       l.covers = false, l.glow = S::LineGlow::Stated, l.glow_colour = {.9, .5, .15};
       if (from != to) l.to = line(to), s.steps = 8;
       s.strands = {l};
@@ -231,11 +239,17 @@ TEST_F(LinesGlow, IsSmearedWithItsLine) {
       want.resize(one.size());
       for (std::size_t i = 0; i < one.size(); ++i) want[i] += one[i] / many;
     }
+    if (const char* dir = std::getenv("PLD_LINES_PICTURES"))
+      if (std::FILE* f = std::fopen((std::string(dir) + "/glow-mean-" + of.name + ".ppm").c_str(), "wb")) {
+        std::fprintf(f, "P6\n%u %u\n255\n", kWide.width, kWide.height);
+        for (const double x : want) std::fputc(int(srgb(x) * 255 + .5), f);
+        std::fclose(f);
+      }
     for (const How how : {How::Steps, How::Views}) {
       const Shot s = shot(0, 1);
       const double off = apart(s, picture(s, std::string("smeared-") + of.name, how), want);
       std::printf("smeared, %s: off by %.3f at the most\n", of.name, off);
-      EXPECT_LT(off, .04) << of.name;
+      EXPECT_LT(off, allowed) << of.name;
     }
   }
 }

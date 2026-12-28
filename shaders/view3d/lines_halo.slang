@@ -65,7 +65,23 @@ float4 shownAt(Piece i, float share) {
 }
 // The light of a glow in the middle of its line, and how much of that the Gaussians have that are four times and twice as wide as the narrowest: decoded, what is dim
 // falls off sooner than what is bright.
-struct Round { float3 light, wide, half_; float most; };  // the last: how bright its brightest channel is, encoded
+struct Round {
+    float3 light, wide, half_;
+    float3 whites;  // how many times white it is
+    float most;     // how bright its brightest channel is, encoded
+};
+// Where a glow is brighter than white it shows as white, at every moment: what goes by leaves no more than that behind it. So much is left then of what the two
+// narrower Gaussians send, of a line's that goes by at its side, or of a dot's.
+float3 whiteOf(Round o, float straight) {
+    const float3 low = 1.0 - o.wide - o.half_, sent = straight * (low + 2.0 * o.half_) + (1.0 - straight) * (low + 4.0 * o.half_);
+    float3 lost = float3(0.0);
+    static const uint many = 20u;
+    [loop] for (uint k = 0; k < many; ++k) {
+        const float x = (float(k) + 0.5) * (8.0 / float(many)), y = -0.5 * x * x;
+        lost += max(o.whites * (low * exp(y) + o.half_ * exp(y / 4.0) + o.wide * exp(y / 16.0)) - 1.0, 0.0) * lerp(x, 2.0 / kRootPi2, straight) * (8.0 / float(many));
+    }
+    return max(1.0 - lost / max(sent * o.whites, 1e-6), 0.02);
+}
 // `size` px far, of a line so wide and so long. `straight`: 1 for a long line, 0 for a dot.
 Round glowOf(LineDraw d, float4 c, float size, float width, float long, float straight) {
     if (d.glows == 2u) c.rgb = float3(d.glow[0], d.glow[1], d.glow[2]);
@@ -76,6 +92,7 @@ Round glowOf(LineDraw d, float4 c, float size, float width, float long, float st
     const float3 e = min(much * encoded(max(c.rgb, 0.0) / most), 12.0), light = most * decoded(e), over = straight * saturate((e - 0.8) / 1.554);
     // Within .04 of an encoded value of 2D's, as far as four times white; up to white within .02.
     Round o;
+    o.whites = light / most;
     o.light = g.grid->shown != 0u ? light : toLight(light);
     o.wide = lerp(0.0034 + 0.3612 / (1.0 + pow(e / 0.0819, 1.4415)), 0.0302 + 0.5958 / (1.0 + pow(e / 0.0740, 1.1586)), straight) * (1.0 - 0.0847 * over);
     o.half_ = 0.0704 * over, o.most = max(max(e.r, e.g), e.b);
@@ -123,6 +140,13 @@ void csSplats(uint3 id : SV_DispatchThreadID) {
         const float bright = max(roundA.most, roundB.most);
         if (bright < 1e-4) continue;
         const float narrow = lerp(0.1792, 0.1977 - 0.0028 * clamp(bright - 1.0, 0.0, 4.0), straight) * middle;
+        // What of the two narrower ones is left where it goes by, and how far it goes till no more is.
+        float3 leftA = float3(1.0), leftB = float3(1.0);
+        float far = 0.0;
+        if (bright > 1.0 && any(abs(float4(s.B1 - s.B0, s.C1 - s.C0)) > 0.5)) {
+            leftA = whiteOf(roundA, straight), leftB = whiteOf(roundB, straight);
+            far = 2.0 * narrow * sqrt(2.0 * log(max(1.0, max(max(max(roundA.whites.r, roundA.whites.g), roundA.whites.b), max(max(roundB.whites.r, roundB.whites.g), roundB.whites.b)))));
+        }
         // Of its size, seen from the camera: of so much the line is taken to be before where it is.
         const float2 deeper = deep ? middle / grid->focal * float2(1.0) : middle / grid->focal * near;
         [loop] for (uint which = 0; which < 3u; ++which) {
@@ -180,7 +204,10 @@ void csSplats(uint3 id : SV_DispatchThreadID) {
                         if (n >= grid->room) continue;
                         HaloSplat o;
                         o.ends = float4(a, b), o.goes = float4(goesA, goesB);
-                        o.a = lerp(lightA, lightB, of_part.x) * much, o.b = lerp(lightA, lightB, of_part.y) * much;
+                        const float2 ab = b - a, goes = 0.5 * (goesA + goesB);
+                        const float aside = lerp(length(goes), abs(dot(goes, across(ab))) / max(length(ab), 1e-6), straight), passes = which != 1u ? saturate(aside / max(far, 1e-6)) : 0.0;
+                        o.a = lerp(lightA, lightB, of_part.x) * much * float4(lerp(float3(1.0), leftA, passes), 1.0);
+                        o.b = lerp(lightA, lightB, of_part.y) * much * float4(lerp(float3(1.0), leftB, passes), 1.0);
                         o.soft = lerp(soft.xx, soft.yy, of_part), o.spread = sqrt(spread * spread - kWhole + kSharp), o.level = float(level);
                         g.splats[n] = o;
                     }
