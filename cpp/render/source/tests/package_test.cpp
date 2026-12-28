@@ -1820,6 +1820,20 @@ TEST_F(PackageTest, SourcesOfSeveralPackagesShareWhatTheCallerKeeps) {
   EXPECT_FALSE(described(after, {3})[0]->contexts[0]->producers.on_processor);
 }
 
+// The tables' passes follow the levels of their formulas, which no kernel says: a memo of plans tells two scenes' apart by it.
+TEST_F(PackageTest, TheLevelsOfATablesFormulasAreInItsRegistrysHash) {
+  const auto hash = [](std::uint32_t after) {
+    auto ask = std::make_shared<eval::RowAsk>();
+    eval::RowPlan::Value v;
+    v.of = eval::RowPlan::Value::Of::Formula, v.graph = std::make_shared<const eval::Graph>(), v.after = after;
+    ask->plan.values = {v};
+    const std::shared_ptr<const eval::RowAsk> asks[] = {ask};
+    return add_rows(*make_registry(gpu::DeviceClass::VulkanCore), rows::Package::open(asks))->content_hash();
+  };
+  EXPECT_EQ(hash(0), hash(0));
+  EXPECT_NE(hash(0), hash(1));
+}
+
 // N5's group of the same kind: the source makes that group's data in place of today's, and its frames share the
 // strokes' outlines and the tiles of the frame before.
 TEST_F(PackageTest, FramesOfTheCoverageGroupShareTheirSourcesStores) {

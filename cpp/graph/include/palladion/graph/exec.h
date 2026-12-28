@@ -1007,6 +1007,10 @@ struct Executable {
   /// small a structure can be stored. The product is laid out for it before the resolver is asked, and again for `plan`'s
   /// where the answer is to keep it. Both write the same product (SizeContext::fragment says which one it is).
   std::function<Fragment(std::span<const NodeShape> shapes, const PlanContext&)> plan_published;
+  /// What `plan` reads beside the shape, the context and the modules, as text: something of the package that the
+  /// registry was made for, such as how many levels its formulas have. It is in the registry's content hash, since a memo of
+  /// plans outlives a registry and tells two apart by that alone. Empty: nothing.
+  std::string plan_reads;
   /// Once per work the instance records, after the resolver has answered (never for a node under a hit, which a
   /// frame then never fails on). None: every own slot 256 bytes, one band.
   std::function<Sizes(const SizeContext&)> sizes;

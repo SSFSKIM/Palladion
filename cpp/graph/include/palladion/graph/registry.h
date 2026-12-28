@@ -93,7 +93,8 @@ class RegistryContent {
   /// input, entity rule, reuse and stochastic flag, and of its functions whether each is there), every implementation's
   /// kind, id, group, classes, needs' names, forms, modules (id and marks) and regional declaration, every form, every
   /// fused form, every tuning field's name, in registration order. The plan's memo is keyed by it, so the plans of two snapshots never
-  /// mix. The functions themselves are code of the engine build, which the render epoch holds.
+  /// mix: a fragment callback that reads anything else of what its registry was made for says so (Executable::plan_reads). The
+  /// functions themselves are code of the engine build, which the render epoch holds.
   const ir::Hash& content_hash() const { return content_; }
   /// How many items of each sort it holds (each an immutable item shared by pointer), and its preset lines (copied
   /// with the snapshot: the one part of a registry a freeze copies by value).
