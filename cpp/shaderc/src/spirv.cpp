@@ -979,6 +979,8 @@ std::vector<std::uint32_t> shipped(const Module& m, bool differ) {
     }
     const std::uint32_t from = i.at - (i.result ? 1 : 0) - (i.type ? 1 : 0) - 1;
     out.insert(out.end(), m.words.begin() + from, m.words.begin() + i.at + i.count);
+    // The engine's own that stands apart for the compiler's sake; a card that called it so took 7 % longer over a march.
+    if (i.op == OpFunction && m.names[i.result] == "walkMet") out[out.size() - 2] = (out[out.size() - 2] & ~std::uint32_t(FunctionControlDontInlineMask)) | FunctionControlInlineMask;
   }
   return out;
 }
