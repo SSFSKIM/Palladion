@@ -7,6 +7,7 @@
     python3 jobs.py find <root> <id> [lane]     the same; one that isn't there never will be from now on
     python3 jobs.py get <root> <id>       a tar of what came out, on standard output
     python3 jobs.py drop <root> <id>      its result is kept elsewhere: the folder goes
+    python3 jobs.py has <root> <model>    {"lacks": why it can't be used there, or null}
     python3 jobs.py about <root>          what is there: files, programs, jobs, the card
     python3 jobs.py work <root> <lane> <minutes> <idle seconds> <GB of the card, or 0 for all>
 
@@ -329,6 +330,13 @@ class Jobs:
                 "free_gb": round(shutil.disk_usage(self.root).free / 1e9, 1), "lanes": lanes, "last": [json.loads(r) for r in rows],
                 "jobs": {k: v for k, v in jobs.items() if v is not None}}
 
+    def has(self, model: str) -> dict:
+        try:
+            the_models()(self.root, 0).made_with(model)
+        except Exception as e:  # noqa: BLE001 - what the worker would fail with
+            return {"lacks": str(e)}
+        return {"lacks": None}
+
     def state_of(self, folder: Path) -> str | None:
         if (folder / "void").exists():
             return None
@@ -424,6 +432,8 @@ def main(argv: list[str]) -> None:
         said = jobs.put(argv[2], sys.stdin.buffer)
     elif verb == "about":
         said = jobs.about()
+    elif verb == "has":
+        said = jobs.has(argv[2])
     elif verb == "drop":
         said = jobs.drop(argv[2])
     else:

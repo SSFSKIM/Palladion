@@ -259,7 +259,9 @@ class Running {
   render::loop::JobId add(render::loop::EngineJob job);
   void extend(render::loop::JobId, std::uint32_t had, render::loop::StreamMore);  // its first stream, which had so many positions
   void wait();    // until the last job has ended
-  void look();    // tells the request where its frames wait for memory; to be called now and then
+  // Tells the request where its frames wait for memory; to be called now and then. False: not one has any, for what other
+  // programs hold, and the request's client hung up, so there is nothing to wait for.
+  bool look();
   void settle();  // until nothing of any is left: ends the daemon where that does not come
   // Throws where this job did not end well, or the last one where none is named. A LoopRefusal where it asked for what the
   // loop cannot make, or never has the memory for, and nothing failed (loop::Engine::faulted).
