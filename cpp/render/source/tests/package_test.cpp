@@ -1111,9 +1111,9 @@ static void only_a_worlds_own_scene_reads_kept_pictures(gpu::DeviceClass c) {
     return std::array{all->size(), of(graph::kWorld2d), of(graph::kWorld2dPlanes) + of(graph::kPlanes2d) + of(graph::kLens2dPlane)};
   };
   const auto upright = held(more), both = held(add_planes(*more));
-  EXPECT_EQ(upright[1], 9u);
+  EXPECT_EQ(upright[1], 13u);
   EXPECT_EQ(upright[2], 0u);
-  EXPECT_EQ(both[1], 9u);
+  EXPECT_EQ(both[1], 13u);
   EXPECT_EQ(both[0], upright[0] + both[2]);
 
   // Where they are not, such a frame is refused by name, and the others of its scene are drawn.
@@ -1172,6 +1172,16 @@ TEST_F(PackageTest, ALayerOnAPlaneIsDrawnByTheNodesOfTheWorld) {
       for (const auto& n : described->graph->nodes()) kinds.insert(n.kind->id);
     return {described->refusal, kinds};
   };
+  // Quick light lays them otherwise, under a group of its own, so that its frames are never the finished ones.
+  for (const auto on : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+    Parts parts;
+    parts.overlay = "coverage2d";
+    const auto upright = add_world(*make_registry(on, parts)), full = add_planes(*upright), quick = add_planes(*upright, true);
+    EXPECT_NE(full->content_hash(), quick->content_hash());
+    auto device = gpu::trace::TraceDevice::running(on);
+    EXPECT_EQ(make_preset("preview", *full, *device)->group(graph::kWorld2dPlanes), "world2d");
+    EXPECT_EQ(make_preset("preview", *quick, *device)->group(graph::kWorld2dPlanes), "world2d.quick");
+  }
   const auto sharp = scene(0), soft = scene(.5), glowing = scene(0, true);
   ASSERT_TRUE(sharp && soft && glowing);
   ASSERT_TRUE(sharp->shows_world(4));
