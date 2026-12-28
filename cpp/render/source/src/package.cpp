@@ -867,6 +867,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     before_strands = rays::Casters::of(description, std::uint32_t(scene::scene3_steps(*description)), rays::kMoments, {.between = two, .kind = rays::Casters::Kind::Opaque, .bytes = mesh_bytes});
     for (const rays::Scenes& s : casters)
       if (before_strands && s.opaque && s.opaque->key == before_strands->key) before_strands = s.opaque;
+    roots.strand_rounds = strands::rounds_for(settings.output_width, settings.output_height);
     roots.strands = [&](graph::GraphBuilder& b) {
       return strands::add_strands(b, *description, settings.output_width, settings.output_height, before_strands ? std::optional(rays::add_scene(b, *before_strands)) : std::nullopt);
     };

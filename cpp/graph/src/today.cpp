@@ -543,7 +543,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
         }
       Input strands = Input::absent(), pieces = Input::absent();
       const Params frame{Value::of(view.hash), Value::of(s3.hash)};
-      if (scene::has_strands(s3)) strands = Input::of(roots.strands(b)), asked.push_back(pieces = Input::of(b.add("engine.strands.tiles", frame, {{strands}, {stands}})));
+      if (scene::has_strands(s3)) strands = Input::of(roots.strands(b)), asked.push_back(pieces = Input::of(b.add("engine.strands.tiles", {frame[0], frame[1], Value::u32(roots.strand_rounds)}, {{strands}, {stands}})));
       const Input solids = Input::of(b.add("engine.solids", whole, {{need, motion}, {Input::of(one), Input::of(two)}, {stands}, glass, asked}));
       for (std::size_t k = 0; k < kinds.size(); ++k) drawn.push_back(Input::of(b.add("engine.lines.drawn", kinds[k], {{lines}, {asked[k]}, {solids}, cards})));
       if (scene::has_strands(s3)) drawn.push_back(Input::of(b.add("engine.strands.drawn", frame, {{strands}, {pieces}, {solids}})));

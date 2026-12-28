@@ -53,6 +53,11 @@ inline std::uint32_t records_of(graph::RecordContext& c, graph::SlotRef s, std::
 inline constexpr std::uint32_t kVolumesDown = 16384 / abi::kVolumeHeight;
 inline std::array<std::uint32_t, 2> light_extent(std::uint32_t volumes) { return {abi::kVolumeWidth * ((volumes + kVolumesDown - 1) / kVolumesDown), abi::kVolumeHeight * std::min(volumes, kVolumesDown)}; }
 
+/// Of the picture with so many shades (shade.h.slang's shadeTexel).
+inline std::array<std::uint32_t, 2> shade_extent(std::uint32_t shades) {
+  return {abi::kShadeWidth * ((shades + abi::kShadesDown - 1) / abi::kShadesDown), abi::kShadeHeight * std::clamp(shades, 1u, abi::kShadesDown)};
+}
+
 /// Fills a pass's table with the frame's bodies, and in each the addresses of those of its parts that the pass names: `bodies`, the port of the products of
 /// engine.strands.body; `rows`, that of the rows' products, or UINT32_MAX.
 inline void put_bodies(graph::RecordContext& c, gpu::PassEncoder& e, const graph::TableRow& row, const FrameStrands& all, std::uint32_t bodies, std::uint32_t rows) {

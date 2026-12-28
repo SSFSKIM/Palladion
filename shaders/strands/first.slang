@@ -8,7 +8,7 @@
 //
 // The solid that strands grow on is in their cells, so that which the scene holds is passed by: a ray goes on where it meets something in cells that are solid.
 import palladion.gpu.push;
-#include "lamp.h.slang"
+#include "shade.h.slang"
 typedef DescriptorHandle<RaytracingAccelerationStructure> CastScene;
 
 struct Push {
@@ -17,10 +17,13 @@ struct Push {
     StrandsWork* work;
     uint2* lists;                 // kListed for each body
     uint body, lamp;
-    uint casts, pad;              // whether anything stands in light's way
+    uint casts, which;            // whether anything stands in light's way; and 1 + the part of the shades' picture that is the lamp's, or 0: it casts none
+    StrandShade* shades;          // engine.strands.shade's
+    float2 perTexel;              // of its picture
     DescriptorHandle<SamplerState> smooth;
     CastScene scene;
     DescriptorHandle<RWTexture2D<float4>> to;
+    DescriptorHandle<Texture2D<float2>> shade;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
 
@@ -79,7 +82,7 @@ void csSeen(uint3 t : SV_DispatchThreadID) {
         in = in || (deep && abs(q.z) < 2.0 * r) || (q.z > 0.0 && all(q.xy > -px) && all(q.xy < size * z + px));
     }
     if (!in) return;
-    if (through(c, at, deep ? normalize(b->eye - p) : b->eye, 1.5, 1e6) < 0.004) return;
+    if (through(c, at, deep ? normalize(b->eye - p) : b->eye, 1.5, 1e6) < g.head->trySeen) return;
     StrandsWork* w = g.work + g.body;
     const uint bit = bitOf(cell);
     InterlockedOr(w->seen[bit >> 5], 1u << (bit & 31u));
@@ -124,15 +127,20 @@ void csFirst(uint3 t : SV_DispatchThreadID) {
     const float3 at = askedAt(c, cell), from = mapped(b->scene, fromCells(c, at));
     const StrandLamp l = g.head->lamp[g.lamp];
     const LampSeen s = lampSeen(l, from);
-    const bool casts = (l.flags & STRAND_CASTS) != 0u;
-    static const float2 places[4] = { float2(-0.5, -0.4), float2(0.5, -0.6), float2(-0.4, 0.6), float2(0.4, 0.4) };
-    float sum = casts ? 0.0 : 1.0;
-    [loop] for (uint k = 0; k < 4u && casts; ++k) {
-        float far;
-        const float3 way = lampWay(l, s, places[k], far);
-        const float3 own = normalize(turned3(b->own, way));
-        const float lets = through(c, at, own, kNear, far / (c.cell * b->scale) * goingOf(c.per, own).many);
-        if (lets > 1e-3 && openWay(b, c, from, way, far * 0.9999)) sum += 0.25 * lets;
+    float sum = 1.0;
+    if (g.which != 0u) {
+        // Through the body as the lamp's shade has it, from as far towards the lamp as what is near goes; and past the scene's things, from four places of the
+        // lamp: two that lie across from each other, and the others where those don't agree.
+        static const float2 places[4] = { float2(-0.5, -0.4), float2(0.4, 0.4), float2(0.5, -0.6), float2(-0.4, 0.6) };
+        const Going to = goingOf(c.per, normalize(turned3(b->own, s.way)));
+        sum = shadesAt(g.shades[g.body * kStrandLamps + g.lamp], g.shade, g.smooth, g.perTexel, g.which - 1u, fromCells(c, at + to.on * kNear)).y;
+        uint open = 0u, asked = 0u;
+        [loop] for (uint k = 0; k < 4u && sum > 1e-3 && (k < 2u || open == 1u || k == 3u); ++k) {
+            float far;
+            const float3 way = lampWay(l, s, places[k], far);
+            open += openWay(b, c, from, way, far * 0.9999) ? 1u : 0u, ++asked;
+        }
+        sum = asked != 0u ? sum * float(open) / float(asked) : 0.0;
     }
     // csLamp lays what has come round beside it.
     g.to[lightTexel(cell, b->volumes + 2u * countbits(b->lamps & ((1u << g.lamp) - 1u)))] = float4(0.0, 0.0, 0.0, sum);

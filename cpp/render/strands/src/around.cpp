@@ -24,14 +24,14 @@ static_assert(sizeof(OpenPush) == shaders::push::open::g::size);
 
 struct AroundHead {
   view3d::SurfaceCamera camera;
-  U bodies = 0, room = 0, knotted = 0, pad = 0;
+  U bodies = 0, room = 0, pad[2]{};
   float bright[4]{};
 };
 struct AroundBody {
   float own[3][4];
   Address head = 0, open = 0;
-  U others = 0, volume = 0, pad[2]{};
-  Address work = 0;
+  U others = 0, volume = 0;
+  Address knots = 0, work = 0;
   float per_light[2]{};
   Address sent = 0, smooth = 0;
 };
@@ -51,7 +51,7 @@ Fragment plan(const NodeShape& node, bool knotted) {
   f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"bodies", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"most"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
   std::vector<UseTemplate> uses{use(SlotRef::own(Values), Read), use(SlotRef::own(Table), Read), use(SlotRef::own(Most), ReadWrite)};
   for (const U k : {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB, view3d::AroundRest}) uses.push_back(use(out(k), Write)), uses.push_back(use(SlotRef::input(Round, 0, k), Read));
-  if (knotted) uses.push_back(use(SlotRef::input(Round, 0, view3d::AroundKnots), Read));
+  if (knotted) uses.push_back(use(SlotRef::input(Round, 0, view3d::AroundKnots), Read)), uses.push_back(use(out(view3d::AroundKnots), Write));
   for (const U k : {view3d::SurfacesK, view3d::SurfacesS, view3d::SurfacesMore, view3d::SurfacesRest}) uses.push_back(use(SlotRef::input(Surfaces, 0, k), Read));
   for (U b = 0; b < node.inputs[Bodies].size(); ++b) uses.push_back(use(SlotRef::input(Bodies, std::int32_t(b), BodyHeadOf), Read)), uses.push_back(use(SlotRef::input(Open, std::int32_t(b)), Read));
   for (const U k : {StrandsLight, StrandsWorkOf}) uses.push_back(use(SlotRef::input(Strands, 0, k), Read));
@@ -80,12 +80,12 @@ Sizes sizes(const SizeContext& c) {
   }
   return s;
 }
-void upload(const CpuContext& c, bool knotted) {
+void upload(const CpuContext& c) {
   const auto& context = regions::FrameContext::from(c.frame);
   const auto& steps = context.description->view->steps;
   AroundHead h;
   h.camera = view3d::surface_camera(steps[std::min<std::size_t>(c.nodes[0]->params[2].u, steps.size() - 1)], context.width(), context.height(), (c.width - context.width()) / 2);
-  h.bodies = U(c.nodes[0]->inputs[Bodies].size()), h.room = U(c.sizes.output_bytes[0][view3d::AroundRest] / view3d::kAroundBytes), h.knotted = knotted;
+  h.bodies = U(c.nodes[0]->inputs[Bodies].size()), h.room = U(c.sizes.output_bytes[0][view3d::AroundRest] / view3d::kAroundBytes);
   const auto& s = *context.description->scene3;
   const U step = U(scene::scene3_steps(*context.description)) / 2;  // whose light it is, as the strands have it
   const double exposure = light::exposure(context.description->view->exposure_ev100);
@@ -111,6 +111,7 @@ void record(RecordContext& c, bool knotted) {
     b.head = c.address(*e, SlotRef::input(Bodies, std::int32_t(k), BodyHeadOf)), b.open = c.address(*e, SlotRef::input(Open, std::int32_t(k))), b.others = records_of(c, SlotRef::input(Round, 0, view3d::AroundRest), view3d::kAroundBytes);
     b.volume = bodies[k]->body.volumes + 2 * U(std::popcount(bodies[k]->body.lamps));
     b.work = c.address(*e, SlotRef::input(Strands, 0, StrandsWorkOf)) + (bodies[k] - all.bodies.data()) * sizeof(abi::StrandsWork), b.sent = c.handle(*e, SlotRef::input(Strands, 0, StrandsLight)), b.smooth = c.device.samplerHandle({});
+    if (knotted) b.knots = c.address(*e, out(view3d::AroundKnots));
     b.per_light[0] = 1.f / float(extent[0]), b.per_light[1] = 1.f / float(extent[1]);
     std::memcpy(row.bytes.data() + k * sizeof b, &b, sizeof b);
   }
@@ -125,6 +126,8 @@ void record(RecordContext& c, bool knotted) {
   p.round_light = handle(round(view3d::AroundLightPart)), p.round_a = handle(round(view3d::AroundA)), p.round_b = handle(round(view3d::AroundB));
   p.k = handle(seen(view3d::SurfacesK)), p.s = handle(seen(view3d::SurfacesS)), p.more = handle(seen(view3d::SurfacesMore));
   e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+  constexpr U knots = 8 * view3d::kKnotsApart;
+  if (knotted) e->dispatch(c.pipelines[1], &p, sizeof p, (c.width + knots - 1) / knots, (c.height + knots - 1) / knots);
   e->end();
 }
 }  // namespace
@@ -185,12 +188,17 @@ void register_strands_around(Registry& r) {
   for (const bool knotted : {false, true}) {
     Implementation i;
     i.kind = kStrandsAround, i.id = i.group = knotted ? "strands.around.knots" : "strands.around", i.classes = {gpu::DeviceClass::VulkanCore};
-    i.forms = {view3d::kAroundForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {knotted ? view3d::kKnottedForm : view3d::kAroundForm}, {kBodyForm}, {kStrandsOpenForm}, {kStrandsForm}}};
-    i.exec.modules = {mixes}, i.exec.pipelines = {gpu::ComputePipelineDesc{mixes, "csAround", "strands.around"}};
+    i.forms = {knotted ? view3d::kKnottedForm : view3d::kAroundForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {knotted ? view3d::kKnottedForm : view3d::kAroundForm}, {kBodyForm}, {kStrandsOpenForm}, {kStrandsForm}}};
+    i.exec.modules = {mixes}, i.exec.pipelines = {gpu::ComputePipelineDesc{mixes, knotted ? "csApart" : "csAround", knotted ? "strands.around.apart" : "strands.around"}};
+    if (knotted) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{mixes, "csKnots", "strands.around.knots"});
     i.exec.plan = [knotted](std::span<const NodeShape> n, const PlanContext&) { return plan(n.front(), knotted); };
     i.exec.sizes = sizes, i.exec.judge = judge_rest;
-    i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<Address>>{{0, 0, 0, rest_room(c) * view3d::kAroundBytes}}; };
-    i.exec.cpu = [knotted](const CpuContext& c) { upload(c, knotted); }, i.exec.record = [knotted](RecordContext& c) { record(c, knotted); };
+    i.exec.outputs = [knotted](const SizeContext& c) {
+      std::vector<Address> of{0, 0, 0, rest_room(c) * view3d::kAroundBytes};
+      if (knotted) of.push_back(view3d::knots_bytes(c.width, c.height));
+      return std::vector<std::vector<Address>>{of};
+    };
+    i.exec.cpu = upload, i.exec.record = [knotted](RecordContext& c) { record(c, knotted); };
     require(r.add_implementation(std::move(i), &error));
   }
   require(r.prefer(kStrandsAround, gpu::DeviceClass::VulkanCore, {"strands.around.knots", "strands.around"}, &error));

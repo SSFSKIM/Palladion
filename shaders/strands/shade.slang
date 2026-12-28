@@ -4,7 +4,7 @@
 //   csShade  so many slices on from one that is there: what of the light still comes, times what the strands between let through. A place on a slice is reached
 //            from all over the lamp: it takes the mean of four places of the slice begun at, which lie the farther apart the farther on it is
 //
-// What is solid in the cells is left out: it is in the scene, and throws its own shadow.
+// Twice: what is solid in the cells is left out for the surfaces about, for it is in the scene and throws its own shadow; the strands themselves have it in.
 import palladion.gpu.push;
 #include "shade.h.slang"
 struct Push {
@@ -14,7 +14,7 @@ struct Push {
     uint body, lamp;
     uint which, first;            // the picture's part; the slice to go on from, kNone to begin with one
     DescriptorHandle<SamplerState> smooth;
-    DescriptorHandle<RWTexture2D<float>> to;
+    DescriptorHandle<RWTexture2D<float2>> to;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
 static const uint kNone = 0xffffffffu, kShadeRun = 8u;
@@ -30,8 +30,8 @@ void csAim(uint3 t : SV_DispatchThreadID) {
     g.shades[t.x] = shadeOf(b, bodyIn(b), g.head->lamp[lamp]);
 }
 
-float before(int2 p, uint slice) { return any(p < 0) || any(p >= int(kShadeSide)) ? 1.0 : g.to[shadeTexel(uint2(p), slice, g.which)]; }
-float mixedBefore(float2 at, uint slice) {
+float2 before(int2 p, uint slice) { return any(p < 0) || any(p >= int(kShadeSide)) ? 1.0 : g.to[shadeTexel(uint2(p), slice, g.which)]; }
+float2 mixedBefore(float2 at, uint slice) {
     const float2 low = floor(at - 0.5), f = at - 0.5 - low;
     const int2 p = int2(low);
     return lerp(lerp(before(p, slice), before(p + int2(1, 0), slice), f.x), lerp(before(p + int2(0, 1), slice), before(p + int2(1, 1), slice), f.x), f.y);
@@ -57,19 +57,24 @@ void csShade(uint3 t : SV_DispatchThreadID) {
     const float3 way = -normalize(on);
     const float stretch = length(on), many = goingOf(c.per, way).many;
     const float begun = shadeDepth(s, float(g.first));
-    float sum = 0.0, was = begun;
+    float2 sum = 0.0;
+    float was = begun;
     [loop] for (uint k = 1; k <= kShadeRun; ++k) {
         const uint slice = g.first + k;
         if (slice >= kShadeDeep) return;
         const float depth = shadeDepth(s, float(slice)), step = (depth - was) * stretch;
         if (slice < kShadeIn) {
-            const uint looks = clamp(uint(step * many + 0.999), 2u, 12u);  // each a cell on, or nearly
-            [loop] for (uint q = 0; q < looks; ++q) sum += step / float(looks) * covers(cellAt(c, (start + on * lerp(was, depth, (float(q) + 0.5) / float(looks))) * c.per, 0u), way);
+            const uint looks = clamp(uint(0.5 * step * many + 0.999), 1u, 8u);  // each two cells on, or nearly
+            const float by = step / float(looks);
+            [loop] for (uint q = 0; q < looks; ++q) {
+                const Cell its = cellAt(c, (start + on * lerp(was, depth, (float(q) + 0.5) / float(looks))) * c.per, 1u);
+                sum += by * float2(covers(its, way), its.solid * many);
+            }
         }
         const float apart = asideBetween(s, begun, depth) * (0.5 * float(kShadeSide)) * (s.deep != 0.0 ? 0.57735 : 0.5);  // of the mean square of a side, or of a disc
         const float2 u = s.wide[0] * apart, v = s.wide[1] * apart;
-        const float light = 0.25 * (mixedBefore(mine + u + v, g.first) + mixedBefore(mine + u - v, g.first) + mixedBefore(mine - u + v, g.first) + mixedBefore(mine - u - v, g.first));
-        g.to[shadeTexel(t.xy, slice, g.which)] = light * exp(-min(sum, 20.0));
+        const float2 light = 0.25 * (mixedBefore(mine + u + v, g.first) + mixedBefore(mine + u - v, g.first) + mixedBefore(mine - u + v, g.first) + mixedBefore(mine - u - v, g.first));
+        g.to[shadeTexel(t.xy, slice, g.which)] = light * exp(-min(float2(sum.x, sum.x + sum.y), 20.0));
         was = depth;
     }
 }

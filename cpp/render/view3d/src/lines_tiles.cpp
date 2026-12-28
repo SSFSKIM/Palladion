@@ -294,7 +294,7 @@ void ensure_strand_tiles_form(Registry& r) {
   if (r.form(kStrandTilesForm)) return;
   const auto bytes = [](const char* name, U record) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record, gpu::Memory::Scratch, ""}; };
   std::string error;
-  if (!r.add_form({kStrandTilesForm, {bytes("asked", 4), bytes("tiles", 32), bytes("ranges", 8), bytes("pairs", 8)}, ""}, &error)) throw std::logic_error("strands: " + error);
+  if (!r.add_form({kStrandTilesForm, {bytes("asked", 4), bytes("tiles", 32), bytes("ranges", 4), bytes("pairs", 8)}, ""}, &error)) throw std::logic_error("strands: " + error);
 }
 
 void register_lines_tiles(Registry& r) {

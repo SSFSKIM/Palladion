@@ -125,16 +125,18 @@ void put_sent(const scene::Scene3& s, U step, const std::array<double, 3>& at, d
 }
 
 // ---- the node ----
-enum Port : U { Rows, Bodies, Scene };
+enum Port : U { Rows, Bodies, Scene, Shade };
 enum Param : U { View, Section, Width, Height, Drawn, LightWidth, LightHeight };
 enum Slot : U { Input, Table, Lists, Picks, Sums, Points, Report };
 enum Pass : U { Begin, Clear, Open, Seen, Wanted, Args, First, Round, Pick, Sum, List, Place, Keep };
-enum Pipeline : U { CsOpen, CsSeen, CsWanted, CsArgs, CsFirst, CsLamp, CsSky, CsPick, CsSum, CsList, CsPoints, kPipelines };
+enum Pipeline : U { CsOpen, CsSeen, CsWanted, CsArgs, CsFirst, CsRound, CsPick, CsSum, CsList, CsPoints, kPipelines };
 
 struct FirstPush {
   Address head = 0, bodies = 0, work = 0, lists = 0;
-  U body = 0, lamp = 0, casts = 0, pad = 0;
-  Address smooth = 0, scene = 0, to = 0;
+  U body = 0, lamp = 0, casts = 0, which = 0;
+  Address shades = 0;
+  float per_texel[2]{};
+  Address smooth = 0, scene = 0, to = 0, shade = 0;
 };
 struct RoundPush {
   Address head = 0, bodies = 0, work = 0, lists = 0;
@@ -177,6 +179,7 @@ Fragment plan(const NodeShape& node) {
   };
   constexpr U head = 1u << BodyHeadOf, list = 1u << BodyList, near = 1u << BodyNear, answers = 1u << BodyAnswers, look = 1u << BodyLook, cells = 1u << BodyCells, body = head | look | cells;
   const std::vector<UseTemplate> scene = node.inputs[Scene].empty() ? std::vector<UseTemplate>{} : std::vector{use(SlotRef::input(Scene), Read)};
+  const std::vector<UseTemplate> shade = node.inputs[Shade].empty() ? std::vector<UseTemplate>{} : std::vector{use(SlotRef::input(Shade, 0, StrandShades), Read), use(SlotRef::input(Shade, 0, StrandShadePicture), Read)};
   const auto with = [](std::vector<UseTemplate> a, const std::vector<UseTemplate>& b) { a.insert(a.end(), b.begin(), b.end()); return a; };
   f.passes.push_back({"strands.begin", gpu::PassKind::Copy, 0, Axis::None, {own(Input, Read, copy), use(out(StrandsDrawnOf), Write, copy)}, {}, {}});
   f.passes.push_back({"strands.clear", gpu::PassKind::Fill, 0, Axis::None, {work(Write, copy)}, {}, {}});
@@ -184,7 +187,7 @@ Fragment plan(const NodeShape& node) {
   pass("strands.seen", {work(ReadWrite)}, body | list, false, true, 500'000'000'000);
   pass("strands.wanted", {work(ReadWrite), own(Lists, Write)}, head | list, false, true, 50'000'000'000);
   pass("strands.args", {work(ReadWrite)}, head, false, false, 5'000'000'000);
-  pass("strands.first", with({work(Read, indirect), own(Lists, Read), light(Write)}, scene), body, false, false, 2'000'000'000'000);
+  pass("strands.first", with(with({work(Read, indirect), own(Lists, Read), light(Write)}, scene), shade), body, false, false, 2'000'000'000'000);
   pass("strands.round", {work(Read, indirect), own(Lists, Read), light(ReadWrite)}, body | answers, false, false, 2'000'000'000'000);
   pass("strands.pick", {work(Read), own(Picks, Write), own(Sums, Write)}, head, true, false, 500'000'000'000);
   pass("strands.sum", {own(Sums, ReadWrite), use(out(StrandsDrawnOf), ReadWrite)}, head, false, false, 50'000'000'000);
@@ -259,6 +262,9 @@ void record(RecordContext& c) {
     case Open: case Seen: case Wanted: case Args: case First: {
       FirstPush p{head, row.address, work, lists};
       p.smooth = smooth, p.scene = c.names(SlotRef::input(Scene)) ? c.handle(*e, SlotRef::input(Scene), {.part = 0}) : 0, p.casts = p.scene != 0, p.to = handle(out(StrandsLight));
+      p.shades = address(SlotRef::input(Shade, 0, StrandShades)), p.shade = handle(SlotRef::input(Shade, 0, StrandShadePicture));
+      const auto extent = shade_extent(all.shades);
+      p.per_texel[0] = 1.f / float(extent[0]), p.per_texel[1] = 1.f / float(extent[1]);
       if (pass == Args) { e->dispatch(c.pipelines[CsArgs], &p, sizeof p, bodies); break; }
       each([&](U k, const abi::StrandsBody& b) {
         p.body = k;
@@ -268,7 +274,7 @@ void record(RecordContext& c) {
         }
         else if (pass != First) e->dispatchIndirect(c.pipelines[pass == Seen ? CsSeen : CsWanted], &p, sizeof p, c.use(SlotRef::input(Bodies, std::int32_t(k), BodyHeadOf)), offsetof(abi::BodyHead, groups));
         else
-          for (U left = b.lamps; left; left &= left - 1) p.lamp = U(std::countr_zero(left)), e->dispatchIndirect(c.pipelines[CsFirst], &p, sizeof p, c.use(out(StrandsWorkOf)), k * sizeof(abi::StrandsWork) + kGroupsAt);
+          for (U left = b.lamps; left; left &= left - 1) p.lamp = U(std::countr_zero(left)), p.which = all.bodies[k].shade[p.lamp], e->dispatchIndirect(c.pipelines[CsFirst], &p, sizeof p, c.use(out(StrandsWorkOf)), k * sizeof(abi::StrandsWork) + kGroupsAt);
       });
       break;
     }
@@ -278,8 +284,10 @@ void record(RecordContext& c) {
       each([&](U k, const abi::StrandsBody& b) {
         p.body = k;
         const auto run = [&](Pipeline of) { e->dispatchIndirect(c.pipelines[of], &p, sizeof p, c.use(out(StrandsWorkOf)), k * sizeof(abi::StrandsWork) + kGroupsAt); };
-        for (U left = b.lamps; left; left &= left - 1) p.lamp = U(std::countr_zero(left)), run(CsLamp);
-        run(CsSky);
+        constexpr U at_once = 4;  // round.slang's kAtOnce
+        p.lamp = 0;
+        do run(CsRound);
+        while ((p.lamp += at_once) < U(std::popcount(b.lamps)));
       });
       break;
     }
@@ -326,6 +334,7 @@ std::shared_ptr<const FrameStrands> FrameStrands::of(const scene::FrameDescripti
   const double exposure = light::exposure(d.view->exposure_ev100);
   const U step = steps / 2;  // whose light it is, as of the surfaces beside them
   abi::StrandsHead& h = out->head;
+  h.try_seen = tried("PLD_SEEN", .004f), h.try_bow = tried("PLD_BOW", .2f), h.try_hide = tried("PLD_HIDE", 0);  // TRIAL
   h.width = width, h.height = height, h.perspective = eyes.front().perspective;
   for (U k = 0; k < abi::kWays; ++k) {  // strands.h.slang's wayOf
     const double z = 1 - (2. * k + 1) / abi::kWays, a = 2.399963230 * k, r = std::sqrt(std::max(1 - z * z, 0.));
@@ -334,15 +343,17 @@ std::shared_ptr<const FrameStrands> FrameStrands::of(const scene::FrameDescripti
   // Which lamps: those that give the most, where the first of the bodies that each lights stands.
   struct Asked { U lamp; light::LampRecord record; double much; };
   std::vector<Asked> lamps;
-  const auto place = [&](const Lines& l, U k) {
+  const auto place_from = [&](const Lines& l, U k, const scene::Vec3d& from) {
     const scene::Pose& p = at_step(l.pose, k);
     M34 m;
     for (std::size_t r = 0; r < 3; ++r) {
       for (std::size_t c = 0; c < 3; ++c) m[r][c] = p.turn[4 * c + r];
-      m[r][3] = p.at[r] - s.origin[r] + m[r][0] * l.origin[0] + m[r][1] * l.origin[1] + m[r][2] * l.origin[2];
+      m[r][3] = p.at[r] - from[r] + m[r][0] * l.origin[0] + m[r][1] * l.origin[1] + m[r][2] * l.origin[2];
     }
     return m;
   };
+  const auto place = [&](const Lines& l, U k) { return place_from(l, k, s.origin); };
+  const scene::Vec3d first = at_step(std::ranges::find_if(s.lines, [](const Lines& l) { return l.strand != 0; })->pose, step).at;
   for (U k = 0; k < s.lamps.size() && k < 64; ++k) {
     const scene::LampValue& v = s.lamps[k].value.at(step);
     if (!(v.strength > 0) || !(std::max({v.color[0], v.color[1], v.color[2]}) > 0)) continue;
@@ -358,7 +369,14 @@ std::shared_ptr<const FrameStrands> FrameStrands::of(const scene::FrameDescripti
   if (lamps.size() > abi::kLamps) lamps.resize(abi::kLamps);
   std::ranges::sort(lamps, {}, &Asked::lamp);
   h.lamps = U(lamps.size());
-  for (std::size_t k = 0; k < lamps.size(); ++k) h.lamp[k] = lamps[k].record, out->lamps.push_back(lamps[k].lamp);
+  for (std::size_t k = 0; k < lamps.size(); ++k) {
+    h.lamp[k] = out->still[k] = lamps[k].record, out->lamps.push_back(lamps[k].lamp);
+    light::LampRecord& l = out->still[k];
+    l.light = {};
+    if (l.kind != light::kRectangle && l.kind != light::kSphere) continue;
+    const auto at = scene::lamp_place(s, l.at.data());
+    for (std::size_t c = 0; c < 3; ++c) l.at[c] = float(at[c] - first[c]);
+  }
   for (const Lines& l : s.lines) {
     if (!l.strand) continue;
     if (l.copied) refuse(l, "copies of strands are not drawn yet");
@@ -383,6 +401,8 @@ std::shared_ptr<const FrameStrands> FrameStrands::of(const scene::FrameDescripti
     const auto own = inverse(in_scene);
     if (!own) continue;  // of no size: nothing of it shows
     put(b.scene, in_scene), put(b.own, *own);
+    const M34 still = at_time(.5, [&](U k) { return place_from(l, k, first); });
+    put(to.still[0], still), put(to.still[1], inverse(still).value_or(*own));
     b.scale = float(std::cbrt(std::fabs(determinant(in_scene))));
     const M34 eye = at_time(.5, [&](U k) {
       M34 m{};
@@ -413,7 +433,7 @@ std::shared_ptr<const FrameStrands> FrameStrands::of(const scene::FrameDescripti
         for (std::size_t x = 0; x < 12; ++x) of[x] = float((*back)[x / 4][x % 4]);
       to.own.push_back(of);
     }
-    for (U k = 0; k < lamps.size() && l.casts_shadows; ++k)
+    for (U k = 0; k < lamps.size(); ++k)
       if (b.lamps >> k & 1 && s.lamps[lamps[k].lamp].casts_shadows) to.shade[k] = ++out->shades;
     b.volumes = out->volumes, b.first = out->strands, b.first_group = out->groups;
     out->volumes += 2 * U(std::popcount(b.lamps)) + 4, out->strands += b.strands, out->groups += over(b.strands, 64), out->points += l.rows;
@@ -452,9 +472,10 @@ NodeRef add_strands(GraphBuilder& b, const scene::FrameDescription& d, U width, 
   std::vector<graph::Input> rows, bodies;
   for (const auto& w : all->works) rows.push_back(graph::Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
   for (const auto& body : all->bodies) bodies.push_back(graph::Input::of(add_body(b, d.scene3->lines[body.line])));
-  std::vector<graph::Input> casts;
+  std::vector<graph::Input> casts, shade;
   if (scene) casts.push_back(graph::Input::of(*scene));
-  return b.add(kStrands, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(width), Value::u32(height), Value::f32(kDrawnWidth), Value::u32(light_extent(all->volumes)[0]), Value::u32(light_extent(all->volumes)[1])}, {rows, bodies, casts});
+  if (all->shades) shade.push_back(graph::Input::of(add_shade(b, d, width, height)));
+  return b.add(kStrands, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(width), Value::u32(height), Value::f32(tried("PLD_DRAWN", kDrawnWidth)), Value::u32(light_extent(all->volumes)[0]), Value::u32(light_extent(all->volumes)[1])}, {rows, bodies, casts, shade});
 }
 
 void register_strands(Registry& r) {
@@ -462,6 +483,7 @@ void register_strands(Registry& r) {
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_strands: " + error); };
   const auto bytes = [](const char* name, U record) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record, gpu::Memory::Scratch, ""}; };
   require(r.add_form({kStrandsForm, {bytes("drawn", sizeof(abi::StrandsDrawn)), bytes("points", abi::kPointBytes), Component{"light", gpu::SlotKind::Texture, gpu::Format::RGBA16Float, gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc}, bytes("work", sizeof(abi::StrandsWork))}, ""}, &error));
+  require(r.add_form({kStrandShadeForm, {Component{"picture", gpu::SlotKind::Texture, gpu::Format::RG16Float, gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc}, bytes("shades", abi::kShadeBytes)}, ""}, &error));
   NodeKind k;
   k.id = kStrands;
   k.stage = Stage::Data;
@@ -470,8 +492,8 @@ void register_strands(Registry& r) {
     p.name = name, p.structure = Structure::Records, p.list = true;
     return p;
   };
-  k.inputs = {port("rows"), port("bodies"), port("scene")};
-  k.inputs[Bodies].structure = Structure::PerPixel;  // for the picture among its parts
+  k.inputs = {port("rows"), port("bodies"), port("scene"), port("shade")};
+  k.inputs[Bodies].structure = k.inputs[Shade].structure = Structure::PerPixel;  // for the picture among its parts
   const auto param = [](const char* name, ParamType type) {
     ParamDecl p;
     p.name = name, p.type = type;
@@ -488,10 +510,10 @@ void register_strands(Registry& r) {
   Implementation i;
   i.kind = i.id = i.group = kStrands;
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {kStrandsForm, "", {{rows::kForm}, {kBodyForm}, {rays::kSceneForm}}};
+  i.forms = {kStrandsForm, "", {{rows::kForm}, {kBodyForm}, {rays::kSceneForm}, {kStrandShadeForm}}};
   const auto first = shaders::first(), round = shaders::round(), picks = shaders::picks(), points = shaders::points();
   i.exec.modules = {first, round, picks, points};
-  for (const auto& [module, entry] : {std::pair{first, "csOpen"}, {first, "csSeen"}, {first, "csWanted"}, {first, "csArgs"}, {first, "csFirst"}, {round, "csLamp"}, {round, "csSky"},
+  for (const auto& [module, entry] : {std::pair{first, "csOpen"}, {first, "csSeen"}, {first, "csWanted"}, {first, "csArgs"}, {first, "csFirst"}, {round, "csRound"},
                                       {picks, "csPick"}, {picks, "csSum"}, {picks, "csList"}, {points, "csPoints"}})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("strands.") + entry});
   i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes.front()); };

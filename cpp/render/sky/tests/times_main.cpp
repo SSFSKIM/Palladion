@@ -140,7 +140,7 @@ TEST(Package, Times) {
       const auto it = f->others.find(node);
       return it == f->others.end() ? nullptr : it->second->context();
     };
-    ctx.time_each_pass = true;
+    ctx.time_each_pass = !std::getenv("PLD_NODES");  // TRIAL
     if (k % range == 0) resolver.forget(), last.clear();  // the range over again, and not what was kept of its last turn
     for (; known < resolver.asked().size(); ++known) last[resolver.asked()[known]] = k;
     std::erase_if(last, [&](const auto& of) { return of.second + 2 < k && (resolver.forget(of.first), true); });

@@ -7,8 +7,7 @@
 bool sentAt(StrandsWork* w, float3 row, out float3 at) {
     at = (row - w->from) / w->cell * w->per;
     if (any(at < w->least) || any(at > w->most)) return false;
-    const uint bit = bitOf(uint3(clamp(at, 0.0, float(kGrid) - 1.0)));
-    return (w->seen[bit >> 5] >> (bit & 31u) & 1u) != 0u;
+    return seenAt(w, at);
 }
 // How bright what has come round, of the volume and the one after it, makes a surface that faces `n`: by how much light there is and the mean of its ways.
 float sentOn(DescriptorHandle<Texture2D<float4>> t, DescriptorHandle<SamplerState> s, float2 perTexel, LightAt at, uint volume, float3 n) {

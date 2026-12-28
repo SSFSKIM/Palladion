@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "palladion/eval/tables.h"
+#include <cstdlib>
 #include "palladion/render/light/lamps.h"
 #include "palladion/render/strands/strands.h"
 
@@ -30,14 +31,15 @@ namespace palladion::render::strands {
 inline constexpr char kStrands[] = "engine.strands", kStrandsForm[] = "strands.v2";
 enum StrandsComponent : std::uint32_t { StrandsDrawnOf, StrandsPoints, StrandsLight, StrandsWorkOf };
 /// px: as fine as a coat's own grain is told from a coarser one's; the study has the pictures.
-inline constexpr float kDrawnWidth = 0.12f;
+inline constexpr float kDrawnWidth = 0.2f;
+inline float tried(const char* name, float as) { const char* s = std::getenv(name); return s ? std::strtof(s, nullptr) : as; }  // TRIAL
 
 namespace abi {
 inline constexpr std::uint32_t kLamps = 8, kProbes = 8, kCells = kGrid * kGrid * kGrid;
 struct StrandsHead {
   std::uint32_t bodies, lamps, width, height;
   float perspective;
-  std::uint32_t pad[3];
+  float try_seen, try_bow, try_hide;  // TRIAL
   light::LampRecord lamp[kLamps];
   float ways[kWays][4];
 };
@@ -88,14 +90,15 @@ static_assert(sizeof(ShareBody) == 96);
 /// The strands of a frame in a picture of it, from the description alone. Its records have no address yet.
 struct FrameStrands {
   /// Null where the frame has none. Throws std::invalid_argument for strands that it cannot draw, by what is wrong with them.
-  static std::shared_ptr<const FrameStrands> of(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, float drawn = kDrawnWidth);
+  static std::shared_ptr<const FrameStrands> of(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, float drawn = tried("PLD_DRAWN", kDrawnWidth));
 
   struct Body {
     abi::StrandsBody body{};
     std::uint32_t line = 0;               // of Scene3::lines
     std::uint32_t places = 0, looks = 0;  // of `works`; looks: UINT32_MAX for none
     std::vector<std::array<float, 12>> own;  // the body's `own` at each step of the shutter
-    std::array<std::uint32_t, abi::kLamps> shade{};  // of each lamp 1 + the shade's part of its picture, or 0: it throws none of it
+    float still[2][3][4]{};                  // its `scene` and `own`, counted from where the first of them stands
+    std::array<std::uint32_t, abi::kLamps> shade{};  // of each lamp 1 + the shade's part of its picture, or 0: it casts none
   };
   std::vector<Body> bodies;
   std::vector<std::shared_ptr<const eval::RowWork>> works;  // each once
@@ -103,6 +106,7 @@ struct FrameStrands {
   std::uint32_t strands = 0, groups = 0, volumes = 0;       // of all bodies; groups of 64 strands
   std::uint64_t points = 0;
   std::vector<std::uint32_t> lamps;  // which of the frame's head.lamp are
+  std::array<light::LampRecord, abi::kLamps> still{};  // and those, counted from there too and without their light: the same wherever the camera is
   std::uint32_t shades = 0;          // how many there are of all bodies and lamps
 };
 
@@ -116,9 +120,9 @@ graph::NodeRef add_strands(graph::GraphBuilder&, const scene::FrameDescription&,
 void register_strands(graph::Registry&);
 
 // ---- the shade that they throw ----
-/// What is left of each lamp's light at each depth behind each body (shaders/strands/shade.h.slang), where the lamp and the body cast shadows. Inputs: `bodies`, as
+/// What is left of each lamp's light, where the lamp casts shadows, at each depth in each body and behind it (shaders/strands/shade.h.slang). Inputs: `bodies`, as
 /// engine.strands has them.
-/// picture  R16Float
+/// picture  RG16Float: after the strands before it; and after what is solid under them too
 /// shades   StrandShade, of each body and each of kLamps
 inline constexpr char kStrandShade[] = "engine.strands.shade", kStrandShadeForm[] = "strands_shade.v1";
 enum StrandShadeComponent : std::uint32_t { StrandShadePicture, StrandShades };
@@ -134,7 +138,7 @@ void register_strands_shade(graph::Registry&);  // after register_strands and vi
 
 /// How open it is about a body: `open`, of open.h.slang's places, the mean of what its strands let through of all ways, and by which way more. Input: the body.
 inline constexpr char kStrandsOpen[] = "engine.strands.open", kStrandsOpenForm[] = "strands_open.v1";
-/// A view's engine.sky_light with the bodies that cast shadows in the way of it, in form view3d::kAroundForm. Inputs: the view's surfaces, that product, and of each
+/// A view's engine.sky_light with the bodies that cast shadows in the way of it, in the form that has. Inputs: the view's surfaces, that product, and of each
 /// such body its product and engine.strands.open.
 inline constexpr char kStrandsAround[] = "engine.strands.around";
 bool shuts_sky(const scene::FrameDescription&);
@@ -146,11 +150,13 @@ void register_strands_around(graph::Registry&);  // after register_strands and r
 /// Which pieces come into which tile of 8 px of the picture, the nearest first (shaders/strands/tiles.slang). Inputs: engine.strands and engine.solids.tiles.
 /// asked   words: what they ask of each tile of engine.solids
 /// tiles   StrandsTiles
-/// ranges  of each tile, from where to where its pairs are
+/// ranges  of each tile, from where to where its pairs are; then which tiles have any
 /// pairs   in order
 inline constexpr char kStrandTiles[] = "engine.strands.tiles";
 /// What they cover of each pixel in each quarter of the shutter, and send to it: view3d's lines_drawn.v1. Inputs: engine.strands, its tiles, and engine.solids.
 inline constexpr char kStrandsDrawn[] = "engine.strands.drawn";
+/// Its parameter `rounds`: eight bits of the order each.
+std::uint32_t rounds_for(std::uint32_t width, std::uint32_t height);
 enum StrandTilesComponent : std::uint32_t { StrandsAsked, StrandsTilesOf, StrandsRanges, StrandsPairs };
 void register_strands_tiles(graph::Registry&);  // after register_strands and view3d's ensure_strand_tiles_form
 

@@ -18,7 +18,7 @@ static const uint kOwnMoment = 1u << 4u;  // of the shutter's moments (rays::kMo
 struct StrandsHead {             // of the frame
     uint bodies, lamps;
     uint width, height;
-    float perspective; uint pad[3];
+    float perspective; float trySeen, tryBow, tryHide;  // TRIAL
     StrandLamp lamp[kStrandLamps];
     float4 ways[kStrandWays];    // wayOf(k, kWays)
 };
@@ -105,6 +105,10 @@ float4 lightIn(DescriptorHandle<Texture2D<float4>> t, DescriptorHandle<SamplerSt
 float3 mapped(float4 rows[3], float3 p) { return float3(dot(rows[0].xyz, p) + rows[0].w, dot(rows[1].xyz, p) + rows[1].w, dot(rows[2].xyz, p) + rows[2].w); }
 float3 turned3(float4 rows[3], float3 d) { return float3(dot(rows[0].xyz, d), dot(rows[1].xyz, d), dot(rows[2].xyz, d)); }
 uint bitOf(uint3 cell) { return cell.x + kGrid * (cell.y + kGrid * cell.z); }
+bool seenAt(StrandsWork* w, float3 at) {  // in cells
+    const uint bit = bitOf(uint3(clamp(at, 0.0, float(kGrid) - 1.0)));
+    return (w->seen[bit >> 5] >> (bit & 31u) & 1u) != 0u;
+}
 float skyLuma(float3 c) { return dot(c, float3(0.2627, 0.6780, 0.0593)); }
 
 // A strand that is `px` wide stands for itself where that is at least `least`; of the thinner ones only as many are drawn as are that wide together, the first

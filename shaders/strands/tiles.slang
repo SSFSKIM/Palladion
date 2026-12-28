@@ -1,5 +1,5 @@
 // The strands of a frame put into the picture's tiles (engine.strands.tiles, cpp's tiles.cpp): each piece into those that it can touch while the shutter is open
-// but for what lies behind all that is solid there (csMany counts, csSum says where, csPieces writes: always in one order); then one order of them all (csCount, csBefore, csPlace, eight bits at a time, as cpp/render/cells
+// but for what lies behind all that is solid there (csMany counts, and says how near what comes into each tile is, csSum says where, csPieces writes: always in one order); then one order of them all (csCount, csBefore, csPlace, eight bits at a time, as cpp/render/cells
 // has it) by the tile and by how far away it is there; and where each tile's begin and end (csRanges).
 import palladion.gpu.push;
 #include "tiles.h.slang"
@@ -14,7 +14,8 @@ struct Push {
     StrandPair* from;
     StrandPair* to;
     uint* counts;            // of each block of kBlock pairs each digit's, then each digit's sum
-    uint2* ranges;           // [tile]
+    uint2* ranges;           // [tile], then which have any
+    uint2* depths;           // [tile]: of what comes into it one over the distance, the most and the complement of the least, as they are kept
     uint width, height;
     uint shift, digits;      // which bits of a key; from where the sums begin in `counts`
 };
@@ -53,6 +54,11 @@ struct PieceTiles {
         return o;
     }
     static uint solidOf(int2 tile) { return uint(tile.y) * kStrandTile / kSolidTile * ((g.width + kSolidTile - 1u) / kSolidTile) + uint(tile.x) * kStrandTile / kSolidTile; }
+    // How near it is where it is nearest to the tile's middle.
+    float nearIn(int2 tile) {
+        const float along = len > 1e-6 ? saturate(dot((float2(tile) + 0.5) * float(kStrandTile) - middle, u) / (len * len)) : 0.5;
+        return lerp(near[0], near[1], along);
+    }
     bool touches(int2 tile) {
         return abs(dot((float2(tile) + 0.5) * float(kStrandTile), n) - across) <= reach && nearMost >= g.solids[solidOf(tile)].least * 0.9999;
     }
@@ -66,7 +72,13 @@ void csMany(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const PieceTiles p = PieceTiles.of(group.x * 128u + lane);
     uint own = 0u;
     [loop] for (int y = p.from.y; y <= p.to.y; ++y)
-        [loop] for (int x = p.from.x; x <= p.to.x; ++x) own += p.touches(int2(x, y)) ? 1u : 0u;
+        [loop] for (int x = p.from.x; x <= p.to.x; ++x) {
+            if (!p.touches(int2(x, y))) continue;
+            const uint tile = uint(y) * g.tiles->across + uint(x), near = asuint(p.nearIn(int2(x, y)));
+            if (g.depths[tile].x < near) InterlockedMax(g.depths[tile].x, near);
+            if (g.depths[tile].y < ~near) InterlockedMax(g.depths[tile].y, ~near);
+            ++own;
+        }
     InterlockedAdd(gsMany[0], own);
     GroupMemoryBarrierWithGroupSync();
     if (lane == 0u) g.counts[group.x] = gsMany[0];
@@ -84,7 +96,7 @@ void csPieces(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (own == 0u) return;
     uint to = g.counts[group.x];
     [loop] for (uint k = 0; k < lane; ++k) to += gsMany[k];
-    const float range = 1.0 / max(g.drawn->most - g.drawn->least, 1e-30), top = float((1u << deep) - 1u);
+    const float top = float((1u << deep) - 1u);
     [loop] for (int y = p.from.y; y <= p.to.y; ++y)
         [loop] for (int x = p.from.x; x <= p.to.x; ++x) {
             if (!p.touches(int2(x, y))) continue;
@@ -92,10 +104,11 @@ void csPieces(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             const SolidTile s = g.solids[its];
             const uint ask = (p.nearLeast < s.most ? ASKS_SOLID : 0u) | (s.veiled != 0u ? ASKS_VEIL : 0u);
             if ((g.asked[its] & ask) != ask) InterlockedOr(g.asked[its], ask);
-            const float along = p.len > 1e-6 ? saturate(dot((float2(x, y) + 0.5) * float(kStrandTile) - p.middle, p.u) / (p.len * p.len)) : 0.5;
-            // By one over the distance, which goes evenly on the picture.
-            const uint far = uint((1.0 - saturate((lerp(p.near[0], p.near[1], along) - g.drawn->least) * range)) * top);
-            const StrandPair pair = { (uint(y) * g.tiles->across + uint(x)) << deep | far, at };
+            // By one over the distance, which goes evenly on the picture, between the nearest and the farthest that comes into this tile.
+            const uint tile = uint(y) * g.tiles->across + uint(x);
+            const float most = asfloat(g.depths[tile].x), least = asfloat(~g.depths[tile].y);
+            const uint far = uint(saturate((most - p.nearIn(int2(x, y))) / max(most - least, 1e-30)) * top + 0.5);
+            const StrandPair pair = { tile << deep | far, at };
             if (to < g.tiles->room) g.to[to] = pair;
             ++to;
         }
@@ -195,7 +208,14 @@ void csRanges(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         const uint i = group.x * kBlock + k * 256u + lane;
         if (i >= n) return;
         const uint tile = g.from[i].key >> deep;
-        if (i == 0u || g.from[i - 1u].key >> deep != tile) g.ranges[tile].x = i;
+        if (i == 0u || g.from[i - 1u].key >> deep != tile) {
+            g.ranges[tile].x = i;
+            uint* some = someTiles(g.ranges, uint2(g.width, g.height));
+            uint to;
+            InterlockedAdd(some[0], 1u, to);
+            some[kSomeWords + to] = tile;
+            if (i == 0u) some[1] = 1u, some[2] = 1u;
+        }
         if (i + 1u == n || g.from[i + 1u].key >> deep != tile) g.ranges[tile].y = i + 1u;
     }
 }

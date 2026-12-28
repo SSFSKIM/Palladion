@@ -31,6 +31,12 @@ float3 turnedOn(StrandsBody* b, float3 d, float3 at) {
     return g.head->perspective != 0.0 ? float3(q.xy * at.z - at.xy * q.z, 0.0) : q;
 }
 
+// Whether a point is of another strand, or what is near it hides it from the eye.
+bool hiddenAt(StrandsBody* b, PointOf other, PointOf of, float3 toEye) {
+    const uint row = other.row & (1u << POINT_ON) - 1u;
+    return other.body != of.body || row / b->each != (of.row & (1u << POINT_ON) - 1u) / b->each || nearLets(unpackNear(b->near[row].lets), toEye) < g.head->tryHide;
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csPoints(uint3 t : SV_DispatchThreadID) {
@@ -58,8 +64,13 @@ void csPoints(uint3 t : SV_DispatchThreadID) {
     o.opens = q0.xy * over.x, o.middle = q1.xy * over.y, o.shuts = q2.xy * over.z;
     o.near = 1.0 / max(q1.z, 1e-6), o.goes = packHalf2(q1.z / q0.z - 1.0, q1.z / q2.z - 1.0);
     o.on = last ? 0u : 1u;
-    const uint bit = bitOf(uint3(clamp(at, 0.0, float(kGrid) - 1.0)));
-    if ((w->seen[bit >> 5] >> (bit & 31u) & 1u) == 0u) {  // the piece before it still ends here
+    if (!seenAt(w, at)) {  // the piece before it still ends here
+        *to = o;
+        return;
+    }
+    const float3 toEye = deep ? normalize(b->eye - p) : b->eye;
+    const float4 lets = lerp(unpackNear(b->near[row].lets), unpackNear(b->near[next].lets), on);
+    if (g.head->tryHide > 0.0 && nearLets(lets, toEye) < g.head->tryHide && (t.x == 0u || hiddenAt(b, g.points[t.x - 1u], of, toEye)) && (last || hiddenAt(b, g.points[t.x + 1u], of, toEye))) {
         *to = o;
         return;
     }
@@ -77,8 +88,7 @@ void csPoints(uint3 t : SV_DispatchThreadID) {
     float3 way = ta + on * (2.0 * bend + 3.0 * on * turn);
     const float size = length(way);
     way = size > 1e-20 ? way / size : float3(0, 0, 1);
-    const StrandPlace s = strandPlace(c, strandOf(b->roughness, b->tilt, b->specular), way, deep ? normalize(b->eye - p) : b->eye, toLight(colour),
-                                      lerp(unpackNear(b->near[row].lets), unpackNear(b->near[next].lets), on), lerp(unpackNear(b->near[row].cells), unpackNear(b->near[next].cells), on));
+    const StrandPlace s = strandPlace(c, strandOf(b->roughness, b->tilt, b->specular), way, toEye, toLight(colour), lets, lerp(unpackNear(b->near[row].cells), unpackNear(b->near[next].cells), on));
     const LightAt in = lightAt(at);
     const float2 texel = 1.0 / float2(float(g.columns) * float(kVolume.x), float(g.rows));
     const float3 scene = mapped(b->scene, p);

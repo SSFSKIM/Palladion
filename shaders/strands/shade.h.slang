@@ -1,5 +1,5 @@
 // The shade that a body of strands throws on what stands round it (shade.slang makes it, shares.slang reads it): for a lamp, what of its light has come through the
-// strands at each depth behind them, as seen from the lamp's middle, and as soft as the lamp is wide.
+// strands at each depth among them and behind, as seen from the lamp's middle, and as soft as the lamp is wide.
 //
 // Slices across the light's way, kShadeSide squared each and as wide each way as the body is there: kShadeIn of them evenly through the body, the first before all of it and the last behind; then
 // kShadeOut farther and farther behind, where nothing more stops the light and it only spreads.
@@ -67,8 +67,8 @@ StrandShade shadeOf(StrandsBody* b, BodyOf c, StrandLamp l) {
 }
 // How far aside the light of the lamp's rim crossed the depth `before`, for each of `wide`, of what comes to a place at the depth `at`.
 float asideBetween(StrandShade s, float before, float at) { return s.deep != 0.0 ? 1.0 / max(before, 1e-6) - 1.0 / max(at, 1e-6) : at - before; }
-// To be read, between slices; `p`: a place in the rows' space.
-float shadeAt(StrandShade s, DescriptorHandle<Texture2D<float>> t, DescriptorHandle<SamplerState> smooth, float2 perTexel, uint which, float3 row) {
+// To be read, between slices, at a place in the rows' space: after the strands before it, and after what is solid under them too.
+float2 shadesAt(StrandShade s, DescriptorHandle<Texture2D<float2>> t, DescriptorHandle<SamplerState> smooth, float2 perTexel, uint which, float3 row) {
     const float4 p = float4((row - s.cells.xyz) * s.cells.w, 1.0);
     const float depth = dot(s.z, p);
     if (s.on == 0u || depth <= s.from) return 1.0;
@@ -79,3 +79,4 @@ float shadeAt(StrandShade s, DescriptorHandle<Texture2D<float>> t, DescriptorHan
     const float2 in = clamp((at * 0.5 + 0.5) * side, 0.5, side - 0.5);
     return lerp(t.SampleLevel(smooth, (float2(shadeTexel(0u, low, which)) + in) * perTexel, 0.0), t.SampleLevel(smooth, (float2(shadeTexel(0u, low + 1u, which)) + in) * perTexel, 0.0), k - float(low));
 }
+float shadeAt(StrandShade s, DescriptorHandle<Texture2D<float2>> t, DescriptorHandle<SamplerState> smooth, float2 perTexel, uint which, float3 row) { return shadesAt(s, t, smooth, perTexel, which, row).x; }

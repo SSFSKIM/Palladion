@@ -9,4 +9,10 @@ struct StrandsTiles {
     uint groups[3], pad;             // of kBlock pairs, for the order's passes
 };
 struct StrandPair { uint key, piece; };  // the tile above, how far away it is there below; and its first point
+// The ranges, one for each tile, end with how many tiles have any, as a dispatch's arguments, and then with those.
+static const uint kSomeWords = 4u;
 uint2 strandTiles(uint2 size) { return (size + kStrandTile - 1u) / kStrandTile; }
+uint* someTiles(uint2* ranges, uint2 size) {
+    const uint2 all = strandTiles(size);
+    return (uint*)(ranges + all.x * all.y);
+}

@@ -6,7 +6,7 @@
 // comes through what is transparent there at four.
 //
 // The tile's 64 threads take 64 pieces at a time: each sets one of them up and says which of the pixels it touches; then each does one of the pixels, of which most
-// are touched by few of the 64.
+// are touched by few of the 64. csLay does the tiles that something comes into, csNone the others.
 import palladion.gpu.push;
 #include "tiles.h.slang"
 #include "../regions/solids.h.slang"
@@ -14,7 +14,7 @@ import palladion.gpu.push;
 struct Push {
     StrandPoint* points;
     StrandPair* pairs;
-    uint2* ranges;
+    uint2* ranges;      // of each tile, then which have any
     SolidAsked* asked;  // regions/solids.h.slang's, of all who ask
     uint width, height;
     SolidPixel* solid;
@@ -59,7 +59,7 @@ struct Laid {
 };
 groupshared Laid gsLaid[kAtOnce];
 groupshared uint gsTouch[kPixels][2];  // by which of them a pixel is touched
-groupshared uint gsOpen[2], gsMoves[2];
+groupshared uint gsOpen[2], gsMoves[2], gsShut[2];  // gsShut: a bit for each pixel that is closed
 
 // Sets the piece up as the i-th; `middle`: the tile's.
 void setUp(uint piece, uint i, float2 middle, uint turn) {
@@ -100,15 +100,27 @@ void setUp(uint piece, uint i, float2 middle, uint turn) {
         const float2 lineOf = float2(n0.y, way0.y) * at, per = float2(n0.x, way0.x), by = select(abs(per) < 1e-5, 1e-5, per);
         const float2 p = (low - lineOf) / by, q = (high - lineOf) / by, from = min(p, q), to = max(p, q);
         const int2 x = int2(clamp(float2(ceil(max(from.x, from.y) + half_ - 0.5), floor(min(to.x, to.y) + half_ - 0.5)), -1.0, float(kStrandTile)));
-        [loop] for (int j = max(x.x, 0); j <= min(x.y, int(kStrandTile) - 1); ++j) InterlockedOr(gsTouch[y * kStrandTile + uint(j)][i >> 5], 1u << (i & 31u));
+        [loop] for (int j = max(x.x, 0); j <= min(x.y, int(kStrandTile) - 1); ++j) {
+            const uint p = y * kStrandTile + uint(j);
+            if ((gsShut[p >> 5] >> (p & 31u) & 1u) == 0u) InterlockedOr(gsTouch[p][i >> 5], 1u << (i & 31u));
+        }
     }
 }
 
 [shader("compute")]
 [numthreads(kStrandTile, kStrandTile, 1)]
-void csLay(uint3 group : SV_GroupID, uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
-    const uint2 size = uint2(g.width, g.height), pixel = id.xy;
-    const uint2 range = g.ranges[group.y * strandTiles(size).x + group.x];
+void csNone(uint3 group : SV_GroupID, uint3 id : SV_DispatchThreadID) {
+    const uint2 size = uint2(g.width, g.height), range = g.ranges[group.y * strandTiles(size).x + group.x];
+    if (range.x < range.y || any(id.xy >= size)) return;
+    g.part0[id.xy] = 0.0, g.part1[id.xy] = 0.0, g.part2[id.xy] = 0.0, g.part3[id.xy] = 0.0, g.more[id.xy] = 0.0;
+}
+
+[shader("compute")]
+[numthreads(kStrandTile * kStrandTile, 1, 1)]
+void csLay(uint3 at : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint2 size = uint2(g.width, g.height), tiles = strandTiles(size);
+    const uint tile = someTiles(g.ranges, size)[kSomeWords + at.x];
+    const uint2 group = uint2(tile % tiles.x, tile / tiles.x), pixel = group * kStrandTile + uint2(lane % kStrandTile, lane / kStrandTile), range = g.ranges[tile];
     const SolidAsked standing = g.asked[pixel.y / kSolidTile * ((g.width + kSolidTile - 1u) / kSolidTile) + pixel.x / kSolidTile];
     const uint ask = standing.word;
     const bool inside = all(pixel < size);
@@ -129,12 +141,12 @@ void csLay(uint3 group : SV_GroupID, uint3 id : SV_DispatchThreadID, uint lane :
             veil[q] = it.x, lets[q] = it.y;
         }
     }
-    const float2 middle = (float2(group.xy) + 0.5) * float(kStrandTile), x = float2(pixel) + 0.5 - middle;
+    const float2 middle = (float2(group) + 0.5) * float(kStrandTile), x = float2(pixel) + 0.5 - middle;
     float4 openA = 1.0, openB = 1.0, behind = 0.0, away = 0.0;
     float3 light[4] = { float3(0.0), float3(0.0), float3(0.0), float3(0.0) };
     float most = inside ? 1.0 : 0.0;
     gsTouch[lane][0] = 0u, gsTouch[lane][1] = 0u;
-    if (lane < 2u) gsMoves[lane] = 0u, gsOpen[lane] = 0u;
+    if (lane < 2u) gsMoves[lane] = 0u, gsOpen[lane] = 0u, gsShut[lane] = 0u;
     GroupMemoryBarrierWithGroupSync();
     uint turn = 0u;
     [loop] for (uint from = range.x; from < range.y; from += kAtOnce) {
@@ -144,7 +156,7 @@ void csLay(uint3 group : SV_GroupID, uint3 id : SV_DispatchThreadID, uint lane :
         const bool moves = gsMoves[turn] != 0u;
         uint2 mine = uint2(gsTouch[lane][0], gsTouch[lane][1]);
         gsTouch[lane][0] = 0u, gsTouch[lane][1] = 0u;
-        [loop] while (any(mine != 0u) && most > 0.0) {
+        [loop] while (any(mine != 0u) && most > kClosed) {
             const uint i = mine.x != 0u ? firstbitlow(mine.x) : 32u + firstbitlow(mine.y);
             if (i < 32u) mine.x &= mine.x - 1u;
             else mine.y &= mine.y - 1u;
@@ -187,6 +199,7 @@ void csLay(uint3 group : SV_GroupID, uint3 id : SV_DispatchThreadID, uint lane :
             most = max(max(left.x, left.y), max(left.z, left.w));
         }
         if (most > kClosed) InterlockedOr(gsOpen[turn], 1u);
+        else InterlockedOr(gsShut[lane >> 5], 1u << (lane & 31u));
         GroupMemoryBarrierWithGroupSync();
         if (gsOpen[turn] == 0u) break;
         turn ^= 1u;

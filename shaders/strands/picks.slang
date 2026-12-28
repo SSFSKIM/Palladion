@@ -47,8 +47,7 @@ uint pointsOf(StrandsBody* b, StrandsWork* w, uint strand, out float wider) {
     [loop] for (uint k = 0; k < each; ++k) {
         const float3 p = placeOfRow(b, first + k), q = mapped(b->picture[1], p);
         if (!isPlace(p)) return 0u;
-        const uint bit = bitOf(uint3(clamp((p - h.from) / h.cell * h.per, 0.0, float(kGrid) - 1.0)));
-        seen = seen || (w->seen[bit >> 5] >> (bit & 31u) & 1u) != 0u;
+        seen = seen || seenAt(w, (p - h.from) / h.cell * h.per);
         const float2 on = q.xy / (deep ? max(q.z, 1e-6) : 1.0), u = on - before;
         if (k > 1u) { const float d = length(u - way); bent += d, most = max(most, d); }
         size += length(u), way = u, before = on;
@@ -56,7 +55,7 @@ uint pointsOf(StrandsBody* b, StrandsWork* w, uint strand, out float wider) {
     if (!seen) return 0u;
     // An arc of m rows that turn by d each lies d m m / 8 beside its chord.
     const float rows = float(each - 1u), d = max(bent / max(rows - 1.0, 1.0), 0.5 * most);
-    const float pieces = max(rows * sqrt(d / (8.0 * kBow)), min(size / kLongest, rows));
+    const float pieces = max(rows * sqrt(d / (8.0 * g.head->tryBow)), min(size / kLongest, rows));
     const bool short_ = size < 2.0 + 2.0 * frac(float(strand) * 0.61803399);  // px: of such a one nobody tells the middle from its ends
     return min(max(uint(ceil(min(pieces, 1e4))), short_ ? 1u : min(each - 1u, 2u)), min(kBetween * (each - 1u), 0x3fffu)) + 1u;
 }
