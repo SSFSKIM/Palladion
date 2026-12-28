@@ -418,12 +418,13 @@ bool before(uint i, uint j) {
     if (a.x.z != b.x.z) return a.x.z < b.x.z;
     return i < j;
 }
-/// A crumb of radius r near the heap or a wall lies on it: the cells hold what is by itself up to one of theirs above.
-float3 settled(float3 x, float r, uint mask) {
+/// A crumb of radius r near the heap or a wall lies on it: the cells hold what is by itself up to one of theirs above. slow: 1, it lies there, and half in the heap.
+float3 settled(float3 x, float r, uint mask, float slow) {
+    const float near = lerp(1.2, 2.8, slow) * G.h, over = lerp(.6, 0, slow) * r;
     float3 up;
     const float d = mixed(about(0, 5, x, mask, G.steps), 5, up, 3 * G.h), s = length(up), wall = mask != 0 ? wallFar(mask, G.steps, x) : 1e6;
-    if (wall < min(d, 1.6 * G.h)) return x - wayOut(mask, G.steps, x) * (wall - .8 * r);
-    return d < 1.6 * G.h && s > .3 ? x - up / s * (d / s - .5 * r) : x;
+    if (wall < min(d, near)) return x - wayOut(mask, G.steps, x) * (wall - .7 * r);
+    return d < near && s > .3 ? x - up / s * (d / s - over) : x;
 }
 /// Lone drops, each a ball, in an order that hangs on where they are alone. What is larger than a drop of water can be, since the cells are, flies as so many: the
 /// largest one a ball, the rest smaller and plainer, that part from it as it flies. P.a, P.b: behind which points and faces; P.c: how many each is.
@@ -443,10 +444,10 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         // As much in all as if each had its own share. What is of grains is seen as so many of them alike, that lie about its place as they always have.
         const bool grains_ = G.heap != 0;
         const uint name = grains_ ? asuint(grains(0)[i].name) : asuint(p.c[0]) >> 3;
-        const float r = grains_ ? mean * pow(float(parts_), -1. / 3) : mean * (p.free >= 1 ? .55 * pow(2.6, p.c[0]) : 1) * pow(whole, -1. / 3);
+        const float r = grains_ ? mean * (parts_ < 8 ? .85 : pow(float(parts_), -1. / 3)) : mean * (p.free >= 1 ? .55 * pow(2.6, p.c[0]) : 1) * pow(whole, -1. / 3);
         const uint mask = nearOf(0, of(p.x));
-        const float3 middle = grains_ ? settled(of(p.x), r, mask) : of(p.x);
-        const float age = p.free >= 1 ? max(p.c[1], 0) : 0, fast = length(of(p.v));
+        const float age = p.free >= 1 ? max(p.c[1], 0) : 0, fast = length(of(p.v)), slow = smoothstep(.6, .15, fast);
+        const float3 middle = grains_ ? settled(of(p.x), r, mask, slow) : of(p.x);
         const uint first = P.a + (kBall + 6 * (parts_ - 1)) * n;
         for (uint k = 0; k < kBall; k++) {
             float3 d = 0;
@@ -479,10 +480,10 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             way /= max(length(way), .3);
             // It parts at a tenth of the speed of the whole and more, and is stayed by the air within two cells.
             const float u = (.2 + .12 * fast) * (.4 + .6 * float(m) / float(parts_)), far = 2 * G.h, slower = exp(-age * u / far);
-            float3 x = of(p.x) + way * (grains_ ? .6 * G.h : far * (1 - slower));
+            float3 x = of(p.x) + way * (grains_ ? (parts_ < 8 ? .75 : 1) * G.h : far * (1 - slower));
             const float3 v = of(p.v) + (grains_ ? 0 : way * (u * slower));
-            const float s = r * (grains_ ? .7 + .6 * float(q.x >> 12) / 1048576 : pow(.62, float(m) / 3));
-            if (grains_) x = settled(x, s, mask);
+            const float s = r * (grains_ ? (parts_ < 8 ? .3 + .5 * float(q.x >> 12) / 1048576 : .6 + .5 * float(q.x >> 12) / 1048576) : pow(.62, float(m) / 3));
+            if (grains_) x = settled(x, s, mask, slow);
             const uint p0 = first + kBall + 6 * (m - 1);
             for (uint k = 0; k < 6; k++) {
                 float3 d = 0;

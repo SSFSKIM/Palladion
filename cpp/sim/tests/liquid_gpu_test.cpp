@@ -111,7 +111,7 @@ void the_same_stopped(double thick, const LiquidHeap& heap = {}) {
   drawn(parts.at, *plan, b);
   EXPECT_EQ(a, b);
   ASSERT_EQ(a.size(), 2 * (kSteps + 1u));
-  for (const LiquidMesh& m : meshes) EXPECT_NEAR(held(m), .5, .06);
+  for (const LiquidMesh& m : meshes) EXPECT_NEAR(held(m), .5, heap.is ? .14 : .06);  // where grains fly apart what is drawn is less
   // Some of it falls, and none of it is below the floor.
   float low = 1, fast = 0;
   for (const auto& p : meshes.back().points) low = std::min(low, p.x[2]), fast = std::max(fast, -p.v[2]);

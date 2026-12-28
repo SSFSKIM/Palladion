@@ -17,6 +17,11 @@ struct Grains : ISurfaceMaterial {
         const float3 color = at.base * max(1.0 + 1.6 * p.speckled * spot + 1.2 * p.stained * stain + 0.6 * p.speckled * clump, 0.15);
         const float bright = saturate((at.noise(float3(1.7 * often), 1, float3(0), 9) - 1.0 + 0.6 * p.glint) / (0.05 + 0.6 * p.glint));
         const float rough = lerp(p.rough, 0.2, bright);
-        return metalRough(saturate(color), 0.0, rough).withNormal(at.uneven(float3(often / 5.0), 2.2 * p.uneven * p.grain * 5.0, 5));
+        // Its skin isn't the same all over: here the grains lie loose, there they are packed; and it is a little wavy, a hand's breadth on.
+        const float loose = smoothstep(0.35, 0.7, at.noise(float3(5.0), 3, float3(0), 7)), high = p.uneven * p.grain;
+        const SpreadNormal fine = at.uneven(float3(often / 3.0), 4.0 * high * (0.3 + 0.7 * loose), 4), broad = at.uneven(float3(often / 36.0), 18.0 * high, 5, float3(0), 11);
+        SpreadNormal n;
+        n.direction = normalize(fine.direction) + normalize(broad.direction) - at.normal, n.spread = fine.spread + broad.spread;
+        return metalRough(saturate(color), 0.0, rough).withNormal(n);
     }
 };
