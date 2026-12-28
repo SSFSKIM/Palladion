@@ -52,7 +52,8 @@ They follow a stated grid today, and the 129 x 129 where `"auto"` is written, ne
 | Measured light, at most 65 each way | `cpp/eval/src/sent_light.cpp:38`, `:936`, `:1639` |
 | The range of colours by value, at most 33 | `cpp/eval/src/color_range.cpp:15`, `:87` |
 | What is in sight, at most 49 | `cpp/eval/src/sight.cpp:77`, `:79` |
-| Points for scripts, labels and rows on a thing | `cpp/eval/src/surface_points.cpp:13`, `cpp/eval/src/body_places.cpp:49` |
+| The points that the build's bakes take of a surface (`cpp/daemon/jobs/src/bakes.cpp:479`) | `cpp/eval/src/surface_points.cpp:13` |
+| Places in a body that its shader is examined at (`cpp/daemon/jobs/src/shader_stage.cpp:514`) | `cpp/eval/src/body_places.cpp:49` |
 | A ray that asks an image whether it lets light by; it finds u and v by the cell's number | `shaders/rays/let_by.slang:115` |
 | The number of a surface's places in a material's head | `cpp/render/materials/src/materials.cpp:947` |
 
