@@ -662,6 +662,50 @@ float spline(const Cells& cells, uint32_t x, uint32_t y, float a, float b, std::
   return mean;
 }
 
+// Integral over a sheared box aligned with the long row of the map back from the pixel. Integrate each column by
+// its exact overlap and read the short direction at that overlap's centre. Its area is the determinant, its slope
+// the regression of the second coordinate on the first. As coverage2d_sheet.slang, all operations in binary32.
+F4 sheet_at(std::span<const PlacedPicture> levels, bool colour, const RestPlace& p) {
+  F4 out{};
+  const uint32_t n = levels[0].place[SHEET_LEVELS];
+  float left = 1;
+  for (uint32_t j = 0; j < n && left > 0; ++j) {
+    const PlacedPicture& level = levels[j];
+    const auto real = [&](size_t at) { return std::bit_cast<float>(level.place[at]); };
+    float middle[2], dx[2], dy[2];
+    for (size_t i = 0; i < 2; ++i) {
+      const float a = real(PICTURE_TURN + i), b = real(PICTURE_TURN + i + 2);
+      middle[i] = (a * p.x + b * p.y) + real(PICTURE_FROM + i);
+      dx[i] = a * p.turn[0] + b * p.turn[1], dy[i] = a * p.turn[2] + b * p.turn[3];
+    }
+    const float u = dx[0] * dx[0] + dy[0] * dy[0], v = dx[1] * dx[1] + dy[1] * dy[1];
+    const size_t a = v > u ? 1 : 0, b = 1 - a;
+    const float square = std::max(u, v) + 0x1p-60f, per = inverse_root(square), length = square * per;
+    const float breadth = std::max(std::fabs(dx[0] * dy[1] - dx[1] * dy[0]) * per, length * (1.f / SHEET_RATIO));
+    const float share = j + 1 == n ? left : left * std::clamp(2.f * breadth - 2.f, 0.f, 1.f);
+    left -= share;
+    if (!(share > 0)) continue;
+    const float slope = (dx[0] * dx[1] + dy[0] * dy[1]) * inverse(square);
+    const float w = std::clamp(length, 1.f, 3.f * SHEET_RATIO), h = std::clamp(breadth, 1.f, 3.f);
+    const float low = middle[a] - .5f * w, high = middle[a] + .5f * w;
+    const float factor = share * inverse(w * h);
+    const Cells& cells = **level.kept;
+    if (!(middle[0] >= -32 && middle[1] >= -32 && middle[0] <= float(cells.width) + 32 && middle[1] <= float(cells.height) + 32 && std::isfinite(slope))) continue;
+    for (int x = int(std::floor(low)); float(x) < high; ++x) {
+      const float l = std::max(low, float(x)), r = std::min(high, float(x + 1));
+      const float y0 = middle[b] + slope * (.5f * (l + r) - middle[a]), lo = y0 - .5f * h, hi = y0 + .5f * h;
+      for (int y = int(std::floor(lo)); float(y) < hi; ++y) {
+        const uint32_t cx = uint32_t(a ? y : x), cy = uint32_t(a ? x : y);
+        if (cx >= cells.width || cy >= cells.height) continue;
+        const float weight = (factor * (r - l)) * (std::min(hi, float(y + 1)) - std::max(lo, float(y)));
+        for (uint32_t k = colour ? 0 : 3; k < 4; ++k) out[k] += weight * cell(cells.at(cx, cy, k));
+      }
+    }
+  }
+  for (float& c : out) c = std::clamp(c * kWhole, 0.f, 1.f);
+  return out;
+}
+
 // What a picture holds at a pixel, in its own light; an alpha alone in the fourth.
 std::array<float, 4> read(const PlacedPicture& p, uint32_t what, float x, float y) {
   const std::span<const uint32_t> w = p.place;
@@ -711,7 +755,8 @@ std::array<float, 4> read_lean(const PlacedPicture& p, uint32_t what, const Rest
   const Cells& cells = **p.kept;
   const std::array t{real(PICTURE_TURN), real(PICTURE_TURN + 1), real(PICTURE_TURN + 2), real(PICTURE_TURN + 3)};
   const Ellipse e = ellipse_of(through(at.turn, t));
-  const float n = std::clamp(std::ceil(e.most * .25f), 1.f, PICTURE_ALONG), m = std::clamp(std::ceil(e.least * .25f), 1.f, PICTURE_ACROSS);
+  const float reads = what & PICTURE_SHEET ? .5f : .25f;
+  const float n = std::clamp(std::ceil(e.most * reads), 1.f, PICTURE_ALONG), m = std::clamp(std::ceil(e.least * reads), 1.f, PICTURE_ACROSS);
   const float l = e.most * inverse(n), s = e.least * inverse(m);
   const float a = (l * l) * (1.f / 24), b = (s * s) * (1.f / 24), xx = e.x * e.x, yy = e.y * e.y;
   const auto held = [](float v) { return std::clamp(v, -.7f, .7f); };
@@ -905,7 +950,9 @@ static C4 paint_at(const Paint& p, const Paints& of, int px, int py, const Pixel
   const auto [x, y, turn] = place.at;
   if (p.kind() == PAINT_PICTURE) {
     const PlacedPicture& at = of.pictures[p.gradient];
-    auto v = place.leans ? read_lean(at, p.what, place.at) : read(at, p.what, x, y);
+    auto v = place.leans ? read_lean(at, p.what, place.at)
+             : p.what & PICTURE_SHEET ? sheet_at(of.pictures.subspan(p.gradient), p.what & PICTURE_COLOUR, place.at)
+                                      : read(at, p.what, x, y);
     if (p.what & PICTURE_INVERSE) v[3] = 1.f - v[3];
     for (size_t k = 0; k < 4; ++k) c[k] = fixed(v[p.what & PICTURE_COLOUR ? k : 3] * p.color[k]);
     return c;

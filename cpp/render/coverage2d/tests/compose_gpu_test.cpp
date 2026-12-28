@@ -31,6 +31,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/shaders/pld_coverage2d_control_shaders.h"
 #include "palladion/shaders/pld_overlay2d_control_shaders.h"
+#include "rest_scenes.h"
 #include "video_frames.h"
 #include "wire_file.h"
 
@@ -65,6 +66,16 @@ std::vector<Input> made() {
     b.overlay_step(std::move(draws));
     out.push_back({name, b.finish(), 1, size, std::cref(paths)});
   };
+  for (bool tinted : {false, true}) {
+    auto d = star(140, .2f, 0, 0, {1, 1, 1, 1}, 4);
+    auto content = scene::make_picture_content({star(18, .5f, 0, 0, {1, .2f, .3f, .8f}, 1), star(10, .2f, -5, 2, {0, 0, 1, 1}, 2)});
+    scene::paint_with(d, scene::make_soft_picture(content, {}, schema::Interpolation::Encoded, tinted),
+                      {1, 0, 0, 1, 0, 0}, tinted ? std::optional(scene::Vec4{.2f, .9f, .6f, 1.f}) : std::nullopt, .9f, false);
+    d.rest = testing::grid(8, 30, [](const testing::Point& p) {
+      return testing::Point{p[0] * (1.7 + .035 * p[0]) + .2 * p[1], p[1] * (.9 + .01 * p[0])};
+    });
+    one(tinted ? "sharp sheet, tinted" : "sharp sheet, coloured", {d}, {106, 76});
+  }
   std::vector<scene::Draw2> crowd;
   for (uint32_t i = 0; i < 48; ++i) {
     const float t = float(i);
@@ -731,7 +742,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
   for (const auto [front, bright] : {std::pair{true, false}, {false, false}, {true, true}, {false, true}}) {
     test::PicturesWorld world(*d, front ? fronted() : records());
     std::map<std::string, size_t> by;
-    size_t pictures = 0, parts = 0, wrong = 0;
+    size_t pictures = 0, parts = 0, wrong = 0, above = 0;
     std::string first;
     for (size_t at = 0; at < all.size(); at += 7) {
       const std::span<const Input> some = std::span(all).subspan(at, std::min<size_t>(7, all.size() - at));
@@ -747,7 +758,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
       };
       const auto store = std::make_shared<LayerStore>();
       const auto drawn = DrawnLayers::make(list, any, store->cells());
-      if (bright) EXPECT_TRUE(drawn->above());
+      above += drawn->above();
       const auto got = test::run_pictures(world, drawn, any, store);
       ASSERT_EQ(got.error, "") << some[0].name;
       ++by[got.member], parts += drawn->names().size();
@@ -772,6 +783,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
     for (const auto& [name, n] : by) std::printf(", \"%s\": %zu", name.c_str(), n);
     std::printf("}\n");
     EXPECT_EQ(wrong, 0u) << first;
+    if (bright) EXPECT_GT(above, 30u);  // a run whose frames have one draw each may have none past white
     EXPECT_GT(pictures, 60u);
     EXPECT_GT(parts, 0u);
     if (!front) EXPECT_GT(by["coverage2d.layers.records"], 0u);

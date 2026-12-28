@@ -1289,8 +1289,8 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       }
       if (shader && use->unit() != schema::PaintUnit::User)
         refuse(ir::code("PAINT_INVALID"), i, what + a + ", which is told where a point lies in the shape and in its box; its unit is User");
-      if (soft && use->unit() != schema::PaintUnit::User)
-        refuse(ir::code("PAINT_INVALID"), i, what + a + ", which lies where its source lies, in no box; its unit is User");
+      if (soft && use->unit() == schema::PaintUnit::Box)
+        refuse(ir::code("PAINT_INVALID"), i, what + a + ", which lies in no box; its unit is User or Rest");
       // Copies place one prepared paint in every row. A room's receiver
       // needs a different room-to-drawing transform for each placement.
       if (form && in_copies[i] && nodes->Get(of)->kind_as_FormPaint()->wide() != kNone)

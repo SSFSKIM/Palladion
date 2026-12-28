@@ -4010,11 +4010,12 @@ def RadialGradientEnd(builder):
 #
 # It lies where its source lies: the source's place is carried into the user's coordinates at every instant through the
 # nearest node above both (the user itself, where it holds the source), and its own Translation, turn about z (Angle) and
-# Scale and then PaintUse.place act after that, in the user's coordinates; its unit is User. A card in the world is a
-# sheet with coordinates of its own: what lies on it takes a source that does not as if the two sheets lay on one another,
-# wherever the card stands. The Opacity and LayerOpacity of the source and of the nodes above it, up to that nearest node,
-# multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a blend mode above the source
-# does not act on it.
+# Scale and then PaintUse.place act after that, in the user's coordinates (User). With Rest they take the source's own
+# coordinates to the net at rest instead, and the source's place acts on nothing but the light in it. A card in the world
+# is a sheet with coordinates of its own: what lies on it takes a source that does not as if the two sheets lay on one
+# another, wherever the card stands. The Opacity and LayerOpacity of the source and of the nodes above it, up to that
+# nearest node, multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a blend mode
+# above the source does not act on it.
 #
 # On a Path2D without a source, as the fill, one that is not inverse is painted whole, as far as it reaches. Such a path
 # has no box and takes no part in a layout.

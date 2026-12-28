@@ -28,6 +28,7 @@
 #include "palladion/scene/rest.h"
 #include "form.h"
 #include "wide.h"
+#include "sheet.h"
 #include "path_input.h"
 
 namespace palladion::render::coverage2d {
@@ -781,20 +782,38 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   const bool even = std::max(sx, sy) <= kUneven * std::min(sx, sy) && sx > 0 && sy > 0;
   // To 2^-20, so that no rounding of a map asks for a picture that nothing is seen of.
   const Box frame = net ? net->box : Box{0, 0, double(width), double(height)};
-  // At rest there are no pixels of the output's own to draw it on: a blur too narrow for cells of its own width, or none, is
-  // drawn in cells of the picture's own space, up to 1.4 of them a pixel there or twice that of hardly a blur, and read alike.
+  // At rest there are no pixels of the output's own to draw it on. A picture that the blur's own cells don't serve is, on a net that
+  // bends in the frame, a sheet, whose cells are as fine as each triangle asks (sheet.h), and on a plane that leans, bent there by a
+  // net or not, one picture laid as fine as its nearest part asks, of which each pixel reads all that it spans.
+  const bool leans = net && net->leans;
+  // A broad blur keeps cells of its own on a net, as long as they are few: by zero they would be arbitrarily finer than a pixel.
+  const auto few = [&] {
+    if (!(sx > 0 && sy > 0)) return false;
+    constexpr double around = 2 * (ir::kSoftTaps + kEmptyAround + 1);
+    const double w = ((*box)[2] - (*box)[0]) * ir::kSoftCells / sx + around;
+    const double h = ((*box)[3] - (*box)[1]) * ir::kSoftCells / sy + around;
+    return w * h <= std::min(0x1p22, std::max(0x1p18, 8. * width * height)) && std::max(w, h) <= 16384;
+  };
+  if (net && !leans && !few()) {
+    p.gradient = uint32_t(pictures.size());
+    if (!sheet(soft, *net, *back, *box, width, height, store, resources, pictures)) return everywhere();
+    p.what |= PICTURE_SHEET | PICTURE_KEPT | (soft.alpha ? 0 : PICTURE_COLOUR) | (use.inverse ? PICTURE_INVERSE : 0);
+    for (size_t k = 0; k < 3; ++k) p.color[k] = use.tinted ? d.color[k] * a : a;
+    return p;
+  }
+  // On a plane that leans, cells of the picture's own space, up to 1.4 of them a pixel there or twice that of hardly a blur.
   // No more of them than 2^23 for all that is seen: a floor's nearest row alone may show each as large as a pixel, so there
   // a blur whose own cells are finer than that is laid in these as well.
   const double rest = widths(m[0], m[1], m[2], m[3])[0] * (wide > 1.5 ? 1 : 2);  // cells of a pixel, to a unit
-  const double finest = !net ? 0 : [&] {
+  const double finest = !leans ? 0 : [&] {
     const Box all = widened(*box, ir::kSoftReach * sx, ir::kSoftReach * sy), in = mapped(*back, frame);
     const double x = std::min(all[2], in[2]) - std::max(all[0], in[0]), y = std::min(all[3], in[3]) - std::max(all[1], in[1]);
     return std::max({1 / rest, std::sqrt(std::max(0., x) * std::max(0., y) * 0x1p-23), std::max(x, y) / 60000});
   }();
-  const bool laid = net && (!(sx > 0 && sy > 0) || (net->leans && (!even || wide < ir::kSoftCells || std::min(sx, sy) / ir::kSoftCells < finest)));
+  const bool laid = leans && (!even || wide < ir::kSoftCells || std::min(sx, sy) / ir::kSoftCells < finest);  // no blur is not `even`
   const double share = net ? 1 : even ? std::round(std::clamp((wide - kKeptFrom) / (kKeptAlone - kKeptFrom), 0., 1.) * 0x1p20) * 0x1p-20 : 0;
   const bool colour = !soft.alpha, linear = colour && soft.light == schema::Interpolation::Linear;
-  p.what |= (colour ? PICTURE_COLOUR : 0) | (use.inverse ? PICTURE_INVERSE : 0);
+  p.what |= (colour ? PICTURE_COLOUR : 0) | (use.inverse ? PICTURE_INVERSE : 0) | (laid && net->within ? PICTURE_SHEET : 0);
   w[PICTURE_SHARE] = real(share);
   p.what |= share < 1 ? PICTURE_OWN : 0;
   w[PICTURE_READS] = 1;
