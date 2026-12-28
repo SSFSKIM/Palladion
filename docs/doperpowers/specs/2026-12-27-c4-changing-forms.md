@@ -82,6 +82,29 @@ Every look is a whole picture, but what the looks don't bracket stands still bet
 - **`tangent_zoom` against C9's own exact picture** (without its letters, which the trial has not): today 10.4 / 79, by pixel .37 / 8.9. The trial's exact picture is as far from C9's, .36 / 8.5, where the thick curve goes 1.1 px between two of the 64 instants that both are made of. Against the trial's own, of 1,024 instants: .09 / 2.8.
 - **The time that is left** goes less into looks than into finding the times: every pixel of a tile tests the tile's pieces. Fewer looks (one instead of two where nothing passes) made the processor's Vulkan a quarter faster and the card not at all. That is where the engine's kernel has room: the pieces are known by row already.
 
+## The engine's node
+
+Measured with the engine itself (`palladion master`, the shutter open all the frame) on an L4 that other jobs used too and whose clock wasn't held, about 2,000 MHz. `tangent_zoom` is 216 frames, 148 of them drawn. Seconds for the whole film, its encoding included:
+
+| | 8 even steps | **by pixel** | a drawn frame |
+|---|---|---|---|
+| `tangent_zoom`, 1920x1080 | .45 to .64 | **.98 to 1.02** | 3 to 4 ms more |
+| the same, 3840x2160 | 1.23 to 1.32 | **3.0 to 3.3** | 12 to 14 ms more |
+| `shear`, 1920x1080 | .53 to .58 | **.31 to .34** | faster |
+
+- **`tangent_zoom`, frame 40, against C9's exact picture** (letters left out): even steps rms 4.73, most 79, 374,088 pixels over 4 codes; by pixel rms .26, most 7.3, 74 pixels over 4.
+- **A frame alone and in its film** has the same bytes, at both sizes.
+- **The first film after a start** took 3.5 to 4.4 s at 1080p and 5.4 to 5.8 at 2160p: frames are drawn again until the rooms are learned, and kernels are compiled.
+- **Memory:** 1.1 GB for one frame at 1080p. In a film the loop draws several at once within what the card has left, 5 to 13 GB.
+- **What stands beside it:** `pld_coverage2d_moving_gpu_test` (against the mean light of 512 moments; what rests keeps its bytes; drawn again is the same), on a card and on the processor's Vulkan.
+
+Known, and left as it is:
+
+- **Two outlines that become one, or another number of them,** are drawn by the even steps for that part of the shutter.
+- **A frame has room for 2^28 looks (2 GB).** One that asks for more has fewer of each pixel, as many as fit whatever its pixels ask for (32 at 3840x2160 where all of them need many). `tangent_zoom` in 4K asks for 137 to 160 million, where its finest grid lies over the frame. Past 2^21 meetings of a piece with a tile, or 131,072 tiles in 8 parts, a frame has the even steps.
+- **How many groups a card starts by one indirect dispatch** isn't asked: `tangent_zoom` in 4K needs 270,000, which NVIDIA's cards take and one that stops at 65,535 doesn't.
+- **`palladion render` and `sheet`** draw flat packages by the renderer from before the frame loop, whose blur is the 8 steps still. Videos go by the loop.
+
 ## In front of 3D
 
 **Not built.** Such a frame has today's even steps. Worked out so far, with the engine's node there (2026-12-28):
