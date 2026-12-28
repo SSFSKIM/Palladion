@@ -594,10 +594,14 @@ float lampOpens(uint probes, Lamp l, uint lamp, uint part, Met m, Scattering s, 
     return open / float(n);
 }
 
-// What the lamps send on by a matte thing, of one of them, drawn by how much it would give.
+// All that a thing sends on of an even light, by the way that it is seen: its matte part and what it mirrors.
+float3 sendsOnBy(Lobe lobe) { return clamp(lobe.matte + lobe.reflected * lobe.bounces, 0.0, 1.0); }
+// What the lamps send on by a thing past the first, of one of them, drawn by how much it would give. What it mirrors of them counts as
+// if it were matte too: left out, each bounce would lose it, and a white room lit by many grows darker by all of them.
 float3 lampsBy(Met m, uint draw, uint moment, inout Numbers u) {
     const uint2 mine = g.frame->lights != 0u ? lampsThatLight(words() + g.frame->lights, draw) : uint2(~0u);
-    const Lobe lobe = lobeOf(m.s);
+    Lobe lobe = lobeOf(m.s);
+    if (STUDY(5)) lobe.matte = sendsOnBy(lobe);
     const float of = u.next().x;
     float sum = 0.0;
     uint which = ~0u;
@@ -632,7 +636,7 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u) {
     float3 comes = skyAlong(c, to) * met.through + facing * past, sends = met.before, at = m.from, along = to;
     for (uint k = step; k < (whole ? 24u : 4u) && met.far < (whole ? 1e6 : g.frame->reach); ++k) {
         const Met next = metAt(met, at, along, met.far * .3);
-        const float3 of = min(next.s.diffuse + next.s.f0, 1.0);
+        const float3 of = STUDY(5) ? sendsOnBy(lobeOf(next.s)) : min(next.s.diffuse + next.s.f0, 1.0);
         const float left = 1.0 - past, stays = left * max(of.r, max(of.g, of.b));
         // Of itself, and by its lamps: what is measured says that of what stands further off alone.
         if (left > 0.0) comes += sends * left * (next.s.emitted * thrown(met.draw, 1.0) + lampsBy(next, met.draw, moment, u));
