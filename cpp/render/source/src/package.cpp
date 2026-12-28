@@ -275,7 +275,7 @@ static std::uint64_t changing_points(const scene::FrameDescription& d) {
 // same half-shutter span in an eight-step description as in one of two moments: the graph decides again there.
 static std::string long_turn(const scene::FrameDescription& d, std::uint32_t width, std::uint32_t height,
                              const regions::ResourceFn& resources, MeshSpreads& meshes) {
-  constexpr double least = 45 * std::numbers::pi / 180;
+  constexpr double least = std::numbers::pi / 3 - 1e-6;  // 60 degrees, allowing for the poses' float rounding
   if (!d.scene3 || !d.view) return {};
   const auto reason = [](double angle, double radius) {
     if (radius * (1 - std::cos(angle / 2)) < 8) return std::string{};

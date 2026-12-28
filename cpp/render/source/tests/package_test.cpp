@@ -1267,7 +1267,7 @@ TEST_F(PackageTest, ALongBladeNeedsStepsBeforeATinyScrewDoes) {
     x.settings->shutter_steps = 8, x.settings->shutter_angle = 180;
     x.settings->output_width = 1920, x.settings->output_height = 1080;
   });
-  for (const auto& [radius, angle, steps] : {std::tuple{1., 120., 2u}, {20., 15., 2u}, {600., 25., 2u}, {8., 100., 2u}, {60., 100., 8u}}) {
+  for (const auto& [radius, angle, steps] : {std::tuple{1., 120., 2u}, {20., 15., 2u}, {500., 45., 2u}, {500., 60., 8u}, {8., 100., 2u}, {60., 100., 8u}}) {
     SCOPED_TRACE(::testing::Message() << radius << " px, " << angle << " degrees");
     eval::test::Package p;
     p.t().root = p.frames(2);
