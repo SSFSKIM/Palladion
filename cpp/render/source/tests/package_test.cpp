@@ -21,6 +21,7 @@
 #include "palladion/ir/look.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/coverage2d/frame_data.h"
+#include "palladion/render/coverage2d/moving.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/coverage2d/on_processor.h"
 #include "palladion/render/exprnodes/node.h"
@@ -1424,6 +1425,50 @@ TEST_F(PackageTest, TwoDimensionalFramesCarryTheirOverlaySections) {
   EXPECT_NE(moving->frameKey, held->frameKey);
   EXPECT_EQ(held->frameKey, again->frameKey);
   EXPECT_NE(held->contexts[0]->producers.overlay, again->contexts[0]->producers.overlay);
+}
+
+// A flat frame that moves while the shutter is open is one node's for the whole of it, on Vulkan and where the preset has its line; one that
+// holds still is a sharp frame's graph, and pays nothing.
+TEST_F(PackageTest, AFlatFramesWholeShutterIsOneNodes) {
+  const auto flat = std::make_shared<SceneWorkers>(flat_scene()), layered = std::make_shared<SceneWorkers>(moving_layer(false));
+  for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+    SCOPED_TRACE(gpu::className(c));
+    auto device = gpu::trace::TraceDevice::running(c);
+    loop::Engine engine(*device, {});
+    Parts parts;
+    parts.overlay = "coverage2d";
+    const auto usual = make_registry(c, parts);
+    const auto blurred = c == gpu::DeviceClass::VulkanCore ? add_two_views(*usual) : usual;
+    const auto kinds = [&](const std::shared_ptr<SceneWorkers>& of, std::int64_t frame, const graph::RegistrySnapshot& r, bool by_steps = false, Kept whose = Kept::Worlds) {
+      const auto preset = make_preset("preview", r, *device, [&](schema::PresetT& p) {
+        p.settings->shutter_steps = 8, p.settings->shutter_angle = 360;
+        for (auto& line : p.class_preferences)
+          if (by_steps && line->node == render::coverage2d::kMovingKind) line->implementations.clear();
+      });
+      PackageSource source(of, {frame}, std::make_shared<const graph::RegistrySnapshot>(r), preset, engine.residents(), {{graph::OutputKind::Rgba8}, false, false, c == gpu::DeviceClass::VulkanCore},
+                           ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, whose);
+      const auto made = source.describe(0, 0);
+      EXPECT_EQ(made->refusal, "");
+      std::map<std::string, int> out;
+      if (made->graph)
+        for (const auto& n : made->graph->nodes()) ++out[n.kind->id];
+      return out;
+    };
+    const auto moves = kinds(flat, 1, *blurred);
+    if (c == gpu::DeviceClass::VulkanCore) {
+      EXPECT_EQ(moves.count(render::coverage2d::kMovingKind) ? moves.at(render::coverage2d::kMovingKind) : 0, 1);
+      EXPECT_FALSE(moves.contains("engine.overlay2d"));
+      const auto kept = kinds(layered, 6, *add_kept_layers(*blurred), false, Kept::All);
+      EXPECT_TRUE(kept.contains(render::coverage2d::kMovingKind) && !kept.contains("engine.layer2d") && !kept.contains("engine.parts2d"));
+    } else {
+      EXPECT_FALSE(moves.contains(render::coverage2d::kMovingKind));
+    }
+    const auto steps = kinds(flat, 1, *blurred, true), still = kinds(flat, 8, *blurred);
+    EXPECT_FALSE(steps.contains(render::coverage2d::kMovingKind));
+    EXPECT_GT(steps.at("engine.overlay2d"), 1);
+    EXPECT_FALSE(still.contains(render::coverage2d::kMovingKind));
+    EXPECT_EQ(still.at("engine.overlay2d"), 1);
+  }
 }
 
 // Every kind that is there on a class is named by the preset, kept layers with the frame's own parts too.
