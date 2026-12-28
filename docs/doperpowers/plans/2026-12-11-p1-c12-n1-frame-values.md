@@ -417,7 +417,7 @@ A relief of 980,000 triangles and 60 rocks under one sun with shadows, all of it
 
 A frame's memory at 4K goes from 3.6 to 2.4 GB. With light from all round most of the rest is what surfaces mirror, which reads what the shaders made.
 
-The scene is `perf/workloads/still_paint/scene.py`, timed by `pld-frame-stages rate`.
+The scene is `perf/workloads/still_paint/scene.py`, timed by `pld-frame-stages rate`. On the fifty-fifth (`c57196f986`, 2026-12-29, an L4 shared with other jobs) with the change and without it: 8 plain steps at 1080p 50.4 to 18.8 ms, two runs of each within 0.2, and the same bytes in six cases.
 
 **A number can take a thing away.** What is found once holds only while nothing but paint follows the numbers. A copy is not drawn where a number that its shader needs is infinite or missing. Its own numbers are read once a frame, so it is there at every step or at none. Once they are read at every step (`Copied::numbers`, `visual/copy-time`) they count into `places`, unless the shader may be told anything: every row can be there and a formula still divide by zero at one step, which only the device knows.
 
