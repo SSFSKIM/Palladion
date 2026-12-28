@@ -65,7 +65,11 @@ def now(values, what: str, later: float = 0.0, instead: Mapping | None = None) -
     a = np.asarray(values, dtype=object)
     try:
         with np.errstate(all="ignore"):
-            out = [float(ev.value(v, None)) if isinstance(v, X.Expr) else float(v) for v in a.reshape(-1)]
+            of = [v for v in a.reshape(-1)]
+            try:
+                out = [float(ev.value(v, None)) if isinstance(v, X.Expr) else float(v) for v in of]
+            except RecursionError:  # somebody who leans on one who leans on something is a long sum
+                out = [float(ev.long(v)) if isinstance(v, X.Expr) else float(v) for v in of]
     except _ValueUnknown as e:
         raise DiagnosticError(CODE, f"{what} is not known at this line of the script: {e}. `.live` reads it as the film has it",
                               *X.call_site()) from None
@@ -94,7 +98,7 @@ def once(key, make):
         return make()
     from . import holding
 
-    key = key, getattr(_script(), "ahead", None), tuple((h.nth, h.bare, h.foreseen, *map(str, h.asked)) for h in holding.all_held() if h.bare or h.asked or h.foreseen) if holding._ANY[0] else ()
+    key = key, getattr(_script(), "ahead", None), tuple((h.nth, h.bare, h.foreseen, h.leans(), *map(str, h.asked)) for h in holding.all_held() if h.bare or h.asked or h.foreseen or h.leans()) if holding._ANY[0] else ()
     if key not in kept:
         kept[key] = make(), make  # which holds on to what the key names by its id
     return kept[key][0]
@@ -158,7 +162,7 @@ def as_left(value, state) -> float:
 
 @functools.cache
 def _reader():
-    from palladion.plot.regions import _AtBase  # which imports half the library
+    from palladion.plot.regions import _TIMED, _AtBase, _prop_named  # which imports half the library
 
     class Now(_AtBase):
         """What an expression reads, as the plays before this line left it: values, joints, the place of a figure, and the box
@@ -177,13 +181,51 @@ def _reader():
             v = super().value(e, frame)
             return v + self.later if e.op == X.Op.Time else v
 
+        def long(self, e):
+            """`value` of one that has more in it one after the other than Python goes down: what each needs is worked out before it."""
+            todo, begun = [e], set()
+            while todo:
+                x = todo[-1]
+                if id(x) in self.memo:
+                    todo.pop()
+                    continue
+                if (need := next((a for a in self._needs(x) if id(a) not in self.memo), None)) is None:
+                    self.memo.setdefault(id(x), self.value(x, None))
+                    begun.discard(id(x))
+                    continue
+                if id(need) in begun:
+                    raise RecursionError
+                begun.add(id(x))
+                todo.append(need)
+            return self.memo[id(e)]
+
+        def _needs(self, e):
+            """What the value of an expression is made of, one after the other, as far as it is."""
+            if e.op in (X.Op.Loop, X.Op.LoopResult) or self.when is not None and e.op in _TIMED:
+                return
+            if e.op == X.Op.Select:
+                yield e.args[0]
+                yield e.args[1] if self.memo[id(e.args[0])] != 0 else e.args[2]
+            elif e.op != X.Op.Read:
+                yield from (a for a in e.args if not a.has_loop)
+            elif (t := e.owner).channel == "property" and not t.captured and t not in self.instead and not {"_at_rest", "_says_now"} & t.node.__dict__.keys():
+                name = _prop_named(t.node, t.property).name
+                v = t.node.current(name) if self.other is None else self.other(t.node, name)
+                c = v[t.component] if isinstance(v, (tuple, list, np.ndarray)) else v
+                if isinstance(c, X.Expr):
+                    self.held.append(c)
+                    yield c
+
         def _read(self, target, frame):
             if target in self.instead:
                 return np.float64(self.instead[target])
             if target.channel == "property" and "_at_rest" in target.node.__dict__:
                 return np.float64(target.node._at_rest[target.component])
             if target.channel == "property" and "_says_now" in target.node.__dict__:  # what the film finds out frame by frame, as the script has it
-                return np.float64(target.node._says_now()[target.component])
+                said = self.__dict__.setdefault("said", {})
+                if id(target.node) not in said:
+                    said[id(target.node)] = target.node._says_now()
+                return np.float64(said[id(target.node)][target.component])
             if target.channel == "property":
                 return super()._read(target, frame)
             if target.channel == "rig_number":  # what a solid figure's rig says of a part of it (`figures.stage`)
@@ -211,7 +253,8 @@ def _reader():
                     stands[id(h)] = h._world_now()
                 return np.float64(stands[id(h)][row, col])
             if self.state is not None:
-                h = self.state.answer(h, "get_center") or h
+                there = self.state.answer(h, "get_center")
+                h = h if there is None else there  # whose truth is whether anything is in it, which takes going through all of it
             v = _world(h, target.component) if target.channel == "world" else _box_component(h, target.channel, target.component)
             if isinstance(v, X.Expr):
                 self.held.append(v)

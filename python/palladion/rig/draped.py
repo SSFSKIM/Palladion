@@ -274,8 +274,10 @@ class Drapes:
         from .contact import capsules
 
         found = capsules(over.a.it.get_family(), 0.0)
+        if not found:  # it may come on the scene later
+            found, self.__dict__["_ridges_off"] = capsules(over.a.it.get_family(), 0.0, off=True), True
         if not found:
-            raise ValueError(f"drapes: {over.a.it!r} is nothing that hangs could lie on: it draws no outline, or nobody has put it on the scene. Say two places on it")
+            raise ValueError(f"drapes: {over.a.it!r} is nothing that hangs could lie on: it draws no outline. Say two places on it")
         from .contact import at_first
 
         far = lambda c: (at_first(c.a[0] - c.b[0], 0.0)) ** 2 + (at_first(c.a[1] - c.b[1], 0.0)) ** 2  # noqa: E731
@@ -413,7 +415,31 @@ class Drapes:
 
         return all_of
 
+    def _hand_over(self) -> None:
+        real = self._itself
+        if real.__dict__.pop("_ridges_off", False):
+            from .contact import capsules
+
+            for over in (o for d in real._strands.values() for o in d.over if o.b is None and o.wide is None):
+                if not capsules(over.a.it.get_family(), 0.0):
+                    raise ValueError(f"drapes: {over.a.it!r} is nothing that hangs could lie on: nobody has put it on the scene. Say two places on it")
+            real._unsettled = True
+        super()._hand_over()
+
     # -- the hands that have hold of it ------------------------------------------------------
+    def _lets_go(self, pose, among):
+        """A pose by which a hand holds something else, or nothing, has it let go of an end of cloth too that some pose had it take hold of (`among`, or before): whichever of them was made first."""
+        ends = {c[0] for p in (self._itself._said, *among) for c in p if c[1] == "grips"}
+        free = {(hand, "grips"): 0.0 for hand, what in pose if hand in ends and isinstance(what, tuple) and what[0] == "holds" and pose[hand, what] and (hand, "grips") not in pose}
+        return pose | type(pose)(free, pose.of, pose.figure) if free else pose
+
+    def _spelled(self, moments: list) -> list:
+        poses = [m.pose for m in moments]
+        return super()._spelled([m._replace(pose=self._lets_go(m.pose, poses)) for m in moments])
+
+    def _placed_whole(self, pose) -> Mapping:
+        return super()._placed_whole(self._lets_go(pose, ()))
+
     def _gripping(self, name: str) -> list[tuple]:
         """The hands that some pose has had take hold of a joint of a strand: whose, which, which joint, the number that says so, and how much room there is in it for cloth, in the scene."""
         return [(of.it, hand, j, code, _room(of.it, hand)) for of, hand, j, code in self._strands[name].hands]

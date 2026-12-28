@@ -27,23 +27,23 @@ from palladion import expr as X
 from palladion.ir import schema_fb as fb
 from palladion.mobject.copying import SHADOW
 from palladion.mobject.handle import Mobject
-from palladion.mobject.sides import gone_round
+from palladion.mobject.sides import gone_by_now, gone_round
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
 from palladion.timeline.stepped import Stepped
 
 from .drawn import One
-from .edge import NEAR, fair
+from .edge import NEAR, fair, may_be_ears
 from .face import ACROSS, AHEAD, CORNERS
-from .form import Turn, leaning
+from .form import Form, Turn, leaning
 from .head import ASLANT, LAGS, Acting, Does, Face, Spot, held_to
-from .meets import Lies, Painted, Whole, drawn_back, met, out_of_sight, painted, returning, toward
+from .meets import Lies, Painted, Whole, drawn_back, looks, met, out_of_sight, painted, returning, toward
 from .neck import ALONG, BENDS, Stand, UnderJaw
 from .points import Place
-from .reads import Pair, held, hold, place_of, write
+from .reads import Pair, _script, held, hold, place_of, write
 from .skeleton import SIDES, _list
 from .spring import Spring
-from .twins import Along, back, large, nearest, onto, pairs
+from .twins import Along, back, large, nearest, onto, pairs, whole_pairs
 from .uncovers import drawn, uncovers
 from .view import Beside, Kept, Own, View, from_there
 
@@ -94,6 +94,7 @@ class Head(Acting):
     _farther = 1.0  # or the hair of two views would not be at one angle where they change
     #: How far round it, and over it, the camera has gone in the world; and how much of that its drawings show.
     _seen_from = _shown_from = None
+    _from_line = False  # whether the first of these is what a line of the script has it go by (`_settle`)
 
     def __init__(self, *views, body: Mobject | None = None, back: Mobject | None = None, collar=None, follows: float | None = None, bends: float | None = None, mirrored: bool = True,
                  alive: float | None = None, key: str | None = None, **layer):
@@ -211,8 +212,23 @@ class Head(Acting):
         seen = gone_round(self, camera) if self._shows_sides else None
         if seen is None and self._seen_from is None:
             return
-        self._seen_from, self._unsettled = seen, True
+        self._seen_from, self._from_line, self._unsettled = seen, False, True
         self._settle()
+
+    def _settle(self) -> None:
+        """What a line of the script reads of it, or has it do, is of what is seen from where the camera is by then: two values that the script knows and the film
+        never asks for, as the scene is handed over with its camera (`_seen_by`)."""
+        real = self._itself
+        if _script() is not None and (real._seen_from is None or real._from_line):  # else the scene has been handed over
+            by = gone_by_now(real) if real._shows_sides else None
+            if (by is None) != (real._seen_from is None):
+                if by is not None and "gone round" not in real._does:
+                    real._does["gone round"] = real._own(Pair())
+                real._from_line, real._seen_from = by is not None, None if by is None else tuple(real._does["gone round"].node.read("value", i) for i in (0, 1))
+                real._unsettled = True
+            if by is not None:
+                real._does["gone round"].node._says_now = lambda: gone_by_now(real) or by
+        super()._settle()
 
     def _lamp(self, how) -> Callable | None:
         """What lights its body stays in the world too."""
@@ -558,9 +574,12 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
     # The inside of the hair, which nobody drew, is larger than some hair, and goes with all of that.
     paths = {k: {what: [(how, n, (lies[k][how], h, shape)) for how in lies[k] if _part(how) == what for n, (h, shape, *_) in enumerate(seen[k].view._as.art[how])
                         if not seen[k].view._inside(h)] for what in ("head", "hair")} for k in (i, j)}
-    twins = {k: {what: pairs(*([p for *_, p in paths[n][what]] for n in (k, other)), LIKE * float(seen[k].view.form.radii[0])) for what in paths[k]} for k, other in ((i, j), (j, i))}
-    # An ear on the far side goes in behind the cheek, however far over the head it lies.
     skins = {k: _skin(paths[k]["head"]) for k in (i, j)}
+    # What lies as far out as hair and is nothing but ears has no shape of its own on which they would lie.
+    base = {k: {"head": True, "hair": not _are_ears(paths[k], skins[k], seen[k].view.form)} for k in (i, j)}
+    twins = {k: {what: pairs(*([p for *_, p in paths[n][what]] for n in (k, other)), LIKE * float(seen[k].view.form.radii[0]), (base[k][what], base[other][what])) for what in paths[k]}
+             for k, other in ((i, j), (j, i))}
+    # An ear on the far side goes in behind the cheek, however far over the head it lies.
     aside = {k: {what: [] if skins[k] is None else _ears_there(ears[k], paths[k], what, twins[k][what], skins[k]) for what in paths[k]} for k in (i, j)}
     # What both draw by itself goes from the one to the other by itself, and the rest is laid on the rest without it.
     own = {id(paths[k][what][n][2][1]) for k in twins for what, them in twins[k].items() for n in (*them, *aside[k][what])}
@@ -569,6 +588,8 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
     if (nose := _nose(seen, lies, parts, i, j)) is not None:
         marks.append(nose)
     founds = {what: met(parts[i][what], parts[j][what], marks if what == "head" else ()) if what in both else None for what in PARTS}
+    if founds["hair"] is None and twins[i]["hair"]:  # all that both have so far out goes by itself, on the head
+        founds["hair"] = founds["head"]
     for what, found in founds.items():
         for k, other, way in ((i, j, 1), (j, i, -1)):
             for how in (h for h in lies[k] if _part(h) == what):
@@ -586,18 +607,19 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
                     whole = any(p.use is not None for _, p in those)  # what has a picture in it goes as one, else each path by itself
                     hidden = drawn_back(head.half(painted(those), way), head.laid.outline) if whole else None
                     on = [_skin_of(lies[n]) for n in (k, other)]
-                    skins = [lies[n][h] for n, h in zip((k, other), on)]
-                    out[k == i][how] = goes, _ = returning(lies[k][how], skins, head, way, about, hidden), ((False, how), (False, on[0]), (True, on[1]))
+                    roots = [lies[n][h] for n, h in zip((k, other), on)]
+                    out[k == i][how] = goes, _ = returning(lies[k][how], roots, head, way, about, hidden), ((False, how), (False, on[0]), (True, on[1]))
                     if not whole:
-                        back([(lies[k][how], h, shape) for h, shape, *_ in seen[k].view._as.art[how]], goes, skins, head, way)
+                        back([(lies[k][how], h, shape) for h, shape, *_ in seen[k].view._as.art[how]], goes, roots, head, way)
     # What is stiff goes over whole into the same of the other, or with the head where that has none.
     stiff = {k: {how: np.concatenate([lies[k][how].there(shape.points) for _, shape, *_ in seen[k].view._as.art[how]]) for how in lies[k] if _part(how) == "stiff"} for k in (i, j)}
+    same = whole_pairs(*([(at, looks(seen[k].view._as.art[how][large([(None, h, shape) for h, shape, *_ in seen[k].view._as.art[how]])][0])) for how, at in stiff[k].items()] for k in (i, j)),
+                       LIKE * float(seen[i].view.form.radii[0]))
+    likes = {i: {[*stiff[i]][a]: [*stiff[j]][b] for a, b in same}, j: {[*stiff[j]][b]: [*stiff[i]][a] for a, b in same}}
     for k, other, way in ((i, j, 1), (j, i, -1)):
         for how, at in stiff[k].items():
             about = np.concatenate([shape.points for _, shape, *_ in seen[k].view._as.art[how]])
-            middle = lambda p: (p.min(0) + p.max(0)) / 2  # noqa: E731
-            its = min(stiff[other], key=lambda h: float(np.linalg.norm(middle(stiff[other][h]) - middle(at))), default=None)  # noqa: B023
-            if its is not None:
+            if (its := likes[k].get(how)) is not None:
                 out[k == i][how] = toward(lies[k][how], lies[other][its], Whole(at, stiff[other][its], (about, np.concatenate([shape.points for _, shape, *_ in seen[other].view._as.art[its]]))), way, about), ((True, its),)
             else:
                 head = founds["head"]
@@ -612,7 +634,7 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
                 by = nth, lie, lies[other][there], *own.onto(its)
                 goes.put(*by)
                 puts[k, (how, nth)] = goes, *by
-            for n, by in onto([p for *_, p in paths[k][what]], {*twins[k][what], *aside[k][what]}, founds[what], way, edges, DRAWN * float(seen[k].view.form.radii[0]), what == "hair").items():
+            for n, by in onto([p for *_, p in paths[k][what]], {*twins[k][what], *aside[k][what]}, founds[what], way, edges, DRAWN * float(seen[k].view.form.radii[0]), what == "hair", base[k][what]).items():
                 how, nth, _ = paths[k][what][n]
                 out[k == i][how][0].alone[nth] = by
                 if what == "hair":
@@ -626,7 +648,7 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
                     to = Along((mine := like[0]).line, (mine.line + mine.along(like[1])[0]) / 2)(behind)
                 else:
                     to = nearest(head.laid.outline, head.half(behind, way))
-                goes.comes(nth, shape.points, lie, lies[other][there], to, head, way)
+                goes.comes(nth, shape.points, lie, lies[other].get(there), to, head, way)  # a `Returning` has none of the other's
     # What lies behind the cheek in the one and before it in the other comes out from behind it.
     if both := [((i, paths[i][what][n][:2]), (j, paths[j][what][m][:2])) for what, them in twins[i].items() for n, (*_, m) in them.items()]:
         alike, order = {key: n for n, pair in enumerate(both) for key in pair}, {i: [], j: []}
@@ -690,6 +712,13 @@ def _skin(them: Sequence) -> int | None:
     """Which of the drawings on a head is that of its skin: the largest on the head itself. Hair that lies close may be larger."""
     own = [n for n, (how, *_) in enumerate(them) if how == (1.0, False, None)]
     return own[large([them[n][2] for n in own])] if own else None
+
+
+def _are_ears(paths: Mapping[str, Sequence], skin: int | None, form: Form) -> bool:
+    """Whether the largest of what lies as far out as hair may be an ear."""
+    if not (them := [(how[0], h, shape) for how, _, (_, h, shape) in paths["hair"]]) or skin is None:
+        return False
+    return bool(may_be_ears([max(them, key=lambda a: float(np.prod(np.ptp(a[2].points, axis=0))))], paths["head"][skin][2][1], form))
 
 
 def _ears_there(ear, paths: Mapping[str, Sequence], what: str, both: Mapping, skin: int) -> list[int]:

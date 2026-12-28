@@ -190,6 +190,35 @@ def test_a_far_ear_goes_in_behind_the_cheek_however_far_out_it_is_laid(over, loc
     assert len(small) == 4 and all(np.abs(p[:, 0] - np.interp(p[:, 1], out[:, 1], out[:, 0])).max() < .03 and np.abs(p[:, 1]).max() < .3 for p in far)
 
 
+def ears(*at) -> tuple:
+    return tuple(P.Ellipse(width=.32, height=.48, fill_color="#eab38a", fill_opacity=1, stroke_width=0).move_to((x, 0, 0)) for x in at)
+
+
+def where_they_change(h: P.Head, side: float) -> list[np.ndarray]:
+    """Where what lies as far out as hair is just before the first view gives way to the next, or just after."""
+    h.set(turn=min(m[0] for m in h._met if m[0] > 0) + math.copysign(1e-3, side))._settle()
+    return [lies(a[0]) for how, them in h.views[0 if side < 0 else 1]._as.art.items() if how[0] > 1.1 for a in them]
+
+
+@pytest.mark.parametrize("has", [lambda: ears(-1.02, 1.02), lambda: (cap(),), lambda: (cap(), *ears(-1.02, 1.02))], ids=["ears", "hair", "both"])
+def test_what_is_as_far_out_as_hair_goes_where_the_next_view_has_none(has) -> None:
+    """The far ear in behind the cheek, and the hair back to the head: such a head could not be made."""
+    h = P.Head(view(0).add(*(drawn := has()), over=1.3), view(.8))
+    there = where_they_change(h, -1)
+    assert len(there) == len(drawn) and max(np.abs(p[:, 0]).max() for p in there) < 1.03
+    if len(drawn) > 1:
+        assert np.ptp(there[-1][:, 0]) < .05
+
+
+@pytest.mark.parametrize("more", [lambda: (), lambda: (cap(),)], ids=["bald", "with hair"])
+def test_ears_and_nothing_else_as_far_out_as_hair_are_ears(more) -> None:
+    """The largest of them was taken for the hair that the others lie on, and one of them came to lie in the middle of the face."""
+    h = P.Head(view(0).add(*ears(-1.02, 1.02), over=1.2), view(.8).add(*ears(-.62), over=1.2).add(*more(), over=1.3))
+    near, far = where_they_change(h, -1)
+    after = where_they_change(h, 1)[0]
+    assert np.ptp(far[:, 0]) < .05 and np.abs(near.min(0) - after.min(0)).max() < .02 and np.abs(near.max(0) - after.max(0)).max() < .02 and near[:, 0].max() < -.5
+
+
 # -- whatever it was in before ---------------------------------------------------------------------------------------------------------------------------------------------
 
 

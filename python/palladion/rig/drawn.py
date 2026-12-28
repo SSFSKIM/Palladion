@@ -2,7 +2,7 @@
 
 **Drawings that pair up blend.** Where every drawing has as many paths as the others, and each of these as many outlines, a mixture
 of them is a drawing too: the first one's paths are drawn, each at its own points plus so much of the way to the others' (a core
-`LinearPath`), any number of them at once. **Others change places**, from one frame to the next: the one with the most weight is seen.
+`LinearPath`), any number of them at once; a path that is the same shape in another, turned, a thumb, turns there (`_turned_way`). **Others change places**, from one frame to the next: the one with the most weight is seen.
 **With marks**, the same named places in each drawing, the one that is seen is bent by them toward where the others have theirs
 (`drawings.DrawnKeys`), so that what lies between two follows without a jump of what the marks hold."""
 
@@ -24,6 +24,7 @@ from palladion.mobject.owner import Owner
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point, fold
 
+from .alike import looks, looks_as
 from .bend import TOLERANCE, Bendable, Marks, _piece, bendables, cubics, widths_cut
 from .chain import Chain
 from .drawings import DrawnKeys, along, changes_at, largest, switched
@@ -41,6 +42,8 @@ from .spring import Spring
 _V = fb.PathVerb
 #: What a set of drawings is called in its own poses.
 ALONE = "drawing"
+#: From how far round, in radians, a path turns that is another's turned, and how much may be left between the two, of their size squared.
+TURNS, LIKE = .7, .1
 #: The drawing of a hand that a walk with closed hands shows.
 FIST = "fist"
 
@@ -100,6 +103,7 @@ class Drawings(Posed):
         self._paths: list = []
         self._late: list = []  # sets of marks that come after: their names, the spring, the weights as they have them
         self._mixed: list = []  # of drawings that blend: how far each path's points go to each of the others
+        self._turning: list = []  # and of which of them they turn there (`_turned_way`)
         #: The limb of a figure that they are drawn along (`_on_limb`): how it bends, by what values, some poses, and the joint they turn with.
         self._limb: tuple | None = None
         self._tilted: dict = {}  # the drawings' weights along x and y, turned so
@@ -124,6 +128,7 @@ class Drawings(Posed):
         #: Why they change places and don't blend; None where they blend.
         self._curves: list = []  # of drawings that blend, each path of the first: its outlines in every drawing, which of them close, and the map from its coordinates
         self._given, self._drawn_paint = given, []  # and its paint as it was drawn
+        self._halves: list = []  # the paths and groups of a drawing, each with the same of its mirror picture (`_across`), and how that looked at first (`alike`)
         self.apart = "they have marks" if self._keys is not None else self._pair(given)
         self._ones: dict = {}
         self._lay_apart()
@@ -261,7 +266,7 @@ class Drawings(Posed):
         return self.apart is None
 
     def _across(self, more: Mapping[str, str], middles: Mapping[str, float]) -> None:
-        """Has more drawings, which a figure calls so, each the mirror picture of one of its own about a middle."""
+        """Has more drawings, which a figure calls so, each the mirror picture of one of its own about a middle, painted as that is whatever becomes of it."""
         from palladion.mobject.plain_reads import deepcopy_at_line
 
         c, first = self._controls, self.names[0]
@@ -278,9 +283,15 @@ class Drawings(Posed):
                 continue
             # A copy that is nobody's: of what the figure has it would be another.
             self._given[n] = d = deepcopy_at_line(self._given[of], {}, own=True).flip(about_point=(middles[n], 0.0, 0.0))
+            self._halves += [(h, its, looks(its.node)) for h, its in zip(self._given[of].get_family(), d.get_family()) if its.node is not None]
             self._ones[n] = One(d)
             self.add(self._ones[n])
         self._unsettled = True
+
+    def _hand_over(self) -> None:
+        super()._hand_over()
+        for h, its, first in self._halves:
+            looks_as(its.node, h.node, first)
 
     def _unpair(self) -> None:
         """Makes drawings that blend, whose outlines only were cut to be as many, drawings by themselves again."""
@@ -292,7 +303,7 @@ class Drawings(Posed):
             for name, value in paint.items():
                 setattr(node, name, value)
         self.remove(first)
-        self._paths, self._mixed, self._curves = [], [], []
+        self._paths, self._mixed, self._curves, self._turning = [], [], [], []
         self.apart = "each is bent from the stance it was drawn in"
         self._lay_apart()
 
@@ -505,7 +516,10 @@ class Drawings(Posed):
         self._settle()
         if self._keys is None:
             w = dict(zip(self.names, now([t.node.read("value", 0) for t in self._weights.values()], f"where {path!r} is")))
-            return points + sum((w[n] * go for n, go in self._mixed[how].items()), np.zeros(2))
+            out = points + sum((w[n] * go for n, go in self._mixed[how].items() if n not in self._turning[how]), np.zeros(2))
+            for n, way in self._turning[how].items():
+                out = out + sum(np.stack([x * c[:, 0] - y * c[:, 1], y * c[:, 0] + x * c[:, 1]], 1) for c, (x, y) in _on_its_way(points, points + self._mixed[how][n], way, w[n], np))
+            return out
         sheet = self._sheet(how)
         return points + sheet.way.weights(points) @ now([v for pair in sheet.values for v in pair], f"where {path!r} is").reshape(-1, 2)
 
@@ -545,11 +559,15 @@ class Drawings(Posed):
             self._drawn_paint.append({name: h.node.base(name) for name in ("fill_color", "stroke_color", "fill_opacity", "stroke_opacity", "stroke_width")})
             matched = [_matched([shapes[n][k][s][0] for n in self.names], _loop(*o)) for s, o in enumerate(shapes[first][k])]
             curves = {n: [m[i] for m in matched] for i, n in enumerate(self.names)}
-            self._blend(k, h, curves, [c for _, c in shapes[first][k]], M, t)
+            plain, all_of = {n: [c for c, _ in shapes[n][k]] for n in self.names}, lambda cs: np.concatenate(cs).reshape(-1, 2)
+            turns = {n: way for n in others if [len(c) for c in plain[n]] == [len(c) for c in plain[first]]
+                     and (way := _turned_way(all_of(plain[first]), all_of(plain[n]), all_of(curves[n]) - all_of(curves[first])))}
+            self._blend(k, h, {n: plain[n] if n in turns else curves[n] for n in self.names}, [c for _, c in shapes[first][k]], M, t, turns)
             self._mix_paint(h, [paths[n][k] for n in self.names])
         return None
 
-    def _blend(self, k: int, h, curves: Mapping, closed: list, M, t) -> None:
+    def _blend(self, k: int, h, curves: Mapping, closed: list, M, t, turns: Mapping = {}) -> None:
+        """Has a path of the first drawing be the mixture of all of them. `turns`: of those in which it is the same shape turned, by how much and about where."""
         first, *others = self.names
         self._curves.append((h, curves, closed, M, t))
         own = [(c.reshape(-1, 2) - t) @ np.linalg.inv(M).T for c in curves[first]]
@@ -558,10 +576,15 @@ class Drawings(Posed):
         verbs = np.concatenate([np.r_[_V.MoveTo, np.full(len(c), _V.CubicTo), [_V.Close] * shut] for c, shut in zip(curves[first], closed)]).astype(np.uint8)
         outline = {n: np.concatenate([np.concatenate([c[:1, 0], c[:, 1:].reshape(-1, 2)]) for c in curves[n]]) for n in self.names}
         self._mixed.append({n: np.concatenate(curves[n]).reshape(-1, 2) - np.concatenate(curves[first]).reshape(-1, 2) for n in others})
+        self._turning.append(turns)
         columns, values = [np.zeros((len(outline[first]), 0))], []
         for n in others:
             go, w = outline[n] - outline[first], self._weights[n].node.read("value", 0)
-            if np.any(go):
+            if n in turns:
+                for column, (x, y) in _on_its_way(outline[first], outline[n], turns[n], w, X):
+                    columns.append(column)
+                    values += [(x, y), (-y, x)]
+            elif np.any(go):
                 columns.append(go)
                 values += [(w, 0.0), (0.0, w)]
         shape = Bendable(verbs, outline[first], np.ones(sum(map(len, curves[first])), np.uint32), np.zeros((0, 0)))
@@ -669,6 +692,26 @@ def _out_of_its_picture(d: Mobject) -> None:
     top = owner_of(d)
     if top is not None and (holder := next((h for h in top.get_family() if any(m is d for m in h._submobjects)), None)) is not None:
         holder.remove(d)
+
+
+def _turned_way(a: np.ndarray, b: np.ndarray, goes: np.ndarray) -> tuple | None:
+    """By how much `b` is `a` turned, and the middles of both: where it is nearly the same shape, and so far round that its points, which else go straight, `goes`, would draw it together on
+    their way. One that looks the same all round, a circle, a square, doesn't turn: there the points have been matched so that they go nowhere."""
+    p, q = a.mean(0), b.mean(0)
+    u, v = a - p, b - q
+    turn = math.atan2(float((u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]).sum()), float((u * v).sum()))
+    left = v - u @ np.array([[math.cos(turn), math.sin(turn)], [-math.sin(turn), math.cos(turn)]])
+    size = float((u * u).sum() * (v * v).sum()) ** .5
+    left, straight = (float((e * e).sum()) for e in (left, goes - goes.mean(0)))
+    return (turn, tuple(p), tuple(q)) if abs(turn) > TURNS and left < LIKE * size < straight else None
+
+
+def _on_its_way(a: np.ndarray, b: np.ndarray, way: tuple, w, m) -> list:
+    """What to add to `a` for `w` of the way to `b`, which is `a` turned, about: columns, each to be multiplied by a number and turned, `(x, y)`."""
+    turn, p, q = way
+    c, s, u = m.cos(w * turn), m.sin(w * turn), a - p
+    back = (b - q) @ np.array([[math.cos(turn), -math.sin(turn)], [math.sin(turn), math.cos(turn)]])
+    return [(u, (c - 1.0, s)), (back - u, (w * c, w * s)), (np.broadcast_to(np.subtract(q, p), a.shape), (w, 0.0 * w))]
 
 
 def _loop(curves: np.ndarray, closed: bool) -> bool:

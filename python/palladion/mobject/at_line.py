@@ -41,7 +41,8 @@ _MEMBER_ITEMS = {"__setitem__", "__delitem__"}
 _SIZES = {"width", "height", "depth", "set_width", "set_height", "set_depth", "rescale_to_fit", "scale_to_fit_width",
           "scale_to_fit_height", "scale_to_fit_depth", "match_dim_size", "match_width", "match_height", "match_depth",
           "replace", "surround", "set"}
-_NO_EDITS = {"copy", "split", "length_over_dim", "point_from_proportion", "proportion_from_point"}  # which change nothing
+_NO_EDITS = {"copy", "split", "length_over_dim", "point_from_proportion", "proportion_from_point",  # which change nothing,
+             "attach_to", "detach"}  # or something else, by a line of their own (`rig.attached`)
 _READS = ("_", "get_", "has_", "is_", "throw_")
 IN_PLACE = {"__iadd__", "__isub__", "__imul__", "__itruediv__", "__ifloordiv__", "__imod__", "__ipow__"}
 _INSTALLED: weakref.WeakSet = weakref.WeakSet()  # the classes `install` has been through
@@ -264,6 +265,9 @@ def item_of(fn, args, kwargs):
             made = h._list_item(name, args)
         elif isinstance(h, CameraFrame) and callable(getattr(type(cut := h.animate(run_time=0)), name, None)):
             made = getattr(cut, name)(*args, **kwargs)
+        elif isinstance(h, Mobject) and name in ("attach_to", "detach"):
+            raise NotImplementedError(f"Do({name}) would have {h!r} go along with something, or not, inside a play, which begins only between plays: write "
+                                      f"`x.{name}(...)` on a line of its own, and what is to go on after it in the next play")
         elif isinstance(h, Mobject) and name == "cut_by":
             from .cuts import line
 
@@ -596,6 +600,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     from palladion.animation.follows import Follows, From
     from palladion.core.nodes import ReadTarget
     from palladion.core.properties import PLACING
+    from palladion.mobject import membership
     from palladion.paint.node import Part, alike, parts_below
     from palladion.tex.changing import ChangeDecimalToValue
     from palladion.tex.numbers import DecimalNumber
@@ -728,6 +733,8 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     name = f"{'always.' if always else ''}{name}"
     item = Follows(h, sets, now, list(zip(families[0], families[2])), name)
     item._unknown, item._unplaced, item._figures = unknown, kept, figures
+    if membership.HELD[0]:
+        item._held = {id(m.node): so for m in families[0] if m.node is not None and (so := membership.lies_in_hand(m)) is not None}
     if holders:
         item._over_others = frozenset(id(real.node) for real, a, _ in zip(*inside, strict=True)
                                       if real.node is not None and not _same_points(real, a))
@@ -1041,7 +1048,10 @@ def _updaters(name: str):
 
 def _attached(h, other=None):
     from palladion.animation.attach import attached
+    from palladion.rig.attached import by_hands
 
+    if by_hands(h, other):
+        raise NotImplementedError("attach_to and detach of what hands have to do with, or of a part of a figure, hold from a line of the script on: write `x.attach_to(...)` on a line of its own")
     return attached(h, other)
 
 

@@ -77,6 +77,71 @@ def test_what_it_feels_already_strikes_it_no_more():
     assert frown(6.3) > 2 * frown(4.9)
 
 
+def felt(of, control, frm, to=None):
+    """How far something that a feeling has come and go goes between two seconds of an act."""
+    w = of._ways.get((FELT, control))
+    return 0.0 if w is None else float(np.abs(w(np.linspace(frm, frm + 6 if to is None else to, 200))).max())
+
+
+@pytest.mark.parametrize("ends", ({"face": "calm"}, {"face": "happy"}))
+def test_a_face_that_is_on_no_figure_feels_something_no_longer(ends):
+    """It has no breath of its own that would have to be told so."""
+    f, s = face(), P.Scene()
+    s.add(f)
+    s.play(P.Act(f, {.5: {"feels": "sad"}}))
+    s.play(P.Act(f, {.5: ends}))
+    assert not any(v for c, v in f.get_pose().items() if c[0] == FELT)
+    P.Act(f, {1: {"feels": "sad"}, 1.5: ends})
+
+
+def test_what_comes_and_goes_with_a_feeling_ends_with_it():
+    """No blink of a loss, no look down and no swallow on the face, or on the mouth, that is said after it."""
+    f, s = face(), P.Scene()
+    s.add(f)
+    whole = P.Act(f, {1: {"feels": "sad"}})
+    assert felt(whole, ("face", "blink"), 1.6) == pytest.approx(1, abs=.02) and felt(whole, ("face", "mouthPressLeft"), 2.5) > .3
+    other = P.Act(f, {1: {"feels": "sad"}, 1.5: {"face": "happy"}})
+    assert all(felt(other, ("face", k), 1.6) < 1e-6 for k in ("blink", "look y", "mouthPressLeft", "mouthShrugLower"))
+    word = P.Act(f, {1: {"feels": "sad"}, 2: {"mouth": "oh"}})
+    assert felt(word, ("face", "mouthPressLeft"), 1.9) < 1e-6 and felt(word, ("face", "blink"), 1.6) == pytest.approx(1, abs=.02)
+
+
+@pytest.mark.parametrize("then, blinks", (({"feels": "happy"}, False), ({"face": "happy"}, False), ({"mouth": "oh"}, True)))
+def test_what_an_act_leaves_on_its_way_ends_as_the_next_one_says_something_else(then, blinks, pld_ir, tmp_path):  # noqa: F811
+    """Two plays show what one act of both does: the blink and the swallow of the first one don't come under the second."""
+    g, s = girl(), P.Scene(fps=24)
+    s.add(g)
+    s.play(P.Act(g, {.5: {"feels": "sad"}}))
+    s.play(P.Act(g, {.3: then}))
+    s.wait(3)
+    names = "blink", "mouthPressLeft"
+    for k in names:
+        g["face"]._said[FELT, ("face", k)].node.key = k
+    frames = values(s, tmp_path, pld_ir)
+    at = {k: np.array([float.fromhex(v) if isinstance(v := f[k]["properties"]["value"][0], str) else v for f in frames]) for k in names}
+    assert at["mouthPressLeft"].max() < 1e-6 and (at["blink"][22:].max() > .9) == blinks
+
+
+def test_nobody_sobs_who_begins_an_act_content():
+    g, s = girl(), P.Scene()
+    s.add(g)
+    s.play(P.Act(g, {.5: {"feels": "crying"}}))
+    s.wait(8)
+    s.play(P.Act(g, {0: {"feels": "content"}, 2: {"left elbow": .2}}))
+    assert not g.get_pose().get((FELT, ("sobs",)))
+
+
+def test_a_pose_that_was_kept_has_what_was_felt_in_it():
+    g, s = girl(alive=1), P.Scene()
+    s.add(g)
+    g.set_pose({"feels": "sad"})
+    kept = g.get_pose()
+    g.set_pose({"feels": "proud"})
+    s.play(P.Act(g, {.5: kept}))
+    mine = lambda p: {c: v for c, v in p.items() if c[0] in (FELT, "breath") and v}  # noqa: E731
+    assert mine(g.get_pose()) == pytest.approx(mine(kept))
+
+
 def test_words_that_are_none():
     f = face()
     with pytest.raises(ValueError, match="hides"):

@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import expr as X
 from palladion.animation.tests.golden import Evaluated
 from palladion.core.tests.test_order_and_skew import film, pld_ir  # noqa: F401  (fixtures)
 
@@ -110,6 +111,39 @@ def test_it_is_taken_from_where_the_same_play_has_brought_it(does, pld_ir, tmp_p
     x = seen(s, tmp_path, pld_ir, "on")[:, 0]
     assert np.allclose(x[round((3.6 if does == "it goes on" else 2.6) * FPS)], there, atol=2e-3) and np.allclose(x[-1], (-1, 2.9), atol=2e-3)
     assert np.linalg.norm(np.diff(x, axis=0), axis=1).max() < .12
+
+
+#: How the tray's way goes on beside an act, and which share of it is behind it by the second of the act at which a hand takes the cup: 2 of 3.
+PACES = {
+    "a group's rate": (lambda way, act: P.AnimationGroup(P.AnimationGroup(way, rate_func=P.smooth), act), lambda: P.smooth(P.smooth(2 / 3))),
+    "a group in a group": (lambda way, act: P.AnimationGroup(P.AnimationGroup(P.AnimationGroup(way, run_time=2), P.Wait(3), rate_func=P.rush_into), act), lambda: P.smooth(min(P.rush_into(2 / 3) * 1.5, 1))),
+    "a succession's rate": (lambda way, act: P.AnimationGroup(P.Succession(P.Wait(1.5), way, rate_func=P.smooth, run_time=3), act), lambda: P.smooth(max(P.smooth(2 / 3) * 1.5 - .5, 0))),
+    "a change of speed": (lambda way, act: P.AnimationGroup(P.ChangeSpeed(way, {.3: .5, 1: 2}, rate_func=P.linear), act), None),
+    "there and back": (lambda way, act: P.AnimationGroup(way.set_rate_func(P.there_and_back), act), lambda: P.there_and_back(2 / 3)),
+    "the act's own": (lambda way, act: P.AnimationGroup(way, act.set_rate_func(P.smooth)), None),
+    "both in one group": (lambda way, act: P.AnimationGroup(way, act, rate_func=P.smooth), lambda: P.smooth(2 / 3)),
+}
+
+
+@pytest.mark.parametrize("does", PACES)
+def test_it_is_taken_from_where_that_is_at_the_pace_of_what_it_is_in(does, pld_ir, tmp_path) -> None:  # noqa: F811
+    """A group's rate or a `ChangeSpeed` brings the tray elsewhere than its time alone would, and the script knows."""
+    s, g = P.Scene(fps=FPS), girl()
+    tray = P.Rectangle(width=.7, height=.06, key="tray").move_to((-1.2, 2.3, 0))
+    cup = P.Square(.12, key="cup").move_to(tray.live.get_center() + (.2, .09, 0))
+    s.add(g, tray, cup, P.Dot(key="on").move_to(cup.live.get_center()))
+    lay, (together, gone) = at(cup), PACES[does]
+    s.play(together(tray.animate(run_time=3).shift((.3, .1, 0)), P.Act(g, {2.0: {R: {"at": cup, "holds": cup}}, 3.0: {R: {"at": cup}}})))
+    says = at(cup)
+    if gone is not None:
+        assert np.allclose(says, np.add(lay, np.multiply((.3, .1), gone())), atol=4e-3)
+    s.wait(.6)
+    cup.shift((0, .2, 0))
+    assert np.allclose(at(cup), says + (0, .2), atol=1e-6)
+    s.wait(.5)
+    x = seen(s, tmp_path, pld_ir, "on")[:, 0]
+    assert np.allclose(x[round(3.4 * FPS)], says, atol=2e-3) and np.allclose(x[-1], says + (0, .2), atol=2e-3)
+    assert np.sort(np.linalg.norm(np.diff(x, axis=0), axis=1))[-2] < .06  # nothing jumps but by the line
 
 
 def test_it_is_put_back_on_what_the_same_play_moves(pld_ir, tmp_path) -> None:  # noqa: F811
@@ -217,6 +251,39 @@ def test_moved_in_the_hand_it_goes_as_far_as_it_is_told(by, since, parts, pld_ir
     x = seen(s, tmp_path, pld_ir, "on")[:, 0]
     k = round((.8 + since + (.5 if by == "a play" else 0) + .4) * FPS)
     assert np.allclose(x[k], np.add(LIES, (.1, .2)), atol=2e-3) and np.allclose(x[-1], np.add((-1, 2.9), turn((.1, .2), -.5)), atol=2e-3)
+
+
+@pytest.mark.parametrize("since", [0, .6], ids=["at once", "later"])
+@pytest.mark.parametrize("by", ["a line", "a play"])
+@pytest.mark.parametrize("stood", ["on a tray that a hand holds", "on one that goes by the time", "by the time itself"])
+def test_taken_off_what_moves_it_goes_as_far_as_it_is_told(stood, by, since, pld_ir, tmp_path) -> None:  # noqa: F811
+    """The film alone knows where it lay by itself as the hand took it, and the hand goes on being there whatever the script does with the thing."""
+    s, g, h = P.Scene(fps=FPS), girl(), girl().shift((-2.6, 0, 0))
+    sways = lambda t: 2.6 + .05 * (X.sin(3 * t) if isinstance(t, X.Expr) else math.sin(3 * t))  # noqa: E731
+    held, itself = stood == "on a tray that a hand holds", stood == "by the time itself"
+    tray = P.Rectangle(width=.7, height=.06, key="tray").move_to((-1.2, 2.3 if held else sways(P.time()), 0))
+    cup = P.Square(.12, key="cup").move_to((-1, sways(P.time()), 0) if itself else tray.live.get_center() + (.2, .09, 0))
+    s.add(g, h, tray, cup, *(P.Dot(key=k).move_to(x.live.get_center()) for k, x in (("on", cup), ("hand", h[L]))))
+    s.play(P.Act(g, {.5: {R: {"at": tray, "holds": tray}}, 1.0: {R: {"at": (-1.2, 2.6)}}})) if held else s.wait(1)
+    s.play(P.Act(h, {.8: {L: {"at": cup, "holds": cup}}}))
+    if since:
+        s.wait(since)
+    cup.shift((.1, .2, 0)) if by == "a line" else s.play(cup.animate(run_time=.5).shift((.1, .2, 0)))
+    if held:
+        assert np.allclose(at(cup), (-.9, 2.89), atol=1e-3)
+    s.wait(.5)
+    if not itself:  # of which nobody but the film knows where it then is
+        s.play(P.Act(h, {.8: {L: {"at": (-1.4, 2.9)}}}))
+        s.wait(1)
+    x = seen(s, tmp_path, pld_ir, "on", "hand")
+    k, had = round((1.8 + since + (.5 if by == "a play" else 0) + .45) * FPS), round(1.8 * FPS)
+    told = np.array((.1, .2) if by == "a line" and not since else (0, 0))  # is in it by then
+    assert np.allclose(x[k, 1], x[had, 1], atol=5e-3) and np.allclose(x[had, 0] - told, x[had, 1], atol=5e-3)  # the hand is where the thing was, and stays there
+    if itself:
+        assert np.allclose(x[k, 0], (-.9, sways(k / FPS) + .2), atol=2e-3)
+    else:
+        assert np.allclose(x[k, 0] - x[k, 1], (.1, .2), atol=5e-3) and np.allclose(x[-1, 0], (-1.3, 3.1), atol=2e-3) and np.allclose(x[-1, 1], (-1.4, 2.9), atol=5e-3)
+    assert np.sum(np.linalg.norm(np.diff(x[:, 0], axis=0), axis=1) > .12) == (by == "a line")
 
 
 @pytest.mark.parametrize("how", ["a line", "a play"])

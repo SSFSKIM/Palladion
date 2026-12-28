@@ -35,7 +35,8 @@ def test_a_hand_is_at_its_places_on_their_moments(pld_ir, tmp_path) -> None:  # 
     assert np.allclose(palm[30], hip + (.1, .1), atol=.02)
     assert np.allclose(palm[-1], (1.6, 2.9), atol=.02)
     assert (np.linalg.norm(np.diff(palm, axis=0), axis=1) < .45).all()  # it jumps nowhere
-    assert 3.45 < max(y for _, y in palm[10:21]) < 3.7  # it goes in an arc, and not over the head
+    (x, y), d = np.array(palm[10:21]).T[:2] - np.array(a)[:, None], np.subtract(b, a)
+    assert np.abs((d[0] * y - d[1] * x) / np.hypot(*d)).max() > .1 and max(y for _, y in palm[10:21]) < 3.7  # it goes in an arc, and not over the head
 
 
 def test_a_hand_is_at_the_one_place_of_an_act_from_its_start(pld_ir, tmp_path) -> None:  # noqa: F811

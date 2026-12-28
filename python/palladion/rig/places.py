@@ -4,8 +4,8 @@ itself, `{"at": None}` where its limb has it; `by=` a way beside it.
 
 In a pose these are controls like a joint's turn: "reach", how much it is at a place; "at x" and "at y", the place of the scene; and for
 each point it is on, `Follow`ed or named, how much it is on that (`("on", point)`) and how far beside it (`("by x", point)`). Of a hand (`hands`)
-"way" is where it points and "points" by how much, ("with", part) what of it is there, ("round", thing) by how much it is closed
-round something that it does not carry, "lies" where in its drawing that has it, ("tip", a place on what it holds) that this is put there, and "aims" the way that
+"way" is where it points and "points" by how much, "seen" that this is told as it is seen, of a figure that turns (`picture`), ("turns", a way of the scene) by how much it goes on turning with that, ("with", part) what of it is there, ("round", thing) by how much it is closed
+round something that it does not carry and "stays" whether only for as long as it is there, "lies" where in its drawing that has it, "elbow" which way its elbow goes, as a pose says it, and "side" and "sided" on which side of the arm that then is, and "bent" by how much the arm goes by the angles of its two bones, "bent up" and "bent on", the second "bent long" of its length (`elbows`), ("tip", a place on what it holds) that this is put there, and "aims" the way that
 place then looks; and, said by an act and by no pose, "has", by how much not the hand but the thing it holds goes to a place, "tip x" and "tip y" how far
 from the thing's middle what goes there is, and "level", by how much it is held as it took that. A control that shows nothing, the place while the hand is on a hip, has no way to go: it is where it is next needed as that begins (`through`)."""
 
@@ -27,9 +27,9 @@ STEPS, MOMENT, LIFT = .02, .3, .16
 #: How long after a moment a control that shows nothing then is where it is needed next, in seconds.
 AT_ONCE = 1e-4
 #: The controls of a place that have a name alone, and those that are of a point or a part.
-ALONE, OF = ("reach", "at x", "at y", "soft", "has", "tip x", "tip y", "level", "points", "way", "aims", "lies"), ("on", "by x", "by y", "has", "with", "tip", "round")
+ALONE, OF = ("reach", "at x", "at y", "soft", "has", "tip x", "tip y", "level", "points", "way", "seen", "aims", "lies", "stays", "elbow", "side", "sided", "bent", "bent up", "bent on", "bent long"), ("on", "by x", "by y", "has", "with", "tip", "round", "turns")
 #: Those that say by how much something else counts.
-AMOUNTS = ("reach", "has", "tip x", "tip y", "level", "points", "lies", "on", "with", "tip", "round")
+AMOUNTS = ("reach", "has", "tip x", "tip y", "level", "points", "seen", "lies", "stays", "sided", "bent", "on", "with", "tip", "round", "turns")
 #: The controls of a part that rests on something (`against`), all of them by how much something counts: how much it does, how hard it is pressed, how much it works, how much it rubs and whether that goes along with it; and
 #: `("against", thing)`, on which.
 RESTS = ("rests", "press", "pushes", "rubs", "moves")
@@ -59,14 +59,30 @@ class Follow:
         return "({:g}, {:g})".format(*self.point) if self.still else "a point that moves"
 
 
+class Against:
+    """What a part rests on: an object, or a joint of another figure. `side`: which of the sides of it that the part has come to in the film (`against.Rests._sides_come_to`), counted as they came."""
+
+    def __init__(self, of, side: int = 0):
+        self.of, self.side = of.__dict__.get("_real", of), side
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Against) and other.of is self.of and other.side == self.side
+
+    def __hash__(self) -> int:
+        return hash((id(self.of), self.side))
+
+    def __repr__(self) -> str:
+        return repr(self.of)
+
+
 def is_place(what) -> bool:
     """Whether a control says where something is; `soft` how near to straight the limb comes that goes there (`Reach`)."""
     return what in ALONE or isinstance(what, tuple) and what[0] in OF
 
 
 def is_rest(what) -> bool:
-    """Whether a control says what a part rests on."""
-    return what in RESTS or isinstance(what, tuple) and what[0] == "against"
+    """Whether a control says what a part of a drawn figure rests on. A solid one's `("against", goal)` is a weight by itself, which nothing goes with (`figures/leaning.py`)."""
+    return what in RESTS or isinstance(what, tuple) and what[0] == "against" and isinstance(what[1], Against)
 
 
 def is_amount(what) -> bool:

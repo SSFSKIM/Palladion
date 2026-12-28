@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import warnings
+import weakref
 from fractions import Fraction
 from typing import Mapping, NamedTuple, Sequence
 
@@ -23,12 +25,13 @@ from .drawings import switched
 from .figure import Rig
 from .paces import LATE, PACES, Going, Legs, Paces, as_fast, blend, over
 from .gaze import GAZE
-from .places import STEP, is_place, is_rest
+from .places import STEP, Against, is_place, is_rest
 from .reads import _script, current_value, now
-from .pose import Controls, Pose, Way, _is_number, _slopes, act
+from .pose import TURN, Controls, Pose, Way, _is_number, _slopes, act
 from .posed import Posable
 from .skeleton import _list
 from .stance import EASY
+from .views import DOWN
 
 #: Rows a second of what an act or a walk says: between two of them a hand is right to a twentieth of a pixel of a 4K frame.
 RATE = 240
@@ -159,6 +162,7 @@ class Act(Animation):
     _known = False  # whether the script has come to where it starts
     _comes = False  # and to the play that it is in
     _off = {}  # what is elsewhere then than when it was made, by how much
+    _sides: Mapping = {}  # on which side of a thing a part comes to it, where that isn't the one its poses name (`against.Rests._sides_come_to`)
     #: The seconds of it that are played, where all of it has to come to rest in them (`_second`).
     _given: float | None = None
 
@@ -189,6 +193,7 @@ class Act(Animation):
         hands = dict.fromkeys(c[0] for m in self._moments for c, v in m.pose.items() if c[1] == "reach" and v)
         about = {h: at for h in hands if arc and (at := rig._round(h)) is not None}
         self._how, self._rig = {**how, "about": about, "arc": arc, **rig._by_order()}, rig
+        self._is_of(self._how)
         self._work_out(rig._starts([*self._says_now().values()]))
         self._moves()
         super().__init__(subject, run_time=(0, None) if self._cued else self.seconds if run_time is None else run_time, rate_func=rate_func, key=key)
@@ -202,13 +207,29 @@ class Act(Animation):
         """Another time that it is done: with a timing of its own, and the script has not come to it yet."""
         new = super()._copy_tree(made)
         new.__dict__["_how"] = {**self._how, **self._rig._by_order()}
-        for name in ("_comes", "_known", "_short"):
+        new._is_of(new._how)
+        for name in ("_comes", "_known", "_short", "_others"):
             new.__dict__.pop(name, None)
         return new
 
+    def _is_of(self, how) -> None:
+        """What is known of when it is played knows it too, for acts that go by what it does (`holding.When.goes_by`)."""
+        if (when := how.get("when")) is not None:
+            when.act = weakref.ref(self)
+
     def _moves(self) -> None:
-        for c in self._ways:  # each has its value from here on, whichever play comes first
+        for c in (c for c in self._ways if not _on_a_thing(c)):  # each has its value from here on, whichever play comes first
             self._rig._value(c).__dict__["_moves"] = True
+        if any(_on_a_thing(c) for p in self._poses.values() for c in p):  # on the side of a thing that is towards the part where the act has that by then
+            from .misses import instead
+
+            figure = self._rig._itself
+            sides = figure._sides_come_to(self._rig._bare(self._poses), self._start, lambda t: instead(figure, {**self._stay, **self._ways}, t), self)
+            if sides != self._sides:
+                self.__dict__["_sides"] = sides
+                self._work_out(self._start)
+            for c in filter(_on_a_thing, self._ways):
+                self._rig._value(c).__dict__["_moves"] = True
 
     def _after(self) -> float:
         """How long after its last word an act goes on that keeps to words: as long as a list that begins there is."""
@@ -269,7 +290,11 @@ class Act(Animation):
     def _says_now(self) -> dict[float, Pose]:
         """The poses by their seconds, but for what goes by who has what until the script has come to where the act is played: a line that makes an act
         decides nothing of that, and one that is never played has done nothing."""
-        return self._poses if self._comes else self._rig._bare(self._poses)
+        poses = self._poses if self._comes else self._rig._bare(self._poses)
+        if not self._sides:
+            return poses
+        return {t: Pose({(c[0], ("against", its[c[1][1]])) if _on_a_thing(c) and (its := self._sides.get((t, c[0]), {})).get(c[1][1]) else c: v for c, v in p.items()}, p.of, p.figure)
+                for t, p in poses.items()}
 
     def _by_hands(self) -> bool:
         """Whether it goes by who has what: its hands take or let go of something, or had it before."""
@@ -285,8 +310,24 @@ class Act(Animation):
             self.__dict__["_poses"] = self._timed(lambda point, last: max(about(point) - later, last + 1e-3 if last else 0.0))
         begins, ends = (0.0, 0.0) if self._cued else _script().times(self)
         slow = (ends - begins) / self.seconds if self.seconds and ends > begins else 1.0
-        when.comes(play, later, 1.0 if abs(slow - 1.0) < 1e-6 else slow)
+        when.comes(play, later, 1.0 if abs(slow - 1.0) < 1e-6 else slow, None if self._cued else self._paced(begins, ends))
         self._rig._means(self._poses, when, self._how)
+
+    def _paced(self, begins: float, ends: float) -> tuple | None:
+        """Where it doesn't go evenly, by its own rate or a group's: the play's second at one of its own, and its own at one of the play's (`holding.When`)."""
+        if (got := _script().pace(self)) is None and self.rate_func is linear:
+            return None
+        at, share = got or ((lambda p: begins + (ends - begins) * p), (lambda t: min(max((t - begins) / (ends - begins), 0.0), 1.0)))
+        shares = np.linspace(0, 1, 513)
+        goes = np.maximum.accumulate([self._told_at(float(p)) for p in shares])
+
+        def comes(t: float) -> float:
+            k = int(np.searchsorted(goes, t - 1e-9))
+            if k > 512:
+                return at(1.0) + t - goes[-1]
+            return at(float(shares[k] - (goes[k] - t) / (goes[k] - goes[k - 1]) / 512) if k else 0.0)
+
+        return comes, lambda t: self._told_at(share(t))
 
     def _starts_here(self, state) -> None:
         """The script has come to where the act starts (`ScriptState`): what stands where every pose of it has it is no part of it,
@@ -301,6 +342,10 @@ class Act(Animation):
         when.begins(w for _, w, over, _ in others if over)
         for x, w, over, at in others:  # who has what this one takes comes first
             if not over and not w.begun and at < 1e-6 and self._rig._takes_from(self._poses, when, w):
+                state.begins_with(x)
+        self.__dict__["_others"] = [x for x, over, *_ in state.acts_with(self) if not over]
+        for x, over, at, _ in state.acts_with(self):  # where a walk goes from is known as it begins
+            if isinstance(x, Walk) and not over and at < 1e-6 and not x._known:
                 state.begins_with(x)
         self._learns()
         beside = [self, *(x for x, _, over, _ in others if not over)]
@@ -318,6 +363,11 @@ class Act(Animation):
         if stand is not None:
             self._work_out(stand)
             self._moves()
+        elif any(_on_a_thing(c) for p in self._poses.values() for c in p):
+            self._moves()  # it may have walked round what it rests on since the act was made
+        if (tried := getattr(self._rig._itself if isinstance(self._rig, Posable) else None, "_found_by", None)):
+            for side in [k for k, by in tried.items() if by is self]:
+                tried[side] = None
         said = self._rig._all_said()
         # Where its hands are now goes into the ways themselves: another act, made before this one or after it, may have put them on points
         # that this one's poses don't name, and they come from those.
@@ -330,16 +380,52 @@ class Act(Animation):
         self._off = {c: v - self._start.get(c, 0.0) for c, v in at.items() if abs(v - self._start.get(c, 0.0)) > 1e-12}
         self._take({c for c in self._stay if c in self._off})
         self.__dict__["_known"] = True
+        self._settles_elbows()
         from .misses import misses
 
-        self.__dict__["_short"] = misses(self)
+        self.__dict__["_short"] = misses(self)  # and how it is then, where all that plays beside it is known
+
+    def _beside(self, second: float) -> dict:
+        """What walks and other acts of its play have made of their values by a second of it: of its own figure, and of one whose hand it goes to."""
+        out, when = {}, self._how.get("when")
+        others = self.__dict__.get("_others", ()) if when is not None and when.play is not None else ()
+        for x in others:
+            if hasattr(x, "_values_at") and (share := _gone(x, when.seconds(second))) > 0:
+                out |= {t.node.read("value", 0).owner: v for t, v in x._values_at(share).items()}
+            if isinstance(x, Walk) and (went := x._rig._itself._went) is not None:
+                (x0, y0, z0), (x1, y1, z1) = x._rig._itself._gone_now(), x._goes_over((self, *others), when.seconds(second))
+                out |= {t.node.read("value", i).owner: v for t, i, v in ((went[0], 0, x0 + x1), (went[0], 1, y0 + y1), (went[1], 0, z0 + z1))}
+        return out
+
+    def _values_at(self, share: float) -> dict:
+        """Its controls and what they are at a share of its time."""
+        said, t = self._rig._all_said(), self._told_at(share)
+        return {said[c]: float(w(np.array([t]))[0]) for c, w in self._ways.items() if c in said}
+
+    def _settles_elbows(self) -> None:
+        """How its elbows go, where the hands' ways alone have them go badly (`elbows`)."""
+        from .elbows import SAYS, sides
+
+        for c in [c for c in self._going if c[1] in SAYS]:
+            del self._going[c]
+        if ways := sides(self):
+            said = self._rig._all_said()
+            self._start._says.update({c: float(now([current_value(said[c])], "an act")[0]) if c in said else 0.0 for c in ways})
+            self._gets(ways)
+            self._moves()
+
+    def _gets(self, ways: dict) -> None:
+        self._going.update(ways)
+        self.__dict__.update(_ways={**self._ways, **ways}, _table=None)
 
     def _has_played(self) -> None:
-        """The script has come past the play that the act is in: a hand that stopped short as all else was before is said to if it does as all is now."""
+        """The script has come past the play that the act is in: a hand that stopped short as all else was before is said to if it does as all is now, or if that was known of its own moment."""
+        others = self.__dict__.pop("_others", None)
         if short := self.__dict__.pop("_short", None):
             from .misses import misses, warn
 
-            warn(self, misses(self, short))
+            known = {k: v for k, v in short.items() if v.sure}
+            warn(self, known | (misses(self, unsure) if (unsure := short.keys() - known.keys()) else {}))
         if getattr(self._rig, "_shoves", None):
             from .shoved import comes_past
 
@@ -397,7 +483,11 @@ class Act(Animation):
         if self._known and "when" in self._how and self._by_hands() and len(was) == len(poses) and max(abs(a - b) for a, b in zip(was, poses)) < 1e-3:
             self.__dict__["_poses"] = was  # what stood round it as it took things is known no more, and it was right about when
         else:
+            from .elbows import timed
+
+            elbows = timed(self._going, sorted(was), sorted(poses))
             self._work_out(self._start)
+            self._gets(elbows)
         lasts = (ends - begins) / second  # a whole number of frames
         self.__dict__.update({"seconds": lasts, "_given": lasts})
 
@@ -428,7 +518,7 @@ class Act(Animation):
 
     def _at_once(self, c) -> bool:
         """Whether a control is where the act has it from its first frame, wherever something else has left it."""
-        first = self._poses.get(0, {})
+        first = self._says_now().get(0, {})
         return self._new(c) or c in first or is_place(c[1]) and (c[0], "reach") in first
 
     def _handles(self) -> list:
@@ -508,6 +598,11 @@ def _rests(way) -> float:
     return float(getattr(way, "rests", way.times[-1]))
 
 
+def _on_a_thing(c) -> bool:
+    """Whether a control is by how much a part rests on some thing."""
+    return isinstance(c[1], tuple) and c[1][0] == "against" and isinstance(c[1][1], Against)  # and not of a solid figure (`places.is_rest`)
+
+
 def _figure(of):
     return of if isinstance(of, Posable) else _Number(of)
 
@@ -537,7 +632,35 @@ def _said(rig, poses, fps: float) -> list[_Said]:
                 raise
             out.append(_Said(t + float(gone / fps) if gone else t, p, begins, float(frames / fps), n))
             gone += frames
+    _hurries(rig, out)
     return rig._spelled(out)
+
+
+class HurriedWarning(UserWarning):
+    """The way to a pose of an act begins later than its author said, for a part is still on its way to the one before."""
+
+
+def _hurries(rig, said: list) -> None:
+    """Says so of each pair of moments whose way begins before what it names has come where an earlier pose has it: no still says that it took less time."""
+    them = sorted((m for m in said if not isinstance(m.at, _Anchor)), key=lambda m: float(m.at))
+    was, out, last = {}, {}, {}  # `was`: by what a pose names, when it was last said and what
+    for m in them:
+        t, begins = float(m.at), None if m.begins is None or isinstance(m.begins, _Anchor) else float(m.begins)
+        says: dict = {}
+        for c, v in m.pose.items():  # where something goes and what is looked at is said as a whole
+            says.setdefault((c[0], ...) if c[0] == GAZE or is_place(c[1]) or isinstance(c[1], tuple) and c[1][0] == "on" else c, {})[c] = v
+        for name, v in says.items():
+            u, had = was.get(name, (0.0, v))
+            if begins is not None and u - begins > max(.1, .15 * (t - begins)) and had != v:
+                out.setdefault((begins, t), {})[str(name[0])], last[begins, t] = u, max(u, last.get((begins, t), 0.0))
+            was[name] = t, v
+    for (begins, t), parts in out.items():
+        u = last[begins, t]
+        names = " and ".join(repr(n) for n in parts)
+        warnings.warn_explicit(HurriedWarning(
+            f"{rig!r}: the way to the pose at {t:g} s is to begin at {begins:g} s, while {names} {'is' if len(parts) == 1 else 'are'} still on the way to the pose at {u:g} s. So it begins "
+            f"there and takes {t - u:.2g} s, not {t - begins:.2g}: begin it at {u:g} s or later, have the earlier pose there sooner, or leave {names} out of one of the two"),
+            HurriedWarning, *X.call_site())
 
 
 def _until_the_next(them: list) -> list[tuple]:
@@ -775,9 +898,7 @@ class Walk(Animation):
         """How far it has gone in its own space at so many seconds of its play, and after that until it rests."""
         whole = self.length[1] if self.length[0] == "fixed" else self.seconds
         p = np.linspace(0.0, 1.0 / self._stood, max(math.ceil(whole / self._stood * 60), 2) + 1)
-        share = p * self._stood if not self._eased else np.array([float(self.alpha(float(v))) for v in p])
-        x = self._rows.get("x", np.full(2, self._was["x"]))
-        return p * whole, np.interp(share, np.linspace(0.0, 1.0, len(x)), x)
+        return p * whole, self._row("x", p) if "x" in self._rows else np.full(len(p), self._was["x"])
 
     def _set_apart(self, together: list) -> bool:
         """Of walks that set out together, each with as many steps a second, every one after the first sets out so much later. Whether it goes otherwise than it was worked out to."""
@@ -798,8 +919,35 @@ class Walk(Animation):
         whole = self.length[1] if self._made is None and self.length[0] == "fixed" else self.seconds - sum(self._apart_by)
         return whole / self._walk.parts[-1].closed
 
+    def _goes_over(self, beside, until: float = math.inf) -> tuple:
+        """How far one that is seen from several sides goes over the paper by a second of the walk's play, frame by frame as the film has it: to where it is turned just then, which acts `beside`
+        the walk may say. Across, up, and on its feet alone."""
+        state, rig, turn = _script(), self._rig._itself, (TURN, "view")
+        (begins, ends), rate = state.times(self), float(state._scene().frame_rate)
+        rests = ends if self._eased else begins + (ends - begins) / self._stood
+        at = np.arange(math.ceil(begins * rate - 1e-6), math.ceil(min(rests, until) * rate - 1e-6) + 1) / rate
+        if not len(at) or "x" not in self._rows:
+            return 0.0, 0.0, 0.0
+        looks, x = np.full(len(at), float(now([rig._turned_to()], "a turn")[0])), self._row("x", [_gone(self, float(t)) for t in at])
+        turned = sorted((a for a in beside if isinstance(a, Act) and a._rig is rig and turn in a._ways), key=lambda a: state.times(a)[0])
+        for k, a in enumerate(turned):
+            goes = np.array([_gone(a, float(t)) for t in at])
+            looks = np.where((goes > 0) | (k == 0), [a._values_at(float(g))[rig._said[turn]] for g in goes], looks)
+        on = rig.skeleton.profile * np.diff(x, prepend=self._was["x"])
+        return float((on * np.sin(looks)).sum()), float((-DOWN * on * np.cos(looks)).sum()), float(x[-1] - self._was["x"])
+
+    def _in_play(self, play: int, later: float, about) -> None:
+        """The script has come to the play of it, and works out when all of that begins (`ScriptState.played`)."""
+
+    def _has_played(self) -> None:
+        """The script has come past the walk: how far it took one that is seen from several sides."""
+        others, rig = self.__dict__.pop("_others", ()), self._rig._itself
+        if rig._views is not None:
+            rig._walked[id(_script()), id(self)] = self._goes_over(others)
+
     def _starts_here(self, state) -> None:
         """The script has come to where the walk starts (`ScriptState`)."""
+        self.__dict__["_others"] = [x for x, over, *_ in state.acts_with(self) if not over]
         if self._along is not None and not self._along._known:  # whichever of the two is said first
             self._along._starts_here(state)
         apart, row = self._set_apart(state.together(self)), self._stands()
@@ -868,6 +1016,15 @@ class Walk(Animation):
         self.__dict__.update(_rows=moving, _moving=tuple(moving), _table=None, _end={n: float(v[-1]) for n, v in rows.items()}, _stood=stood, _late_ones=late, seconds=whole * stood,
                              _fades={n: 1 - _smooth(q / wide) for n, wide in (("held", .25), ("", .7))} if self._takes else {})
 
+    def _values_at(self, share: float) -> dict:
+        """Its numbers and what they are at a share of its time."""
+        return {self._rig._step(n): float(self._row(n, share)) for n in self._rows}
+
+    def _row(self, n: str, share):
+        """One of its numbers at a share of its time, or at several."""
+        row = self._rows[n]
+        return np.interp(np.vectorize(self.alpha)(share) if self._eased else np.multiply(share, self._stood), np.linspace(0, 1, len(row)), row)
+
     def _ends_so(self, row: dict) -> bool:
         return all(abs(row[n] - v) < 1e-6 for n, v in self._end.items())
 
@@ -895,6 +1052,15 @@ class Walk(Animation):
             out.append(Change(rig._step(n).node, "value", lambda p, cur, at=at: at(self.alpha(p), cur), destination=there, goes_on=on, takes=takes,
                               finish=on and (lambda _, there=there: there)))
         return out
+
+
+def _gone(x, second: float) -> float:
+    """How much of an act's or a walk's own time has gone by a second of the play that the script has come to; over 1 for what comes to rest after it (`GoesOn`)."""
+    share = _script().gone(x, second)
+    if share < 1 or x.rate_func is not linear:
+        return share
+    begins, ends = _script().times(x)
+    return max((second - begins) / (ends - begins), 1.0) if ends > begins else 1.0
 
 
 def by_step(how: list, leg: float, sole, far: float) -> list:

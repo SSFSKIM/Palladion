@@ -89,6 +89,27 @@ class When:
         starts, ends = self.own(group)
         return tuple(starts + (ends - starts) * group.share_at(t) for t in group.timings[k])
 
+    def share(self, item, frame: float) -> float:
+        """How much of an item's own time has gone by a frame after the tree's begin, at the pace of all that it is in: 0 until it begins, 1 as it is over."""
+        group, k = self._up.get(id(item), (None, 0))
+        if not hasattr(group, "timings") or _in_turn(group) and group._linear():
+            begins, over = self.frames(item)
+            return 1.0 if frame >= over - 1e-6 else max((frame - begins) / (over - begins), 0.0)
+        gone = self.share(group, frame)
+        if not 0.0 < gone < 1.0:
+            return gone  # a group that is over leaves each of its members at its end, whatever its rate came to
+        (begins, over), at = map(float, group.timings[k]), float(group.rate_func(gone)) * float(group.max_end_time)
+        return 1.0 if at >= over - 1e-9 else max((at - begins) / (over - begins), 0.0)
+
+    def when(self, item, share: float) -> float:
+        """The frame after the tree's begin, whole or not, by which so much of an item's own time has gone."""
+        group, k = self._up.get(id(item), (None, 0))
+        if not hasattr(group, "timings") or _in_turn(group) and group._linear():
+            begins, over = self.frames(item)
+            return begins + (over - begins) * share
+        begins, over = map(float, group.timings[k])
+        return self.when(group, group.share_at(begins + (over - begins) * share))
+
     def point(self, p) -> tuple[int, float]:
         """The frame of a point that something is held to, and how much later it may be; 0 where nothing is known of it."""
         f = self.core.frame

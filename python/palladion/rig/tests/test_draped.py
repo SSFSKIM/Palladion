@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import math
-import subprocess
 
 import numpy as np
 import pytest
@@ -14,6 +13,7 @@ import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig import strand as S
 
+from .evaluation import build, lines
 from .test_figure import place, values, watched
 from .test_landing import M as Plain
 from .test_landing import ease, woman
@@ -410,10 +410,13 @@ def test_what_hangs_from_the_nose_comes_before_the_ring_and_goes_behind_it_again
     s.add(w)
     s.play(P.Act(w, {.6: {"scarf": {"over": "nose"}}, 1.4: {"scarf": {"over": None}}}))
     s.wait(2)
-    (tmp_path / "s.wire").write_bytes(s.to_wire())
-    subprocess.run([pld_ir, "build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn")], check=True, capture_output=True)
-    lines = subprocess.run([pld_ir, "evaluate", str(tmp_path / "s.pldn")], capture_output=True, text=True, check=True).stdout.splitlines()
-    first, lying, last = ({k: v for k, n in json.loads(lines[k])["nodes"].items() if (v := n["properties"].get("order"))} for k in (0, 24, -1))
+    package = build(s.to_wire(), tmp_path, pld_ir)
+    keep = {}
+    for i, line in enumerate(lines(package, pld_ir)):
+        if i in (0, 24):
+            keep[i] = line
+        keep[-1] = line
+    first, lying, last = ({k: v for k, n in json.loads(keep[i])["nodes"].items() if (v := n["properties"].get("order"))} for i in (0, 24, -1))
     assert first == last and lying != first, (first, lying)
 
 
@@ -443,6 +446,49 @@ def test_the_strip_goes_through_the_hand_that_holds_it(joint, tmp_path, pld_ir):
     a = np.array([[place(f, k) for k in names] for f in values(s, tmp_path, pld_ir)])
     assert np.abs(a[30:50, 0] - a[30:50, 1]).max() < 6e-3 and np.abs(a[36:50, 0] - a[36:50, 1]).max() < 1e-6
     assert a[-1, 2, 1] < 1.1  # off her nose, it hangs from her neck again
+
+
+@pytest.mark.parametrize("order", ("made before", "said last first", "in the next act"))
+def test_a_hand_lets_go_by_a_pose_that_is_older_than_its_hold(order, tmp_path, pld_ir):  # noqa: F811
+    """`{"holds": None}` lets go of an end of cloth whether or not any hand had taken one when the pose was made."""
+    r = rail()
+    t, h = towel(rail=r), P.Rig(joints={"shoulder": (3, -1), "elbow": (2.4, -1.8), "hand": (1.6, -1.2)}, chains={"arm": "shoulder elbow hand"})
+    free = h.pose({"hand": {"at": (2.2, -1.2), "holds": None}})
+    s = P.Scene(fps=FPS)
+    s.add(r, t, h)
+    t.set_pose({"towel": {"over": "rail"}})
+    takes = {.4: {"hand": {"at": t["t6"], "holds": t["t6"]}}, .9: {"hand": {"at": (2.2, -1.2)}}}
+    if order == "said last first":
+        takes = {1.3: {"hand": {"holds": None}}} | dict(reversed(takes.items()))
+    s.play(P.Act(h, takes | ({1.3: free} if order == "made before" else {})))
+    if order == "in the next act":
+        s.play(P.Act(h, {.3: free}))
+    names = watched(s, t["t6"], h["hand"])
+    s.wait(2)
+    end, hand = np.array([[place(f, k) for k in names] for f in values(s, tmp_path, pld_ir)])[-1]
+    assert np.linalg.norm(end - hand) > .5 and end[1] < hand[1]
+
+
+@pytest.mark.parametrize("do", (lambda t: t.move_to((1, 1, 0)), lambda t: t.scale(.9), lambda t: t.rotate(.1)))
+def test_a_strand_may_be_placed_before_its_rail_is_on_the_scene(do, tmp_path, pld_ir):  # noqa: F811
+    last = []
+    for first in (False, True):
+        r = rail()
+        t, s = towel(rail=r), P.Scene(fps=FPS)
+        if first:
+            s.add(r)
+        do(t)
+        s.add(r, t)
+        names = watched(s, t["t6"])
+        s.play(P.Act(t, THROW))
+        s.wait(1)
+        last.append([place(values(s, tmp_path, pld_ir)[-1], k) for k in names])
+    assert np.allclose(*last, atol=1e-9)
+    r = rail()
+    t, s = towel(rail=r), P.Scene()
+    s.add(do(t))
+    with pytest.raises(ValueError, match="nobody has put it on the scene"):
+        s.to_wire()
 
 
 def test_what_poses_say_of_it():

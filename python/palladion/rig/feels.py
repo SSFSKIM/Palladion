@@ -109,10 +109,21 @@ SWALLOW = (*((("face", "mouthPress" + s), ((0, 0), (.14, .55), (.42, .45), (.68,
            (("face", "mouthRollUpper"), ((0, 0), (.16, .25), (.40, .20), (.64, 0))), (("face", "mouthShrugLower"), ((.06, 0), (.24, .75), (.42, .55), (.74, 0))),
            (("face", "jawOpen"), ((.42, 0), (.62, .035), (.95, 0))), (("face", "blink"), ((.05, 0), (.22, .32), (.42, .28), (.62, 0))),
            (("head", "nod"), ((.05, 0), (.22, -.030), (.46, .026), (.90, 0))), (("face", "breath"), ((0, 0), (.20, .12), (.50, .10), (.90, -.10), (1.3, 0))))
+#: Of which feature what comes and goes with a feeling is, by its control: a later word for that feature ends it, and another feeling or a whole face all of it. How long that takes, in seconds.
+COMES = {**{c: "mouth" for c, _ in SWALLOW}, ("face", "mouthSmileLeft"): "mouth", ("face", "mouthSmileRight"): "mouth", ("face", "blink"): "eyes", ("face", "look y"): "eyes", ("stares",): "eyes", ("face", "breath"): None}
+ENDS = .16
+#: What is of an author's own word and not of a feeling.
+SAID = "said"
 #: How soon, after its face is there, a trembling fades to so much of it, in seconds; and laughter.
 FADES = {"trembles": ((1.6, .8), (4.0, .3)), "laughs": ((1.1, .9), (2.2, .3), (4.0, .12)), "sobs": ((3.0, .8), (7.0, .4))}
 #: A breath of `rig.breath` in what a chest has as full.
 FULL = .45
+
+
+class Over(Way):
+    """A way that is told though it goes nowhere: what an act before left on its way ends by it."""
+
+    lifts = True
 
 
 class Felt(NamedTuple):
@@ -263,6 +274,28 @@ def _pace(w: Way, t):
     return np.where((t < x[0]) | (t > x[-1]), 0.0, out)
 
 
+def _let_go(plain: Mapping[float, dict], begins: Mapping, start: Mapping) -> Felt | None:
+    """Of an act that says nothing of feelings: what an act before it left on its way, a swallow, a blink, is over as this one says how that feature is."""
+    ways = {}
+    for t in sorted(plain):
+        of = _features(plain[t])
+        for control in [c for c, part in COMES.items() if part in of and (FELT, c) in start and (FELT, c) not in ways]:
+            since, v = _since(t, begins), start[FELT, control]
+            w = _way([(0.0, v), (since, v), (since + ENDS, v)])
+            ways[FELT, control] = Over(w.times, w.values, w.slopes)
+    return Felt({}, {}, ways) if ways else None
+
+
+def _features(says: Mapping) -> set:
+    """Of which features, by `COMES`, a pose says how they are."""
+    return {"mouth" if c[0] == "mouth" else "eyes" for c in says if isinstance(c[1], tuple) and c[1][0] == "drawing" and (c[0] == "mouth" or c[0].endswith("eye"))}
+
+
+def _since(t: float, begins: Mapping) -> float:
+    """From when on what a pose says at `t` is on its way."""
+    return begins[t] if t in begins else max(t - .3, 0.0)
+
+
 def spelled(plain: Mapping[float, dict], begins: Mapping, start: Mapping, pose: Callable, parts: Mapping[str, float], seed: int = 0, seconds: float = math.inf) -> Felt | None:
     """What the poses of an act say of feelings, as poses of its features and as ways of what is added to the rest; it is taken out of `plain`, as is what they say of those
     features, for that goes through the same act. `begins`: of a pose that is said as a pair, when it begins. `pose`: what a pose says, as controls. `parts`: the features, by how much
@@ -270,12 +303,13 @@ def spelled(plain: Mapping[float, dict], begins: Mapping, start: Mapping, pose: 
     feels_ = _feels(start)
     breathes = start.get(BREATHES, 0.0) > .5
     if not any(says_any(says) or feels_ and _anew(says, parts) or breathes and any(c in _PACE for c in says) for says in plain.values()):
-        return None
+        return _let_go(plain, begins, start)
     side, other = ("Left", "Right") if seed % 2 else ("Right", "Left")
     now = {c: v for c, v in start.items() if c[0] in parts and isinstance(c[1], tuple) and c[1][0] == "drawing"}
     body = {c[1]: v for c, v in start.items() if c[0] == FELT and v}
     steps: dict = {c: [(0.0, v)] for c, v in body.items()}  # of what is added, for as long as it is
     once: dict = {}  # and what comes and goes
+    let_go: dict = {}  # until when what an act before had come and go may do so
     keys: dict = {}
     out_begins: dict = {}
     moments = sorted(plain)
@@ -284,8 +318,18 @@ def spelled(plain: Mapping[float, dict], begins: Mapping, start: Mapping, pose: 
     leaves = lambda t: begins.get(t, t)  # noqa: E731
     changes = [leaves(t) for t in moments if said[t][0]]
 
-    def pulse(control, points):
-        once.setdefault(control, []).append(_way(points))
+    def pulse(control, points, part=None):
+        """Something that comes and goes; `part`: of which feature it is, whose own word ends it."""
+        once.setdefault(control, []).append((_way(points), part))
+
+    def ends(t, parts=None):
+        """What comes and goes is over from then on, all of it that a feeling has, or that of these features: something else is said."""
+        for control, them in once.items():
+            for i, (w, part) in enumerate(them):
+                if part != SAID and (parts is None or part in parts) and w.times[-1] > t:
+                    them[i] = _way([*((u, v) for u, v in zip(w.times, w.values) if u < t), (t, float(w(t)) if w.times[0] < t else 0.0), (t + ENDS, 0.0)]), part
+        for control in [c for c, part in COMES.items() if (FELT, c) in start and c not in let_go and (parts is None or part in parts)]:  # and what an act before this one has left on its way
+            let_go[control] = _way([(t, 0.0), (t + ENDS, 0.0)])
 
     def goes(control, points):
         """What is added goes from what it is to these, one after the other."""
@@ -303,15 +347,17 @@ def spelled(plain: Mapping[float, dict], begins: Mapping, start: Mapping, pose: 
 
     def swallow(t, much):
         for control, points in SWALLOW:
-            pulse(control, [(t + s, v * much) for s, v in points])
+            pulse(control, [(t + s, v * much) for s, v in points], "mouth")
 
     for t in moments:
         mix, more, breaths = said[t]
         mine = {c: plain[t].pop(c) for c in [c for c in plain[t] if c[0] in parts and isinstance(c[1], tuple) and c[1][0] == "drawing"]}
         for name, much in breaths.items():
-            pulse(("face", "breath"), [(t + breath.ONCE[name][0].begins, 0.0), *((t + k.at, FULL * much * k.full) for k in breath.ONCE[name])])
+            first, *_ = its = breath.ONCE[name]
+            since = max(t, .5 * (first.at - first.begins) - first.at)  # one that is said as the act begins has its time to breathe in
+            pulse(("face", "breath"), [(max(since + first.begins, 0.0), 0.0), *((since + k.at, FULL * much * k.full) for k in its)], SAID)
         if not mix:
-            if breathes and any(c in _PACE for c in plain[t]):
+            if breathes and any(c in _PACE for c in plain[t]) and not plain[t].get(BREATHES):
                 breathes = False
                 by_itself(leaves(t), 0.0)
             if mine:
@@ -320,13 +366,17 @@ def spelled(plain: Mapping[float, dict], begins: Mapping, start: Mapping, pose: 
                     if t in begins:
                         out_begins[t, c] = begins[t]
                 now |= mine
-                if feels_ and _anew(mine, parts):  # a whole face put on: what was felt before is over
-                    for control in [c for c in steps if c != BREATHES[1]]:
-                        goes(control, [(max(leaves(t) - .4, 0.0), None), (t + .3, 0.0)])
-                    if breathes:
+                anew = feels_ and _anew(mine, parts)
+                ends(_since(t, begins), None if anew else _features(mine))
+                if anew:  # a whole face put on: what was felt before is over, but for what a pose that was kept says of it itself
+                    kept = {c[1]: plain[t].pop(c) for c in [c for c in plain[t] if c[0] == FELT]}
+                    for control in dict.fromkeys(c for c in (*steps, *kept) if c != BREATHES[1]):
+                        goes(control, [(max(leaves(t) - .4, 0.0), None), (t + .3, kept.get(control, 0.0))])
+                    if breathes and not kept.get(BREATHES[1]):
                         plain[t] |= {c: 1.0 for c in _PACE if c not in plain[t]}
                         by_itself(t, 0.0)
-                    feels_, breathes, felt = False, False, {}
+                        breathes = False
+                    feels_, felt = any(kept.values()), {}
             if more.get("swallows"):
                 swallow(leaves(t), more["swallows"])
             if "trembles" in more:
@@ -351,11 +401,14 @@ def spelled(plain: Mapping[float, dict], begins: Mapping, start: Mapping, pose: 
                 if v or control in steps:
                     steps[control] = [(0.0, v)]
             steps[("trembles",)] = [(0.0, more.get("trembles", .3 * h.trembles))]
+            steps |= {(k,): [(0.0, 0.0)] for k in ("laughs", "sobs") if (k,) in steps}
+            ends(0.0)
             plain[t] |= {c: v for c, v in _breathes(h).items() if c not in plain[t]}
             continue
         t0 = leaves(t)
         T = t - t0 if t > t0 else h.takes
         until = min((c for c in changes if c > t0 + 1e-6), default=math.inf)
+        ends(t0)
 
         def at(part, u, values, since, own=0.0, begins=None):
             """A pose of one feature so far into it, whose way begins at another moment of it, both as shares; `own`, seconds later, and `begins` of its beginning."""
@@ -393,14 +446,14 @@ def spelled(plain: Mapping[float, dict], begins: Mapping, start: Mapping, pose: 
                     at(part, 1.0, to, .52)
                     if old.get("smile", 0) + old.get("grin", 0) + old.get("laugh", 0) > .25:  # one corner after the other
                         much = CORNER * min(lost, 1.0)
-                        pulse(("face", f"mouthSmile{other}"), [(t0 + .12 * T, 0), (t0 + .36 * T, much), (t0 + .60 * T, 0)])
-                        pulse(("face", f"mouthSmile{side}"), [(t0 + .10 * T, 0), (t0 + .28 * T, -.6 * much), (t0 + .52 * T, 0)])
+                        pulse(("face", f"mouthSmile{other}"), [(t0 + .12 * T, 0), (t0 + .36 * T, much), (t0 + .60 * T, 0)], "mouth")
+                        pulse(("face", f"mouthSmile{side}"), [(t0 + .10 * T, 0), (t0 + .28 * T, -.6 * much), (t0 + .52 * T, 0)], "mouth")
                 else:
                     if not hides and (opens := sum(w * new.get(n, 0.0) for n, w in OPENS.items())) > .2:
                         at(part, .50, shapes(part, {**{n: .6 * v for n, v in new.items() if n not in OPENS}, "smile": max(opens, new.get("smile", 0.0))}), .12)
                     at(part, 1.0, to, .16)
                     if new.get("smile", 0) + new.get("grin", 0) + new.get("laugh", 0) > .25 and not lost > .2:
-                        pulse(("face", f"mouthSmile{side}"), [(t0 + .16 * T, 0), (t0 + .48 * T, CORNER), (t0 + .85 * T, 0)])
+                        pulse(("face", f"mouthSmile{side}"), [(t0 + .16 * T, 0), (t0 + .48 * T, CORNER), (t0 + .85 * T, 0)], "mouth")
         face |= {c: v for c, v in shown.items() if c[0] == "mouth"} if hides else {}
         if h.ebbs > .02:
             for part, much, since, there in (("mouth", 1.0, .7, 2.4), *((p, .5, 1.0, 2.6) for p in parts if p.endswith("eye")), *((p, .4, 1.2, 3.0) for p in parts if p.endswith("brow"))):
@@ -411,12 +464,12 @@ def spelled(plain: Mapping[float, dict], begins: Mapping, start: Mapping, pose: 
         now = {**now, **face}
         # The lids close on it, and the eyes stay where they are till then.
         if h.blink is not None and (b := t0 + h.blink * T) < until - .2:
-            pulse(("face", "blink"), [(b - .075 * h.slow, 0), (b, 1), (b + .035 * h.slow ** 2, 1), (b + .035 * h.slow ** 2 + .17 * h.slow, 0)])
+            pulse(("face", "blink"), [(b - .075 * h.slow, 0), (b, 1), (b + .035 * h.slow ** 2, 1), (b + .035 * h.slow ** 2 + .17 * h.slow, 0)], "eyes")
         if h.stares > 0 or h.blink is not None:
-            ends = min(t0 + max(h.stares * T, .25, h.blink * T + .35 if h.blink is not None else 0.0), until)
-            pulse(("stares",), [(t0 - .05, 0), (t0 + .04, 1), (ends, 1), (ends + .5, 0)])
+            lasts = min(t0 + max(h.stares * T, .25, h.blink * T + .35 if h.blink is not None else 0.0), until)
+            pulse(("stares",), [(t0 - .05, 0), (t0 + .04, 1), (lasts, 1), (lasts + .5, 0)], "eyes")
         if h.drops > .02:
-            pulse(("face", "look y"), [(t0 + .56 * T, 0), (t0 + .56 * T + .07, -h.drops), (t0 + 1.05 * T, -.8 * h.drops), (t0 + 1.05 * T + .08, 0)])
+            pulse(("face", "look y"), [(t0 + .56 * T, 0), (t0 + .56 * T + .07, -h.drops), (t0 + 1.05 * T, -.8 * h.drops), (t0 + 1.05 * T + .08, 0)], "eyes")
         # The breath, and what the body does.
         pulse(("face", "breath"), [(t0 + .05 * T, 0.0), *((t0 + u * T, v) for u, v in h.breath)])
         for c, v in _breathes(h).items():
@@ -438,7 +491,7 @@ def spelled(plain: Mapping[float, dict], begins: Mapping, start: Mapping, pose: 
                 much = more.get(k, much * (1 + .8 * hides))
             if much or (k,) in steps:
                 goes((k,), [(t0 + (.45 if k != "laughs" else .30) * T, None), (gone if k != "laughs" else t0 + .55 * T, much), *((gone + s, much if k == "trembles" and k in more else much * w) for s, w in FADES[k])])
-        if (much := more.get("swallows", max(h.swallows, .6 * hides * (h.swallows > 0)))) > .05 and gone + .1 < until:
+        if (much := more.get("swallows", 0.0 if any(c[0] == "mouth" for c in mine) else max(h.swallows, .6 * hides * (h.swallows > 0)))) > .05 and gone + .1 < until:
             swallow(gone + .12, much)
     if any(c in _PACE for says in keys.values() for c in says):  # how it breathes by a feeling and how it is told to otherwise are one way
         for t in moments:
@@ -447,8 +500,9 @@ def spelled(plain: Mapping[float, dict], begins: Mapping, start: Mapping, pose: 
                 if t in begins:
                     out_begins[t, c] = begins[t]
     ways = {}
-    for control in dict.fromkeys([*steps, *once]):
-        ways[FELT, control] = total([*([_way(steps[control])] if control in steps else ()), *once.get(control, ())])
+    for control in dict.fromkeys([*steps, *once, *let_go]):
+        w = total([*([_way(steps[control])] if control in steps else ()), *(w for w, _ in once.get(control, ())), *([let_go[control]] if control in let_go else ())])
+        ways[FELT, control] = Over(w.times, w.values, w.slopes) if control in let_go else w
     return Felt(keys, out_begins, ways)
 
 

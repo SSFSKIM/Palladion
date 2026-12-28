@@ -365,6 +365,21 @@ def test_where_glasses_change_drawings_both_are_the_mean_of_the_two() -> None:
     assert min(off.values()) < .02 < .1 < max(off.values()), off
 
 
+@pytest.mark.parametrize("glasses", [True, False])
+def test_a_pin_goes_with_the_head_where_the_next_view_has_glasses_only(glasses) -> None:
+    """It slid down over the forehead onto them, and grew to as large as they are."""
+    faces, (first, its), pin = [view(0), view(.75)], (lens(0, .1), lens(.4, .1, .4)), P.Rectangle(width=.25, height=.08, fill_color="#c02020", fill_opacity=1, stroke_width=0).move_to((.4, .85, 0))
+    if glasses:
+        faces[0].add(first, over=1.1, stiff=True)
+    faces[0].add(pin, over=1.15, stiff=True)
+    faces[1].add(its, over=1.1, stiff=True)
+    h = P.Head(*faces)
+    h.set(turn=min(m[0] for m in h._met if m[0] > 0) - 1e-3)
+    p, a, b = (np.asarray(m.points)[:, :2] for m in (pin, first, its))
+    assert p[:, 1].min() > .75 and .15 < np.ptp(p[:, 0]) < .27 and p[:, 0].min() > .4
+    assert not glasses or np.abs(a - b).max() < .02
+
+
 def test_what_is_stiff_has_no_loose_tips() -> None:
     with pytest.raises(ValueError, match="stiff"):
         view(0).add(lens(), over=1.1, stiff=True, loose=P.Spring(2, .3))

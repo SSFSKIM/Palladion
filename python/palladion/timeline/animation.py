@@ -57,6 +57,7 @@ from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import guard_score as _guard_score
 from palladion.rate import linear, smooth
 from palladion.mobject.handle import Mobject, family_nodes, take
+from palladion.mobject.membership import HELD
 from palladion.core import PLACING, Node
 from palladion.mobject import edits
 from palladion.mobject.plain_reads import SEQ
@@ -638,6 +639,8 @@ class Change:
     goes_on: object = None
     # It goes from wherever the property is: `current` may go on moving, as what was before the animation has it.
     takes: bool = False
+    # What the whole move does in the scene, `p -> (A, b, turn)` as `Form.at`, of one that has no form (`rig.together`).
+    scene: object = None
 
     def of(self, value: Callable) -> Change:
         """This change with another `value`: `dataclasses.replace`, for one of every member. What goes on after it does so no more."""
@@ -649,12 +652,17 @@ class Change:
 TRANSFORM = frozenset(PLACING)
 
 
-def moved(changes) -> dict:
-    """The nodes that `changes` place: `id(node) -> (node, {property: change})`."""
+def moved(changes, item=None) -> dict:
+    """The nodes that `changes` place: `id(node) -> (node, {property: change})`. Of the changes of `item`, a thing that goes along
+    with something else that these move has left in `changes` what that doesn't do already (`rig.together.leave`)."""
     out = {}
     for c in changes:
         if c.prop in TRANSFORM:
             out.setdefault(id(c.node), (c.node, {}))[1][c.prop] = c
+    if item is not None and HELD[0]:
+        from palladion.rig.together import leave
+
+        leave(item, changes, out)
     return out
 
 

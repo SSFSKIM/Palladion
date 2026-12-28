@@ -596,3 +596,59 @@ def test_a_figure_has_its_other_half_by_itself(pld_ir, tmp_path) -> None:  # noq
     assert [*drawn] == ["side", "front", "mirrored"]
     assert far(outline(first, drawn["side"]) * (-1, 1), dense(outline(last, drawn["mirrored"]))) < .02
     assert first["patch"]["visible"] and not last["patch"]["visible"]
+
+
+def stripe(key: str, up: float = 0.0, **kw) -> P.Polygon:
+    return P.Polygon((-.1, 1.6 + up, 0), (.2, 1.6 + up, 0), (.1, 1.75 + up, 0), color=P.BLUE, fill_opacity=1, stroke_width=0, key=key, **kw)
+
+
+@pytest.mark.filterwarnings("ignore:.*too far from each other")
+def test_any_number_of_parts_without_a_name_lie_on_the_back_and_go_from_it_again() -> None:
+    """The second had the first one's name; and what was taken off stayed on."""
+    g, (a, b, c) = both_halves(), (stripe(k, .3 * i) for i, k in enumerate("abc"))
+    n = len(g.submobjects)
+    g.add(a, on="back").add(b, c, on="back")
+    assert len(g.submobjects) == n + 3 and all(any(m is part for m in g.get_family()) for part in (a, b, c))
+    other = g.copy()
+    g.remove(b)
+    assert len(g.submobjects) == n + 2 and not any(m is b for m in g.get_family())
+    other.remove(other._from_one[-3][0])  # its own of `a`
+    assert len(other.submobjects) == n + 2
+
+
+CHANGES = {"painted": lambda s, g, m: m.set_color(P.RED), "painted in a play": lambda s, g, m: s.play(m.animate(run_time=.2).set_color(P.RED)),
+           "painted after all was": lambda s, g, m: s.play(P.Sequential(g.animate(run_time=.1).set_color(P.GREEN), m.animate(run_time=.1).set_color(P.RED))),
+           "hidden": lambda s, g, m: setattr(m, "visible", False), "faded": lambda s, g, m: s.play(P.FadeOut(m, run_time=.2))}
+
+
+@pytest.mark.filterwarnings("ignore:.*too far from each other")
+@pytest.mark.parametrize("how", CHANGES)
+def test_what_is_done_to_a_part_later_is_done_to_its_other_half(how, pld_ir, tmp_path) -> None:  # noqa: F811
+    """A scarf that was red from the one side was blue again from the other."""
+    g, scarf, red, s = both_halves(), stripe("a"), stripe("red").set_color(P.RED), P.Scene(fps=10)
+    s.add(g.add(scarf, on="back"), red)
+    g._from_one[-1][1]._given["mirrored"].node.key = "a mirrored"
+    CHANGES[how](s, g, scarf)
+    s.play(P.Act(g, {.3: {"turn": -math.pi / 2}}))
+    last = values(s, tmp_path, pld_ir)[-1]
+    colours = [np.array([float.fromhex(v) for v in last[k]["properties"]["fill_color"]]) for k in ("a mirrored", "red")]
+    assert last["a mirrored"]["visible"] == ("painted" in how) and np.allclose(*colours, atol=1e-6) == ("painted" in how)
+
+
+@pytest.mark.parametrize("turn", (1.57, -1.57, 0.0))
+def test_a_shoe_stays_flat_from_whichever_side_it_is_seen(turn) -> None:
+    """The shin leans over it as he goes down; how short a foot is past the ankle, against the shin, doesn't count."""
+    leg = {"hips": (0, 2.6), "chest": (0, 3.6), "hip": (0, 2.5), "knee": (.03, 1.4), "foot": (0, .24), "toe": (.38, .07)}
+    g = P.Rig(joints=leg, chains={"back": "hips chest", "leg": "hips hip knee foot toe"}, sides=("leg",), profile="right")
+    sides = {f"{a} {n}": leg[n] for a in ("left", "right") for n in ("hip", "knee", "foot", "toe")} | {n: leg[n] for n in ("hips", "chest")}
+    g.drawn("front", {n: ((.15 if "left" in n else -.15) if n not in ("hips", "chest") else 0, y) for n, (_, y) in sides.items()}, turn=0)
+    g.drawn("other", {n: (-x, y) for n, (x, y) in sides.items()}, turn=-1.57)
+    for a in ("right", "left"):
+        shoe = lambda way, at=0: P.Polygon(*((at + way * x, y, 0) for x, y in ((-.1, .3), (.08, .3), (.5, .06), (.5, 0), (-.1, 0))), fill_opacity=1, stroke_width=0)  # noqa: E731
+        front = P.Polygon(*(((.15 if a == "left" else -.15) + x, y, 0) for x, y in ((-.08, .3), (.08, .3), (.12, 0), (-.12, 0))), fill_opacity=1, stroke_width=0)
+        g.add(P.Drawings({"side": shoe(1), "front": front, "other": shoe(-1)}), on=f"{a} leg", name=f"{a} shoe")
+    g.set_pose({"turn": turn, "hips": {"shift": (0, -.8)}})
+    seen = {0.0: "front", 1.57: "side", -1.57: "other"}[turn]
+    for a in ("right", "left"):
+        points = np.asarray(g[f"{a} shoe"].part._ones[seen].get_all_points() if hasattr(g[f"{a} shoe"], "part") else g._staged[f"{a} shoe"].part._ones[seen].get_all_points())[:, :2]
+        assert abs(points[:, 1].min()) < .02 and np.sum(points[:, 1] < .02) >= 3, points

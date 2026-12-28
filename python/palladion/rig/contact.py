@@ -150,9 +150,9 @@ def stands(h, element: int) -> X.Expr:
     return read(_Whose(h.node, "world", fb.PropertyId.Translation, element, False, group=h))
 
 
-def capsules(paths: Iterable, thick: float = 0.0, small: bool = True) -> list[Lies]:
+def capsules(paths: Iterable, thick: float = 0.0, small: bool = True, off: bool = False) -> list[Lies]:
     """Those of drawn paths, on figures or not. What goes together is one body: a head with its hair. `thick`: how thick what lies there is, in the scene; `small`: with what
-    is so much smaller than that that nothing would lie on it, a button or the bow of a pair of glasses."""
+    is so much smaller than that that nothing would lie on it, a button or the bow of a pair of glasses; `off`: with what nobody has put on the scene yet."""
     from .parts import Carried, ImageMobject, edge_of, half_stroke
     from .sheet import lying
 
@@ -160,7 +160,7 @@ def capsules(paths: Iterable, thick: float = 0.0, small: bool = True) -> list[Li
     for h in paths:
         if getattr(h.node, "points", None) is None or not h._has_own_points() or h._owns_members():
             continue
-        if (seen := _shown(h.node)) is None:
+        if (seen := _shown(h.node, off)) is None:
             continue
         on, joint, top = lying(h), None, h
         limb = on is not None
@@ -191,7 +191,7 @@ def capsules(paths: Iterable, thick: float = 0.0, small: bool = True) -> list[Li
     return out
 
 
-def _shown(node) -> dict | None:
+def _shown(node, off: bool = False) -> dict | None:
     """What says whether a path is on the scene and seen there, now: each by whose it is, for those that change; None for one that never is. Asked when the film is written, whose plays
     have by then said when a thing comes and goes."""
     out: dict = {}
@@ -204,7 +204,7 @@ def _shown(node) -> dict | None:
         elif seen <= .5:
             return None
         if (node := node.parent) is None:
-            return None  # nobody has put it on the scene
+            return out if off else None  # nobody has put it on the scene
     return out
 
 
