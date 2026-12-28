@@ -80,10 +80,11 @@ template <class Context>
 view3d::BodyArea area_of(const Context& c) {
   const view3d::FrameData& f = view_of(c.frame);
   const Node& n = *c.nodes.front();
-  auto all = view3d::body_areas(*f.source, picture_of(f), n.params[Step].u);
-  if (n.params[Set].u >= all.size() || !all[n.params[Set].u].shader || n.params[Of].hash != scene::density_hash(*f.source->scene3, *all[n.params[Set].u].shader))
+  const auto areas = view3d::body_areas(*f.source, picture_of(f), n.params[Step].u);
+  const auto& all = *areas;
+  if (n.params[Set].u >= all.size() || !all[n.params[Set].u].drawn() || n.params[Of].hash != scene::density_hash(*f.source->scene3, f.source->scene3->densities[all[n.params[Set].u].shader]))
     throw std::invalid_argument("what a shader draws in space is not the frame's");
-  return std::move(all[n.params[Set].u]);
+  return all[n.params[Set].u];
 }
 constexpr Bytes listed(std::size_t tiles) { return (tiles + kPerRow - 1) / kPerRow * kPerRow * sizeof(U); }
 constexpr Bytes aligned(Bytes v) { return (v + 15) & ~Bytes(15); }
@@ -118,7 +119,7 @@ void cpu(const CpuContext& c) {
   const view3d::FrameData& f = view_of(c.frame);
   const Node& n = *c.nodes.front();
   const view3d::BodyArea a = area_of(c);
-  const scene::Density& of = *a.shader;
+  const scene::Density& of = f.source->scene3->densities[a.shader];
   const U step = n.params[Step].u;
   const view3d::AirSight e = view3d::walk_sight(*f.source, picture_of(f), a);
   Head h{};
@@ -165,6 +166,7 @@ struct Impl {
 };
 
 void record(RecordContext& c, const Impl& im) {
+  if (c.template_index) return view3d::record_lie(c, area_of(c), c.pipelines.back());
   if (c.chunk.end <= c.chunk.begin) return;
   const auto& shaders = shaders_of(c.frame);
   const auto& call = call_of(c.frame, *c.nodes.front());
@@ -215,6 +217,8 @@ void add_space(Registry& r, std::shared_ptr<const package::Package> package) {
     i.exec.modules.push_back(s.module);
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{s.module, s.module->entries[0].name, "space." + s.name});
   }
+  i.exec.pipelines.push_back(view3d::lie_pipeline());
+  i.exec.modules.push_back(view3d::lie_pipeline().module);
   i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment f;
     f.cpu = true;
@@ -223,14 +227,13 @@ void add_space(Registry& r, std::shared_ptr<const package::Package> package) {
     for (std::size_t k = 0; k < nodes.front().inputs[0].size(); ++k) walk.uses.push_back({SlotRef::input(0, std::int32_t(k)), Read, cs});
     walk.cut = CutAxis{"rows", 1, std::nullopt};
     walk.cost = Cost{Cost::Fs::fs(5'000'000'000), {}, {{"operations", package::operation_price(pc.device_class)}, {"reads", package::read_price()}}};
-    f.passes = {std::move(walk)};
+    f.passes = {std::move(walk), view3d::lie_pass()};
     return f;
   };
   i.exec.sizes = sizes, i.exec.cpu = cpu;
   i.exec.record = [shared = std::make_shared<const Impl>(std::move(im))](RecordContext& c) { record(c, *shared); };
   i.exec.outputs = [](const SizeContext& c) {
-    const view3d::BodyArea a = area_of(c);
-    return std::vector<std::vector<Bytes>>{{0, a.places() + a.walked * view3d::kBodyTileBytes}};
+    return std::vector<std::vector<Bytes>>{{0, area_of(c).bytes()}};
   };
   std::string error;
   if (!r.add_implementation(std::move(i), &error) || !r.prefer(view3d::kSpace, cls, {"space.rays"}, &error)) throw std::logic_error("add_space: " + error);

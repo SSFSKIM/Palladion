@@ -73,7 +73,11 @@ void see(VSOut i, bool front, uint coverage) {
     // before the opacity test: a clear layer now may show something in the other view.
     const uint4 size = gScene.step[0].size;
     if (size.z != 0u) {
+#ifdef VIEW_AIR
+        uint* paint = airEnd(viewAir());
+#else
         uint* paint = (uint*)(gScene.step + 1);
+#endif
         if ((paint[i.draw >> 5u] & (1u << (i.draw & 31u))) != 0u) {
             const uint2 tile = uint2(i.pos.xy) / 16u;
             gScene.heads[size.z + tile.y * ((size.x + 15u) / 16u) + tile.x].or(1u);
