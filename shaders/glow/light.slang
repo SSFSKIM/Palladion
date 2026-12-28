@@ -358,9 +358,16 @@ void csTiles(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
     // Two lists where a tile holds things at two depths: one cut would be too coarse for either.
     gTotal[lane] = z;
     GroupMemoryBarrierWithGroupSync();
-    float zLow = 1e30, zHigh = 0;
-    for (uint k = 0; k < 64; ++k) if (gTotal[k] > 0) zLow = min(zLow, gTotal[k]), zHigh = max(zHigh, gTotal[k]);
-    const float split = zHigh > 1.2 * zLow ? sqrt(zLow * zHigh) : 1e30;
+    float zLow = 1e30, zHigh = 0, next = 1e30;
+    for (uint k = 0; k < 64; ++k) if (gTotal[k] > 0) { zLow = min(zLow, gTotal[k]), zHigh = max(zHigh, gTotal[k]); if (gTotal[k] > z) next = min(next, gTotal[k]); }
+    // Where one thing stands before another there is a gap between their depths; a floor that lies aslant has none, and is halved.
+    gNear[lane] = z > 0 && next < 1e29 ? next - z : 0;
+    GroupMemoryBarrierWithGroupSync();
+    uint widest = 0;
+    for (uint k = 1; k < 64; ++k) if (gNear[k] > gNear[widest]) widest = k;
+    const bool apart = gNear[widest] > .4 * (zHigh - zLow) && gNear[widest] > 8 * v.camera.pixel * (v.camera.perspective != 0 ? zHigh : 1);
+    const float split = apart ? gTotal[widest] + .5 * gNear[widest] : zHigh > 1.2 * zLow ? sqrt(zLow * zHigh) : 1e30;
+    GroupMemoryBarrierWithGroupSync();
     const bool mine = z > 0 && (z >= split) == ((me & 1) != 0);
     gLow[lane] = mine ? at : 1e30, gHigh[lane] = mine ? at : -1e30, gTurn[lane] = mine ? turn : 0;
     for (uint by = 32; by > 0; by /= 2) {
