@@ -661,7 +661,10 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
         uint heft = 0u;
         [loop] for (uint j = 0; j < slots.many; ++j) {
             const float2 found = gFound[at][k][j];
-            if (found.y <= 0.0) continue;
+            if (found.y <= 0.0) {
+                light |= inTen(kNotAskedShare, j);
+                continue;
+            }
             const float v = found.x / found.y;
             light |= packShare(v, j), heft |= packHeft(found.y / (float(slots.part(j) == 2u ? gNeeds[j - 1u] : gNeeds[j]) * evenOf(slots, j, skin))) << (5u * j);
             gLowest[at][j] = min(gLowest[at][j], v), gHighest[at][j] = max(gHighest[at][j], v);
@@ -997,7 +1000,7 @@ void csOwn() {
                 slots = slotsOf(t), light = ownLight(p, index);
                 const uint goes = what >> 2 & 3u;
                 set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
-                hefts = keptHeft(p, index);
+                hefts = m->was != 0u ? 0u : keptHeft(p, index);
             }
             left = pairs = 0u;
             [ForceUnroll] for (uint k = 0; k < kSlots; ++k) if (askedBy(what >> kRaysAt, k) != 0u) left |= 1u << k;
@@ -1036,7 +1039,7 @@ void csOwn() {
             continue;
         }
         keepLight(p, index, light);
-        keepHeft(p, index, hefts & 0x3fffffffu | (what >> 2 & 3u) << 30);
+        if (m->was == 0u) keepHeft(p, index, hefts & 0x3fffffffu | (what >> 2 & 3u) << 30);
     }
     InterlockedAdd(g.work[kAskedRays], rays);
 }

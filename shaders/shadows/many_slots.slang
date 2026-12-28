@@ -22,6 +22,10 @@ float shareIn(uint2 light, uint k) { return float(tenBits(light, k)) * (1.0 / 10
 uint2 inTen(uint v, uint k) { return k < 3u ? uint2(v << (10u * k), 0u) : uint2(0u, v << (10u * (k - 3u))); }
 uint2 packShare(float v, uint k) { return inTen(uint(saturate(v) * 1023.0 + .5), k); }
 
+// The share of a slot whose lamp a surface doesn't face, and so has asked nothing of: as good as none, in this number of the ten bits. A
+// second view, whose surfaces lie a little otherwise, asks for itself what the first so says that it doesn't know (many_first.slang).
+static const uint kNotAskedShare = 1u;
+
 // The lamps of a tile's slots, and how a ray of the last one finds whose it is where more than one share that.
 struct Slots {
     uint2 names, rest;

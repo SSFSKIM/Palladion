@@ -109,6 +109,7 @@ Found wasAt(int2 p, Surface s, out Back back) {
     return o;
 }
 
+static const uint kFewSteps = 4u;   // eight rays (many_rays.slang's raysOf), for a lamp that no surface of the first view knows and this one faces
 static const float kSlight = .02;  // of a tile's light: what may less, and is open in some of the tiles it comes from and dark in others, is told by blocks
 groupshared uint gOpen[2], gPart[2], gKept[2], gDark[2], gTwo[2], gMost, gRep[4];
 groupshared uint gNamed[6];  // the tile's: its slots, part, and what shares the last
@@ -266,7 +267,7 @@ void csManyFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3
                     const uint v = there >> (4u * j) & 15u;
                     float share = v == kThereOpen ? 1.0 : 0.0, counts = w;
                     if (j >= slots.many || slots.shared(j) || v == kThereNot) continue;
-                    if (v < kSlots) share = shareIn(shares, v);
+                    if (v < kSlots) share = shareIn(shares, v), counts = tenBits(shares, v) == kNotAskedShare ? 0.0 : w;
                     if (v == kThereBlocks) {
                         const uint l = slots.lamp(j);
                         uint* block = blocksIn(gFirst.was->tables) + kLampBlockWords * (uint(from.y >> 2) * 2u * tilesOf().x + uint(from.x >> 2));
@@ -296,7 +297,17 @@ void csManyFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3
                     }
                 }
             }
-            [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j < slots.many && weights[j] > 0.0) answer |= packShare(shares_[j] / weights[j], j);
+            uint steps = 0u;
+            const Spot spot = spotOf(f, id.xy, s);
+            [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
+                if (j >= slots.many) continue;
+                if (weights[j] > 0.0) answer |= packShare(shares_[j] / weights[j], j);
+                else {
+                    answer |= inTen(kNotAskedShare, j);
+                    if (!slots.shared(j) && slotLamp(slots.names, j) != 0u && everFaces(f, slots.lamp(j), spot)) steps |= kFewSteps << (3u * j);
+                }
+            }
+            if (steps != 0u) listFor(gFirst.work, gFirst.owns, (uint*)(uint64_t(gFirst.work) + uint64_t(m->lists)), f->list, id.xy, k | 3u << 2 | steps << kRaysAt);
         }
         if (k == 0u) gFirst.light.Store(p, answer);
         else if (s.index < f->room) gFirst.rest[s.index] = answer;
