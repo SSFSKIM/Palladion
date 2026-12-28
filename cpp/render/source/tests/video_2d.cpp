@@ -41,7 +41,7 @@ using namespace palladion;
 using namespace palladion::render;
 using namespace std::chrono_literals;
 namespace rate = source::rate;
-using rate::first_frame, rate::number, rate::prepare, rate::require, rate::shutter_steps, rate::views;
+using rate::first_frame, rate::kept_pipelines, rate::number, rate::prepare, rate::require, rate::shutter_steps, rate::views;
 using U = std::uint32_t;
 
 constexpr U kRing = 16;  // frames kept
@@ -420,6 +420,7 @@ int main(int argc, char** argv) try {
   options.validation = validated;
   options.submissionTiming = mode == "profile" || mode == "passes";
   if (executor == "cpu") options.adapter = "llvmpipe";
+  options.pipelineCache = kept_pipelines();
   // Room for the rings by name: the default is a share of what other processes leave of the device's memory.
   if (encoding)
     options.budgets.surface = (how.ends_with("two") ? 2ull : 1ull) * (window + kEncoderDepth) *

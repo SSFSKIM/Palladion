@@ -3,7 +3,7 @@
 // pictures are compared; and what is known of the frame before it is drawn is written beside the times, since a rule that
 // chooses between the two has nothing else to go by. See video.md, "Which executor on a Mac".
 //   pld-source-steps PACKAGE OUTPUT WIDTH HEIGHT LAPS hardware|cpu FRAME...
-// PLD_SECONDS: no further frame begins once so many have passed.
+// PLD_SECONDS: no further frame begins once so many have passed. PLD_PIPELINE_CACHE: video_job.h.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -363,6 +363,7 @@ int main(int argc, char** argv) try {
   options.validation = false;
   options.submissionTiming = true;
   if (executor == "cpu") options.adapter = "llvmpipe";
+  options.pipelineCache = kept_pipelines();
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);
   require(!device->validationState().on(), "a timed run is not validated");

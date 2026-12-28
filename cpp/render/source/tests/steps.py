@@ -113,17 +113,20 @@ class Runs:
     def __init__(self, out, args):
         self.out, self.args, self.began, self.n = out, args, time.monotonic(), 0
         self.end = self.began + 60 * args.minutes
+        self.start = 6.0  # seconds that a program takes beside its measured stretch, as the last ones did
+        (out / "pipelines").mkdir()
 
     def left(self):
         return self.end - time.monotonic()
 
     def program(self, name, argv, likely, hashes=False, first=0, seconds=None):
-        """Runs one of this build's programs, if the time that it is likely to take is there, and gives its result."""
-        if self.left() < likely + 5:
+        """Runs one of this build's programs, if the time that it is likely to take beside its start is there, and gives its result."""
+        if self.left() < likely + self.start + 5:
             raise Late
+        began = time.monotonic()
         self.n += 1
         path = self.out / f"{self.n:03}-{name}.json"
-        env = dict(rate.environment(False, self.out, copy=False), PLD_FIRST=str(first), **({"PLD_HASHES": "1"} if hashes else {}),
+        env = dict(rate.environment(False, self.out, copy=False), PLD_FIRST=str(first), PLD_PIPELINE_CACHE=str(self.out / "pipelines"), **({"PLD_HASHES": "1"} if hashes else {}),
                    **({"PLD_SECONDS": str(seconds)} if seconds else {}), **(rate.lavapipe() if self.args.cpu else {}))
         argv = [str(path) if a is Ellipsis else str(a) for a in argv]
         with path.with_suffix(".log").open("w") as log:
@@ -132,6 +135,8 @@ class Runs:
             raise RuntimeError(f"{path.stem}: exit {code}: {path.with_suffix('.log').read_text()[-1200:]}")
         got = json.loads(path.read_text())
         path.unlink(), path.with_suffix(".log").unlink()
+        if "elapsed_ns" in got:
+            self.start = .5 * self.start + .5 * (time.monotonic() - began - got["elapsed_ns"] / 1e9)
         return got
 
 
@@ -157,7 +162,7 @@ def differences(frames):
 def pictures(runs, name, package, height, frames, laps, seconds):
     width, _ = SIZES[height]
     got = runs.program(f"{height}-{name}-pictures", [video.BUILD / "bin/pld-source-steps", package["path"], ..., width, height, laps,
-                                                     "cpu" if runs.args.cpu else "hardware", *frames], seconds + 8, seconds=seconds)
+                                                     "cpu" if runs.args.cpu else "hardware", *frames], seconds, seconds=seconds)
     if got["package"] != package["hash"]:
         raise ValueError(f"{name}: another package")
     return got
@@ -184,7 +189,7 @@ def film(runs, row, name, package, height, block):
 
     row["flight"] = {a: [] for a in ARMS}
     for arm in order + order[::-1]:
-        got = runs.program(f"{height}-{name}-{arm}-rate", command(arm, "rate", count, "runs"), 4 + count * ns / 1e9, first=first)
+        got = runs.program(f"{height}-{name}-{arm}-rate", command(arm, "rate", count, "runs"), count * ns / 1e9, first=first)
         n, at = got["count"], got["delivered_ns"]
         cpu = got["cpu_ns"] - got["copy_cpu_ns"]
         row["flight"][arm].append(dict(fps=1e9 * n / got["elapsed_ns"], steady_fps=1e9 * (n - n // 3 - n // 6 - 1) / (at[-n // 6 - 1] - at[n // 3]),
@@ -192,7 +197,7 @@ def film(runs, row, name, package, height, block):
                                        cpu_ms_per_frame=cpu / n / 1e6, cpu_ms_per_drawn=cpu / got["drawn"] / 1e6, retries=got["retries"], sampled=got["sampled"]))
     row["nodes"], row["rules"], hashes, few = {}, {}, {}, min(count, 240)
     for arm in order:
-        got = runs.program(f"{height}-{name}-{arm}-nodes", command(arm, "passes", few, "frames"), 4 + few * ns / 1e9 * 1.5, hashes=True, first=first)
+        got = runs.program(f"{height}-{name}-{arm}-nodes", command(arm, "passes", few, "frames"), 1.5 * few * ns / 1e9, hashes=True, first=first)
         hashes[arm] = got.get("hashes", [])
         row["nodes"][arm] = {k: [round(v / 1e3) for v in spent] for k, spent in rate.node_ns(got).items()}  # microseconds, by frame
         row["rules"][arm] = {k: round(median(v for v in spent if v) / 1e6, 3) for k, spent in rate.node_ns(got, "node_estimate_ns").items() if any(spent)}
@@ -206,7 +211,7 @@ def film(runs, row, name, package, height, block):
     if executor == "hardware" and not runs.args.no_encode:
         row["file"], frames = {}, min(count, max(60, int(SECONDS * 1e9 / max(ns, ENCODER_NS[height]))))
         for arm in order[::-1]:
-            got = runs.program(f"{height}-{name}-{arm}-file", command(arm, "encode", frames, "runs"), 6 + frames * max(ns, ENCODER_NS[height]) / 1e9, first=first)
+            got = runs.program(f"{height}-{name}-{arm}-file", command(arm, "encode", frames, "runs"), frames * max(ns, ENCODER_NS[height]) / 1e9, first=first)
             for left in runs.out.glob("*.mp4"):
                 left.unlink()
             row["file"][arm] = dict(frames=frames, drawn=got["drawn"], fps=1e9 * frames / got["elapsed_ns"], cpu_ms_per_frame=got["cpu_ns"] / frames / 1e6,
@@ -357,7 +362,7 @@ def main():
             except (RuntimeError, ValueError, KeyError, OSError, subprocess.SubprocessError) as e:
                 report["failed"].append(f"{name} at {height}p: {type(e).__name__}: {str(e)[-1000:]}")
                 print("failed:", report["failed"][-1], flush=True)
-            row.update(seconds=round(time.monotonic() - began, 1), load=os.getloadavg()[0])
+            row.update(seconds=round(time.monotonic() - began, 1), load=os.getloadavg()[0], start_s=round(runs.start, 1))
             save()
             print(f"{height} {name}: {row['seconds']} s, {runs.left() / 60:.1f} min left", flush=True)
 

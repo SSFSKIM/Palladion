@@ -41,6 +41,13 @@ inline std::uint32_t first_frame() {
   return first ? number(first) : 0;
 }
 
+// PLD_PIPELINE_CACHE: a directory where the GPU layer keeps the pipelines that it has made, as a daemon does. A series of
+// programs then makes each once; no clock runs while they are made.
+inline std::string kept_pipelines() {
+  const char* dir = std::getenv("PLD_PIPELINE_CACHE");
+  return dir ? dir : "";
+}
+
 // As a film draws its 3D: where that moves, looked up in two views of it. Else each step is drawn.
 inline bool views() {
   const char* two = std::getenv("PLD_TWO_VIEWS");
