@@ -122,7 +122,7 @@ def test_an_upper_arm_goes_neither_behind_its_shoulder_nor_through_the_neck_to_t
 def test_a_lower_arm_that_lies_across_before_its_own_body_costs():
     """A left arm whose upper one hangs, its hand level with the elbow: on its right, or on its left."""
     more = lambda x: np.subtract(*(arms.ease(_places((x, 0, 2.5), back=b), 1.0, np.zeros((1, 3)), np.eye(3)[None], some=[0.0])[0][0, 0] for b in ((0, 1, 0), (0, 0, 0))))  # noqa: E731
-    assert more(2.5) > .5 and abs(more(-2.5)) < 1e-6
+    assert more(2.5) > 1 and abs(more(-2.5)) < 1e-6
 
 
 def test_a_limb_without_an_elbow_has_the_same_reasons():

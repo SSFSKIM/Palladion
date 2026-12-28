@@ -50,6 +50,8 @@ SHORT = .05
 CLEAR = (.08, .45)
 #: How long they take for it at the least where there is time, in seconds: a hand that is a fist from one frame to the next has not moved.
 GATHERS = .34
+#: How much it counts what a hold costs an arm where the thing is taken or put down, against where it is used or carried: one bends a wrist for a moment, and doesn't work so.
+TAKES = .5
 #: How long a hand has at the least until its next pose, in seconds, for what it takes to go up in it (`grasp.comes_on`).
 SETTLES = .5
 
@@ -1736,7 +1738,7 @@ class Figure(Hands, Posable, SpaceHandle):
         points = self._points_of(thing)
         if takes is not None and (arm := self._arm_there(hand, shape, ahead.then(late(hand, t), by_then)[1], takes)) is not None:
             shoulder, way, long, balls, lines, behind = arm
-            out.append((shoulder, way, up, long, 0.0, t, balls, lines, takes, np.eye(3), np.zeros(3), behind, -1))
+            out.append((shoulder, way, up, long, 0.0, t, balls, lines, takes, np.eye(3), np.zeros(3), behind, -1, TAKES))
         who = who or hand
         for u in sorted(u for u in plain if t < u <= until) if who in self._controls.hands or who in F.wrists else ():
             says = plain[u]
@@ -1782,9 +1784,9 @@ class Figure(Hands, Posable, SpaceHandle):
                     dear = dear + arms.thing_in_way(points @ back.T + q, balls[np.linalg.norm(balls[:, :3] - p, axis=1) > 1.3 * balls[:, 3]], lines, grasp._long(shape))
                     if left is not None:
                         dear = dear + _on_whose_side(back @ left, there)
-                    rows.append((shoulder, way, up, long, dear + turns[2] * (1 - float(back @ stood @ up)), u, balls, lines, q, back, there, behind, k if len(some) > 1 else -1))
+                    rows.append((shoulder, way, up, long, dear + turns[2] * (1 - float(back @ stood @ up)), u, balls, lines, q, back, there, behind, k if len(some) > 1 else -1, TAKES if (who, u) in self._rid else 1.0))
             least = min(row[4] for row in rows)
-            out += rows if len(some) == 1 else [row for row in rows if row[4] < least + 1.0 or row[4] <= min(it[4] for it in rows if it[-1] == row[-1])]  # what is dear by itself isn't what an arm would have
+            out += rows if len(some) == 1 else [row for row in rows if row[4] < least + 1.0 or row[4] <= min(it[4] for it in rows if it[-2] == row[-2])]  # what is dear by itself isn't what an arm would have
         return arms.Places.of([_turned_back(*row) for row in out], 0.0 if hand in F.wrists else 1.0 if shape.side == "left" else -1.0)
 
     def _points_of(self, thing) -> np.ndarray:
@@ -2594,10 +2596,10 @@ def _on_whose_side(left, there) -> float:
     return TO_WHOM * (min(much, 1.0) - float(left @ there) / max(much, 1.0))
 
 
-def _turned_back(shoulder, out, up, long, dear, which, balls, lines, q, back, toward, behind, other=-1) -> tuple:
+def _turned_back(shoulder, out, up, long, dear, which, balls, lines, q, back, toward, behind, other=-1, counts=1.0) -> tuple:
     """A row of `arms.Places` from a thing's own place `q` there, turned back by what that is turned."""
     return ((shoulder - q) @ back, out @ back, up @ back, long, dear, which, np.concatenate([(balls[:, :3] - q) @ back, balls[:, 3:]], 1),
-            np.concatenate([(lines[:, :3] - q) @ back, lines[:, 3:6] @ back, lines[:, 6:]], 1), np.asarray(toward, float) @ back, behind @ back, other)
+            np.concatenate([(lines[:, :3] - q) @ back, lines[:, 3:6] @ back, lines[:, 6:]], 1), np.asarray(toward, float) @ back, behind @ back, other, counts)
 
 
 def _camera_now(f):

@@ -984,14 +984,14 @@ def test_a_thing_is_taken_from_a_table_carried_and_put_down_as_it_was(file, pld_
 
 def test_a_hand_opens_under_what_a_thing_lies_on_and_closes_as_it_leaves_that(file):
     s, girl, top = P.Scene(fps=FPS), P.Figure(file, alive=0), 1.0
-    ball = P.Sphere(radius=.035).move_to((-.2, -.42, top + .035))
+    ball = P.Sphere(radius=.03).move_to((-.2, -.42, top + .03))
     s.add(girl, P.Box(1.6, .7, .04).move_to((0, -.6, top - .02)), ball)
     s.play(P.Act(girl, {.9: {"right hand": {"at": ball, "holds": ball}}}))
     on_it = _closed(girl)
     s.play(P.Act(girl, {.8: {"right hand": {"at": (-.2, -.4, top + .3)}}}))
     in_air = _closed(girl)
     assert (in_air > on_it + 1e-6).any() and (in_air >= on_it - 1e-6).all(), (on_it, in_air)
-    s.play(P.Act(girl, {.8: {"right hand": {"at": (-.1, -.42, top + .035)}}}))  # and lies on it as it brings it back
+    s.play(P.Act(girl, {.8: {"right hand": {"at": (-.1, -.42, top + .03)}}}))  # and lies on it as it brings it back
     assert (_closed(girl) < in_air - 1e-6).any()
 
 

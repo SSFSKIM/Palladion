@@ -102,7 +102,7 @@ BRACES, BRACE = .35, (.30, .07, .35)
 #: up, in arms; how far fingers open, as a share of a fist; and how a hand that hangs comes up: by how much of its arm that is shorter, forward and out, in arms.
 START = {"head": -.21, "chest": -.13, "hips": -.06, "shoulders": .34, "knees": .036, "back": .045, "held": .06, "fingers": .28, "hangs": (.15, .20, .03)}
 #: What the body does for a hand that is to be further away than its arm is long: from how many lengths of the arm on, and how many more if it is not its wrist but the hand itself that is to be there, as far as the place
-#: is not much further than that, from where on and within how many, and so of what lies ahead, for which the trunk comes along by itself (`COMES_ALONG`); how much it leans for each length of the trunk
+#: is not much further than that, from where on and within how many, and so of what lies straight ahead, for which the trunk comes along by itself (`COMES_ALONG`), and not on a table below; how much it leans for each length of the trunk
 #: that it lacks ahead and below, how far at most, in radians, how much of that the hips take, how far the hips go down and how far they go over the feet or back, in lengths of a leg.
 BEYOND, LEANS, LEANS_MOST, BY_HIPS, SQUATS, OVER_FEET = (1.06, .20, 1.30, .35, .12), (.80, .72), 1.45, .52, .76, .20
 #: From how far away on, by its arm's length from the shoulder to the wrist, the trunk comes along with a hand that the arm still reaches, how much further on with one ahead of it, within how much more; and what of that is a bow, and how much more it turns with that shoulder. People
@@ -776,7 +776,7 @@ class Figure:
             for v, p in rows:
                 r = np.linalg.norm(p, axis=1)
                 over = r / long
-                over = over - BEYOND[0] - (BEYOND[4] * np.maximum(-p[:, 1], 0.0) / np.maximum(r, 1e-6) + BEYOND[1] * (1 - wrist)) * np.exp(-(np.maximum(over - BEYOND[2], 0.0) / BEYOND[3]) ** 2)
+                over = over - BEYOND[0] - (BEYOND[4] * (np.maximum(-p[:, 1], 0.0) / np.maximum(r, 1e-6)) ** 2 + BEYOND[1] * (1 - wrist)) * np.exp(-(np.maximum(over - BEYOND[2], 0.0) / BEYOND[3]) ** 2)
                 by = by + (v * .5 * long * (over + np.sqrt(over * over + .004)) / np.maximum(r, 1e-6))[:, None] * p
             size = np.sqrt((by * by).sum(-1) + 1e-12)
             short, much = short + size[:, None] * by, much + size
