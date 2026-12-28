@@ -266,7 +266,7 @@ def debris(spec: Spec, said: dict | None = None):
         add.append(moon)
     s.add(*add)
 
-    sun = Light(key="sun")
+    sun = Light(key="sun", casts_shadows=False)
     sun.rotation = (.30, .42, 0., math.sqrt(1 - .30**2 - .42**2))
     sun.illuminance, sun.color = 4.2, (1., .93, .82)
     sky = Light(kind="environment", key="sky")

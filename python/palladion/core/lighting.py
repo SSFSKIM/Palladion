@@ -93,10 +93,10 @@ def room_of(n: N.Node) -> N.Node | None:
 
 # Whether surfaces send light on in a scene that states lights of its own and says nothing about it: an automatic fill of 1 is
 # written, but where the author states a fill, which says what comes from all round, where the scene is mathematics on a bare page,
-# or where a surface gives back more than it gets (`_brighter_than_white`).
+# or where a surface gives back more than it gets (`brighter_than_white`).
 DEFAULT_FILL = True
-# Whether a sun or a rectangle that says nothing about shadows casts them; until then it casts where it states `casts_shadows=True`.
-DEFAULT_SHADOWS = False
+# Whether a sun, a rectangle or a ball that says nothing about shadows casts them, but where `default_light.shadows_of_silent` says.
+DEFAULT_SHADOWS = True
 # And whether a sky or an environment that says nothing about shadows does.
 DEFAULT_SKY_SHADOWS = True
 
@@ -167,12 +167,12 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
     if fill is None and fb.LightKind.Fill not in stated:
         if all(n.filled for n, _ in order if isinstance(n, N.Light)):  # each a `P.Lamp`
             fill = 1.0
-        elif DEFAULT_FILL and not _brighter_than_white(order):
+        elif DEFAULT_FILL and not brighter_than_white(order):
             fill = 0.0 if clean else 1.0
     return [*sent(fill), *mirrored()]
 
 
-def _brighter_than_white(order: list[tuple[N.Node, int]]) -> bool:
+def brighter_than_white(order: list[tuple[N.Node, int]]) -> bool:
     """Whether a surface in light states a colour that gives back more than all it gets: a way to draw light that the author has worked
     out by himself, which would grow with every surface that it goes on to."""
     return any(isinstance(v, (int, float)) and v > 1.01 for n, _ in order if isinstance(n, N.Surface) and n.domain != fb.RadiometricDomain.DisplayReferred
@@ -212,7 +212,7 @@ def _in_the_frame(order: list[tuple[N.Node, int]], camera: N.Node | None, frame:
     """Whether the scene's own camera, as the scene starts, has something lit before it, and no page over that: a filled rectangle as
     large as the frame, under a view. Where the authored values don't tell, it hasn't."""
     start, page = _Start(), False
-    for (n, _), place in zip(order, _places(order), strict=True):
+    for (n, _), place in zip(order, places(order), strict=True):
         if "seeing" in vars(n) and page:
             return False
         if isinstance(n, N.Path) and n.embedding != fb.Embedding.PlanarInWorld and place is not None and _filled(start, n):
@@ -227,7 +227,7 @@ def _in_the_frame(order: list[tuple[N.Node, int]], camera: N.Node | None, frame:
     return False
 
 
-def _places(order: list[tuple[N.Node, int]]) -> list[np.ndarray | None]:
+def places(order: list[tuple[N.Node, int]]) -> list[np.ndarray | None]:
     """Where each node stands in the world as the scene starts, or None."""
     start, places = _Start(), []
     for n, parent in order:
@@ -242,7 +242,7 @@ def _places(order: list[tuple[N.Node, int]]) -> list[np.ndarray | None]:
 def _through(order: list[tuple[N.Node, int]], camera: N.Node | None, frame: tuple[float, float]):
     """How the scene's own camera sees points as the scene starts: x and y, 1 at the edges of its `frame`, and how far ahead. None where
     the authored values don't tell."""
-    eye, at = next(((n, p) for (n, _), p in zip(order, _places(order), strict=True) if isinstance(n, N.Camera) and camera in (None, n)), (None, None))
+    eye, at = next(((n, p) for (n, _), p in zip(order, places(order), strict=True) if isinstance(n, N.Camera) and camera in (None, n)), (None, None))
     if at is None or not abs(np.linalg.det(at)) > 1e-12:
         return None
     start, flat, into = _Start(), eye.projection == fb.Projection.Orthographic, np.linalg.inv(at)
@@ -307,7 +307,7 @@ def _bare(n: N.Surface) -> bool:
 def _placed(order: list[tuple[N.Node, int]], lit: list[N.Surface | None]) -> list[tuple[N.Surface, np.ndarray]]:
     """Of each lit solid some of its points in the world as the scene starts. What the authored values do not place is left out."""
     out = []
-    for (n, _), solid, place in zip(order, lit, _places(order), strict=True):
+    for (n, _), solid, place in zip(order, lit, places(order), strict=True):
         if solid is None or place is None:
             continue
         try:

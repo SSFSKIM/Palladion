@@ -11,7 +11,7 @@ import pytest
 import palladion.expr as E
 from palladion.core import Camera, Group, Light, Path, Scene, Surface, Tracker
 from palladion.core.default_light import DEFAULT, SETS, _side, _views
-from palladion.core.lighting import KEY, preorder
+from palladion.core.lighting import KEY, _facing, preorder
 from palladion.core.rigs import Rig
 from palladion.core.tests.test_compiling import SQUARE
 from palladion.ir import container
@@ -400,3 +400,45 @@ def test_which_lamps_cast_shadows_and_what_fills_them(each):
             casts[n.Key().decode().removeprefix(KEY)] = t.CastsShadows(), (t.Width(), t.Height()) if t.Width() else t.AngularSize()
     assert casts == {far.name: (far.casts, pytest.approx(far.wide)) for far in each.lamps}
     assert each.lamps[0].casts and set(kinds) - {fb.LightKind.Directional} <= {fb.LightKind.Fill, fb.LightKind.Sky}
+
+
+def of_own(scene, lamp) -> tuple[bool, set]:
+    """Whether the author's own `lamp` throws shadows as the scene writes it, and the keys of what throws none of them."""
+    said = next(light(n) for n in lamps(scene) if n.Key() and n.Key().decode() == lamp.key)
+    return said.CastsShadows(), {n.key for n in lamp.casts_not}
+
+
+def test_a_lamp_that_says_nothing_throws_shadows_and_walls_let_it_in():
+    def lamp(**kw):
+        out = Light(key="own", **kw)
+        out.rotation = _facing(np.array([.6, 0.0, .8]))
+        return out
+    sun, bare, said = lamp(), lamp(), lamp(casts_shadows=True)
+    table = lambda: card([(-1, -1, 2), (1, -1, 2), (1, 1, 2), (-1, 1, 2)], key="table")
+    casts, through = of_own(scene_of(ball(1.0, key="thing"), table(), *room(4.0), sun, far=3.5), sun)
+    assert casts and through == {"X", "Z"}
+    assert of_own(scene_of(ball(1.0, key="thing"), table(), bare), bare) == (True, set())
+    assert of_own(scene_of(ball(1.0, key="thing"), *room(4.0), said, far=3.5), said) == (True, set())  # what an author says is left as it is
+
+
+def test_a_lamp_that_says_nothing_shines_out_of_what_it_stands_in():
+    floor = lambda: card([(-3, -3, -1), (3, -3, -1), (3, 3, -1), (-3, 3, -1)], key="floor")
+    globe = lambda: ball(.2, (0, 0, 2.0), key="globe")
+    shelter = card([(-6, -6, 1.5), (6, -6, 1.5), (6, 6, 1.5), (-6, 6, 1.5)], key="shelter")
+    for beside, far, want in ([globe()], 6.0, {"globe"}), (room(4.0), 3.5, set()), ([globe(), shelter], 2.0, {"globe", "shelter"}):  # it is in the room as well
+        bulb = Light(kind="ball", radius=.05, key="own")
+        bulb.translation, bulb.power = (0.0, 0.0, 2.0), 100.0
+        assert of_own(scene_of(ball(.5, key="thing"), floor(), *beside, bulb, far=far), bulb) == (True, want)
+
+
+@pytest.mark.parametrize("clean, white, casts", [(False, 1.0, True), (True, 1.0, False), (False, 1.4, False)])
+def test_a_lamp_that_says_nothing_throws_none_where_the_author_works_the_light_out(clean, white, casts):
+    silent, said = Light(key="own"), Light(key="own", casts_shadows=True)
+    for lamp, want in (silent, casts), (said, True):
+        thing = ball(1.0)
+        thing.base_color = (white, white, white)
+        s = scene_of(thing, lamp)
+        s.clean = clean
+        assert of_own(s, lamp)[0] is want
+    silent.casts_shadows = True  # said later
+    assert not silent.silent

@@ -57,7 +57,7 @@ def flight(glass=True):
     d = add("table", boxes(((0, 0, 1.25), (3., 1.4, .12)), *legs), (.55, .58, .62), (-14., -2.5, -.8), metal=.8, roughness=.32)
     d.tween("translation", to=(5., -2.5, -.8), during=beats[3], rate=smooth)
 
-    key = Light(key="key")
+    key = Light(key="key", casts_shadows=False)
     key.rotation = (.4, .15, 0, math.sqrt(1 - .4**2 - .15**2))
     key.illuminance = 4.
     sky = Light(kind="environment", key="sky")
@@ -93,7 +93,7 @@ def waves():
         bar = Surface(**boxes(((0, 0, 0), (.16, .16, 2.2))), key=f"bar-{i}")
         bar.base_color, bar.roughness, bar.translation = (.8, .78, .7), .6, (x, -.4, .9)
         s.add(bar)
-    key = Light(key="key")
+    key = Light(key="key", casts_shadows=False)
     key.rotation = (.4, .15, 0, math.sqrt(1 - .4**2 - .15**2))
     key.illuminance = 4.
     sky = Light(kind="environment", key="sky")
@@ -128,7 +128,7 @@ def caption(moving=False):
         post.rotation = (0., math.sin(.07), 0., math.cos(.07))
         post.translation = (-24. + 2.1 * i + run.read("value"), .5 * (i % 2), 0.)
         s.add(post)
-    key = Light(key="key")
+    key = Light(key="key", casts_shadows=False)
     key.rotation = (.5, .1, 0, math.sqrt(1 - .5**2 - .1**2))
     key.illuminance = 4.
     sky = Light(kind="environment", key="sky")

@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import contextlib
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 import numpy as np
 
+from palladion.core import lighting
 from palladion.core import nodes as N
-from palladion.core.lighting import KEY, _facing, _grid, _in, _in_picture, _Start, _Unknown, first_lit
+from palladion.core.lighting import KEY, LAMPS, _facing, _grid, _in, _in_picture, _Start, _Unknown, first_lit
 from palladion.core.tables import Copies
 from palladion.expr import Expr, Op
 from palladion.ir import schema_fb as fb
@@ -126,6 +128,28 @@ def lamps(order: list[tuple[N.Node, int]], what: Set, frames=None, around: bool 
     for lamp in out:
         lamp.site = lit.site  # a report on one names the surface it is there for
     return out
+
+
+def shadows_of_silent(order: list[tuple[N.Node, int]], clean: bool = False, frames=None) -> None:
+    """Whether the author's own lamps that say nothing of shadows (`Light.silent`) throw them, written on each: they do, like a
+    `P.Lamp`, but not over mathematics on a bare page (`clean`), nor where a surface states a colour above white, whose author has
+    worked its light out. What such a lamp stands in, and the walls that would shut it out of most of the picture, let it through."""
+    silent = [(i, n) for i, (n, _) in enumerate(order) if isinstance(n, N.Light) and n.silent and n.light_kind in LAMPS]
+    if not silent:
+        return
+    throws, places, seen = lighting.DEFAULT_SHADOWS and not clean and not lighting.brighter_than_white(order), None, None
+    for i, lamp in silent:
+        through = ()
+        if throws and not lamp.only:
+            if seen is None:
+                places, seen = lighting.places(order), _Seen(order, _views(order, frames))
+            if (place := places[i]) is None or not np.isfinite(place).all():
+                pass
+            elif lamp.light_kind != fb.LightKind.Directional:
+                through = seen.shut_in(place[:3, 3])
+            elif (long := math.sqrt(place[:3, 2] @ place[:3, 2])) > 0:
+                through = seen.shuts_out(place[:3, 2] / long)
+        lamp.shadows(throws, through)
 
 
 def mirrored(order: list[tuple[N.Node, int]], what: Set, name: str | None, frames=None, background=(0.0, 0.0, 0.0)) -> list[N.Light]:
@@ -322,17 +346,13 @@ class _Seen:
         """The surfaces that throw no shadow of the lamp from `way`: where it reaches less than half of what the camera sees,
         the large ones that it meets first, all of them, and what it meets next where that is not enough. So a sky on a ball,
         a room's walls and its ceiling let it in, each of them, and a table in the room, a tree or a crowd keeps its shadow."""
-        if not len(self.points):
-            return ()
         x = np.cross(way, (0.0, 0.0, 1.0) if abs(way[2]) < .9 else (1.0, 0.0, 0.0))
         x /= np.sqrt(x @ x)
         frame = np.stack([x, np.cross(way, x), way])  # across the light, and towards the lamp
-        large = [k for k, ((node, *_), (low, high)) in enumerate(zip(self.things, self.boxes))
-                 if node.casts_shadows and np.isfinite([low, high]).all() and np.linalg.norm(high - low) >= LARGE * self.size]
 
         def behind(at: np.ndarray, k: int) -> np.ndarray:
-            """Of points as the lamp sees them, whether the thing lies between each and it."""
             (_, corners, sides), (low, high) = self.things[k], self.boxes[k]
+            at = at @ frame.T
             middle, half = frame @ (low + high) / 2, np.abs(frame) @ (high - low) / 2  # its box as the lamp sees it, or more
             asked = (np.abs(at[:, :2] - middle[:2]) <= half[:2]).all(axis=1) & (at[:, 2] < middle[2] + half[2])
             out = np.zeros(len(at), bool)
@@ -343,14 +363,27 @@ class _Seen:
             else:
                 out[asked] = _behind(at[asked], corners @ frame.T, sides)
             return out
+        return self._let_in(behind)
 
-        at = self.points @ frame.T
-        shut = {k: behind(at, k) & (self.whose != k) for k in large}
+    def shut_in(self, place: np.ndarray) -> tuple[N.Node, ...]:
+        """`shuts_out` of a lamp that stands at `place`, with whatever small thing it stands in: a globe, a shade, a softbox."""
+        def behind(at: np.ndarray, k: int) -> np.ndarray:
+            _, corners, sides = self.things[k]
+            return _between(at, place, corners, sides) if len(sides) <= DENSE else np.zeros(len(at), bool)
+        round_it = [node for (node, *_), (low, high) in zip(self.things, self.boxes)
+                    if (low <= place).all() and (place <= high).all() and np.linalg.norm(high - low) < LARGE * self.size]
+        return (*round_it, *(n for n in self._let_in(behind) if not any(n is m for m in round_it)))
+
+    def _let_in(self, behind: Callable[[np.ndarray, int], np.ndarray]) -> tuple[N.Node, ...]:
+        """By `behind`, whether the thing of a number lies between each of some places and the lamp."""
+        large = [k for k, ((node, *_), (low, high)) in enumerate(zip(self.things, self.boxes))
+                 if node.casts_shadows and np.isfinite([low, high]).all() and np.linalg.norm(high - low) >= LARGE * self.size]
+        shut = {k: behind(self.points, k) & (self.whose != k) for k in large} if len(self.points) else {}
         gone = []
         while shut and np.any(list(shut.values()), axis=0).mean() > 1 - OPEN:
             first = []
             for k in shut:
-                own = _places_on(*self.things[k][1:], 60) @ frame.T
+                own = _places_on(*self.things[k][1:], 60)
                 if not (under := [behind(own, j) for j in shut if j != k]) or np.any(under, axis=0).mean() < .5:
                     first.append(k)
             for k in first or [max(shut, key=lambda k: shut[k].mean())]:
@@ -434,6 +467,20 @@ def _behind_dense(at: np.ndarray, corners: np.ndarray) -> np.ndarray:
     inside = ((own >= 0) & (own < cells)).all(axis=1)
     own = np.clip(own, 0, cells - 1)
     return inside & (nearest[own[:, 0] * cells + own[:, 1]] > at[:, 2])
+
+
+@np.errstate(all="ignore")
+def _between(at: np.ndarray, place: np.ndarray, corners: np.ndarray, sides: np.ndarray) -> np.ndarray:
+    """Of points, whether a triangle lies between each and `place`."""
+    out, to = np.zeros(len(at), bool), at - place
+    for some in np.array_split(sides, len(sides) // 4096 + 1):
+        a, b, c = (corners[some[:, k]] - place for k in range(3))
+        # A ray from the lamp goes through a triangle where it has all three sides on the same hand; it does so at `far` of its way.
+        hands = np.stack([to @ np.cross(u, v).T for u, v in ((a, b), (b, c), (c, a))])
+        across = np.cross(b - a, c - a)
+        far = np.einsum("ts,ts->t", a, across) / (to @ across.T)
+        out |= (((hands >= 0).all(axis=0) | (hands <= 0).all(axis=0)) & (far > 1e-4) & (far < 1 - 1e-4)).any(axis=1)
+    return out
 
 
 @np.errstate(all="ignore")

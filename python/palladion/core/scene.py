@@ -33,7 +33,7 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.builder import builder
 from palladion.ir.diagnostics import DiagnosticError
 
-from . import bakes, finish, forms, lighting
+from . import bakes, default_light, finish, forms, lighting
 from . import meshes
 from . import nodes as N
 from . import fields as grids
@@ -482,6 +482,8 @@ class Scene:
         if camera is not None:
             own = [*own, (camera, 0)]
         when, mirrored = self._when(), self.reflections
+        for nodes in (own, *(nodes for _, nodes in rooms)):
+            default_light.shadows_of_silent(nodes, self.clean, when)
         lamps = lighting.default_lamps(own, self.fill_light, when, self.light, self.film_light, self.clean, mirrored, self.background, self.default_lights)
         for space, nodes in rooms:
             # A stage's own lamps are its light, the sun of a sky among them: the light that the scene is named is for one that has none.
@@ -1570,7 +1572,7 @@ class _Emitter:
             lights = self.things(n, "what a lamp lights", n.only, n.exclude) if n.only or n.exclude else None
             casts = self.things(n, "what throws a lamp's shadows", n.casters, None) if n.casters is not None else None
             if here := [m for m in n.casts_not if id(m) in self.node_index]:  # a frame's wire holds what the frame needs
-                casts = self.things(n, "what throws no shadow of a lamp's", None, here)
+                casts = self.things(n, "what throws no shadow of a lamp's", None, [*(n.exclude or ()), *here])
             if n.picture is not None:
                 picture = self._images.get(id(n.picture))
                 if picture is None:

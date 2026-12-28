@@ -15,7 +15,7 @@ def scene(read: bool) -> Scene:
     t = Tracker()
     t.value = (E.time(), 0.0)
     leaf = t.read("value") if read else E.time()
-    nodes = [t, Camera(), Light()]
+    nodes = [t, Camera(), Light(casts_shadows=False)]
     for i in range(N):
         k = float(i)
         nodes.append(Surface(lambda u, v, k=k: (u + k, v, E.sin(u * v + leaf + k)), samples=(16, 16)))

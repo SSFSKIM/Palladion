@@ -2918,10 +2918,11 @@ class Light(Node):
     a polished thing without a spot on it. Of a sky or an environment `specular` is how bright it is mirrored: a sky with
     both at 0 is seen and lights nothing.
 
-    A scene has one sky or environments, and one fill. `casts_shadows=True`: what a sun or a rectangle lights has
-    shadows, on the machines that draw them; False: it has none. Of a sky or an environment: things darken what they
-    shut it out from, corners, the ground under a table, a room, and False: it arrives everywhere. Not stated, a sky has
-    shadows (`lighting.DEFAULT_SKY_SHADOWS`), and a lamp has none today (`DEFAULT_SHADOWS`)."""
+    A scene has one sky or environments, and one fill. What a sun, a rectangle or a ball lights has shadows, with or without
+    `casts_shadows=True`, and what a sky or an environment lights: things darken what they shut it out from, corners, the
+    ground under a table, a room. False: the light arrives everywhere. A lamp that says nothing shines out of the small thing it
+    stands in and through walls that would shut it out of most of the picture, and has no shadows over mathematics on a bare page, nor
+    where a surface states a colour above white."""
 
     KIND = fb.NodeKind.Light
     NAMES = ("stands_in", "only", "exclude", "casters")
@@ -2978,6 +2979,7 @@ class Light(Node):
         self.two_sided = bool(two_sided)
         self.picture, self.unseen = picture, bool(unseen)
         self.caps = tuple((*map(float, to), float(half), float(level)) for to, half, level in caps)
+        self.silent = casts_shadows is None  # says nothing of shadows: a lamp's are what the scene makes of them (`default_light.shadows_of_silent`)
         if casts_shadows is None:
             from . import lighting
 
@@ -2987,7 +2989,7 @@ class Light(Node):
         self.only, self.exclude = _things("only", only), _things("exclude", exclude)
         # The nodes that its shadows are of; none: everything; None: what it lights.
         self.casters: tuple[Node, ...] | None = () if isinstance(casts_shadows, str) else _things("casts_shadows", casts_shadows) if listed else None
-        self.casts_shadows = True if listed else bool(casts_shadows)
+        self._throws = True if listed else bool(casts_shadows)
         self.casts_not: tuple[Node, ...] = ()  # nodes that throw none of its shadow (`default_light`)
         self.stands_in = stands_in
         if radius is not None:
@@ -3002,6 +3004,18 @@ class Light(Node):
             self.horizon = horizon
         if ground is not None:
             self.ground = ground
+
+    @property
+    def casts_shadows(self) -> bool:
+        return self._throws
+
+    @casts_shadows.setter
+    def casts_shadows(self, throws) -> None:
+        self._throws, self.silent, self.casts_not = bool(throws), False, ()
+
+    def shadows(self, throws: bool, but: tuple[Node, ...] = ()) -> None:
+        """What the scene makes of a lamp that says nothing of shadows: whether it throws them, and what lets it through."""
+        self._throws, self.casts_not = throws, but
 
     @property
     def strength(self):
