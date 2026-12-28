@@ -710,6 +710,10 @@ struct Lit : ISurfaceMaterial {
     s.t().root = s.frames(2);
     s.base(s.camera(), P::Translation, constant({0, 0, kCamera}));
     s.base(s.light(), P::Rotation, constant({std::sin(-0.35), 0, 0, std::cos(-0.35)}));
+    // A little light from all round: without any a thing mirrors no other (sky.h's Lit is of a frame with an Around).
+    const U sky = s.light(0, schema::LightKind::Sky);
+    for (const P part : {P::LightColor, P::HorizonColor, P::GroundColor}) s.base(sky, part, constant({.5, .5, .5}));
+    s.base(sky, P::Illuminance, constant({.1}));
     const auto u = s.b.param(0), v = s.b.param(1);
     const U rod = s.surface(0, eval::cos(u * 6.283185307179586) * -0.8 - 0.9, v * 3.4 - 1.7, eval::sin(u * 6.283185307179586) * 0.8, 96);
     s.base(rod, P::BaseColor, constant({.95, .95, .95})), s.base(rod, P::Metalness, constant({1})), s.base(rod, P::Roughness, constant({.08}));
