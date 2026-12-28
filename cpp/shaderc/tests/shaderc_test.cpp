@@ -1064,6 +1064,16 @@ TEST(Shaderc, OnlyAnAffineAnswerCanUseUnfittedShares) {
         return asLight(sum * p.x + light.open.value * at.base);)"));
   EXPECT_FALSE(raw("return shown(step(0.4, light.lamps[0].arrives.value));"));
   EXPECT_FALSE(raw("return shown(step(0.4, at.own.x) * light.lamps[0].arrives.value);"));
+  EXPECT_FALSE(raw("return shown(floor(2.0 * frac(at.own.x)) * light.lamps[0].arrives.value);"));
+  EXPECT_FALSE(raw("return shown(float(int(at.position.y) & 1) * light.lamps[0].arrives.value);"));
+  const auto filtered = surface(painted(R"(
+        MaterialPoint w = at;
+        w.uv = 1.0 - abs(1.0 - 2.0 * frac(at.position.xy));
+        w.uvX = at.positionX.xy;
+        w.uvY = at.positionY.xy;
+        return asLight(w.sample(p.t, p.s).rgb * light.lamps[0].arrives.value);)", "1", "Tex2D t; Sampler s;"));
+  ASSERT_EQ(said(filtered->compiled->messages), "");
+  EXPECT_NE(filtered->compiled->reads & (1u << 26), 0u);
   EXPECT_FALSE(raw("return shown(at.own.x > 0.4 ? light.open.value : 0.0);"));
   EXPECT_FALSE(raw("return shown(step(light.open, 0.4, 0.01));"));
   EXPECT_FALSE(raw("return shown(light.lamps[0].arrives.value * light.lamps[1].arrives.value);"));

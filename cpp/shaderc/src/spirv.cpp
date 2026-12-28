@@ -808,7 +808,7 @@ bool affine_shares(const Module& m, const Given& given) {
   // Optimized SSA. Storing a dependent value, handing it to an opaque function, branching by it or doing
   // anything else we do not prove affine disqualifies the whole shader. Iterate for back edges of loops.
   const auto to = pointers(m, given);
-  std::vector<bool> depends(m.where.size());
+  std::vector<bool> depends(m.where.size()), unfiltered(m.where.size());
   for (const Instruction& i : m.instructions) {
     if (i.op != OpLoad) continue;
     for (const Pointer& p : to[m.operands(i)[0]]) {
@@ -816,7 +816,11 @@ bool affine_shares(const Module& m, const Given& given) {
       if (m.operands(var)[0] != StorageClassPushConstant) continue;
       for (U j = 0; j < m.types[i.type].leaves; ++j) {
         // kLampParts and kArrivingParts (wrapper.h). Each Amount is value, slope.x, slope.y.
-        const U at = p.leaf + j - kPointWords;
+        const U leaf = p.leaf + j;
+        // Coordinates and attributes moved by pointAside. Keep unfiltered spatial masks even when they use
+        // arithmetic rather than comparisons (floor, integer conversion, or a steep continuous ramp).
+        if (leaf < 18 || (leaf >= kPointUv && leaf < kPointTangent)) unfiltered[i.result] = true;
+        const U at = leaf - kPointWords;
         if (at >= 4 * 12 + 21) continue;
         const U field = at < 48 ? (at % 12) / 3 : 4 + (at - 48) / 3;
         if ((field <= 1 || field == 4 || field == 5 || field == 10) && at % 3) return false;
@@ -832,8 +836,20 @@ bool affine_shares(const Module& m, const Given& given) {
       const auto any = [&](std::span<const U> ids) {
         return std::ranges::any_of(ids, [&](U id) { return id < depends.size() && depends[id]; });
       };
-      // Even a linear sum can mask off half a pixel. At an abrupt boundary through a shadow, the wrapper
-      // itself reads slopes when it asks again (arrivingAside). Keep the fit on either kind of step.
+      // Even a linear sum can mask off half a pixel. Crossing a shadow, the wrapper itself reads slopes
+      // at those extra samples (arrivingAside). The coordinates of a gradient-filtered picture, including
+      // a mirrored or repeated mapping, stop at the sampler. The light must still pass the proof below.
+      if (i.op == OpLine || i.op == OpNoLine) continue;
+      auto inputs = o;
+      if (i.op == OpExtInst) inputs = o.subspan(2);
+      if (i.op == OpCompositeExtract) inputs = o.first(1);
+      if (i.op == OpCompositeInsert || i.op == OpVectorShuffle) inputs = o.first(2);
+      const bool moves = std::ranges::any_of(inputs, [&](U id) { return id < unfiltered.size() && unfiltered[id]; });
+      const bool filtered = i.op == OpImageSampleExplicitLod && o.size() > 2 && (o[2] & ImageOperandsGradMask);
+      if (moves && !filtered) {
+        if (!i.result || i.op == OpFunctionCall) return false;
+        if (!unfiltered[i.result]) unfiltered[i.result] = more = true;
+      }
       if ((i.op >= OpFOrdEqual && i.op <= OpFUnordGreaterThanEqual) ||
           (i.op == OpExtInst && o[0] == m.standard && o[1] == GLSLstd450Step)) return false;
       if (!any(o)) continue;
