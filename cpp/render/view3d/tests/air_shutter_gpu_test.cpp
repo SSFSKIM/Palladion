@@ -255,7 +255,10 @@ std::vector<Shot> shots() {
     out.push_back({"light through a window, the camera goes by", window, light, 0, {.6, 0, 0}});
   }
   out.push_back({"balls of mist between things", all(kRoom, posts(.5)), {ball(true, kScene, {.5f, .5f, .55f}, 1.5f, 1.8, goes({-1, .4, 0}, {1.4, 0, 0})), ball(false, kScene, {.1f, .5f, .9f}, 1, 1.2, goes({1.6, -.5, 2}, {-.9, .3, 0}))}});
-  out.push_back({"shown mist, and light shown as it is", all({kFar, kRoom[4]}, posts(.5)), {ball(true, kShown, {.8f, .8f, .85f}, 1.5f, 1.8, goes({-1, .4, 0}, {1.4, 0, 0})), ball(false, kShown, {.1f, .5f, .9f}, .6f, 1.2, goes({1.6, -.5, 2}, {-.9, .3, 0}))}, 0, {}, false, {}, false, true});
+  // Its posts of the wall's colour end above the black one, which they would else go over: that would be a thing of another colour (Shot::finished).
+  std::vector<Box> above = posts(.5);
+  for (Box& b : above) b.at = [at = b.at](double t) { D3 v = at(t); return v[1] += 9.2, v; };
+  out.push_back({"shown mist, and light shown as it is", all({kFar, {still({1.2, -9.1, 2.5}), {.05, 9, .05}, {.02f, .02f, .02f}}}, above), {ball(true, kShown, {.8f, .8f, .85f}, 1.5f, 1.8, goes({-1, .4, 0}, {1.4, 0, 0})), ball(false, kShown, {.1f, .5f, .9f}, .6f, 1.2, goes({1.6, -.5, 2}, {-.9, .3, 0}))}, 0, {}, false, {}, false, true});
   out.push_back({"a cloud goes by posts", all(kRoom, posts(.3)), {cloud({.9f, .92f, .95f}, .9f, {{{-1.6f, -.3f, .2f}, 1.5f}, {{0, .2f, -.4f}, 1.9f}, {{1.4f, -.2f, .5f}, 1.4f}}, goes({0, .2, 0}, {1, .2, 0}))}});
   out.push_back({"posts turn and go in thick air", {kFar, {goes({-1, 0, 1}, {1.6, 0, 0}), {.3, 2.4, .3}, {1.2f, .3f, .1f}, true, 1, 0, 1}, {goes({1.5, 0, 3}, {-1, .5, 0}), {.4, .4, .4}, {.02f, .02f, .02f}, true, 1, .3, .6}}, {haze({.35f, .4f, .5f}, .3f)}});
   // What goes by while the overlay is before it isn't there later; and two walls of one colour are two for the light between them.
@@ -275,6 +278,7 @@ TEST(AirShutterGpu, ItIsAsNearALongExposureAsWithoutItsAir) {
   const Shot ordinary{"posts go 20 px before a wall", all({kFar}, posts(20 / 62., 3, {.3f, .3f, .35f})), {}};
   const char* only = std::getenv("PLD_AIR_SHOT");
   const char* to = std::getenv("PLD_AIR_OUT");
+  const double from = std::getenv("PLD_AIR_FROM") ? std::atof(std::getenv("PLD_AIR_FROM")) : 0;  // frames
   U nth = 0;
   for (const Shot& shot : shots()) {
     const U number = nth++;
@@ -290,16 +294,16 @@ TEST(AirShutterGpu, ItIsAsNearALongExposureAsWithoutItsAir) {
     const bool goes = scene::moving_steps(*describe(meshes, shot, 8, 0, false)) > 1;
     const auto of = [&](bool air) -> const Shot& { return !air && !goes ? ordinary : shot; };
     for (const bool air : {false, true}) {
-      for (const U k : {0u, 1u}) ASSERT_NO_FATAL_FAILURE(draw.exposed(of(air), k, air, long_[air][k]));
-      ASSERT_NO_FATAL_FAILURE(draw(of(air), 8, 0, air, 0, steps[air]));
+      for (const U k : {0u, 1u}) ASSERT_NO_FATAL_FAILURE(draw.exposed(of(air), from + k, air, long_[air][k]));
+      ASSERT_NO_FATAL_FAILURE(draw(of(air), 8, from, air, 0, steps[air]));
       eight[air] = off([&](std::size_t i) { return double(steps[air][i]) - long_[air][0][i]; });
     }
     for (const U views : {2u, 1u})
       for (const bool air : {false, true}) {
         if (views == 1 && bodies) continue;  // walked through at each step (render/source says so of such a frame)
         std::vector<std::uint8_t> own, later;
-        ASSERT_NO_FATAL_FAILURE(draw(of(air), moments, 0, air, views, own));
-        ASSERT_NO_FATAL_FAILURE(draw(of(air), moments, 1, air, views, later));
+        ASSERT_NO_FATAL_FAILURE(draw(of(air), moments, from, air, views, own));
+        ASSERT_NO_FATAL_FAILURE(draw(of(air), moments, from + 1, air, views, later));
         ours[views][air] = off([&](std::size_t i) { return double(own[i]) - long_[air][0][i]; });
         change[views][air] = off([&](std::size_t i) { return (double(later[i]) - long_[air][1][i]) - (double(own[i]) - long_[air][0][i]); });
         if (!to) continue;

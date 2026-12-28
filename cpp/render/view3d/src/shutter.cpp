@@ -1555,8 +1555,12 @@ std::string shutter_refuses(const scene::FrameDescription& d, U width, U height)
   if (!d.scene3 || !d.view || !width || !height) return "it has no 3D";
   if (const std::size_t n = d.scene3->draw_count + d.scene3->cards.size(); n > kCodedDraws)
     return "it has " + std::to_string(n) + " things in 3D, and at most " + std::to_string(kCodedDraws) + " are told apart (copies of one thing count once)";
-  // They are laid over the views, and ask nothing of the air before them yet.
-  if (scene::moving_steps(d) > 1 && !d.scene3->densities.empty() && has_lines(d)) return "something is in the air before its lines";
+  if (scene::moving_steps(d) > 1 && !d.scene3->densities.empty()) {  // what is laid over the views asks nothing of the air before it yet
+    if (has_lines(d)) return "something is in the air before its lines";
+    // In the air the views have the cards, drawn from their paths.
+    if (std::ranges::any_of(d.scene3->cards, [](const scene::Card& c) { return c.content && only_as_picture(c.content->draws, c.content->groups); }))
+      return "something is in the air before a card that can only be read as a picture";
+  }
   const U margin = most_margin(height);
   // Every pixel may be listed then, 256 to a group of one dispatch.
   if (d.overlay.size() > 1 && Address(width) * height > Address(65535) * 256) return "the picture is too large under 2D that changes while the shutter is open";
