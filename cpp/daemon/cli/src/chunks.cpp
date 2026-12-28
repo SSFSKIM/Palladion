@@ -15,6 +15,7 @@
 #include "on_processor.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/daemon/jobs/schema_id.h"
+#include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/media/store.h"
 
@@ -121,10 +122,34 @@ void tell_steps(std::optional<std::vector<Picture>>& pictures, const Film& film)
   std::vector<media::BlurSteps> all, made;
   const std::vector<Film::Part> parts = film.parts();
   const Picture* first = nullptr;  // that the video has
+  struct Read {
+    std::optional<std::vector<std::uint8_t>> file;
+    std::optional<ir::Container> package;
+  };
+  std::map<std::string, Read> packages;  // by hash, read where something in them is named
+  const auto package = [&](std::size_t shot) -> const schema::ScenePackage* {
+    const Film::Shot& s = film.shots[shot];
+    const auto [at, fresh] = packages.try_emplace(s.package_hash.empty() ? s.package.string() : s.package_hash);
+    if (fresh) {
+      std::string error;
+      ir::Diagnostics d;
+      Read& r = at->second;
+      if ((r.file = ir::read_file(s.package, error))) r.package = ir::parse_container(*r.file, ir::Verify::Structure, d);
+      if (r.package && !s.package_hash.empty() && r.package->package_hash.hex() != s.package_hash) r.package.reset();  // another by now
+    }
+    return at->second.package ? at->second.package->package() : nullptr;
+  };
   for (std::size_t i = 0; i < pictures->size(); ++i)
     for (const Picture::Chunk& c : (*pictures)[i].chunks) {
       if (!first) first = &(*pictures)[i];
-      for (const media::BlurSteps& s : c.in_steps) {
+      for (media::BlurSteps s : c.in_steps) {
+        // As its scene has them now: a chunk is kept while its script is edited, and another script may show the same.
+        const Film::Part& part = parts[i];
+        std::vector<const schema::ScenePackage*> shows;
+        if (!part.passage) shows.push_back(package(part.index));
+        else for (const std::int64_t shot : {film.passages[part.index].after, film.passages[part.index].after + 1})
+          if (shot >= 0 && std::size_t(shot) < film.shots.size()) shows.push_back(package(std::size_t(shot)));
+        media::nameThings(s, shows);
         media::addSteps(all, s, parts[i].at + c.first);
         if (c.made) media::addSteps(made, s, parts[i].at + c.first);
       }

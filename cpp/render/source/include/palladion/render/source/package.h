@@ -204,10 +204,10 @@ class InSteps final {
   void plainly(Why why) { plain_ = std::move(why); }
   const Why& plain() const { return of_ ? of_->plain() : plain_; }
   // The scene whose things those are, while it is there.
-  void names(const std::shared_ptr<const scene::OpenedScene>& of) { names_ = of; }
-  // Those of a shot's frames that were made so far, each by its place among `frames`. The shot of a job without names is "".
-  using Shown = std::pair<std::string, std::int64_t>;  // a shot and its frame
-  std::vector<media::BlurSteps> of(std::span<const Shown> frames, std::int64_t at) const;
+  void names(const std::shared_ptr<const scene::OpenedScene>&);
+  using Shown = std::pair<std::string, std::int64_t>;  // a shot, "" in a job without names, and its frame
+  // Of a picture that was made so far, as the video's frame `at`: the things not named yet.
+  std::vector<media::BlurSteps> of(const Shown&, std::int64_t at) const;
   // The views of a scene that may hold more than an sRGB screen shows, in a video that goes brighter than its white.
   void white(const scene::OpenedScene& scene);
   // The things of a frame that traced::held names, and the scene that they are of.
@@ -219,7 +219,6 @@ class InSteps final {
 
  private:
   void add(media::BlurSteps, const std::string& shot, std::int64_t frame);
-  std::string named(const Thing&);
   void white(const scene::OpenedScene& scene, const std::string& shot);
   void held(std::span<const std::uint32_t> entities, const std::string& shot);
   void scene(std::shared_ptr<const scene::OpenedScene>, const std::string& shot);
@@ -230,8 +229,8 @@ class InSteps final {
   std::weak_ptr<const scene::OpenedScene> names_;
   mutable std::mutex mutex_;
   std::map<Shown, std::vector<media::BlurSteps>> frames_;  // each with no frames of its own; a frame may be made more than once
-  std::map<std::uint32_t, std::uint32_t> nodes_;           // of names_'s scene, by entity
-  std::map<std::pair<std::uint32_t, std::string>, std::string> named_;
+  std::map<std::uint32_t, std::uint64_t> nodes_;           // of names_'s scene: NodeIds by entity
+  std::map<std::string, std::weak_ptr<const scene::OpenedScene>> scenes_of_;  // by shot, for tell()
   std::map<std::tuple<std::string, std::string, std::uint32_t, std::uint64_t>, std::string> white_;  // shot, file, line and entity: the node's name
   std::set<std::pair<std::string, std::uint32_t>> held_;  // by shot
   std::map<std::string, std::shared_ptr<const scene::OpenedScene>> scenes_;

@@ -46,7 +46,7 @@ int64_t BlurSteps::count() const {
 void addSteps(std::vector<BlurSteps>& all, const BlurSteps& one, int64_t at) {
     auto to = std::ranges::find_if(all, [&](const BlurSteps& s) { return s.why == one.why && s.pictures == one.pictures; });
     if (to == all.end()) to = all.insert(all.end(), {one.why, one.pictures, one.cure, {}, {}});
-    for (const std::string& t : one.things)
+    for (const BlurThing& t : one.things)
         if (std::ranges::find(to->things, t) == to->things.end()) to->things.push_back(t);
     for (const auto& [first, end] : one.frames) to->frames.emplace_back(first + at, end + at);
     std::ranges::sort(to->frames);
@@ -57,13 +57,52 @@ void addSteps(std::vector<BlurSteps>& all, const BlurSteps& one, int64_t at) {
     to->frames = std::move(runs);
 }
 
+// "the haze `fog` (scene.py:12)": by its key, or its shader's name.
+static std::string named(const std::string& what, const flatbuffers::Vector<flatbuffers::Offset<schema::Node>>& nodes, const schema::Node* n) {
+    const auto quoted = [](const flatbuffers::String* t) { return t && t->size() ? "`" + t->str() + "`" : std::string(); };
+    std::string out = what, name = quoted(n->key());
+    if (const auto* d = n->kind_as_Density()) {
+        if (d->shader() < nodes.size())
+            if (const auto* shader = nodes.Get(d->shader())->kind_as_Shader()) name = quoted(shader->type_name());
+    } else if (const std::string type = quoted(n->type_name()); !type.empty()) {
+        out = "the " + type;
+    }
+    if (!name.empty()) out += " " + name;
+    for (;; n = nodes.Get(uint32_t(n->parent()))) {  // what made a part of it is said of the whole
+        if (const auto* from = n->provenance(); from && from->file() && from->file()->size())
+            return out + " (" + from->file()->str() + ":" + std::to_string(from->line()) + ")";
+        if (n->parent() < 0) return out;
+    }
+}
+
+void nameThings(BlurSteps& s, std::span<const schema::ScenePackage* const> packages) {
+    std::vector<BlurThing> all;
+    for (const BlurThing& t : s.things) {
+        std::string name;
+        int found = 0;
+        for (size_t k = 0; t.node && k < packages.size(); ++k) {
+            const schema::ScenePackage* p = packages[k];
+            const auto* nodes = p && p->composition() ? p->composition()->nodes() : nullptr;
+            if (!nodes || std::ranges::find(packages.first(k), p) != packages.first(k).end()) continue;
+            for (const schema::Node* n : *nodes)
+                if (n->id() == t.node) {
+                    ++found, name = named(t.what, *nodes, n);
+                    break;
+                }
+        }
+        const BlurThing told{found == 1 ? name : t.what, 0};
+        if (std::ranges::find(all, told) == all.end()) all.push_back(told);
+    }
+    s.things = std::move(all);
+}
+
 void putSteps(Facts& facts, const std::vector<BlurSteps>& all) {
     for (size_t i = 0; i < all.size(); ++i) {
         std::string line = std::to_string(all[i].pictures) + "\t";
         for (const auto& [first, end] : all[i].frames)
             line += (line.back() == '\t' ? "" : ",") + std::to_string(first) + "-" + std::to_string(end);
         line += "\t" + plain(all[i].why) + "\t" + plain(all[i].cure);
-        for (const std::string& t : all[i].things) line += "\t" + plain(t);
+        for (const BlurThing& t : all[i].things) line += "\t" + std::to_string(t.node) + " " + plain(t.what);
         facts[kFact + std::to_string(i)] = std::move(line);
     }
 }
@@ -84,7 +123,11 @@ std::vector<BlurSteps> stepsOf(const Facts& facts) {
             if (end > first) s.frames.emplace_back(first, end);
         }
         s.why = fields[2], s.cure = fields[3];
-        s.things.assign(fields.begin() + 4, fields.end());
+        for (size_t k = 4; k < fields.size(); ++k) {
+            char* rest = nullptr;
+            const uint64_t node = std::strtoull(fields[k].c_str(), &rest, 10);
+            if (*rest) s.things.push_back({rest + 1, node});
+        }
     }
 }
 
@@ -107,9 +150,14 @@ std::string framesTold(const BlurSteps& s, Rate rate) {
 
 std::string stepsTold(const BlurSteps& s, const std::string& frames, bool many) {
     constexpr size_t kNamed = 3;
+    // One without a name goes where its like has one: it is most likely the same, of a chunk or a passage that can't tell.
+    std::vector<std::string> all;
+    for (const BlurThing& t : s.things)
+        if (std::ranges::none_of(s.things, [&](const BlurThing& o) { return o.what.starts_with(t.what + " `") || o.what.starts_with(t.what + " ("); }))
+            all.push_back(t.what);
     std::string things;
-    const size_t named = std::min(kNamed, s.things.size()), more = s.things.size() - named;
-    for (size_t i = 0; i < named; ++i) things += (!i ? "" : i + 1 == named && !more ? " and " : ", ") + s.things[i];
+    const size_t named = std::min(kNamed, all.size()), more = all.size() - named;
+    for (size_t i = 0; i < named; ++i) things += (!i ? "" : i + 1 == named && !more ? " and " : ", ") + all[i];
     if (more) things += " and more like " + std::string(more == 1 ? "it" : "them");
     return "Motion blur drew " + frames + " as " + std::to_string(s.pictures) + " whole pictures" + (many ? " each" : "") + ", because " + s.why +
            (things.empty() ? "" : (s.why == "of" ? " " : ": ") + things) + ". That takes " +

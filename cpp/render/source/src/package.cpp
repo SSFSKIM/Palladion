@@ -590,42 +590,30 @@ std::shared_ptr<InSteps> InSteps::of_views(std::shared_ptr<InSteps> of) {
   return out;
 }
 
-// "the haze `fog` (scene.py:12)": by the author's name for it, a shader's or its key, and the line that made it.
-std::string InSteps::named(const Thing& t) {
-  if (views_) return "the " + (t.what.empty() ? "solid" : t.what) + " in a view that they show";
-  const std::lock_guard l(mutex_);
-  const auto [known, fresh] = named_.try_emplace({t.entity, t.what});
-  std::string& out = known->second;
-  if (!fresh) return out;
-  out = "the " + (t.what.empty() ? "solid" : t.what);
-  const auto scene = names_.lock();
-  if (!scene) return out;
-  const auto& nodes = *scene->container().package()->composition()->nodes();
-  if (nodes_.empty())
-    for (std::uint32_t i = 0; i < nodes.size(); ++i) nodes_.emplace(scene->evaluator().entity(i), i);
-  const auto at = nodes_.find(t.entity);
-  if (at == nodes_.end()) return out;
-  const schema::Node* n = nodes.Get(at->second);
-  const auto quoted = [](const flatbuffers::String* s) { return s && s->size() ? "`" + s->str() + "`" : std::string(); };
-  std::string name = quoted(n->key());
-  if (const auto* d = n->kind_as_Density(); d && d->shader() < nodes.size())
-    if (const auto* shader = nodes.Get(d->shader())->kind_as_Shader()) name = quoted(shader->type_name());
-  if (t.what.empty() && n->type_name() && n->type_name()->size()) out = "the " + quoted(n->type_name());
-  if (!name.empty()) out += " " + name;
-  for (;; n = nodes.Get(std::uint32_t(n->parent()))) {  // what made a part of it is said of the whole
-    if (const auto* from = n->provenance(); from && from->file() && from->file()->size()) return out += " (" + from->file()->str() + ":" + std::to_string(from->line()) + ")";
-    if (n->parent() < 0) return out;
-  }
+void InSteps::names(const std::shared_ptr<const scene::OpenedScene>& of) {
+  names_ = of;
+  InSteps& root = of_ ? *of_ : *this;
+  const std::lock_guard l(root.mutex_);
+  root.scenes_of_[shot_] = of;
 }
 
 void InSteps::add(const Why& why, std::size_t steps, std::int64_t frame) {
   constexpr std::size_t kThings = 8;  // of a frame: whoever reads of so many knows
   media::BlurSteps of{why.why, std::uint32_t(steps), why.cure, {}, {}};
-  for (const Thing& t : why.things)
-    if (std::string name = named(t); std::ranges::find(of.things, name) == of.things.end()) {
-      of.things.push_back(std::move(name));
-      if (of.things.size() == kThings) break;
+  {
+    const std::lock_guard l(mutex_);
+    if (const auto scene = views_ || !nodes_.empty() || why.things.empty() ? nullptr : names_.lock()) {
+      const auto& nodes = *scene->container().package()->composition()->nodes();
+      for (std::uint32_t i = 0; i < nodes.size(); ++i) nodes_.emplace(scene->evaluator().entity(i), nodes.Get(i)->id());
     }
+    for (const bool more : {false, true})  // one of each kind before their likes
+      for (const Thing& t : why.things) {
+        if (of.things.size() == kThings) break;
+        const auto node = nodes_.find(t.entity);
+        const media::BlurThing one{"the " + (t.what.empty() ? "solid" : t.what) + (views_ ? " in a view that they show" : ""), node == nodes_.end() ? 0 : node->second};
+        if (std::ranges::none_of(of.things, [&](const media::BlurThing& o) { return o == one || (!more && o.what == one.what); })) of.things.push_back(one);
+      }
+  }
   add(std::move(of), shot_, frame);
 }
 void InSteps::add(media::BlurSteps why, const std::string& shot, std::int64_t frame) {
@@ -635,12 +623,12 @@ void InSteps::add(media::BlurSteps why, const std::string& shot, std::int64_t fr
   if (std::ranges::find(all, why) == all.end()) all.push_back(std::move(why));
 }
 
-std::vector<media::BlurSteps> InSteps::of(std::span<const Shown> frames, std::int64_t at) const {
-  std::vector<media::BlurSteps> out;
+std::vector<media::BlurSteps> InSteps::of(const Shown& frame, std::int64_t at) const {
   const std::lock_guard l(mutex_);
-  for (const Shown& f : frames)
-    if (const auto it = frames_.find(f); it != frames_.end())
-      for (media::BlurSteps why : it->second) why.frames = {{at, at + 1}}, media::addSteps(out, why);
+  const auto it = frames_.find(frame);
+  if (it == frames_.end()) return {};
+  std::vector<media::BlurSteps> out = it->second;
+  for (media::BlurSteps& why : out) why.frames = {{at, at + 1}};
   return out;
 }
 
@@ -651,8 +639,11 @@ void InSteps::tell(ir::Diagnostics& d) {
     std::vector<Shown> first;  // of each
     std::int64_t n = 0;
     for (const auto& [at, whys] : frames_) {
+      const auto known = scenes_of_.find(at.first);
+      const auto scene = known == scenes_of_.end() ? nullptr : known->second.lock();
       for (media::BlurSteps why : whys) {
         why.frames = {{n, n + 1}};
+        media::nameThings(why, std::array{scene ? scene->container().package() : nullptr});
         media::addSteps(all, why);
         if (all.size() > first.size()) first.push_back(at);
       }
@@ -774,9 +765,6 @@ std::shared_ptr<const FrameMaker> FrameMaker::sized(std::uint32_t width, std::ui
 // with its condition.
 static InSteps::Why why_in_steps(const scene::FrameDescription& d, std::uint32_t width, std::uint32_t height) {
   using enum view3d::ShutterRefuses;
-  // Whatever else is in it, one view would do if the 2D rested too (graph::views_of).
-  if (scene::moving_steps(d) == 1)
-    return {"a light changes while flat drawing over the 3D changes too", "A frame in which only the one or the other changes is quick.", {}};
   switch (view3d::shutter_refuses(d, width, height)) {
     case Air: {
       InSteps::Why out{"of", "Frames in which nothing moves, the camera included, are quick, and so are shots without it. `--shutter-steps 1` makes a sharp video to look at meanwhile.", {}};
@@ -798,6 +786,9 @@ static InSteps::Why why_in_steps(const scene::FrameDescription& d, std::uint32_t
     for (const std::uint32_t e : scene::cut_in_motion(d)) out.things.push_back({"", e});
     return out;
   }
+  // One view would do if the 2D rested (graph::views_of).
+  if (scene::moving_steps(d) == 1 && d.overlay.size() > 1)
+    return {"a light changes while flat drawing over the 3D changes too", "A frame in which only the one or the other changes is quick.", {}};
   return {"the engine has no quicker way for what they show", "", {}};
 }
 

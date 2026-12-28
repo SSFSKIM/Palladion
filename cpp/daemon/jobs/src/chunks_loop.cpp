@@ -499,20 +499,19 @@ class LoopChunks final : public ChunkPath {
 
   // Said of a file once it is whole.
   void say_steps(ChunkFile& f) const {
-    std::vector<source::InSteps::Shown> shown;
-    const auto of = [&](std::uint32_t package, std::int64_t frame) {
-      return source::InSteps::Shown{a_.packages.size() > 1 ? a_.packages[package].file.path.string() : std::string(), frame};
+    const auto add = [&](std::uint32_t package, std::int64_t frame, std::int64_t at) {
+      for (const media::BlurSteps& s : by_.in_steps->of({a_.packages.size() > 1 ? a_.packages[package].file.path.string() : std::string(), frame}, at))
+        media::addSteps(f.in_steps, s);
     };
     f.in_steps.clear();
     for (std::int64_t k = 0; k < f.count; ++k) {
       if (f.mixed.empty()) {
-        shown = {of(f.package, f.first + k)};
-      } else {
-        const W::MixedFrame& m = f.mixed[std::size_t(k)];
-        shown = {of(m.package(), m.frame())};
-        if (m.over() == W::Over::Picture) shown.push_back(of(m.over_package(), m.over_frame()));
+        add(f.package, f.first + k, k);
+        continue;
       }
-      for (const media::BlurSteps& s : by_.in_steps->of(shown, k)) media::addSteps(f.in_steps, s);
+      const W::MixedFrame& m = f.mixed[std::size_t(k)];
+      if (m.weight_num() < m.weight_den()) add(m.package(), m.frame(), k);  // else nothing of it shows (mix_of)
+      if (m.over() == W::Over::Picture) add(m.over_package(), m.over_frame(), k);
     }
   }
 

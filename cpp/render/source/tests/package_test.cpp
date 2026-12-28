@@ -2008,7 +2008,7 @@ TEST(InSteps, CountsEachShotsFramesOnceAndNamesTheEarliest) {
   const std::vector<InSteps::Shown> shown{{"shot area", 8}, {"shot area", 9}, {"shot proof", 9}};
   std::vector<media::BlurSteps> of;
   for (std::size_t k = 0; k < shown.size(); ++k)
-    for (const auto& s : all->of(std::span(shown).subspan(k, 1), std::int64_t(k))) media::addSteps(of, s);
+    for (const auto& s : all->of(shown[k], std::int64_t(k))) media::addSteps(of, s);
   ASSERT_EQ(of.size(), 1u);
   EXPECT_EQ(of[0].frames, (std::vector<std::pair<std::int64_t, std::int64_t>>{{1, 2}}));
   ir::Diagnostics diag;
@@ -2066,8 +2066,9 @@ TEST(InSteps, SaysWhatInTheSceneAsksForEveryStep) {
     PackageSource source(std::make_shared<SceneWorkers>(scene), {kFrame}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), engine.residents(),
                          {{graph::OutputKind::Rgba8}, false, false, with.two_views}, ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, Kept::Worlds, in_steps);
     EXPECT_EQ(source.describe(0, 0)->refusal, "");
-    const std::vector<InSteps::Shown> shown{{"", kFrame}};
-    return in_steps->of(shown, 0);
+    out = in_steps->of({"", kFrame}, 0);
+    for (auto& s : out) media::nameThings(s, std::array{scene->container().package()});
+    return out;
   };
   const auto one = [&](const Made& make, const std::string& why, const std::vector<std::string>& things, const With& with = {}) {
     const auto all = told(make, with);
@@ -2077,7 +2078,9 @@ TEST(InSteps, SaysWhatInTheSceneAsksForEveryStep) {
     }
     ASSERT_EQ(all.size(), 1u);
     EXPECT_EQ(all[0].why, why);
-    EXPECT_EQ(all[0].things, things);
+    std::vector<std::string> named;
+    for (const auto& t : all[0].things) named.push_back(t.what);
+    EXPECT_EQ(named, things);
     EXPECT_EQ(all[0].pictures, with.steps);
   };
   const Made ball = [&](eval::test::Package& p) { moves(p, p.mesh(0)); };
@@ -2126,6 +2129,8 @@ TEST(InSteps, SaysWhatInTheSceneAsksForEveryStep) {
     };
     one([&](auto& p) { dims(p, true); }, "a light changes while flat drawing over the 3D changes too", {});
     one([&](auto& p) { dims(p, false); }, "", {});
+    // Flat drawing has no part in it where there is something in the air.
+    one([&](auto& p) { dims(p, false), fog(p); }, "of", {"the haze `fog` (scene.py:12)"});
   }
   {
     SCOPED_TRACE("the picture's size");
