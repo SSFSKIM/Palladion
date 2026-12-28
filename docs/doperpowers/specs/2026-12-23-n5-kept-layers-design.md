@@ -90,14 +90,14 @@ One node makes one part: the front passes of the 2D function draw into scratch o
 
 **4. The read.** The cells by the shares of them that the pixel covers, up to 4 x 4, summed in whole numbers; and at each of the pixel's four sides, what the side cuts off its cell other than by the share. For that the cells are summed across the pixel to a line of eight, and five of the line say what the cell at the side holds: an edge between the two colours beside it, which lies where the cell's mean says, a slope, or some of each. All four channels have one edge, and a cell of a third colour has none. So an edge that lies along the cells is read as exactly as it was drawn, wherever it lies in its cell. In a smooth tile, the value at the pixel's middle. A turned layer: every cell by the same weight along both of the pixel's own axes, over their sum (measured above).
 
-**5. In the frame the kept layers lie about what is drawn anew.** A step's other draws are cut into runs, each of the draws with no layer between them, and each run is drawn as a step of its own, over nothing. Then a pixel is laid from the front: the layers, and each run's one colour in its place among them, up to the first that is opaque. That is the same sum as drawing one over another, because a normal blend and `plus` take one factor of all that lies below. (One difference is meant: light that a `plus` adds past white is cut off when the pixel is done, not before a half transparent draw above it takes its part.) A draw that multiplies or screens what is below it is one run with all of that, and the layers there are among its paints. `C4`'s blend of layers as light takes the same read and mixes otherwise.
+**5. In the frame the kept layers lie about what is drawn anew.** A step's other draws are cut into runs, each of the draws with no layer between them, and each run is drawn as a step of its own, over nothing. Then a pixel is laid from the front: the layers, and each run's one colour in its place among them, up to the first that is opaque. That is the same sum as drawing one over another, because a normal blend and `plus` take one factor of all that lies below. (One difference is meant: light that a `plus` adds past white is cut off when the pixel is done, not before a half transparent draw above it takes its part.) A draw that multiplies or screens what is below it is laid too, where the step lies on a colour ("Shades" below); one that blends by any other mode is one run with all that is below it, and the layers there are among its paints. `C4`'s blend of layers as light takes the same read and mixes otherwise.
 
 **6. When a layer is kept follows from the package and the frame, never from the job** (binding; built, `cpp/scene/src/layers.{h,cpp}`). A frame drawn alone, in a shard or in a preview takes the same path to the same bytes, and pays for the making.
 - **Its space** is the lowest node above a draw that moves. The draw, and every node between the two, must hold still in that space for more than 12 frames in a row about this one (`StillFinder`, `C12-cards`' analysis of when a content changes). So a drawing on twos is drawn, and one held for half a second is kept. (Provisional: the making above is paid back after 8 reads at 1080p and 10 at 4K.) What the package holds farther than 12 frames from a frame changes nothing in it.
 - **A layer** is a run of neighbouring draws, in paint order, with one space. A draw that changes, or belongs to another space, parts the run. A group (a clip, a mask, a fade as one) goes in whole where all of it holds still. It may be the node that moves: an imported drawing's page goes with its cut and its mask, while these hold still. (Until 2026-12-24 such a page was drawn anew, and so was every group with a blurred picture in it: a pan over 14 imported layers kept none of its 1,001 draws. It keeps 869.)
 - **What fades a group that is its own space is no part of its picture** (since 2026-12-26). It is the opacity of the one draw, so a layer that fades, by itself or by what is above it, is one picture all the while, whether it moves or not. A node's fade therefore belongs to the group that it fades as one (`NodePrep::fades`) and not to each draw below it (`StillFinder::find_link`). Draws that lie over one another in a plain group still fade each by itself, so they stay drawn.
 - **Any other group is looked into.** What holds still among what it holds is kept in it, and its pictures are draws of that group (`LayerRule::find_among`). So a shot of several planes, each with its own speed, keeps them while an iris opens on it or while it goes over into the next. That is so where the group only cuts, masks and fades, at most two deep (`LayerRule::laid`): the pass that lays layers lays such a group too ("The draw in a frame"). In a group that blends otherwise, or holds what does, all is drawn. Layers binned with a run took longer than drawing: the first form of this, without that pass, made a cross-fade of two shots of 8 planes 1.97 s for 1.17.
-- **Drawn as before:** what is fixed to the frame or to a scene at rest; what lies off the plane of a space that leans out of the frame's; a stroke whose width doesn't grow with its space (the 2D camera's strokes do, a scaled group's don't); a curve sampled by its size or cut to the view, a grid that follows the view, and a draw past the deep zoom's switch; a draw that multiplies or screens what is below its layer; a map that shears, or turns and squashes at once; every frame with 3D in it.
+- **Drawn as before:** what is fixed to the frame or to a scene at rest; what lies off the plane of a space that leans out of the frame's; a stroke whose width doesn't grow with its space (the 2D camera's strokes do, a scaled group's don't); a curve sampled by its size or cut to the view, a grid that follows the view, and a draw past the deep zoom's switch; one that blends with what is below its layer otherwise than normally, unless it multiplies or screens and is a layer of its own; a map that shears, or turns and squashes at once; every frame with 3D in it.
 - **Worth it:** the draws' boxes, as shares of the frame, together cover it at least twice, and 1,000 path verbs count as one more cover. Whether the box lies in the frame doesn't count, so a layer isn't dropped as it slides out.
 - **Deep layers** are cut into pictures of at most 48 covers each, because the front passes keep a bounded list a tile.
 - **Where it is asked for:** `Worker::describe(…, layers)`. The frame loop asks where its preset has a group for `engine.layer2d` (the 2D function `coverage2d` on Vulkan). The description then holds the kept picture, so the frame's key differs from that of a frame drawn without layers. Ids of single draws are not in a kept picture: a source that gives ids asks for none.
@@ -124,6 +124,27 @@ One node makes one part: the front passes of the 2D function draw into scratch o
 - **At most eight runs** (`kMostRuns`); past that the lowest are one, their layers among its paints.
 - **Ids:** a step that is cut has none. The source reads no kept layer in a job that asks for them.
 - **The CPU** packs its own cells into the same words, so frames of both are compared word for word (`layers_test.cpp`, `pld-n5-compose`). `pld-n5-layer-frames` runs whole frames with their products kept as a render keeps them.
+
+### Shades: what multiplies or screens lies on kept layers (2026-12-27)
+
+A film's shadows multiply and its shafts of light screen what they fall on, so one such draw over a frame of painted layers put all of them back among a run's paints.
+
+- **What such a draw does.** Where all below it is opaque, as on a frame's colour, a pixel becomes a factor of what was there, by channel, plus a light. That holds for `multiply`, `screen`, `exclusion`, `hard-light`, `atop` and the normal blend, for a clip or a fade about them, and so for any number of them one on another.
+- **How the two are found.** They are what the run shows on black, which is the light, and on white, which is light and factor together. So a shade is a run drawn as any other, on another colour, and no kernel but the last pass knows of it. A run that multiplies alone has no light and is drawn on white alone; one that screens alone leaves white white and is drawn on black alone. Anything more mixed is one run drawn on both, so that edges which lie on one another in it are resolved together. A `plus` that comes after a shade is a run of its own, for its light may pass white.
+- **On light past white** a shade would take its factor of more than white, and `exclusion` leave less than none. So where something below adds light (a `plus`, a brightness above 1, a kept content with either), or the shade itself does, it is one run with all that is below it, whose layers are among its draws: cut off at white first, and as slow as before.
+- **In the pass** what is left of the light from below is counted by channel (`stackShades`, forms of their own).
+- **A layer may be a shade itself.** One draw, or a group, that multiplies or screens in the frame's own space is a kept layer whose draw has the mode (`Found::blend`). The picture holds it as if it blended normally.
+- **A shape that moves by itself** is a layer in its own space where its paint is a costly one: a soft edge, a blurred picture, a form under lights (`LayerTimes::own`). Before, only what lay in a group that moved was kept, and an author who slid a cloud paid for its edge in every frame.
+
+What it takes: `painted` under two shadows that multiply and three shafts that screen, 360 frames with `pld-source-2d … hardware` on an L4 (2026-12-27, two runs within 2% of one another, clock not held):
+
+| | no layers kept | kept, before | kept, now |
+|---|---|---|---|
+| 1080p | 1.21 s | 2.52 | 1.25 |
+| 4K | 4.01 s | 8.10 | 3.88 |
+| 4K, the shadows and shafts in layers of their own | 4.05 s | 8.17 | 3.91 |
+
+So keeping no longer doubles such a film. In these runs the three shafts were still drawn, .7 ms a frame; since 2026-12-28 they are kept as well, which halves the overlay again ("What is worth keeping").
 
 ## Whole frames, measured (2026-12-24, NVIDIA L4, `pld-n5-layer-frames`)
 
@@ -402,6 +423,22 @@ The clocks fell below their hold in part of these runs, and a kept film's rate h
 
 So the rule finds the choice that takes the frame least. A layer that is kept counts three readings for each picture it is cut into, their reading and a share of their making. What is drawn counts what it takes, and each stretch of draws between two that are kept three readings besides, as do a group's clip and mask; and laying any layers at all takes three more. A layer alone among draws is so kept from nine readings on, and a light one where no draw is left beside it. A frame whose kept layers come to less than nine in all keeps none. With two readings for a layer and none for the laying, `pan` kept three layers worth 7 in all and took 1.35 s for 1.24, and `illustration` three worth 12 and took 0.40 for 0.30.
 
+**What a run takes by itself, and what a small layer takes** (2026-12-28). Shapes of one kind drawn in a run over `painted`'s twelve kept layers, one and six of them, each .14 to .2 of the frame in its box and seen through; the overlay on the GPU beyond `painted`'s own .20 ms, 1080p on an L40S with little beside it, least of three runs:
+
+| over the kept layers | plain | gradient | soft edge | with grain | shadow | glow | form under a light |
+|---|---|---|---|---|---|---|---|
+| one | .15 ms | .18 | .25 | .26 | .23 | .25 | .26 |
+| six | .17 | .24 | .47 | .50 | .38 | .53 | .63 |
+
+So a run takes .14 to .2 ms before it has drawn anything to speak of, and a shape in it .005 to .07. An L4 takes 2.3 times as long, which makes the run six to nine readings and not three. Reading a layer as small as these takes .012 ms, about half of one that covers the frame. The rule now counts six readings for a run (`run_costs`), and for a layer one for each picture it is cut into and two times the share of the frame that it covers. So a few small soft shapes over kept layers are kept, too. Of nine films only the one with the shafts keeps other layers for it: two shadows that multiply and three shafts that screen, over `painted`, the overlay on the GPU a frame and 360 frames (an L4 with nothing beside it, three runs within 2%):
+
+| | no layers kept | kept, the shafts drawn | all kept |
+|---|---|---|---|
+| 1080p | 2.66 ms, 1.27 s | 1.70 ms, 1.08 s | 1.15 ms, .93 s |
+| 4K | 8.09 ms, 4.20 s | 5.76 ms, 3.63 s | 3.95 ms, 2.94 s |
+
+With two times the share for each picture of a layer, `orbits` drew its main layer, of three pictures, from frame 2,444 on, and took .09 ms a frame longer there.
+
 Through the daemon on an L4 (2026-12-26, 38c6014bd6, seconds, the shorter of two runs; "before" keeps layers as #1101 does):
 
 | film | 1080p, no layers | before | now | 4K, no layers | before | now |
@@ -481,7 +518,24 @@ Not there yet: which entity each cell shows (a second product, wanted by picks),
 | What one picture alone pays | measured above: too much, so `preview` keeps no layers |
 | Many layers made in one run of the passes | the picture alone: the whole frame at that size takes 7 ms in one run, 14 in fourteen |
 | A straight edge that lies level or upright breathed by 0.07 to 0.09 of a pixel's cover as a slow pan carried it across the cells (`C4`, `pld-world2d edge 270 TILT DIR`) | by the CPU's test it is now within 2.5 of 255 wherever it lies, corners included (`Layers.AnEdgeAlongTheCellsIsExactWhereverItLies`); one that leans still moves by what its cells hold |
-| Layers under a draw that multiplies or screens, as a film's shadows do | the other draws' overlay would have to hold a factor by channel, not one; until then those layers are binned, as before |
+| Shades inside a group that is laid, or over nothing | what is below may let light through, so what a draw makes of it depends on how much is there: those layers are binned, as before |
+| A shade over added light, as a shadow that falls on a lamp's glow | the pass would have to keep a sum for each shade and cut it at white; until then those layers are binned |
+| A plain shape that moves by itself over kept layers is drawn, and its run takes a third of the overlay (.15 of .35 ms, L40S 1080p) | only costly paints are looked for in a space of their own (`LayerTimes::own`); every shape there would be more runs to choose among, and more pictures |
+| When a zoom makes a film's layers again, no frame ends for 20 to 54 ms: 14 times in `orbits`, a third of a second of its four (L40S). Its products are 250 pieces of new memory, where the film without layers has 64 in all | memory for layers taken in few large pieces, or ahead of the frame that needs it |
+| A run that both multiplies and screens is drawn twice | the front passes could give both pictures from one binning and one coverage |
+| **Figures that move between painted planes: a run for each of them.** Seven planes that pan are kept with one figure among them; with three or six the rule keeps none, as each run takes six readings by itself. So the usual drawn shot, characters between parallax planes, gains nothing yet | the next step, "All runs in one round" below |
+
+## The next step: all runs in one round of the passes (not begun, 2026-12-28)
+
+What a run takes is mostly waits between its front passes, which `engine.layers2d` pays once for any number of pictures: 8 of 1920 x 1080 take 1.25 ms in one node and 2.55 in eight (L4). The runs of a cut step are such pictures.
+
+- **One node for the runs that change in a frame**, drawn by the member that draws `engine.layers2d`'s pictures. Today that finds its pictures as the frame's only list (`parts::drawn_layers`); it would find them by the node's hash, so that a frame can have both. The stack reads each run at its place in the one product.
+- **Each run only where it reaches**, as a window of the frame's tiles (`TileWindow`, `C_WINDOW`), so the bytes are those of the whole frame's run. Outside of it the stack takes nothing, or white for a shade drawn over white. A figure on a tenth of the frame then takes a tenth of the tiles, which is most of what a run takes at 4K.
+- **A run that holds still stays a node of its own**, or it would be drawn again in every frame. The bytes are the same either way, so what an earlier frame drew may decide it, as it does for blurred pictures (`PictureHistory`).
+- **Then the rule** counts six readings for the first run and far less for the next ones, to be measured, and `kMostRuns` (eight) can rise.
+- **After it** the eight steps of an open shutter, which are eight nodes today.
+
+The sample: figures of six shapes, limbs swinging, one between each two of seven planes. It is `actors_scene.py` in `docs/doperpowers/ledgers/2026-12-22-n5/samples/`, where the other samples of this page are too.
 
 ## Order of building
 
