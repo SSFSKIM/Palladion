@@ -722,7 +722,7 @@ TEST(CoverageCompose, AHardLightAt4KIsTheCpus) {
   bench.frame({"hard light", b.finish(), 1, size, testing::scene_images}, [&](const NodeFrame& of, const graph::Instance&, const Pixels& got) {
     compare("hard light", got, finished(of), diff);
     if (const auto& soft = of.data->soft())
-      for (const auto& p : soft->pictures()) cells += uint64_t(p.of->width) * p.of->height;
+      for (const auto& p : soft->pictures()) cells += uint64_t(p.width) * p.height;
   });
   EXPECT_GT(cells, 1u << 23);  // it was drawn there
   EXPECT_EQ(diff.all(), 0u) << diff.first;
