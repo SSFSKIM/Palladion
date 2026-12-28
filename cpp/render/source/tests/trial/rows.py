@@ -2,9 +2,9 @@
 """One film at one size: what its passes take at held clocks, and how fast it becomes a file, for the arms that bound what storing
 and reading back the overlay's pixels takes (shaders/regions/trial_store.slang, cpp/render/loop/src/trial_out.h).
 
-    rows.py BIN FILM.pldn 1920x1080 OUT [--layers 0|1] [--laps N] [--pass-laps N] [--only passes|files] [--arms NAME ...]
+    rows.py BIN FILM.pldn 1920x1080 OUT --frames N [--layers 0|1] [--laps N] [--pass-laps N] [--only passes|files] [--arms NAME ...]
 
-BIN holds pld-source-2d and pld-ir. Writes OUT/summary.json and every run's own result; prints the tables. All arms of a table run in
+BIN holds pld-source-2d. Writes OUT/summary.json and every run's own result; prints the tables. All arms of a table run in
 turns on the one machine. The files' arms code the same sixteen pictures of the film's middle in turns, whatever they draw
 (PLD_ENCODE_SAME), but `real`, which is what ships."""
 import argparse
@@ -86,7 +86,7 @@ def main():
     p.add_argument("--arms", nargs="+", default=list(ARMS))
     p.add_argument("--file-arms", nargs="+", default=["real", "today", "no_read", "small", "small+no_read", "none+no_read"])
     p.add_argument("--no-hold", action="store_true")
-    p.add_argument("--first", type=int, help="only so many frames: a check")
+    p.add_argument("--frames", type=int, required=True, help="the film's; fewer are a check and no row")
     a = p.parse_args()
     width, height = map(int, a.size.split("x"))
     here = Path(__file__).resolve()
@@ -97,18 +97,15 @@ def main():
             if not k.startswith(("VK_", "PALLADION_GPU_", "PLD_")) or k in ("VK_ADD_LAYER_PATH", "VK_LAYER_PATH")}
     base.update(PALLADION_RUNTIME_DIR=str(out / "rt"), PALLADION_SELF_CHECK="0", PLD_CONSUME="in-place", VK_LOADER_LAYERS_DISABLE="~implicit~",
                 PLD_LAYERS=str(a.layers))
-    keys = [json.loads(line)["frame_key"] for line in subprocess.check_output([a.bin / "pld-ir", "keys", a.film, "--steps", "1"]).splitlines()]
-    count = min(a.first or len(keys), len(keys))
-    keys = keys[:count]
-    drawn = 1 + sum(x != y for x, y in zip(keys, keys[1:]))
+    count, drawn = a.frames, None  # the pictures that differ from the one before: the first run says
     name = f"{a.film.stem}-{height}" + ("" if a.layers else "-no-layers")
     card = subprocess.check_output(["nvidia-smi", "--query-gpu=name,driver_version,power.limit,clocks.max.sm,clocks.max.mem", "--format=csv,noheader"], text=True)
-    done = dict(film=a.film.stem, size=a.size, layers=a.layers, frames=count, drawn=drawn, pool=a.pool, window=a.window, card=card.strip())
+    done = dict(film=a.film.stem, size=a.size, layers=a.layers, frames=count, pool=a.pool, window=a.window, card=card.strip())
     print(name, json.dumps(done), flush=True)
     n = 0
 
     def run(mode, how, env, tag, card=False):
-        nonlocal n
+        nonlocal n, drawn
         n += 1
         path = out / f"{n:03}-{tag}.json"
         cmd = [a.bin / "pld-source-2d", a.film, path, count, width, height, mode, "hardware", a.pool, a.window, 4, 1, "coverage2d", how]
@@ -117,6 +114,7 @@ def main():
         if r.returncode:
             raise RuntimeError(f"{tag}: {r.stdout[-3000:]}")
         got = json.loads(path.read_text())
+        drawn = done["drawn"] = drawn or got["drawn"]
         if got["drawn"] != drawn:
             raise ValueError(f"{tag}: {got['drawn']} frames drawn, not {drawn}")
         if card:
@@ -193,6 +191,9 @@ def main():
     def files():
         same = out / "same.surfaces"
         same.unlink(missing_ok=True)
+        run("encode", "runs-10", {}, "first")  # with the pipelines made, and the number of pictures known
+        for m in out.glob("*.mp4"):
+            m.unlink()
         run("encode", "runs-10", {"PLD_ENCODE_DUMP": str(same), "PLD_ENCODE_FROM": str(min(2 * a.window, count) + max(0, drawn // 2 - PICTURES)),
                                   "PLD_ENCODE_PICTURES": str(PICTURES)}, "dump")
         for f in out.glob("*.mp4"):
