@@ -450,6 +450,14 @@ bool take<let shown : bool, let rest : bool>(uint3 i) {
         return true;
     }
     const float all = weight[0] + weight[1];
+    // Two things close together before one that lies far behind both, a hair beside a hair before a face: they are the near part, or the face had a hole there.
+    if (widest < 2.0 && !mixed) {
+        const Part near = { (part[0] + part[1]) / all, (drawn[0] + drawn[1]) / all, (discs.x * weight[0] + discs.y * weight[1]) / all, weight[1] > weight[0] ? sets.y : sets.x }, far = behindIt<shown>(at, near, nothing, open);
+        if (far.set != kNothing && near.disc - far.disc > 4.0 * widest) {
+            put(int2(i.xy), near.light, far.light, float2(near.disc, far.disc), uint2(near.set, far.set), near.drawn, far.drawn);
+            return true;
+        }
+    }
     put(int2(i.xy), part[0] / all, part[1] / weight[1], discs, sets, drawn[0] / all, drawn[1] / weight[1]);
     return true;
 }
@@ -1446,7 +1454,7 @@ float4 paneOf<let step : uint, let shows : bool>(uint tile, float4 place, float2
         uint l = startOf(length(w.o) * (c - stop));
         Met m;
         for (uint turns = 0; turns < 8u && c >= stop; ++turns) {
-            if (!next(r->paneDiscs, r->paneBounds, w, c, l, 1e9, stop, m)) break;
+            if (!next(r->paneDiscs, r->paneBounds, w, c, l, 1e9, stop, m)) { if (c < stop) break; continue; }
             if (!has(come->its[j].marks, r->paneSets.Load(int3(levelAt(m.l) + m.at, 0)).x)) { c = m.end; l = min(m.l + 1u, kLevels - 1u); continue; }
             if (m.hit < max(shut, disc)) break;  // behind what another way has met
             disc = m.hit;
@@ -1521,7 +1529,7 @@ Seen first<let step : uint>(Come* come, uint groups, bool several, float4 place,
         uint l = startOf(length(w.o) * (c - stop));
         Met m;
         for (uint turns = 0; turns < 8u; ++turns) {
-            if (!next(discs, bounds, w, c, l, has(its.marks, whom) ? gone : 1e9, stop, m)) break;
+            if (!next(discs, bounds, w, c, l, has(its.marks, whom) ? gone : 1e9, stop, m)) { if (c < stop) break; continue; }  // a long way goes on in the next turn
             float2 on = w.px + w.o * m.hit;
             bool there = true;
             uint set = its.set;
@@ -2227,12 +2235,12 @@ float seenPast(uint index, uint groups, bool several, float2 px, float2 o, float
     if (come->its[0].first <= until) return left;
     float gone = 1e9;
     uint whom = 0u;
-    for (uint turns = 0; turns < 3u && left > kNone; ++turns) {
+    for (uint turns = 0; turns < 6u && left > kNone; ++turns) {
         const Seen x = first<0u>(come, groups, several, place, px, kFine, until + 1.0, gone, whom);
-        if (!x.some) break;
+        if (!x.some) return left;
         left *= 1.0 - x.a; gone = x.c; whom = x.set;
     }
-    return left;
+    return 0.0;  // behind so many things as one looks for here
 }
 // The lens's point from which a pixel sees what is this far aside in a disc of c px.
 float2 pointTo(float2 aside, float c) { const float2 o = aside / (abs(c) < 0.5 ? 0.5 : c); return o / max(length(o), 1.0); }
