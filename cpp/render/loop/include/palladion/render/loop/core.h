@@ -347,6 +347,14 @@ enum class Mutation : std::uint8_t {
   LossUnheard,               // a frame whose source is lost before it is submitted is held as if it weren't -> due
   EarlyBehindJudged,         // one made from what an overflowing unit of its frame wrote is read ahead  -> trust
   PackedAgain,               // a position that lost its work to another's rejection is packed again     -> progress
+  // What is made ahead (StreamSpec::makesFor):
+  WalksBeforeMade,           // a frame's walk doesn't wait for what makes its products ahead            -> ahead
+  MakesForItsMaker,          // ... and makes one of them if its maker has to start over during the walk     -> progress
+  AheadEndsJob,              // what can't be made ahead ends the job, where the frame would make it     -> progress
+  AheadNeverLeads,           // ... is never the winner, though the head frame waits for it              -> progress
+  AheadOpensAtOnce,          // ... begins before the start ahead of it has shown its sizes              -> start
+  AheadUncounted,            // ... doesn\'t count among what keeps the GPU busy                         -> window
+  AheadWinnerCounts,         // ... that the winner's stream needs next waits for what waits for it          -> progress
 };
 const char* name(Mutation);
 // S4's hold on the device is off under the mutants of three older rules that it also backs, so that each still shows
@@ -545,6 +553,10 @@ struct StreamSpec {
   // follows one, up to the next, is described and no more until a round of it is clean, and it is submitted before
   // every other frame of its class but the winner's. The stream's own first position is Config::firstAlone's.
   std::vector<std::uint32_t> starts = {};
+  // None: its positions are frames. Else it is the stream of the job (its index) whose frames' products this one makes
+  // ahead of them: it has no sink and no positions of its own yet, and gets one for each Ahead of a frame's description
+  // that has anything left to make.
+  std::optional<std::uint32_t> makesFor = {};
 };
 
 struct JobSpec {
@@ -615,11 +627,19 @@ struct DeviceRoom {
   bool outstanding() const { return pendingFrees || makersInFlight || idleBytes || stagingBytes || spareRanges; }
 };
 
+// What of a frame's products is made ahead of it, by an attempt of its own: a frame waits for what many frames read before
+// it holds anything, and others are drawn meanwhile. Each is made for the first frame that needs it.
+struct Ahead {
+  std::vector<Key> makes;  // products of the frame's own walk
+  std::vector<Key> reads;  // ... and what else the walk that makes them may ask for
+};
+
 struct Event {
   enum class Kind : std::uint8_t {
     AddJob,          // spec
     Cancel,          // job
-    Described,       // stream, pos; the set of ranges the position needs; the products it wants; text: its name to a person
+    Described,       // stream, pos; the set of ranges the position needs; the products it wants, and which of them are to
+                     // be made ahead of it (where a stream does: StreamSpec::makesFor); text: its name to a person
     Instantiated,    // att, req; units (round's), or text on failure; answer Wait: a derived product waits (its ticket
                      // kept); flag: a product was refused, and it had asked for more than it needs (its last ask does not)
     Admitted,        // att, req; answer; frame; value = reserved bytes, or a Wait's whole charge; its obstacle
@@ -700,6 +720,7 @@ struct Event {
   bool over = false;  // Instantiated: it doesn't fit as it is, and may once what it reads is trusted (Engine::fitsLater)
   std::vector<Key> leftOut;  // Instantiated: of what was read ahead for it (Core::readAhead), what the walk had no use for
   std::vector<Key> wants;  // Described: the products its walk may ask for that another frame's may too
+  std::vector<Ahead> ahead;  // Described
   std::uint32_t pictures = 1;  // Described: how many frames its graph holds, its own and those that it shows (graph.h, a node's context)
   std::vector<Req> detached;  // Reclaimed: no Room was or can still be posted for these obsolete subscriptions
   std::vector<Req> copies;
@@ -767,6 +788,7 @@ struct Effect {
   FrameId frame = 0;
   RangeId range = 0;
   std::vector<RangeId> ranges;  // Load
+  std::vector<Key> makes;       // Instantiate, of a position that makes products ahead: these, and it draws no frame
   bool flag = false;
   // Admit: exact idle chunks or fresh memory only, never a larger idle chunk lent at the pool's bound (gpu.h,
   // Reservation::noLoan, #455). Set for a unit unwound because a sibling was refused, until its position records a
@@ -1099,6 +1121,7 @@ class Core {
   // attempt waits for resident room, no resident return waits on a pool request.
   std::string waitHolds() const;
   bool jobDone(JobId) const;
+  std::size_t openJobs() const { return openJobs_.size(); }
   // A position that waits for memory other programs hold: what was refused, as the device's room was then, how often since
   // `since`, and when it is asked for next (both on the events' time). It is over once its round is recorded.
   struct OthersWait {
@@ -1169,6 +1192,13 @@ class Core {
     Phase phase = Phase::Candidate;
   };
   Head head(std::uint32_t stream) const;
+  // The frame that a position is made for, by its stream and position: itself, but for one that makes products ahead.
+  struct Turn {
+    std::uint32_t stream = 0, pos = 0;
+    bool frame = true;
+  };
+  Turn turnOf(std::uint32_t stream, std::uint32_t pos) const;
+  std::uint32_t streamOf(JobId, std::uint32_t stream) const;  // the index of a job's stream among all
   // Whether a position waits for those before it, enough of them unfinished to keep the GPU busy (Event::enough).
   bool enoughBefore(std::uint32_t stream, std::uint32_t pos) const;
   using Counters = CoreCounters;
@@ -1327,6 +1357,10 @@ class Core {
     bool tried = false;  // an attempt of it was started: the next is cold
     bool shown = false;  // a round of it was clean, so what its frame needs is learned, whatever becomes of the attempt
     std::vector<Key> wants;  // Event::wants, sorted, until it is committed or stopped
+    std::vector<Ahead> ahead;  // Event::ahead, until every frame before it is described too (makeAhead)
+    // Of a stream that makes products ahead: what this position makes, sorted, and the frame that first needs it.
+    std::vector<Key> makes;
+    std::uint32_t of = 0;
     std::uint32_t pictures = 1;  // Event::pictures
     SetId set = 0;  // the ranges its frame needs; live (sets_) until the position is committed or stopped
     std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
@@ -1372,6 +1406,11 @@ class Core {
     std::uint32_t head = 0, committed = 0;  // the first position not committed; how many are
     bool open = false;                      // more positions may come (StreamSpec::open)
     std::vector<std::uint32_t> starts;      // StreamSpec::starts, and what Extend added
+    // StreamSpec::makesFor, both ways, among all streams; and how many of the frames' positions have said what is to be
+    // made ahead of them, in order. The positions that make are in the order of their frames.
+    std::optional<std::uint32_t> makesFor, madeBy;
+    std::uint32_t asked = 0;
+    std::map<Key, std::uint32_t> making;  // of a stream that makes: what its open positions are to make, each by one of them
     // By shot (Core::shotOf): the judged units in a row that published something and held it, no more than decide
     // anything, and whether one had overflowed.
     struct Held {
@@ -1554,6 +1593,7 @@ class Core {
   static std::size_t shotOf(const Stream& st, std::uint32_t pos) {
     return std::size_t(std::ranges::upper_bound(st.starts, pos) - st.starts.begin());
   }
+  std::uint32_t shotOf(const Turn& t) const { return std::uint32_t(shotOf(streams_[t.stream], t.pos)); }  // its frame's
   bool producerRunnable(const Attempt& p, Key key) const;
   // S5 and the edit dependency (M2).
   Class effClass(const Attempt& a) const;          // its class, or the edit's it is lent (Inherit)
@@ -1639,7 +1679,7 @@ class Core {
   void commitStaged(Attempt& a, const Set& s);
   // Ranges no pinned set holds, those of the sets needed last first, until `bytes` of them: given up. `behind`: only
   // those of sets needed after it. What it gave up, in bytes.
-  using Rank = std::tuple<int, Class, std::uint32_t, std::uint64_t, std::uint32_t>;
+  using Rank = std::tuple<int, Class, std::uint64_t, std::uint64_t, std::uint32_t>;
   std::uint64_t evict(AttemptId by, std::uint64_t bytes, const Set* keep, std::optional<Rank> behind, bool all);
   Rank rankOf(std::uint32_t stream, std::uint32_t pos) const;
   Rank rankOf(const Set& s) const;
@@ -1670,6 +1710,16 @@ class Core {
   void commitHeads();
   void startAttempts();
   bool windowOpen(const Stream& st, std::uint32_t end) const;  // Config::firstAlone
+  // StreamSpec::makesFor. How far a position is from its stream's head: what is made ahead just before its frame.
+  std::uint64_t distance(std::uint32_t stream, std::uint32_t pos) const;
+  std::optional<std::pair<std::uint32_t, std::uint32_t>> after(std::uint32_t stream, std::uint32_t pos) const;
+  void makeAhead(std::uint32_t stream);
+  const Position* makerBefore(std::uint32_t stream, std::uint32_t pos, Key key) const;
+  bool behindMade(std::uint32_t stream, std::uint32_t pos) const;
+  void made(Attempt& a);                                   // it is done
+  void leaveAhead(Attempt& a);                             // ... or can't be: its frame makes the products
+  void close(std::uint32_t stream, std::uint32_t pos, End end, AttemptId by);
+  void closePassed();
   bool behindNext(const Attempt& a) const;                     // ... whether the first frame waits for the next one's wants
   // StreamSpec::starts: whether `pos` waits for the verdict of the start before it, and whether `a` is one others wait for.
   bool behindStart(const Stream& st, std::uint32_t pos) const;
@@ -1747,7 +1797,10 @@ class Core {
   void stopEnds(const Job& j, Attempt& a);                               // a stop's end of an attempt of its job
   void stopEnds(const Job& j, std::uint32_t stream, std::uint32_t pos);  // ... and of a position not committed
   void failJob(Job& j, Failure f, const std::string& text) { stopJob(j, f, text); }
-  void failJob(const Attempt& a, Failure f, const std::string& text) { failAt(jobs_.at(a.job), streams_[a.stream].index, a.pos, f, text); }
+  void failJob(Attempt& a, Failure f, const std::string& text) {
+    if (streams_[a.stream].makesFor && f != Failure::Incident && config_.mutation != Mutation::AheadEndsJob) return leaveAhead(a);
+    failAt(jobs_.at(a.job), streams_[a.stream].index, a.pos, f, text);
+  }
   void failAt(Job& j, std::uint32_t stream, std::uint32_t pos, Failure f, const std::string& text) {
     if (!j.stopped) j.failedAt.emplace(stream, pos);
     stopJob(j, f, text);
@@ -1756,6 +1809,7 @@ class Core {
   void liveUp(JobId);
   void liveDown(JobId);
   void finishStreams();
+  void finished(std::uint32_t stream);
 
   // Helpers.
   Req next() { return Req(++reqs_); }

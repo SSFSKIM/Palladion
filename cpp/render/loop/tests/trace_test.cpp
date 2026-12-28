@@ -2072,12 +2072,13 @@ EngineJob jobAt(Rig& r, JobId id, Class cls, std::uint32_t side, std::uint32_t p
 struct HostRig {
   struct Made {
     std::size_t producers = 0, hosted = 0;
-    bool retry = false;
+    bool retry = false, ahead = false;  // ... and no picture: made ahead of the frames
   };
   std::mutex m;
   std::map<JobId, std::vector<Made>> made;
   std::atomic<bool> overflow{false};
   std::size_t together = 0;  // of the plan's products, those whose form is (graph::Form::together): the first ones
+  std::size_t ahead = 0;     // ... and that are made ahead of the frames (graph::Form::ahead)
   Rig r;
   explicit HostRig(bool publishAll = true, Mutation mutation = Mutation::None,
                    std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {},
@@ -2088,7 +2089,7 @@ struct HostRig {
       o.core.mutation = mutation;
       o.publishAll = publishAll;
       o.onInstance = [this](JobId id, std::uint32_t, bool retry, const graph::Instance& i) {
-        Made n{.retry = retry};
+        Made n{.retry = retry, .ahead = i.only.has_value()};
         for (const graph::Unit& u : i.units)
           (u.kind == graph::Unit::Kind::Producer ? n.producers : n.hosted) += u.products.size();
         std::lock_guard l(m);
@@ -2103,13 +2104,17 @@ struct HostRig {
     r.gpu->start();
   }
   // An edit whose products no other has made (`epoch`), or the same frame as an earlier one's.
-  void add(JobId id, std::uint64_t epoch, Class cls = Class::Edit) {
+  void add(JobId id, std::uint64_t epoch, Class cls = Class::Edit, std::uint32_t positions = 1) {
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
-    EngineJob j = jobAt(r, id, cls, 64, 1, 1, sink);
+    EngineJob j = jobAt(r, id, cls, 64, positions, std::min(positions, 3u), sink);
     j.renderEpoch = ir::blake3({reinterpret_cast<const std::uint8_t*>(&epoch), sizeof epoch});
     const auto& all = r.plan->products;
-    for (std::size_t q = 0; q < std::min(together, all.size()); ++q)
-      const_cast<graph::Form*>(j.registry->form(all[q].form))->together = true;
+    // The registry is every job's, and the earlier ones' threads read it: it is written before the first.
+    const auto flag = [&](std::size_t n, bool graph::Form::*of) {
+      for (std::size_t q = 0; q < std::min(n, all.size()); ++q)
+        if (auto* f = const_cast<graph::Form*>(j.registry->form(all[q].form)); !(f->*of)) f->*of = true;
+    };
+    flag(together, &graph::Form::together), flag(ahead, &graph::Form::ahead);
     r.engine->add(std::move(j));
   }
   std::vector<Made> run(JobId id, std::uint64_t epoch, Class cls = Class::Edit) {
@@ -2124,6 +2129,42 @@ struct HostRig {
     return made[id];
   }
 };
+// A master's products of a form made ahead (graph::Form::ahead) are written by an attempt of their own, all in one unit and
+// each once, and none by a frame. An edit's frame, and a master's of one frame, write their own.
+TEST(TraceLoop, WhatManyFramesReadIsMadeAheadOfThem) {
+  for (const bool overflow : {false, true}) {
+    SCOPED_TRACE(overflow);
+    HostRig h;
+    h.ahead = 1;
+    h.overflow = overflow;
+    h.add(1, 1, Class::Master, 6);
+    std::size_t packs = 0, made = 0, frames = 0;
+    for (const auto& m : h.end(1)) {
+      if (!m.retry) packs += m.ahead, frames += !m.ahead, made += m.ahead ? m.hosted : 0;
+      EXPECT_TRUE(!m.ahead || !m.producers || overflow);
+      if (!m.ahead) EXPECT_LT(m.producers + m.hosted, std::max<std::size_t>(h.r.plan->products.size(), 1));
+    }
+    EXPECT_EQ(packs, 1u);
+    EXPECT_GE(frames, 6u);
+    if (!overflow) EXPECT_EQ(frames, 6u);  // one that overflows is made again
+    EXPECT_GE(made, 1u);
+    EXPECT_EQ(h.r.engine->holding().described, 0u);
+    for (const auto& m : h.run(2, 2)) EXPECT_FALSE(m.ahead);
+    for (const auto& m : h.run(3, 3, Class::Master)) EXPECT_FALSE(m.ahead);
+  }
+}
+// The core hears of the later ones while it is at work for the first.
+TEST(TraceLoop, JobsThatComeAtOnceEachHaveTheirProductsMadeAhead) {
+  HostRig h;
+  h.ahead = 1;
+  for (JobId id = 1; id <= 8; ++id) h.add(id, id, Class::Master, 6);
+  for (JobId id = 1; id <= 8; ++id) ASSERT_TRUE(h.r.engine->wait(id, 30s));
+  for (JobId id = 1; id <= 8; ++id) {
+    const auto made = h.end(id);
+    EXPECT_EQ(std::ranges::count_if(made, &HostRig::Made::ahead), 1) << id;
+  }
+  EXPECT_EQ(h.r.engine->holding().described, 0u);
+}
 TEST(TraceLoop, AnEditsFrameWritesItsProductsItself) {
   HostRig h;
   // The first of its kind, whose sizes nobody knows, has units of its own.
@@ -4878,7 +4919,7 @@ TEST(TraceLoop, RoomMadeAheadTakesNothingThatAPositionWants) {
 // check.sum: a sum that more is added to, each node made from the one before. `later`: of a form that is for later
 // (graph::Form::for_later), as the light of a path tracer's samples is. `made`: told as the work of one is recorded.
 constexpr std::uint64_t kSumBytes = 1 << 20;
-void registerSum(graph::Registry& r, bool later, std::function<void()> made) {
+void registerSum(graph::Registry& r, bool later, std::function<void()> made, bool ahead = false) {
   graph::NodeKind k;
   k.id = "check.sum";
   k.stage = graph::Stage::Data;
@@ -4895,7 +4936,7 @@ void registerSum(graph::Registry& r, bool later, std::function<void()> made) {
   records.kind = gpu::SlotKind::Bytes;
   records.record_bytes = 16;
   graph::Form form{"check.sums", {records}, "", false};
-  form.for_later = later;
+  form.for_later = later, form.ahead = ahead;
   ASSERT_TRUE(r.add_form(std::move(form), &e)) << e;
   graph::Implementation i = graph::test::impl("check.sum", "check.sum", "", {"check.sums", "", {}}, graph::test::generic);
   i.exec.outputs = [](const graph::SizeContext&) { return std::vector<std::vector<std::uint64_t>>{{kSumBytes}}; };
@@ -4981,6 +5022,29 @@ TEST(TraceLoop, ASumGoesOnFromTheOneBefore) {
     else EXPECT_GT(made, kParts * kFrames);
     if (later) EXPECT_EQ(job.standing(w, kParts * kFrames - 1), kParts);
   }
+}
+
+// What is made ahead names all that it is made of, another thing made ahead included: that may be made for an earlier frame.
+TEST(TraceLoop, WhatIsMadeAheadNamesWhatItIsMadeOf) {
+  Rig r;
+  registerSum(r.w.r, false, [] {}, true);
+  r.engine.reset();
+  EngineTestPeer::Sync s(r.w.td->device(), {});
+  EngineJob j = jobAt(r, 1, Class::Master, 64, 3, 3, std::make_shared<TestSink>(0, Consumer::Eager));
+  j.source = std::make_shared<SumSource>(r, *j.preset, 3, 1);
+  std::uint32_t packs = 0;
+  s.stepped = [&](const Event& e) {
+    if (e.kind != Event::Kind::Described || e.ahead.empty()) return;
+    ++packs;
+    const loop::Ahead& p = e.ahead.at(0);
+    EXPECT_EQ(p.makes.size(), e.pos + 1);
+    EXPECT_EQ(std::ranges::count_if(p.reads, [&](Key k) { return std::ranges::count(p.makes, k) > 0; }), e.pos) << "at " << e.pos;
+  };
+  s.engine->add(std::move(j));
+  while (!s.core().jobDone(1) && s.go(*r.w.td)) {}
+  EXPECT_EQ(packs, 3u);
+  EXPECT_EQ(s.engine->failure(1), Failure::None) << s.engine->failureText(1);
+  while (s.next() || r.w.td->complete()) {}
 }
 
 // A store that has room for one sum more than are made at once, and a third over: the older goes for the newer, never the one that is
@@ -6310,6 +6374,7 @@ struct Frames {
   std::uint32_t positions = 1, window = 4;
   bool still = false;
   std::vector<Made> contents = {};
+  bool ahead = false;  // what each stores is made ahead of it (graph::Form::ahead)
 };
 EngineJob framesJob(Rig& r, Engine& e, JobId id, Frames f) {
   auto preset = std::make_shared<const graph::ResolvedPreset>(r.w.preset());
@@ -6320,10 +6385,113 @@ EngineJob framesJob(Rig& r, Engine& e, JobId id, Frames f) {
   j.source = std::make_shared<FramesSource>(r, preset, "job " + std::to_string(id), f.still,
                                             f.contents.empty() ? nullptr : e.residents()->request(madeRequest(f.contents)));
   j.registry = r.w.snapshot();
+  if (f.ahead)
+    for (const graph::PlanProduct& p : j.source->describe(0, 0)->plan->products) const_cast<graph::Form*>(j.registry->form(p.form))->ahead = true;
   j.preset = preset;
   j.pipelines = r.w.pipelines();
   j.sinks.push_back(std::make_shared<TestSink>(0, Consumer::Eager));
   return j;
+}
+
+// What throws as it is made ahead ends no job: its frame makes the product itself, and says whether the node can.
+struct ThrowingAhead : ::testing::TestWithParam<LeaseLog::Call> {};
+TEST_P(ThrowingAhead, IsLeftToItsFrame) {
+  using Call = LeaseLog::Call;
+  std::atomic<int> calls{0};
+  const auto call = [&] {
+    if (!calls++) throw std::runtime_error("the node gave up");
+  };
+  graph::test::ExecOptions o;
+  o.wrap = [call](const std::string& id, graph::Executable& x) {
+    if (id != "standin.tier0") return;
+    x.plan = [inner = x.plan](std::span<const graph::NodeShape> s, const graph::PlanContext& c) {
+      graph::Fragment f = inner(s, c);
+      f.cpu = true;
+      return f;
+    };
+    if (GetParam() == Call::Sizes)
+      x.sizes = [call, inner = x.sizes](const graph::SizeContext& c) { return call(), inner ? inner(c) : graph::Sizes{}; };
+    x.cpu = [call, inner = x.cpu](const graph::CpuContext& c) {
+      if (GetParam() == Call::Cpu) call();
+      if (inner) inner(c);
+    };
+    if (GetParam() == Call::Record) x.record = [call, inner = x.record](graph::RecordContext& c) { inner(c), call(); };
+  };
+  Rig r(0, 0, /*threads=*/4, 0, {}, false, {}, o);
+  std::atomic<std::uint32_t> packs{0};
+  r.reopen([&](EngineOptions& e) {
+    e.hostProducts = true, e.publishAll = false;
+    e.onInstance = [&](JobId, std::uint32_t, bool, const graph::Instance& i) { packs += i.only.has_value(); };
+  });
+  const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  EngineJob j = framesJob(r, *r.engine, kJob, {.positions = 4, .ahead = true});
+  j.sinks = {sink};
+  r.gpu->start();
+  r.engine->add(std::move(j));
+  EXPECT_EQ(r.end(), Failure::None) << r.failureText();
+  EXPECT_FALSE(r.engine->faulted(kJob));
+  EXPECT_EQ(sink->committed().size(), 4u);
+  EXPECT_GE(calls, 5);
+  EXPECT_GE(packs, 3u);
+  EXPECT_TRUE(r.engine->settle(10s));
+  EXPECT_EQ(r.engine->holding().described, 0u);
+}
+INSTANTIATE_TEST_SUITE_P(Calls, ThrowingAhead, ::testing::Values(LeaseLog::Call::Sizes, LeaseLog::Call::Cpu, LeaseLog::Call::Record));
+
+// A frame takes the GPU half a second, so two at once are enough however busy this machine is. What is made ahead of them has the memory that both leave: where that
+// is too little nothing more is made ahead, and they are drawn as if nothing ever had been.
+TEST(TraceLoop, NothingIsMadeAheadWhereItsMemoryWouldBeTheFrames) {
+  constexpr std::uint32_t kPositions = 40;
+  struct Drawn {
+    std::uint32_t packs = 0, last = 0;       // how many were made ahead, and of which position the last
+    std::uint64_t pack = 0, frame = 0;       // what one of each holds
+    std::uint64_t shared = 0;                // what the queue's work uses in turn, once for all of them
+  };
+  const auto draw = [&](bool queue, std::uint64_t limit) {
+    gpu::DeviceOptions device;
+    device.queueMemory = queue;
+    Rig r(0, 0, /*threads=*/4, 0, {}, false, device);
+    Drawn d;
+    std::mutex m;
+    r.reopen([&](EngineOptions& o) {
+      o.hostProducts = true, o.publishAll = false, o.tookNs = 500'000'000;
+      o.core.frameLimit = limit;
+      o.onInstance = [&](JobId, std::uint32_t at, bool, const graph::Instance& i) {
+        std::uint64_t bytes = 0;
+        std::array<std::uint64_t, 2> queue{};
+        for (const graph::Unit& u : i.units) {
+          bytes += r.w.td->device().frameCharge(u.reservation);
+          const auto share = r.w.td->device().queueCharge(u.reservation);
+          for (int k = 0; k < 2; ++k) queue[k] = std::max(queue[k], share[k]);
+        }
+        std::lock_guard l(m);
+        d.shared = std::max(d.shared, queue[0] + queue[1]);
+        if (i.only) ++d.packs, d.last = std::max(d.last, at), d.pack = std::max(d.pack, bytes);
+        else d.frame = std::max(d.frame, bytes);
+      };
+    });
+    const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = framesJob(r, *r.engine, kJob, {.positions = kPositions, .ahead = true});
+    j.sinks = {sink};
+    r.gpu->start();
+    r.engine->add(std::move(j));
+    EXPECT_EQ(r.end(), Failure::None) << r.failureText();
+    EXPECT_EQ(sink->committed().size(), kPositions);
+    EXPECT_TRUE(r.engine->settle(10s));
+    return d;
+  };
+  for (const bool queue : {false, true}) {
+    SCOPED_TRACE(queue);
+    const Drawn ample = draw(queue, 0);
+    EXPECT_EQ(ample.last, kPositions - 1);
+    ASSERT_GT(ample.pack, 0u);
+    EXPECT_EQ(ample.shared > 0, queue);
+    const std::uint64_t whole = 2 * (ample.frame + ample.pack) + ample.shared;
+    EXPECT_EQ(draw(queue, whole).last, kPositions - 1);
+    const Drawn tight = draw(queue, whole - 1);
+    EXPECT_GE(tight.packs, 1u);
+    EXPECT_LT(tight.last, kPositions / 2);
+  }
 }
 
 // The jobs of one engine, run one after another without threads; and what each frame of a job's last `tail` cost the
@@ -6626,6 +6794,10 @@ TEST(TraceLoop, WhatAFrameWalksStaysFlat) {
     Growth g;
     same("a job of 1,000, its last 50", g, {100}, 1000);
     same("a job of 100 after it, its last 50", g, {100});
+  }
+  {
+    Growth g;
+    same("a job of 1,000 whose frames' products are made ahead, its last 50", g, {.positions = 100, .ahead = true}, 1000);
   }
   {
     Growth g;
@@ -7171,15 +7343,15 @@ TEST(TraceLoop, DISABLED_SchedulerFloor) {
   const char* const given = std::getenv("PLD_LOOP_FLOOR_FRAMES");
   std::istringstream counts(given ? given : "3000 18000");
   for (std::uint32_t frames = 0; counts >> frames;)
-    for (const std::uint32_t window : {4u, 16u}) {
-      const std::string at = std::to_string(frames) + " frames, window " + std::to_string(window);
+    for (const auto& [window, still, ahead] : {std::tuple{4u, true, false}, {16u, true, false}, {16u, false, false}, {16u, false, true}}) {
+      const std::string at = std::to_string(frames) + " frames, window " + std::to_string(window) + (still ? "" : ahead ? ", products of their own made ahead" : ", products of their own");
       {
         Rig r;
         r.gpu->start();
-        r.engine->add(framesJob(r, *r.engine, 1, {200, window, true}));
+        r.engine->add(framesJob(r, *r.engine, 1, {200, window, still, {}, ahead}));
         ASSERT_TRUE(r.engine->wait(1, 60s));
         const std::uint64_t from = EngineTestPeer::schedulerCpuNs(*r.engine);
-        r.engine->add(framesJob(r, *r.engine, 2, {frames, window, true}));
+        r.engine->add(framesJob(r, *r.engine, 2, {frames, window, still, {}, ahead}));
         ASSERT_TRUE(r.engine->wait(2, 1800s));
         const std::uint64_t to = EngineTestPeer::schedulerCpuNs(*r.engine);
         ASSERT_EQ(r.engine->failure(2), Failure::None) << r.engine->failureText(2);
@@ -7187,8 +7359,8 @@ TEST(TraceLoop, DISABLED_SchedulerFloor) {
                     double(to - from) / frames / 1000);
       }
       Growth g(Mutation::None, false);
-      g.run({200, window, true});
-      g.report("[floor] " + at + ", on one thread, its last 1,000", g.run({frames, window, true}, 1000));
+      g.run({200, window, still, {}, ahead});
+      g.report("[floor] " + at + ", on one thread, its last 1,000", g.run({frames, window, still, {}, ahead}, 1000));
       std::fflush(stdout);
     }
 }

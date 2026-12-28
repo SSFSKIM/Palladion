@@ -191,6 +191,7 @@ struct SubmittedSegment {
   JobId job = 0;
   std::uint32_t pos = 0, unit = 0, round = 0, segment = 0;
   bool producer = false;  // its unit is made for one product; else it is the frame's own, which may publish some too
+  bool ahead = false;     // of what makes products ahead of the frame at `pos` (StreamSpec::makesFor), and no picture
   std::shared_ptr<gpu::Recording> recording;
   std::vector<std::uint32_t> readbacks;  // the judged readback slots this segment writes
 };
@@ -221,6 +222,9 @@ struct EngineOptions {
   // frame does so with the products of which it makes many (graph::Form::together); its others are read by frames that
   // would then wait for the whole of it.
   bool hostProducts = true;
+  // A job of several frames makes the products of forms that ask for it (graph::Form::ahead) ahead of them. Not an edit's, whose
+  // one picture makes what it reads in its own unit.
+  bool makeAhead = true;
   // Tests only: the GPU time that the estimates learn of a submission, at most, in place of what passed until its completion.
   std::uint64_t tookNs = 0;
   // Tests only: resident ranges are written through staging copies, as where the device maps no resident memory.
@@ -251,7 +255,8 @@ struct EngineOptions {
   std::function<void(std::uint32_t pos)> onReject;
   // Tests only: true refuses that unit's preparation before it asks its frame for anything.
   std::function<bool(JobId, AttemptId, const graph::Unit&)> refusePrepare;
-  // Tests only: told of each instance made, on the thread that made it, before the core hears of it.
+  // Tests only: told of each instance made, on the thread that made it, before the core hears of it. One with
+  // graph::Instance::only makes products ahead of the frame at `pos`.
   std::function<void(JobId, std::uint32_t pos, bool retry, const graph::Instance&)> onInstance;
   // Tests and measurements only: changes a frame's context before its first instance is made of it, such as to have each
   // of its dispatches timed (graph::InstanceContext::time_each_dispatch).
@@ -359,6 +364,7 @@ class Engine {
  private:
   friend struct EngineTestPeer;  // the trace tests' seam (tests/trace_test.cpp), outside the production interface
   void fault(JobId job);
+  void faultOf(const Effect& e);
   // Product subscriptions still waiting for a callback or detachment.
   std::uint64_t productTicketsOutstanding() const { return productTickets_->registered - productTickets_->called - productTickets_->detached; }
   // Called on the stream thread after a commit's check and before its answer is posted, with the position, the attempt
@@ -469,9 +475,12 @@ class Engine {
   graph::Instantiated instantiate(const Effect& e, const graph::InstanceContext& ctx, Resolver&);
   // Whether as many such frames as the job needs at once fit the room its class can always count on. `gpuNs` is the time
   // of one, 0 while nothing has measured it.
-  bool fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job) const;
+  bool fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job, const Asks* ahead = nullptr) const;  // `ahead`: beside as many such, that make products ahead of them
   // Event::enough, for a job whose frames take the GPU so long (0: not known). Under eM_.
-  static std::uint32_t enoughFrames(std::uint64_t gpuNs, const JobRt& job);
+  struct AtOnce {
+    std::uint32_t frames = 0, packs = 0;  // and of what makes products ahead of so many
+  };
+  static AtOnce enoughFrames(std::uint64_t gpuNs, const JobRt& job);
   void worked(const Effect& e, std::uint64_t ns);  // a pool thread's time for one position
   void registerPlacement(Req req, gpu::RoomTicket ticket = {}, bool product = false);  // empty to recheck
   static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory
@@ -555,6 +564,7 @@ class Engine {
   void failThrown(AttemptId att, const std::string& text);
   // A position to a person, by its description's name where it has one: "position 40 (b.pldscene, scene frame 3)".
   std::string placeOf(JobId job, std::uint32_t stream, std::uint32_t pos) const;
+  Core::Turn frameOf(std::uint32_t stream, std::uint32_t pos) const;  // Core::turnOf
   bool dead(AttemptId att) const;
   bool stopped(JobId job);  // its commits are refused from now on
   Key keyOf(const ir::Hash& h);

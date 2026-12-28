@@ -6,6 +6,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -29,15 +30,15 @@ class Works {
       }
       std::lock_guard l(m_);
       for (const auto& [id, demand] : instance.demands) short_[{job, pos}][id.implementation + "." + id.role] = demand;
-      made_[{job, pos}] = std::move(units);
+      made_[{job, pos, instance.only.has_value()}] = std::move(units);
     };
     options.onSubmitted = [this, before = std::move(options.onSubmitted)](gpu::Serial serial, const auto& segments) {
       if (before) before(serial, segments);
       std::lock_guard l(m_);
       for (const auto& s : segments) {
-        rounds_[{s.job, s.pos}].emplace(s.att, s.round);
+        if (!s.ahead) rounds_[{s.job, s.pos}].emplace(s.att, s.round);
         if (s.segment) continue;
-        const Unit& unit = made_.at({s.job, s.pos}).at(s.unit);
+        const Unit& unit = made_.at({s.job, s.pos, s.ahead}).at(s.unit);
         for (const auto& name : unit.names) ++drawn_[name];
         if (unit.stored && !unit.names.empty()) ++stored_[unit.names.back()];
       }
@@ -76,7 +77,7 @@ class Works {
     bool stored = false;
   };
   mutable std::mutex m_;
-  std::map<std::pair<loop::JobId, std::uint32_t>, std::vector<Unit>> made_;
+  std::map<std::tuple<loop::JobId, std::uint32_t, bool>, std::vector<Unit>> made_;  // and whether ahead of the frame
   std::map<std::pair<loop::JobId, std::uint32_t>, std::map<std::string, std::uint64_t>> short_;
   std::map<std::string, std::uint32_t> drawn_, stored_;
   std::map<std::pair<loop::JobId, std::uint32_t>, std::set<std::pair<loop::AttemptId, std::uint32_t>>> rounds_;

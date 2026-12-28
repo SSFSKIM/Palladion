@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <optional>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 #include "loop_threads.h"
@@ -210,13 +211,13 @@ class PassTimes {
       std::vector<std::vector<Bracket>> units;
       for (const auto& unit : instance.units) units.push_back(brackets(unit));
       std::lock_guard l(m_);
-      made_[{job, pos}] = std::move(units);  // a retry's, once there is one: only its units are submitted after it
+      made_[{job, pos, instance.only.has_value()}] = std::move(units);  // a retry's, once there is one: only its units are submitted after it
     };
     options.onSubmitted = [this, before = std::move(options.onSubmitted)](gpu::Serial serial, const auto& segments) {
       if (before) before(serial, segments);
       std::lock_guard l(m_);
       for (const auto& s : segments)
-        if (!s.segment) waiting_.push_back({serial, s.pos, s.recording, made_.at({s.job, s.pos}).at(s.unit)});
+        if (!s.segment) waiting_.push_back({serial, s.pos, s.recording, made_.at({s.job, s.pos, s.ahead}).at(s.unit)});
       if (waiting_.size() >= waits_) read(waits_ / 2);
     };
   }
@@ -322,7 +323,7 @@ class PassTimes {
   gpu::Device& device_;
   const std::size_t waits_;
   std::mutex m_;
-  std::map<std::pair<loop::JobId, std::uint32_t>, std::vector<std::vector<Bracket>>> made_;  // by unit
+  std::map<std::tuple<loop::JobId, std::uint32_t, bool>, std::vector<std::vector<Bracket>>> made_;  // by unit; the last: ahead of the frame
   bool failed_ = false;  // a submission has
   std::deque<Waiting> waiting_;
   std::map<std::string, std::map<std::uint32_t, Spent>> spent_;
@@ -365,7 +366,7 @@ class Facts {
       std::lock_guard l(m_);
       estimates_ += estimate, granted_ += granted;
       for (const auto& s : segments)
-        if (!s.round) units_[s.pos][s.att].insert(s.unit);
+        if (!s.round && !s.ahead) units_[s.pos][s.att].insert(s.unit);
       live_ = std::max(live_, live);
       ++submissions_, liveSum_ += live;
       frame_ = std::max(frame_, device_.frameBudget().used());
@@ -497,6 +498,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   options.poolThreads = pool;
   options.core.tq = std::uint64_t(queueMs) * 1'000'000;
   options.mastersAhead = ahead;
+  options.makeAhead = !std::getenv("PLD_NOT_AHEAD");  // to compare: each frame makes what many read and nobody has made yet
   std::optional<Facts> facts;
   if (mode == "verify" || mode == "profile") facts.emplace(device, options);
   std::optional<GpuTimes> gpu;

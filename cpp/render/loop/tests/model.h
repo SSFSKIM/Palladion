@@ -96,6 +96,10 @@ struct PositionPlan {
     bool atLast = false;  // it hosts at its last ask alone (Engine::mayHost: nobody has met their sizes)
   };
   std::optional<Hosting> hosting{};
+  // Event::ahead, in a job that has a stream for it (StreamSpec::makesFor), and what the walk that makes them passes over
+  // and leaves to the frame. Such a walk makes no frame: the plan's other things are the frame's.
+  std::vector<Ahead> ahead{};
+  std::vector<Key> notAhead{};
   std::vector<RangeNeed> ranges;   // the resident ranges it needs, its set
   std::uint64_t shape = 0;         // Event::shape
   std::uint32_t enough = 0;        // Event::enough of its instance (0: not known)
@@ -111,6 +115,7 @@ struct JobPlan {
   // Every stream of the job has these positions. An open one starts with the spec's count of them, gets each other at any
   // step and is closed at any, before it has them all too.
   std::vector<PositionPlan> positions;
+  std::map<std::uint32_t, std::vector<std::uint32_t>> own{};  // by stream: which of them its are, if not all in order
   std::vector<std::uint32_t> laterStarts{};  // of those an open stream gets (StreamMore::starts)
   Consumer consumer = Consumer::Eager;
   // Arrives at any point of a run (an action), not at its start. Late jobs come after the others in `jobs` and arrive
@@ -193,6 +198,10 @@ struct WorldConfig {
   // A description names the products of `reads`, and what they are made of (Event::wants). False: it names none, so
   // whichever frame of a shot asks first makes a product, and an earlier one may have to take it over.
   bool saysWants = true;
+  // No frame makes a product that is to be made ahead.
+  bool onlyAhead = false;
+  // A job may end because one of its frames was retried past the bound.
+  bool retriesRunOut = false;
   // No frame waits for a product that a later frame of its shot is still to make.
   bool makersInOrder = false;
   std::uint32_t walksAtMost = 0;  // how often a position's walk may run, every start of it counted (0: not checked)
@@ -282,6 +291,9 @@ struct Witness {
                 packRejections = 0, idleSettled = 0, failClosed = 0, countBeforeDelivery = 0, parkedPrepares = 0,
                 parkedSubmits = 0, retries = 0, commits = 0, failedJobs = 0, completedJobs = 0, readerWaits = 0,
                 waitsPastBound = 0, copiesPastBound = 0, editsBehindTwo = 0,  // Config::mastersAhead
+                // Positions that make products ahead: done, and given up; and frames that began while one of a frame before
+                // them was yet to be done.
+                madeAhead = 0, leftAhead = 0, passedAhead = 0,
                 sharesTogether = 0,  // frames that held one chunk of the queue's memory at a time, at most
                 sharesApart = 0,     // shares asked for without a loan that got a chunk beside a larger one that stood
                 sharesOwn = 0,       // shares that joined one of their attempt's own frames' that didn't stand
@@ -655,6 +667,7 @@ class World {
   // The attempts instantiated without a word that it was their position's last ask (Effect::lastAsk). The core's digest has
   // the mark of each live one.
   std::set<AttemptId> notLastAsks;
+  std::set<AttemptId> attemptsBegun;  // that have asked for an instance
   std::set<Req> deviceAdmits;  // admissions the device refused: called on a return to it, or detached
   std::set<Req> deviceLoads;   // ... loads
   std::set<Req> deviceProducts;  // typed device refusals, kept independently of the core's routing
@@ -694,7 +707,6 @@ class World {
   std::set<AttemptId> holdsDiscarded;
   std::set<JobId> editsLive;  // the edit jobs the core has been told of, until they are done
   bool quiet = false;         // the last of them is over and editQuietNs have not passed
-  std::set<AttemptId> attemptsBegun;  // that have asked for an instance
   std::map<std::uint32_t, std::uint32_t> begunTo;  // per stream: the last position described (what the core's own flags say)
   // Per start whose verdict has not come (stream, position): its attempt. And those with a clean round, which the core's own
   // flags say too, once it has heard.
@@ -847,7 +859,14 @@ class World {
   bool final_() const { return cfg.core.settlement == Settlement::Final; }
   void fireMarks();
   const JobPlan& jobPlan(JobId j) const;
-  const PositionPlan& positionPlan(JobId j, std::uint32_t pos) const;
+  const PositionPlan& positionPlan(JobId j, std::uint32_t stream, std::uint32_t pos) const;  // of a stream of frames
+  Event description(const Effect& e) const;
+  // The frame that a position is made for: itself, but for one that makes products ahead (Core::turnOf).
+  Core::PositionKey frameOf(const Core& core, const Core::PositionKey& k) const;
+  bool makesAhead(const Core::PositionKey& k) const;
+  const PositionPlan& planOf(const Core& core, const Core::PositionKey& k) const;
+  const PositionPlan& planOf(const Core& core, AttemptId att) const;
+  const PositionPlan& planOf(const Effect& e) const;
   std::uint32_t streamOfJob(JobId j) const;
 };
 

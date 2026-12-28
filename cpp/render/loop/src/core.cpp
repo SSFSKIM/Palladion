@@ -243,6 +243,13 @@ const char* name(Mutation m) {
     case Mutation::GivenForgotten: return "given-forgotten";
     case Mutation::GivenPastItsWalk: return "given-past-its-walk";
     case Mutation::HostsBehindLater: return "hosts-behind-later";
+    case Mutation::WalksBeforeMade: return "walks-before-made";
+    case Mutation::MakesForItsMaker: return "makes-for-its-maker";
+    case Mutation::AheadEndsJob: return "ahead-ends-job";
+    case Mutation::AheadNeverLeads: return "ahead-never-leads";
+    case Mutation::AheadOpensAtOnce: return "ahead-opens-at-once";
+    case Mutation::AheadUncounted: return "ahead-uncounted";
+    case Mutation::AheadWinnerCounts: return "ahead-winner-counts";
   }
   return "?";
 }
@@ -701,13 +708,15 @@ bool Core::revocableAttempt(const Attempt& a) const {
 std::uint64_t Core::revocable(const Attempt& a) const { return revocableAttempt(a) ? heldBy(a) : 0; }
 
 std::optional<std::pair<JobId, std::uint32_t>> Core::winnerHead() const {
-  std::optional<std::tuple<Class, std::uint64_t, std::uint32_t, std::uint32_t>> best;
+  std::optional<std::tuple<Class, std::uint64_t, std::uint32_t, bool, std::uint32_t>> best;
   std::optional<std::pair<JobId, std::uint32_t>> out;
   for (const std::uint32_t s : openStreams_) {
     const Stream& st = streams_[s];
     const Job& j = jobs_.at(st.job);
     if (j.stopped || st.finishing || st.head >= st.positions.size() || sleeps(s)) continue;
-    const auto k = std::make_tuple(j.spec.cls, j.order, st.head, s);
+    if (st.makesFor && config_.mutation == Mutation::AheadNeverLeads) continue;
+    const Turn t = turnOf(s, st.head);
+    const auto k = std::make_tuple(j.spec.cls, j.order, t.pos, t.frame, s);
     if (!best || k < *best) {
       best = k;
       out = std::make_pair(JobId(s), st.head);
@@ -728,12 +737,11 @@ bool Core::isWinner(const Attempt& a) const {
 }
 
 std::vector<AttemptId> Core::orderNow() const {
-  std::vector<std::tuple<int, Class, std::uint32_t, std::uint64_t, AttemptId>> v;
+  std::vector<std::tuple<int, Class, std::uint64_t, std::uint64_t, AttemptId>> v;
   const AttemptId w = winnerAttempt();
   for (const auto& [id, a] : attempts_) {
     if (a.death != Death::None) continue;
-    const Stream& st = streams_[a.stream];
-    v.emplace_back(id == w ? 0 : 1, effClass(a), a.pos - st.head, jobs_.at(a.job).order, id);
+    v.emplace_back(id == w ? 0 : 1, effClass(a), distance(a.stream, a.pos), jobs_.at(a.job).order, id);
   }
   std::sort(v.begin(), v.end());
   std::vector<AttemptId> out;
@@ -772,6 +780,142 @@ Resolved Core::claimAnew(Attempt* a, AttemptId att, Key key, Claim& c, bool fres
   return Resolved::Publish;
 }
 
+Core::Turn Core::turnOf(std::uint32_t stream, std::uint32_t pos) const {
+  const Stream& st = streams_[stream];
+  if (!st.makesFor) return {stream, pos, true};
+  return {*st.makesFor, st.positions[pos].of, false};
+}
+
+std::uint32_t Core::streamOf(JobId job, std::uint32_t stream) const { return jobs_.at(job).streams.at(stream); }
+
+// A committed one is behind all: its attempt has only to go.
+std::uint64_t Core::distance(std::uint32_t stream, std::uint32_t pos) const {
+  const Turn t = turnOf(stream, pos);
+  const std::uint32_t head = streams_[t.stream].head;
+  if (t.frame) return std::uint64_t(std::uint32_t(pos - head)) << 1 | 1;
+  return streams_[stream].positions[pos].committed ? ~std::uint64_t(0) : std::uint64_t(t.pos - std::min(t.pos, head)) << 1;
+}
+
+// The position whose turn comes after this one's, of its frames and what is made ahead of them.
+std::optional<std::pair<std::uint32_t, std::uint32_t>> Core::after(std::uint32_t stream, std::uint32_t pos) const {
+  const Turn t = turnOf(stream, pos);
+  const Stream& frames = streams_[t.stream];
+  const std::uint32_t next = t.frame ? pos + 1 : std::max(t.pos, frames.head);
+  if (frames.madeBy) {
+    const Stream& m = streams_[*frames.madeBy];
+    for (std::uint32_t p = t.frame ? m.head : pos + 1; p < m.positions.size() && m.positions[p].of <= next; ++p)
+      if (!m.positions[p].committed) return std::pair{*frames.madeBy, p};
+  }
+  return next < frames.positions.size() ? std::optional(std::pair{t.stream, next}) : std::nullopt;
+}
+
+// Every frame whose turn has come to say so has what it needs made ahead of it, but for what is there, is being made, or is
+// to be made for a frame before it. In the frames' order: of two that need a product, the first has it made.
+void Core::makeAhead(std::uint32_t stream) {
+  Stream& st = streams_[stream];
+  if (!st.madeBy || jobs_.at(st.job).stopped) return;
+  Stream& m = streams_[*st.madeBy];
+  for (; st.asked < st.positions.size() && st.positions[st.asked].described; ++st.asked) {
+    Position& p = st.positions[st.asked];
+    for (Ahead& x : std::exchange(p.ahead, {})) {
+      std::ranges::sort(x.makes);
+      std::erase_if(x.makes, [&](Key k) {
+        const auto c = claims_.find(k);
+        if (c != claims_.end() && c->second.state != ClaimState::Failed && c->second.state != ClaimState::Abandoned) return true;
+        return m.making.contains(k);  // for a frame before it
+      });
+      if (x.makes.empty()) continue;
+      Position q;
+      q.described = true;
+      q.of = st.asked;
+      q.pictures = p.pictures;
+      q.wants = x.makes;
+      q.wants.insert(q.wants.end(), x.reads.begin(), x.reads.end());
+      std::ranges::sort(q.wants);
+      q.makes = std::move(x.makes);
+      for (const Key k : q.makes) m.making.emplace(k, std::uint32_t(m.positions.size()));
+      m.positions.push_back(std::move(q));
+      roomChanged();
+      if (p.set) nameSet(*st.madeBy, std::uint32_t(m.positions.size()) - 1, sets_.at(p.set).of);
+    }
+  }
+}
+
+// Whether a position waits for what makes, ahead of an earlier frame or of its own, something that it may ask for: until
+// that one's walk is over, since from then on the product has a maker to wait for. It holds nothing meanwhile, and what it
+// waits for never waits for it: each waits for those before it alone, and a frame's products come before the frame.
+bool Core::behindMade(std::uint32_t stream, std::uint32_t pos) const {
+  const Turn t = turnOf(stream, pos);
+  const Stream& frames = streams_[t.stream];
+  if (!frames.madeBy || config_.mutation == Mutation::WalksBeforeMade) return false;
+  const Position& p = streams_[stream].positions[pos];
+  if (!p.ahead.empty()) return true;  // a frame before it is still to say what it needs
+  return std::ranges::any_of(p.wants, [&](Key k) {
+    const Position* q = makerBefore(stream, pos, k);
+    const Attempt* a = q ? attempt(q->current) : nullptr;
+    return q && (!a || a->death != Death::None || a->reresolve || a->phase < Phase::WaitingClaims);
+  });
+}
+
+// What makes this product ahead of an earlier frame or of the position's own, where that is not done yet.
+const Core::Position* Core::makerBefore(std::uint32_t stream, std::uint32_t pos, Key key) const {
+  const Turn t = turnOf(stream, pos);
+  const Stream& frames = streams_[t.stream];
+  if (!frames.madeBy) return nullptr;
+  const Stream& m = streams_[*frames.madeBy];
+  const auto it = m.making.find(key);
+  return it != m.making.end() && (t.frame ? m.positions[it->second].of <= pos : it->second < pos) ? &m.positions[it->second] : nullptr;
+}
+
+void Core::close(std::uint32_t stream, std::uint32_t pos, End end, AttemptId by) {
+  Stream& m = streams_[stream];
+  Position& p = m.positions[pos];
+  p.committed = true;
+  ++m.committed;
+  unnameSet(stream, pos);
+  p.wants.clear();
+  for (const Key k : p.makes) m.making.erase(k);
+  p.makes.clear();
+  p.holdNoLoan.clear();
+  p.bindWait = 0;
+  bindPending_.erase({stream, pos});
+  bindWaiting_.erase({stream, pos});
+  PositionRecord& r = posRecords_[positionKey(m.job, m.index, pos)];
+  r.end = end;
+  r.by = by;
+  while (m.head < m.positions.size() && m.positions[m.head].committed) ++m.head;
+  orderStands_ = false;
+}
+
+// Nothing is delivered, so they are done in any order.
+void Core::made(Attempt& a) {
+  ++returnsEpoch_;
+  unpin(a);
+  if (ticketWaiters_) reclaimDue_ = true;
+  a.phase = Phase::Committed;
+  close(a.stream, a.pos, End::Committed, a.id);
+  maybeGone(a);
+}
+
+// What can't be made ahead ends no job. Its keys are free again: who wants one makes it as if nothing had been made ahead,
+// and what ends that frame's job then is its own.
+void Core::leaveAhead(Attempt& a) {
+  const std::uint32_t stream = a.stream, pos = a.pos;
+  cause(a, Cause::Superseded);
+  kill(a, Death::Superseded);
+  close(stream, pos, End::Abandoned, 0);
+}
+
+// One whose frame is committed is of no use to it, and may have lost its attempt: it doesn't begin again.
+void Core::closePassed() {
+  for (const std::uint32_t si : openStreams_) {
+    const Stream& m = streams_[si];
+    if (!m.makesFor || jobs_.at(m.job).stopped) continue;
+    for (std::uint32_t p = m.head; p < m.positions.size() && m.positions[p].of < streams_[*m.makesFor].head; ++p)
+      if (const Position& q = m.positions[p]; !q.committed && !q.current && !q.returning) close(si, p, End::Abandoned, 0);
+  }
+}
+
 std::uint32_t Core::shotBegin(const Stream& st, std::uint32_t pos) const {
   const std::size_t shot = shotOf(st, pos);
   return shot ? std::max(st.head, st.starts[shot - 1]) : st.head;
@@ -783,8 +927,9 @@ std::uint32_t Core::shotBegin(const Stream& st, std::uint32_t pos) const {
 // up, which wakes who was told to read it. A retry is told to read nothing that is still to be made: it holds its frames.
 Core::Attempt* Core::firstWanting(const Attempt& a, Key key) {
   if (config_.mutation == Mutation::WhoeverAsksMakes || a.death != Death::None || !a.rounds.empty()) return nullptr;
-  Stream& st = streams_[a.stream];
-  for (std::uint32_t p = shotBegin(st, a.pos); p < a.pos; ++p) {
+  const Turn t = turnOf(a.stream, a.pos);
+  Stream& st = streams_[t.stream];
+  for (std::uint32_t p = shotBegin(st, t.pos); p < t.pos; ++p) {
     const Position& pos = st.positions[p];
     if (!std::ranges::binary_search(pos.wants, key)) continue;
     Attempt* f = attempt(pos.current);
@@ -798,8 +943,8 @@ Core::Attempt* Core::firstWanting(const Attempt& a, Key key) {
 
 // Only a frame with something to make waits, and only for descriptions under way, which wait for nothing here.
 bool Core::behindWants(const Attempt& a) const {
-  if (config_.mutation == Mutation::WalksBeforeDescribed) return false;
   const Stream& st = streams_[a.stream];
+  if (config_.mutation == Mutation::WalksBeforeDescribed || st.makesFor) return false;  // every frame before its own is described
   bool open = false;
   for (std::uint32_t p = shotBegin(st, a.pos); p < a.pos; ++p) open |= st.positions[p].describing;
   return open && std::ranges::any_of(st.positions[a.pos].wants, [&](Key k) {
@@ -815,8 +960,10 @@ void Core::keptOwn(AttemptId att, Key key) {
 bool Core::madeAhead(AttemptId att, Key key) const {
   const auto c = claims_.find(key);
   const auto a = attempts_.find(att), maker = c == claims_.end() ? attempts_.end() : attempts_.find(c->second.producer);
-  return a != attempts_.end() && maker != attempts_.end() && maker->second.stream == a->second.stream &&
-         (maker->second.pos < a->second.pos || config_.mutation == Mutation::HostsBehindLater);
+  if (a == attempts_.end() || maker == attempts_.end()) return false;
+  const Turn mine = turnOf(a->second.stream, a->second.pos), its = turnOf(maker->second.stream, maker->second.pos);
+  return mine.stream == its.stream && (std::pair(its.pos, its.frame) < std::pair(mine.pos, mine.frame) ||
+                                       config_.mutation == Mutation::HostsBehindLater);
 }
 
 Resolved Core::resolve(AttemptId att, Key key) {
@@ -885,10 +1032,11 @@ void Core::leaveOut(AttemptId att, const std::vector<Key>& keys) {
   if (!p) return;
   Attempt& a = *p;
   for (const Key key : keys) {
-    // The last: those before it are an earlier round's (Round::reads).
-    const auto at = std::ranges::find(a.reads.rbegin(), a.reads.rend(), key, &std::pair<Key, std::uint64_t>::first);
-    if (at == a.reads.rend()) continue;
-    a.reads.erase(std::next(at).base());
+    // Of each walk since the last round (those before are its own: Round::reads), since one may have walked more than once.
+    const auto from = a.reads.begin() + (a.rounds.empty() ? 0 : a.rounds.back().reads);
+    const auto gone = std::remove_if(from, a.reads.end(), [&](const auto& r) { return r.first == key; });
+    if (gone == a.reads.end()) continue;
+    a.reads.erase(gone, a.reads.end());
     if (std::ranges::count(a.reads, key, &std::pair<Key, std::uint64_t>::first)) continue;
     if (const auto c = claims_.find(key); c != claims_.end()) {
       std::erase(c->second.waiters, a.id);
@@ -907,6 +1055,12 @@ ProductStep Core::productAsk(AttemptId att, ProductWalk& walk, Key key, ProductO
     const auto c = claims_.find(key);
     if (c == claims_.end() || c->second.producer != att) return {};
   } else {
+    // Its maker's walk was over as this one began, and has to start over: so does this one, and waits for it again.
+    if (const auto c = claims_.find(key);
+        a->rounds.empty() && config_.mutation != Mutation::WalksBeforeMade && config_.mutation != Mutation::MakesForItsMaker &&
+        (c == claims_.end() || c->second.state == ClaimState::Failed || c->second.state == ClaimState::Abandoned) &&
+        makerBefore(a->stream, a->pos, key))
+      attempt(att)->reresolve = true;
     if ((a->req != walk.epoch || a->reresolve) && config_.mutation != Mutation::SupersededVerdict) return {};
     // Keep walks the inputs in this unit; it must not make another claim
     // or pin a suffix behind the request that stopped this walk.
@@ -1346,6 +1500,8 @@ std::string Core::indexFault() const {
   std::set<PositionKey> tried;
   for (const auto& [id, r] : attRecords_) tried.insert(positionKey(r.job, r.stream, r.pos));
   for (const Stream& s : streams_)
+    if (s.finished && !s.making.empty()) return "what the finished stream " + std::to_string(s.index) + " of job " + std::to_string(s.job) + " was to make";
+  for (const Stream& s : streams_)
     for (std::uint32_t p = 0; p < s.positions.size(); ++p) {
       if (s.positions[p].tried != tried.contains(positionKey(s.job, s.index, p)))
         return "the tried positions of stream " + std::to_string(s.index) + " of job " + std::to_string(s.job);
@@ -1456,6 +1612,9 @@ void Core::stopEnds(const Job& j, std::uint32_t stream, std::uint32_t p) {
   pos.stopped = true;
   unnameSet(stream, p);
   pos.wants.clear();
+  pos.ahead.clear();
+  for (const Key k : pos.makes) streams_[stream].making.erase(k);
+  pos.makes.clear();
   posRecords_[positionKey(j.spec.id, streams_[stream].index, p)].end = End::Abandoned;
 }
 
@@ -1495,15 +1654,14 @@ bool Core::winnerCover(Attempt& w, const Need& need) {
   if (fits(everyone, false) && (!child || fits(everyone, true))) return true;  // free in the core's view: the layer's return covers it
   std::set<AttemptId> stays{w.id};
   const auto staying = [&](AttemptId id) { return stays.contains(id); };
-  std::vector<std::tuple<Class, std::uint32_t, std::uint64_t, AttemptId>> victims;
+  std::vector<std::tuple<Class, std::uint64_t, std::uint64_t, AttemptId>> victims;
   for (const auto& [id, a] : attempts_) {
     if (id == w.id) continue;
     if (!heldBy(a)) continue;
     // Submitted work completes; dead attempts release; partly submitted work returns with it.
     if (a.death != Death::None || (a.phase >= Phase::Submitted && a.phase != Phase::Final && a.phase != Phase::Eligible) ||
         !revocableAttempt(a)) continue;
-    const Stream& st = streams_[a.stream];
-    victims.emplace_back(effClass(a), std::uint32_t(~0u - (a.pos - st.head)), ~jobs_.at(a.job).order, id);
+    victims.emplace_back(effClass(a), ~distance(a.stream, a.pos), ~jobs_.at(a.job).order, id);
   }
   if (!fits(staying, false) || (child && !fits(staying, true))) return false;
   // Lowest class first (Master > Edit), then furthest from its head, then youngest job.
@@ -1690,6 +1848,10 @@ void Core::onAddJob(const Event& e) {
     st.ring = e.spec.streams[s].ring;
     st.open = e.spec.streams[s].open;
     st.starts = e.spec.streams[s].starts;
+    const std::uint32_t first = std::uint32_t(streams_.size()) - s;  // the job's, among all
+    if (e.spec.streams[s].makesFor) st.makesFor = first + *e.spec.streams[s].makesFor;
+    for (std::uint32_t m = 0; m < e.spec.streams.size(); ++m)
+      if (e.spec.streams[m].makesFor == s) st.madeBy = first + m;
     st.surfaces.assign(st.ring, Stream::Surf::Free);
     st.surfaceOwner.assign(st.ring, 0);
     j.streams.push_back(std::uint32_t(streams_.size()));
@@ -1704,8 +1866,9 @@ void Core::onAddJob(const Event& e) {
 // discarded or stopped) needs nothing: that attempt would never commit.
 void Core::onFail(const Event& e) {
   if (e.att) {
-    const Attempt* a = attempt(e.att);
+    Attempt* a = attempt(e.att);
     if (!a || a->death != Death::None) return;
+    if (streams_[a->stream].makesFor) return failJob(*a, Failure(e.value), e.text);
   }
   auto it = jobs_.find(e.job);
   if (it == jobs_.end()) return;
@@ -1742,14 +1905,15 @@ void Core::onDescribed(const Event& e) {
   if (!p.committed && !p.stopped) {
     p.wants = e.wants;
     std::ranges::sort(p.wants);
+    if (streams_[e.stream].madeBy) p.ahead = e.ahead;
   }
   roomChanged();
   posRecords_[positionKey(streams_[e.stream].job, streams_[e.stream].index, e.pos)].stages.push_back(
       StageNote{StageNote::Stage::Describe, 0, 0, true, {}});
-  if (!e.set || p.committed || p.stopped) return;
+  if (!e.set || p.committed || p.stopped) return makeAhead(e.stream);
   // Room for all of it at once, and for the staging of one copy beside it, is what it can never do without.
   std::uint64_t bytes = 0, staging = 0;
-  if (sets_.contains(e.set->id)) return nameSet(e.stream, e.pos, e.set);  // asked when it came
+  if (sets_.contains(e.set->id)) return nameSet(e.stream, e.pos, e.set), makeAhead(e.stream);  // asked when it came
   for (const RangeNeed& n : e.set->needs) {
     bytes += n.bytes;
     if (n.staged) staging = std::max(staging, n.bytes);
@@ -1763,6 +1927,7 @@ void Core::onDescribed(const Event& e) {
     return;
   }
   nameSet(e.stream, e.pos, e.set);
+  makeAhead(e.stream);
 }
 
 // A takeover can precede the worker answer, race its Room, or come
@@ -1870,6 +2035,25 @@ void Core::onInstantiated(const Event& e) {
     return;
   }
   note(*a, StageNote::Stage::Instantiate, 0, true);
+  if (e.units.empty() && streams_[a->stream].makesFor) {  // made ahead: another has made all of it since, or its walk did without
+    if (a->rounds.empty()) {
+      a->adopted.clear();
+      abandonClaims(*a);
+      made(*a);
+    } else {
+      cause(*a, Cause::LostSource);
+      tally_.add(&CoreCounters::cold);
+      kill(*a, Death::Cold);
+    }
+    return;
+  }
+  // What it is not making after its walk is left to who wants it: what the walk did without, and what another makes, who may
+  // yet give it up. Nobody is to wait for this one to make it.
+  if (Stream& m = streams_[a->stream]; m.makesFor)
+    std::erase_if(m.positions[a->pos].makes, [&](Key k) {
+      const auto c = claims_.find(k);
+      return (c == claims_.end() || c->second.producer != a->id) && m.making.erase(k);
+    });
   Round r;
   for (const UnitSpec& s : e.units) {
     Unit u;
@@ -2264,8 +2448,10 @@ void Core::instanceFinal(Attempt& w, const Unit& u, const std::string& detail, F
 }
 
 // What `w` asks for fits a device that nobody else uses. The others may give theirs back, which no event tells: it lets go of
-// all it holds and is asked again after a while. False: that was so for as long as it waits.
+// all it holds and is asked again after a while. False: that was so for as long as it waits, or it is made ahead of a frame,
+// which makes it then and does the waiting.
 bool Core::waitsForOthers(Attempt& w, std::uint64_t refused, const DeviceRoom& room) {
+  if (streams_[w.stream].makesFor) return false;
   OthersWait& o = others_[{w.stream, w.pos}];
   // They gave it back between the refusal and this sample: asked again at once, and one more refusal then is the device's own.
   if (std::exchange(o.gone, !room.others) && o.gone) return false;
@@ -2278,26 +2464,27 @@ bool Core::waitsForOthers(Attempt& w, std::uint64_t refused, const DeviceRoom& r
   selfUnwind(w);
   if (o.gone) return true;
   // Its turn passes to whoever has room, so nothing keeps that from them: neither its stream's places among the refused, nor
-  // what the stream would make behind it, which it would have to take back at each ask.
+  // what the stream would make behind it, or ahead of what is behind it, which it would have to take back at each ask.
   streams_[w.stream].positions[w.pos].refused = 0;
   if (config_.mutation != Mutation::SleepsInFront)
-    std::erase_if(bindPending_, [&](const auto& at) { return at.first == w.stream; });
+    std::erase_if(bindPending_, [&](const auto& at) { return turnOf(at.first, at.second).stream == w.stream; });
   std::vector<AttemptId> behind;
   for (const auto& [id, a] : attempts_)
-    if (a.stream == w.stream && id != w.id && a.death == Death::None && revocableAttempt(a)) behind.push_back(id);
+    if (turnOf(a.stream, a.pos).stream == w.stream && id != w.id && a.death == Death::None && revocableAttempt(a)) behind.push_back(id);
   for (const AttemptId id : behind)
     if (Attempt* a = attempt(id); a && a->death == Death::None) cause(*a, Cause::Revoked), kill(*a, Death::Revoked);
   return true;
 }
 
 bool Core::sleeps(std::uint32_t stream) const {
-  const auto o = others_.find({stream, streams_[stream].head});
+  const std::uint32_t frames = streams_[stream].makesFor.value_or(stream);
+  const auto o = others_.find({frames, streams_[frames].head});
   if (o == others_.end() || config_.mutation == Mutation::SleepsInFront) return false;
   if (o->second.next > nowNs_) return true;
   // Its time has come. One at a time: not before the one that has the turn is through, or lets go to wait like it.
   return config_.conservative && std::ranges::any_of(attempts_, [&](const auto& x) {
     const Attempt& a = x.second;
-    return a.stream != stream && a.death == Death::None && a.phase != Phase::Committed &&
+    return turnOf(a.stream, a.pos).stream != frames && a.death == Death::None && a.phase != Phase::Committed &&
            effClass(a) <= jobs_.at(streams_[stream].job).spec.cls;
   });
 }
@@ -2394,7 +2581,7 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   const bool fitsAlone = beside <= room.card && refused <= room.card - beside &&
                          config_.mutation != Mutation::OthersAreForGood;
   if (fitsAlone && waitsForOthers(w, refused, room)) return;
-  const Failure how = fitsAlone && room.others ? Failure::OthersHold : Failure::Impossible;
+  const Failure how = fitsAlone && room.others && !streams_[w.stream].makesFor ? Failure::OthersHold : Failure::Impossible;
   const std::uint64_t kept = holdCharged(w.id);
   const std::uint64_t siblings = heldBy(w) - kept - (placement ? frameCharged(u->frame) : 0);
   const std::string reported = creation && config_.mutation == Mutation::CreationUnreported ? std::string("(left out)")
@@ -2480,7 +2667,7 @@ bool Core::parkedBehindBind(const Attempt& a) const {
       }
       const auto wh = winnerHead();
       const auto key = [&](std::uint32_t st, std::uint32_t ps, bool w) {
-        return std::make_tuple(w ? 0 : 1, ps - streams_[st].head, jobs_.at(streams_[st].job).order, st);
+        return std::make_tuple(w ? 0 : 1, distance(st, ps), jobs_.at(streams_[st].job).order, st);
       };
       const bool gapWins = wh && wh->first == s && wh->second == p;
       if (key(s, p, gapWins) < key(a.stream, a.pos, winnerAttempt() == a.id)) return true;
@@ -2715,8 +2902,9 @@ bool Core::neededAhead(const Attempt& a) const {
       needs(streams_[o->stream], streams_[o->stream].positions[o->pos]);
     asked |= !o->rounds.empty() && o->rounds.back().units.front().wait == Unit::Wait::Admit;
   }
-  const Stream& st = streams_[a.stream];
-  for (std::uint32_t p = st.head; p < a.pos; ++p)
+  const Turn t = turnOf(a.stream, a.pos);
+  const Stream& st = streams_[t.stream];
+  for (std::uint32_t p = st.head; p < t.pos; ++p)
     if (const Position& q = st.positions[p]; q.describing && !q.current) needs(st, q);
   if (!ahead && !asked) return false;
   return taken.total() > config_.frameLimit;
@@ -2779,17 +2967,21 @@ std::optional<Core::Need> Core::winnerNextNeed(std::pair<std::uint32_t, std::uin
     if (from) *from = w->id;
     return need;
   }
-  // Its round holds all it takes: its next need is its stream's next position's, at the loop's forecast (its own
+  // Its round holds all it takes: its next need is that of the next position in its turn, at the loop's forecast (its own
   // instantiated round; else what the capacity table learned for it, at least the winner's own round, the frame its
-  // stream makes). None after the stream's last position: the winner's end re-evaluates.
-  const std::uint32_t next = wh->second + 1;
-  if (next >= st.positions.size()) return Need{};
-  const Position& np = st.positions[next];
-  if (at) *at = {wh->first, next};
+  // stream makes). None after the last one: the winner's end re-evaluates.
+  const auto next = after(wh->first, wh->second);
+  if (!next) return Need{};
+  const Position& np = streams_[next->first].positions[next->second];
+  if (at) *at = *next;
   if (const Attempt* n = attempt(np.current);
       n && n->death == Death::None && !n->rounds.empty() && n->phase >= Phase::Admitting) {
     if (from) *from = n->id;
     return remainder(*n);
+  }
+  if (next->first != wh->first) {  // what makes ahead is of another size than the frames
+    const Need f = Need(streams_[next->first].lastRound).atLeast(np.learned);
+    return f.whole() ? std::optional(f) : std::nullopt;
   }
   Need round;
   for (const Unit& u : w->rounds.back().units) round += needOf(u);
@@ -3276,6 +3468,7 @@ void Core::reinstantiate(Attempt& a, Effect::Kind kind) {
     x.flag = a.cold;
     x.lastAsk = a.lastAsk && config_.mutation != Mutation::LastAskUnsaid;
     x.value = streams_[a.stream].positions[a.pos].learned;
+    x.makes = streams_[a.stream].positions[a.pos].makes;
   }
   Pending pd;
   pd.att = a.id;
@@ -3905,15 +4098,14 @@ void Core::onRecordingDone(const Event& e) {
 // Of a shot, since a cut's first frames may need what no frame before them did.
 void Core::learnHeld(const Attempt& a, const Unit& u) {
   if (u.spec.unjudged || u.spec.publishes.empty()) return;
-  Stream& st = streams_[a.stream];
-  Stream::Held& h = st.held[std::uint32_t(shotOf(st, a.pos))];
+  Stream::Held& h = streams_[a.stream].held[shotOf(turnOf(a.stream, a.pos))];
   if (u.reject) h = {.inARow = 0, .overflowed = true};
   else h.inARow = std::min(h.inARow + 1, h.overflowed ? config_.standsAfterOverflow : config_.standsAfter);
 }
 
 bool Core::expectedToStand(const Attempt& a) const {
   const Stream& st = streams_[a.stream];
-  const auto h = st.held.find(std::uint32_t(shotOf(st, a.pos)));
+  const auto h = st.held.find(shotOf(turnOf(a.stream, a.pos)));
   const Stream::Held held = h == st.held.end() ? Stream::Held{} : h->second;
   return held.inARow >= (held.overflowed && config_.mutation != Mutation::AfterOneClean ? config_.standsAfterOverflow
                                                                                           : config_.standsAfter);
@@ -4224,6 +4416,7 @@ void Core::finalCheck(Attempt& a) {
     }
   }
   if (a.pinned && sets_.at(streams_[a.stream].positions[a.pos].set).untrusted) return;
+  if (streams_[a.stream].makesFor) return made(a);
   ++returnsEpoch_;
   a.phase = Phase::Eligible;
   if (config_.mutation != Mutation::PinSetUntilCommit) unpin(a);  // nothing of it reads them any more
@@ -4476,11 +4669,14 @@ void Core::onDrainAnswer(const Event& e) {
 }
 
 void Core::onFinished(const Event& e) {
-  if (e.stream >= streams_.size()) return;
-  Stream& st = streams_[e.stream];
+  if (e.stream < streams_.size()) finished(e.stream);
+}
+
+void Core::finished(std::uint32_t stream) {
+  Stream& st = streams_[stream];
   st.finishing = false;
   st.finished = true;
-  openStreams_.erase(e.stream);
+  openStreams_.erase(stream);
   Job& j = jobs_.at(st.job);
   bool all = true;
   for (std::uint32_t s : j.streams) all &= streams_[s].finished;
@@ -4730,7 +4926,7 @@ Core::Rank Core::rankOf(std::uint32_t stream, std::uint32_t pos) const {
   const auto w = winnerHead();
   const Stream& st = streams_[stream];
   const Job& j = jobs_.at(st.job);
-  return {w && w->first == stream && w->second == pos ? 0 : 1, j.spec.cls, pos - st.head, j.order, stream};
+  return {w && w->first == stream && w->second == pos ? 0 : 1, j.spec.cls, distance(stream, pos), j.order, stream};
 }
 
 Core::Rank Core::rankOf(const Set& s) const {
@@ -4812,9 +5008,10 @@ std::uint64_t Core::evict(AttemptId by, std::uint64_t bytes, const Set* keep, st
 // which ends by itself.
 std::uint64_t Core::undescribedAhead(const Attempt& a) const {
   if (config_.mutation == Mutation::UndescribedAheadUncounted) return 0;
-  const Stream& st = streams_[a.stream];
+  const Turn t = turnOf(a.stream, a.pos);
+  const Stream& st = streams_[t.stream];
   std::uint64_t n = 0;
-  for (std::uint32_t p = st.head; p < a.pos; ++p) n += st.positions[p].describing;
+  for (std::uint32_t p = st.head; p < t.pos; ++p) n += st.positions[p].describing;
   return n;
 }
 
@@ -4894,10 +5091,10 @@ AttemptId Core::pinToRevoke(const Attempt& w, const Set& s, std::uint64_t need, 
     }
   if (!bytes || bytes + mine <= config_.residentLimit) return 0;
   AttemptId last = 0;
-  std::tuple<Class, std::uint32_t, std::uint64_t, AttemptId> lowest{};
+  std::tuple<Class, std::uint64_t, std::uint64_t, AttemptId> lowest{};
   for (const auto& [id, a] : attempts_) {
     if (!a.pinned || id == w.id || !gives.contains(streams_[a.stream].positions[a.pos].set)) continue;
-    const auto key = std::make_tuple(effClass(a), a.pos - streams_[a.stream].head, jobs_.at(a.job).order, id);
+    const auto key = std::make_tuple(effClass(a), distance(a.stream, a.pos), jobs_.at(a.job).order, id);
     if (!last || key > lowest) lowest = key, last = id;
   }
   return last;
@@ -5715,7 +5912,7 @@ bool Core::advance(Attempt& a, bool winner) {
       if (!winner && !mayTake(a, Take::Walk)) return false;
       if (!takeSurface(a, winner)) return false;
       if (!takeSet(a, winner)) return false;
-      if (behindWants(a) || behindNext(a)) return false;
+      if (behindMade(a.stream, a.pos) || behindWants(a) || behindNext(a)) return false;
       a.phase = Phase::Instantiating;
       a.kept.clear();
       a.req = next();
@@ -5729,6 +5926,7 @@ bool Core::advance(Attempt& a, bool winner) {
       x.flag = a.cold;
       x.lastAsk = a.lastAsk && config_.mutation != Mutation::LastAskUnsaid;
       x.value = streams_[a.stream].positions[a.pos].learned;
+      x.makes = streams_[a.stream].positions[a.pos].makes;
       Pending pd;
       pd.att = a.id;
       pd.kind = Effect::Kind::Instantiate;
@@ -5822,23 +6020,38 @@ bool Core::behindNext(const Attempt& a) const {
 // each one's head first. Only those before it count, so a head never waits, and one that begins again waits for nothing
 // that waits for it. A start does not wait: its verdict has to be there by its turn.
 bool Core::enoughBefore(std::uint32_t stream, std::uint32_t pos) const {
-  const Stream& st = streams_.at(stream);
-  const auto told = st.enough.find(st.positions[pos].shape);
+  const Turn t = turnOf(stream, pos);
+  const Stream& st = streams_.at(t.stream);
+  const auto told = st.enough.find(st.positions[t.pos].shape);
   std::uint32_t enough = told == st.enough.end() ? config_.untold : told->second;
-  if (const std::uint32_t most = jobs_.at(st.job).spec.begun) enough = std::min(enough ? enough : most, most);
-  if (!enough || pos == st.head || std::ranges::binary_search(st.starts, pos)) return false;
-  const auto unfinished = [&](const Stream& of, std::uint32_t p) {
-    const Attempt* a = attempt(of.positions[p].current);
-    return a && a->death == Death::None ? a->phase < Phase::Final : &of == &st;  // one of its own that has yet to begin is before it
-  };
-  std::uint32_t before = 0;
+  // A bound on frames is for the memory each holds, of which what makes ahead has little.
+  const std::uint32_t most = t.frame ? jobs_.at(st.job).spec.begun : 0;
+  if (!(enough || most) || (t.frame && pos == st.head) || std::ranges::binary_search(st.starts, t.pos)) return false;
+  const std::uint64_t at = distance(stream, pos) >> 1;
+  std::uint32_t before = 0, frames = 0;
+  const auto held = [&] { return (enough && before >= enough) || (most && frames >= most); };
   for (const std::uint32_t si : openStreams_) {
     const Stream& of = streams_[si];
-    if (&of != &st && (jobs_.at(of.job).spec.cls != jobs_.at(st.job).spec.cls || config_.mutation == Mutation::EnoughForEachStream)) continue;
-    const std::uint32_t end = &of == &st ? pos : std::min(std::uint32_t(of.positions.size()), of.head + (pos - st.head) + (si < stream));
-    for (std::uint32_t p = of.head; p < end && before < enough; ++p) before += unfinished(of, p);
+    const std::uint32_t its = of.makesFor.value_or(si);
+    if (its != t.stream && (jobs_.at(of.job).spec.cls != jobs_.at(st.job).spec.cls || config_.mutation == Mutation::EnoughForEachStream)) continue;
+    if (of.makesFor && config_.mutation == Mutation::AheadUncounted) continue;
+    for (std::uint32_t p = of.head; p < of.positions.size() && !held(); ++p) {
+      if (of.positions[p].committed) continue;
+      // Of two as near, what is made ahead comes before the frames, and the lower stream first.
+      if (std::tuple(distance(si, p) >> 1, !of.makesFor, its, p) >= std::tuple(at, t.frame, t.stream, pos)) break;
+      const Attempt* a = attempt(of.positions[p].current);
+      // A frame counts those of its own stream that have yet to begin, and what is to be made ahead of them. What makes ahead is
+      // held back only by what has begun: a frame that waits for it holds nothing.
+      bool counts = t.frame && its == t.stream;
+      if (a && a->death == Death::None && (t.frame || a->phase != Phase::Candidate || !behindMade(si, p))) counts = a->phase < Phase::Final;
+      before += counts, frames += counts && !of.makesFor;
+    }
   }
-  return before >= enough;
+  // Of the streams of a job as near to their heads, the winner's need not be the lowest, and what the winner is to have waits for
+  // nothing: another would give way to it, and it wouldn't begin.
+  if (!held()) return false;
+  const auto w = t.frame || config_.mutation == Mutation::AheadWinnerCounts ? std::nullopt : winnerHead();
+  return !w || *w != std::pair(JobId(stream), pos);
 }
 
 // The nearest start alone counts: one behind another goes ahead beside it. One before the head is committed, so the head
@@ -5854,8 +6067,9 @@ bool Core::behindStart(const Stream& st, std::uint32_t pos) const {
 }
 
 bool Core::leadsShot(const Attempt& a) const {
-  const Stream& st = streams_[a.stream];
-  return std::ranges::binary_search(st.starts, a.pos) && !st.positions[a.pos].shown;
+  const Turn t = turnOf(a.stream, a.pos);
+  const Stream& st = streams_[t.stream];
+  return std::ranges::binary_search(st.starts, t.pos) && !st.positions[t.pos].shown;
 }
 
 // The rounds a recorded start passes get no credit until it has some, though they would fit where it doesn't: a start's time
@@ -5894,9 +6108,12 @@ void Core::startAttempts() {
       }
       return;
     }
+    const Turn t = turnOf(si, p);
     // While its head waits for other programs, what the stream made beyond it would only take from what there is.
-    if (const auto o = others_.find({si, st.head}); o != others_.end() && o->second.next > nowNs_) return;
-    if (!begins || behindStart(st, p) || (config_.mutation != Mutation::BeginsPastEnough && enoughBefore(si, p))) return;
+    if (const auto o = others_.find({t.stream, streams_[t.stream].head}); o != others_.end() && o->second.next > nowNs_) return;
+    if (!begins || (behindStart(streams_[t.stream], t.pos) && (t.frame || config_.mutation != Mutation::AheadOpensAtOnce)) || behindMade(si, p) ||
+        (config_.mutation != Mutation::BeginsPastEnough && enoughBefore(si, p)))
+      return;
     Attempt a;
     a.id = ++nextAttempt_;
     a.job = jid;
@@ -5938,14 +6155,14 @@ void Core::startAttempts() {
   }
   // The nearest to their heads first, whichever stream they are of (enoughBefore).
   struct Open {  // a stream that has positions to give, how many from its head, and how many of them begin
-    std::uint32_t stream = 0, described = 0, begun = 0;
+    std::uint32_t stream = 0, described = 0, begun = 0, made = 0;  // `made`: the next of the stream that makes ahead of it
   };
   std::vector<Open> open;
   std::uint32_t furthest = 0;
   for (const std::uint32_t si : openStreams_) {
     const Stream& st = streams_[si];
     const Job& j = jobs_.at(st.job);
-    if (j.stopped || st.finishing || st.finished) continue;
+    if (j.stopped || st.finishing || st.finished || st.makesFor) continue;
     const std::uint32_t end = std::min<std::uint32_t>(std::uint32_t(st.positions.size()), st.head + j.spec.window);
     if (st.head >= end) continue;
     const std::uint32_t n = end - st.head;
@@ -5954,11 +6171,17 @@ void Core::startAttempts() {
     // take no thread from it.
     const Attempt* first = narrow ? attempt(st.positions[0].current) : nullptr;
     const std::uint32_t told = !narrow || (first && first->phase >= Phase::Submitted) ? n : j.spec.cls == Class::Master ? 2 : 1;
-    open.push_back({si, told, narrow ? 1 : n}), furthest = std::max(furthest, told);
+    open.push_back({si, told, narrow ? 1 : n, st.madeBy ? streams_[*st.madeBy].head : 0}), furthest = std::max(furthest, told);
   }
   for (std::uint32_t d = 0; d < furthest; ++d)
-    for (const Open& o : open)
-      if (d < o.described) startAt(streams_[o.stream].job, o.stream, streams_[o.stream].head + d, d < o.begun);
+    for (Open& o : open) {
+      if (d >= o.described) continue;
+      const Stream& st = streams_[o.stream];
+      if (st.madeBy)  // what is made ahead of a frame before the frame
+        for (const Stream& m = streams_[*st.madeBy]; o.made < m.positions.size() && m.positions[o.made].of <= st.head + d; ++o.made)
+          startAt(st.job, *st.madeBy, o.made, d < o.begun);
+      startAt(st.job, o.stream, st.head + d, d < o.begun);
+    }
 }
 
 void Core::commitHeads() {
@@ -5992,10 +6215,16 @@ void Core::commitHeads() {
 }
 
 void Core::finishStreams() {
+  std::vector<std::uint32_t> over;  // those with no sink to end
   for (const std::uint32_t si : openStreams_) {
     Stream& st = streams_[si];
     if (st.finishing || st.committing) continue;
     const Job& j = jobs_.at(st.job);
+    if (st.makesFor) {
+      const Stream& f = streams_[*st.makesFor];
+      if (j.stopped || (st.head >= st.positions.size() && f.head >= f.positions.size() && !f.open)) over.push_back(si);
+      continue;
+    }
     const bool complete = st.head >= st.positions.size() && (!st.open || config_.mutation == Mutation::DryStreamEnds);
     if (!complete && !j.stopped) continue;
     st.finishing = true;
@@ -6005,6 +6234,7 @@ void Core::finishStreams() {
     f.job = st.job;
     emit(f);
   }
+  for (const std::uint32_t si : over) finished(si);
 }
 
 // S3's claim row (ruled 2026-12-14). A producer is runnable for a key when the product's last write is submitted, or
@@ -6226,6 +6456,7 @@ void Core::pump() {
     coverWinner();
     editClaims();
     winnerClaims();
+    closePassed();
     finishStreams();
     commitHeads();
     settleRanges();
@@ -6486,6 +6717,12 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     for (const auto& [shape, n] : st.enough) h(shape ^ std::uint64_t(n) << 32);
     for (const auto& [shot, held] : st.held) h(0x4e1d000000000000ull | std::uint64_t(shot) << 24 | held.inARow << 1 | held.overflowed);
     h(st.drainReq);
+    if (st.madeBy) h(st.asked ^ 0x105e1000ull);
+    if (st.makesFor)
+      for (const Position& p : st.positions) {
+        h(p.of ^ 0x105e2000ull);
+        for (const Key k : p.makes) h(k ^ 0x105e3000ull);
+      }
     for (const Position& p : st.positions)
       h(std::uint64_t(p.current) << 8 | p.described | p.describing << 1 | p.committed << 2 | p.stopped << 3 |
         std::uint64_t(p.learned) << 40 | std::uint64_t(p.refusals) << 4 | std::uint64_t(p.alone) << 38 |

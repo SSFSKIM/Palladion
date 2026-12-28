@@ -84,6 +84,8 @@ class RegistryContent {
   /// Every tuning field, sorted by name.
   std::vector<const TuningField*> tuning_fields() const;
   const Form* form(std::string_view id) const;
+  /// Whether a form of it is made ahead of the frames that read it (Form::ahead).
+  bool makes_ahead() const;
   /// Every fused form, sorted by id.
   std::vector<const FusedForm*> fused_forms() const;
   /// An implementation by kind and id, or null.

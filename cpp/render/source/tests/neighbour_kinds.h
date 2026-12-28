@@ -17,6 +17,7 @@
 namespace palladion::render::source::test {
 
 inline constexpr char kReader[] = "t.share";
+inline constexpr char kRecordForm[] = "t.record.v1";  // a picture, that a job of several frames makes ahead of them
 
 namespace share {
 using namespace graph;
@@ -72,14 +73,15 @@ inline std::shared_ptr<const graph::RegistrySnapshot> add_shares(const graph::Re
     p.name = name, p.list = list, p.other_frames = others;
     return p;
   };
-  const auto add = [&](const char* id, const char* entry, std::vector<PortDecl> inputs, std::vector<ParamDecl> params, Reuse reuse) {
+  const auto add = [&](std::string id, const char* entry, std::vector<PortDecl> inputs, std::vector<ParamDecl> params, Reuse reuse) {
     NodeKind k;
     k.id = id, k.stage = Stage::Frame, k.inputs = std::move(inputs), k.params = std::move(params), k.reuse = reuse;
     k.output = r.kind("engine.composite")->output;
     Implementation i;
     i.kind = i.id = id;
     i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-    i.forms = {regions::kPicture, "", std::vector<std::vector<std::string>>(k.inputs.size(), {regions::kPicture})};
+    i.forms = {id == kRecord ? kRecordForm : regions::kPicture, "", std::vector<std::vector<std::string>>(k.inputs.size(), {regions::kPicture})};
+    for (std::size_t p = 1; p < k.inputs.size(); ++p) i.forms.inputs[p] = {kRecordForm};
     const auto module = loop::check::neighbours_check();
     i.exec.modules = {module};
     i.exec.pipelines = {gpu::ComputePipelineDesc{module, entry, i.id}};
@@ -88,6 +90,9 @@ inline std::shared_ptr<const graph::RegistrySnapshot> add_shares(const graph::Re
     require(r.add_implementation(i, &why));
     for (const auto cls : i.classes) require(r.leave_out(id, cls, &why));
   };
+  Form form = *r.form(regions::kPicture);
+  form.id = kRecordForm, form.ahead = true;
+  require(r.add_form(form, &why));
   add(kRecord, "csRecord", {port("shown", false, false)}, {{"set", ParamType::U32, 1}}, Reuse::Shared);
   add(kReader, "csShare", {port("shown", false, false), port("own", true, false), port("others", true, true)}, {}, Reuse::Frame);
   return r.freeze();

@@ -510,7 +510,7 @@ void register_mirror(Registry& r) {
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_mirror: " + error); };
   const NodeKind* view = r.kind("engine.view3d");
   if (!view || !r.kind(kSkyLight)) throw std::logic_error("register_mirror: after register_sky");
-  require(r.add_form({.id = kRecordForm, .components = {{.name = "told", .kind = gpu::SlotKind::Bytes, .record_bytes = 4}}, .rounding = "", .together = true}, &error));
+  require(r.add_form({.id = kRecordForm, .components = {{.name = "told", .kind = gpu::SlotKind::Bytes, .record_bytes = 4}}, .rounding = "", .together = true, .ahead = true}, &error));
   PortDecl seen, shares, round, scene, casters, veils, materials, rows, told, others;
   shares.name = "shares", shares.list = true;
   round.name = "around", round.list = true;
