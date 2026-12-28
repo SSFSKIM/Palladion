@@ -1324,13 +1324,15 @@ std::unique_ptr<sim::Plan> liquid_run(const Setup& u, const S::LiquidSolver& sol
 
   std::vector<std::uint32_t> nodes;
   std::vector<char> body, whole;
+  std::vector<std::uint32_t> taps;
   const auto thing = [&](std::uint32_t node, bool as_body, bool all) {
     for (std::size_t k = 0; k < nodes.size(); ++k)
       if (nodes[k] == node && !all && !whole[k]) return body[k] = body[k] || as_body, k;
     nodes.push_back(node), body.push_back(as_body), whole.push_back(all);
     return nodes.size() - 1;
   };
-  for (const S::LiquidFill* f : *solver.fills()) {
+  for (std::uint32_t i = 0; solver.fills() && i < solver.fills()->size(); ++i) {
+    const S::LiquidFill* const f = solver.fills()->Get(i);
     sim::LiquidFill to;
     to.litres = f->litres(), to.level = f->level();
     for (const std::uint32_t node : *f->of()) {
@@ -1341,7 +1343,14 @@ std::unique_ptr<sim::Plan> liquid_run(const Setup& u, const S::LiquidSolver& sol
     if (!f->whole()) liquid.fills.push_back(std::move(to));
   }
   for (std::uint32_t k = 0; b.reads() && k < b.reads()->size(); ++k) {
-    const S::BakeBody* q = b.reads()->Get(k)->what_as_BakeBody();
+    const S::BakeRead& r = *b.reads()->Get(k);
+    if (const S::BakeVent* v = r.what_as_BakeVent()) {
+      const S::Vent* tap = u.comp.nodes()->Get(v->node())->kind_as_Vent();
+      if (!tap || (v->of() && v->of()->size()) || tap->form() != S::VentForm::Disc) not_yet("comes out of " + called(u.comp, v->node()) + ", which has no round mouth; a liquid comes out of those alone");
+      taps.push_back(v->node()), liquid.taps.push_back({tap->size()->x(), tap->unrest()});
+      continue;
+    }
+    const S::BakeBody* q = r.what_as_BakeBody();
     if (!q) refuse("is of a liquid, and reads something that a liquid does not");
     thing(q->node(), true, false);
   }
@@ -1354,10 +1363,15 @@ std::unique_ptr<sim::Plan> liquid_run(const Setup& u, const S::LiquidSolver& sol
     if (s->source_as_ParametricSurface() || s->source_as_SkinnedMesh()) asked[k] = formulas.size(), formulas.push_back(nodes[k]);
     if (s->source_as_SampledMesh() && worked_out(u.comp, nodes[k])) not_yet("fills or goes round " + called(u.comp, nodes[k]) + ", which is worked out itself; two that act on each other are not done yet");
   }
-  Times see(u.evaluator, nodes, {}, {}, {}, formulas, b);
+  std::vector<std::uint32_t> all = nodes;
+  all.insert(all.end(), taps.begin(), taps.end());
+  std::vector<std::pair<std::uint32_t, S::PropertyId>> values;
+  for (const std::uint32_t t : taps)
+    for (const S::PropertyId p : {S::PropertyId::Velocity, S::PropertyId::Outward, S::PropertyId::Strength}) values.push_back({t, p});
+  Times see(u.evaluator, all, values, {}, taps, formulas, b);
   const std::int64_t before = u.moment(0), after_all = u.moment(u.last()), little = std::max<std::int64_t>(b.step() / 64, 1);
   for (std::uint32_t n = 0; n <= u.last(); ++n) see.want(u.moment(n));
-  if (!formulas.empty() || std::ranges::any_of(nodes, [&](std::uint32_t n) { return !u.evaluator.stands_still(n); }))
+  if (!formulas.empty() || std::ranges::any_of(all, [&](std::uint32_t n) { return !u.evaluator.stands_still(n); }))
     for (std::uint32_t n = 0; n < u.last(); ++n) see.want(u.moment(n) + little), see.want(u.moment(n + 1) - little);
   see.look();
 
@@ -1393,6 +1407,25 @@ std::unique_ptr<sim::Plan> liquid_run(const Setup& u, const S::LiquidSolver& sol
       }
       now.poses.push_back(pose_over([&](std::int64_t t) { return times(see[t].world[k], from_start[k]); }, goes[k], u.moment(n - 1), u.moment(n), little, liquid.step));
     }
+    for (std::size_t k = 0; k < taps.size(); ++k) {  // along its own axes; nothing out of one that is hidden
+      const std::size_t at = nodes.size() + k;
+      sim::LiquidFlow f;
+      f.pose = pose_over([&](std::int64_t t) { return see[t].world[at]; }, see.goes(at, before, after_all), u.moment(n - 1), u.moment(n), little, liquid.step);
+      for (const bool end : {false, true}) {
+        const auto& now_ = see[u.moment(end ? n : n - 1)];
+        const Mat4& m = now_.world[at];
+        const auto& v = now_.values[3 * k];
+        V3 out{};
+        for (std::size_t c = 0; c < 3; ++c) {
+          const double wide = std::hypot(m[4 * c], m[4 * c + 1], m[4 * c + 2]);
+          for (std::size_t a = 0; a < 3 && wide > 1e-12; ++a) out[a] += m[4 * c + a] / wide * v[c];
+        }
+        (end ? f.v1 : f.v0) = three(out, kRate), (end ? f.out1 : f.out0) = float(now_.values[3 * k + 1][0]);
+        (end ? f.open1 : f.open0) = now_.shown[k] ? float(std::clamp(now_.values[3 * k + 2][0], 0., 1.)) : 0.f;
+      }
+      now.flows.push_back(f);
+    }
+    if (!all_finite(now.flows)) refuse("comes out of a tap that is nowhere at " + std::to_string(eval::FrameGrid::seconds(u.moment(n))) + " s");
     if (!all_finite(now.poses)) refuse("goes round something that is nowhere at " + std::to_string(eval::FrameGrid::seconds(u.moment(n))) + " s");
   }
   return sim::liquid_plan(std::move(liquid), [given = std::move(given)](std::uint32_t n) { return given.at(std::min<std::size_t>(n, given.size() - 1)); });

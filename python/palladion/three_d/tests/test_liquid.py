@@ -50,6 +50,27 @@ def test_how_much_and_of_what():
     assert P.Liquid(cup(), "juice").clear is None and P.Liquid(cup(), color=P.RED).clear is None
 
 
+def test_it_comes_out_of_a_tap_that_is_opened_moved_and_turned():
+    s, basin = P.Scene(), cup()
+    tap = P.Tap((0, 0, .3), radius=.004, speed=.8, open=0)
+    s.add(basin, tap, water := P.Liquid(tap, touches=basin))
+    s.play(tap.animate.set(open=1), run_time=.2)
+    s.play(tap.animate.shift((.02, 0, 0)).set(speed=.5))
+    p = Package(s)
+    bake = p.of("Bake")[1]
+    solver = p.table(fb.LiquidSolver, bake.Solver())
+    assert solver.Cell() == pytest.approx(.002) and solver.FillsLength() == 0
+    k = next(p.nodes[r.Node()] for r in p.reads(bake) if p.nodes[r.Node()].KindType() == fb.NodeKind.Vent)
+    v = p.table(fb.Vent, k.Kind())
+    assert v.Form() == fb.VentForm.Disc and v.Size().X() == pytest.approx(.004) and p.nodes[k.Parent()].TypeName() == b"Tap"
+    assert water.get_center()[2] == pytest.approx(.3)
+    both = P.Liquid([basin, tap], level=.3)
+    assert len(both.node.liquid.fills) == len(both.node.liquid.taps) == 1 and both.node.liquid.cell == pytest.approx(.1 / 40)
+    for bad in (lambda: P.Tap(radius=0), lambda: P.Tap(open=2), lambda: P.Tap(speed=-1), lambda: P.Liquid(tap, level=.5)):
+        with pytest.raises(DiagnosticError):
+            bad()
+
+
 def test_it_goes_by_its_vessel_alone_and_a_copy_by_the_copys():
     s = P.Scene()
     glass = cup()

@@ -22,6 +22,12 @@ struct LiquidFill {
   double level = 0;             // so high in the scene; of a vessel so high in its hollow, from 0 to 1
 };
 
+/// What it comes out of, as out of a tap: a round mouth across its own z.
+struct LiquidTap {
+  double radius = .005;  // metres, of its own space
+  double unrest = 0;     // how much of its speed comes and goes, across its way
+};
+
 struct Liquid {
   double cell = .005;    // metres: of the flow. The surface is kept twice as fine
   double tension = 0;    // newtons a metre
@@ -32,13 +38,21 @@ struct Liquid {
   std::uint32_t particles = 30000000;
   std::vector<GasShape> shapes;       // 32 at most
   std::vector<std::uint32_t> bodies;  // the shapes that it goes round
-  std::vector<LiquidFill> fills;
+  std::vector<LiquidFill> fills;  // none, where all of it comes out of taps
+  std::vector<LiquidTap> taps;
   double step = 1. / 24;  // seconds
   std::uint32_t steps = 1, settle = 0;
+};
+struct LiquidFlow {                 // out of a tap, at both ends of a step
+  GasPose pose;                     // of its mouth
+  std::array<float, 3> v0{}, v1{};  // in the scene, metres a second, beside the mouth's own way
+  float out0 = 0, out1 = 0;         // and at the mouth's rim outwards
+  float open0 = 0, open1 = 0;       // how much of its mouth it fills
 };
 struct LiquidGiven {
   double gravity = 9.81;        // downwards
   std::vector<GasPose> poses;   // of each shape
+  std::vector<LiquidFlow> flows;  // of each tap
 };
 
 /// What is drawn of it at a moment is a closed mesh, by two blocks: its points (ir/shape_block.h) and its faces (resources.fbs ShapeMesh). Here as

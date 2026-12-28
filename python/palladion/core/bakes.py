@@ -100,7 +100,7 @@ class Cloth:
 
 
 class Vent(Tracker):
-    """Where smoke comes out: a child of the smoke's Density. Its form is a "ball" of the radius `size[0]`, a "disc" of that radius and twice
+    """Where smoke comes out, a child of the smoke's Density, or a liquid. Its form is a "ball" of the radius `size[0]`, a "disc" of that radius and twice
     `size[1]` high along z, or a "box" of twice `size`; or the skins of all that `of` holds."""
 
     KIND = fb.NodeKind.Vent
@@ -122,7 +122,7 @@ def among(said: Cloth | Smoke | Liquid | Piece, made: dict) -> Cloth | Smoke | L
     if isinstance(said, Smoke):
         return replace(said, touches=of(said.touches))
     if isinstance(said, Liquid):
-        return replace(said, touches=of(said.touches), fills=tuple(replace(f, of=of(f.of)) for f in said.fills))
+        return replace(said, touches=of(said.touches), taps=of(said.taps), fills=tuple(replace(f, of=of(f.of)) for f in said.fills))
     copies, pins = {id(q) for q in made.values()}, []
     for p in said.pins:
         if id(p) in made:
@@ -171,6 +171,7 @@ class Liquid:
     wets: float = .7  # the cosine of the angle in which it meets what it touches
     settle: float = 0.  # seconds before the scene begins
     touches: tuple[Node, ...] = ()
+    taps: tuple[Vent, ...] = ()  # and what more of it comes out of
     draft: bool = False
 
 
@@ -757,7 +758,15 @@ def _smoke(emitter, n: Bake, read) -> int:
 
 
 def _liquid(emitter, n: Bake, read) -> int:
+    from .scene import SceneInvalid
+
     b, liquid, fills = emitter.b, n.gives.liquid, []
+    for v in liquid.taps:
+        if id(v) not in emitter.node_index:
+            raise SceneInvalid(emitter._absent("the tap that a liquid comes out of", v.parent or v), n.site)
+        fb.BakeVentStart(b)
+        fb.BakeVentAddNode(b, emitter.node_index[id(v)])
+        read(fb.BakeInput.BakeVent, fb.BakeVentEnd(b))
     for f in liquid.fills:
         of = b.CreateNumpyVector(np.array([emitter.node_index[id(q)] for q in _skins(emitter, n.gives, f.of, "fills")], np.uint32))
         fb.LiquidFillStart(b)

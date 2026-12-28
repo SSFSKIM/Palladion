@@ -237,6 +237,36 @@ TEST(Liquid, WhatFallsForeverIsLetGo) {
   EXPECT_EQ(meshes.back().faces.size(), 1u);
 }
 
+TEST(Liquid, ATapGivesAsMuchAsComesThroughItsMouth) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Liquid l;  // into a tub, for half a second from the third step on, out of nothing before that
+  l.cell = kCell, l.steps = 24, l.tension = .07;
+  l.shapes = {cup(.09, .12, .004)}, l.bodies = {0}, l.taps = {{.radius = .02, .unrest = .1}};
+  const auto plan = liquid_plan(l, [](std::uint32_t n) {
+    LiquidGiven g;
+    g.poses.resize(1), g.poses[0].at0 = g.poses[0].at1 = tipped(0, 0, 0, .2);
+    LiquidFlow f;
+    f.pose.at0 = f.pose.at1 = tipped(0, .01, .013, .4), f.v0 = f.v1 = {0, 0, -.8f}, f.open0 = f.open1 = n > 2 && n <= 14 ? 1.f : 0.f;
+    g.flows = {f};
+    return g;
+  });
+  const Folder whole, parts;
+  EXPECT_TRUE(go(whole.at, *plan, *d).whole);
+  for (int turns = 0; turns < 60; ++turns) {
+    int asked = 0;
+    if (go(parts.at, *plan, *d, [&] { return ++asked > 3; }).whole) break;
+  }
+  std::vector<Digest> a, b;
+  const auto meshes = drawn(whole.at, *plan, a);
+  drawn(parts.at, *plan, b);
+  EXPECT_EQ(a, b);
+  ASSERT_EQ(meshes.size(), 25u);
+  EXPECT_EQ(meshes[2].faces.size(), 1u);
+  const double litres = M_PI * .02 * .02 * .8 * .5 * 1e3;
+  std::printf("[liquid] a tap: %.3f litres came out, %.3f are drawn at the end and %.3f as it is shut\n", litres, held(meshes.back()), held(meshes[14]));
+  EXPECT_NEAR(held(meshes.back()), litres, .12 * litres);
+}
+
 TEST(Liquid, NothingHangsOnWhatTheMemoryHeld) {
   std::vector<Digest> digests[2];
   int i = 0;

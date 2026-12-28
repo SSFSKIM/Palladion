@@ -21,6 +21,7 @@ from .clear import ROUGHNESS, Clear, clear_of
 from .cloth import _nodes
 from .coloring import SurfaceHandle, surface_look
 from .solids import _refuse
+from .tap import Tap
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,8 @@ class Liquid(SurfaceHandle):
     vessel: all that lies in the skin of the thing is liquid as the scene begins, and falls, `P.Liquid(block, whole=True, touches=floor)`; hide
     the thing itself then, or leave it as the stone of that shape. Several things in a list are filled each to that level.
 
+    Or it comes out of a `P.Tap`, for as long as that is open: `P.Liquid(tap, "water", touches=basin)`, `P.Liquid([basin, tap], level=.3, touches=floor)`.
+
     `touches` is what else it meets, one or a list: the glass it is poured into, the table, the floor, moving or not. What isn't named lets it
     through. `finest` is how small the smallest is that it shows, metres; left out, a fortieth of what it fills. Half of that is about
     ten times as much to work out, and `--draft` takes it coarser. `settle` is how many seconds it has been going when it is first seen.
@@ -89,13 +92,18 @@ class Liquid(SurfaceHandle):
         if not all(isinstance(t, Node) for t in touched):
             _refuse(f"P.{what}(touches={touches!r}): solids and meshes of the scene, one or a list")
         size = _size(what, things) if finest is None or clear is None else 0.
-        each = tuple(bakes.Fill(tuple(_nodes(t)), bool(whole), float(litres or 0), 0. if whole or litres else float(.8 if level is None else level)) for t in things)
+        taps, fine = [t for t in things if isinstance(t, Tap)], _FINE
+        if len(taps) == len(things):
+            if whole or level is not None or litres is not None:
+                _refuse(f"P.{what}: level=, litres= and whole= say how much of it there is as the scene begins, and all of this comes out of a tap. Name what holds the rest too: [basin, tap]")
+            fine = 4  # across the stream
+        each = tuple(bakes.Fill(tuple(_nodes(t)), bool(whole), float(litres or 0), 0. if whole or litres else float(.8 if level is None else level)) for t in things if not isinstance(t, Tap))
 
         node = Surface(mesh=(np.zeros(9), np.arange(3, dtype=np.uint32), np.zeros(0)), double_sided=True, casts_shadows=casts_shadows, key=key, type_name=what)
         node.shape = shapes.Shape(None, shapes.write_own([shapes.NOTHING], normals="smooth", crease=None, exact=False), 1, False, ())
         node.sample_time = X.time()
-        cell = max(size / (_DRAFT if invocation.draft() else _FINE), _LEAST) if finest is None else float(finest)
-        node.liquid = bakes.Liquid(cell=cell, fills=each, weight=k.weight, tension=k.tension, wets=k.wets, thick=k.thick if thick is None else float(thick), settle=float(settle), touches=tuple(touched), draft=invocation.draft() and finest is None)
+        cell = max(size / (fine * _DRAFT / _FINE if invocation.draft() else fine), _LEAST) if finest is None else float(finest)
+        node.liquid = bakes.Liquid(cell=cell, fills=each, weight=k.weight, tension=k.tension, wets=k.wets, thick=k.thick if thick is None else float(thick), settle=float(settle), touches=tuple(touched), taps=tuple(t._vent for t in taps), draft=invocation.draft() and finest is None)
         if clear is None and color is None and material is None and k.clear is not None:
             clear = Clear(ior=k.clear[0], tint=k.clear[1], after=.6 * size)
         elif clear is not None and (clear := clear_of(clear)).after is None and not clear.thin:
@@ -124,8 +132,10 @@ class Liquid(SurfaceHandle):
 
 
 def _size(what: str, things) -> float:
-    """The side between the longest and the shortest of the first thing."""
-    first = things[0]
+    """The side between the longest and the shortest of the first thing, or how wide a tap is where there is nothing else."""
+    first = next((t for t in things if not isinstance(t, Tap)), things[0])
+    if isinstance(first, Tap):
+        return 2 * first._radius
     if isinstance(first, Mobject):
         sides = [fold(v) for v in (first.width, first.depth, first.height)]
         if not is_live(*sides):
