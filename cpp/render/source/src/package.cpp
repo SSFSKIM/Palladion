@@ -928,7 +928,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
   // What glows: which draws, and where they are cut, is said once the frame's meshes are known, which is before its graph is made.
   std::shared_ptr<const glow::Shining> shining;
-  const bool glows = !roots.samples && description->scene3 && description->scene3->glow.any() && registry_->kind(glow::kGlowLight);
+  const bool glows = !roots.sums && description->scene3 && description->scene3->glow.any() && registry_->kind(glow::kGlowLight);
   if (glows) roots.lit = true;
   std::optional<graph::NodeRef> glow_cells, glow_seen;
   if (glows)
