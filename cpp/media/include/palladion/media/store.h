@@ -83,7 +83,8 @@ std::filesystem::path workDirs(const std::filesystem::path& chunks);  // where W
 // A run's own directory under `all`, locked while this lives and removed with it.
 class WorkDir {
 public:
-    // Also removes the directories of runs that ended without doing so. Null, with the reason, when it cannot be made.
+    // Also removes the directories of runs that ended without doing so; those still InUse, when this one goes. Null, with the
+    // reason, when it cannot be made.
     static std::unique_ptr<WorkDir> make(const std::filesystem::path& all, std::string* error);
     ~WorkDir();
     WorkDir(const WorkDir&) = delete;
@@ -94,6 +95,19 @@ private:
     WorkDir() = default;
     std::filesystem::path path_;
     int lock_ = -1;
+};
+
+// For who writes into a run's directory, or into one in it: while this lives, no other run removes that directory, though its
+// own was killed. So what is being made still gets whole and into the store, where the next run finds it.
+class InUse {
+public:
+    explicit InUse(const std::filesystem::path& dir);
+    ~InUse();
+    InUse(const InUse&) = delete;
+    InUse& operator=(const InUse&) = delete;
+
+private:
+    int fd_ = -1;  // the run's lock, which its owner shares
 };
 
 // Removes the entries used longest ago until those that stay hold at most `most` bytes, and the temporaries of writers
