@@ -155,6 +155,7 @@ std::shared_ptr<const Package> Package::open(const ir::Container& container) {
       if (!x.module) throw std::runtime_error("the package holds no " + kernel + " of \"" + x.name + "\"; build it again");
       if (x.point == S::ShaderPoint::PaintedSurface) x.place = module_of(eval::kPlaceKernel, true);
       if (x.point == S::ShaderPoint::SurfaceMaterial || x.point == S::ShaderPoint::Matter) x.shines = module_of(shaderc::shining_kernel(), true);
+      if (eval::on_surface(x.point)) x.first = module_of(kernel + shaderc::kFirst, true);
       out->shaders_.push_back(std::move(x));
     }
   }

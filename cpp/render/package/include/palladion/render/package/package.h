@@ -39,6 +39,7 @@ struct Shader {
   std::shared_ptr<const gpu::ShaderModule> module;
   std::shared_ptr<const gpu::ShaderModule> place;  // of a painted surface that states where its light is asked; else null
   std::shared_ptr<const gpu::ShaderModule> shines;  // of a surface's material or a Matter that lights other things (shaderc::shining_kernel); else null
+  std::shared_ptr<const gpu::ShaderModule> first;  // of a surface's that may be asked again: its first answers alone; else null, and `module` gives them
   std::shared_ptr<PassRules> passes;    // of a shader that has several; else null
   std::shared_ptr<const schema::BakedShader> row;  // a copy: a video's remembered plan holds this, and no opened scene
 };

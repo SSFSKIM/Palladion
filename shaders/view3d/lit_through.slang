@@ -52,6 +52,14 @@ struct FrontArrives : IArriving {
     // Of a far side as much as the near one gets, less what that takes: a lamp's shade glows on both sides, and is told of one.
     float4 glow(Lit* lit) { return found || far ? glowIn(front->glow[side], sPixel, at) * (far ? 1.0 - takes : 1.0) : 0.0; }
     float3 glints(Lit* lit, Scattering s, Lobe lobe) { return found || far ? glintsIn(front->glow[side], lit->camera, sPixel, at.depth, s, lobe) : 0.0; }
+    bool own(out float3 normal) {
+        normal = at.normal;
+#ifdef VIEW_LAYERS
+        return found && (leans || any(sLayers.coatNormal != 0.0));
+#else
+        return found && leans;
+#endif
+    }
     Round around(Lit* lit, float up) {
         if (found) return roundIn(front->around[side], sPixel, at, leans, up);
         Round o = allArrives(up);
