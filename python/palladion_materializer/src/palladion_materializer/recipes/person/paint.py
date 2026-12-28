@@ -13,7 +13,7 @@ from ..colour import lab, looked_up, rgb, step, table, tones
 from ..rays import unit
 from . import gaze
 from .marks import apart
-from .surface import Surface, View, edged, edges, mean_of, normals, smoothed
+from .surface import Surface, View, edged, edges, normals
 
 ON = [i for i in range(468) if i % 3 == 0]
 

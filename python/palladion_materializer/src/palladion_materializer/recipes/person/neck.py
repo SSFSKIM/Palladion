@@ -13,7 +13,7 @@ from ..clean import groups
 from ..colour import lab, looked_up, rgb, step
 from ..rays import Rays, across, unit
 from .marks import Marks
-from .head import along
+from .head import Skin, along
 from .plain import OVAL
 from .stuffs import CLOTH, HAIR, SKIN, around, told
 from .surface import Near, Surface, filled, mean_of, met, normals, outside, painted, sliced, smoothed
@@ -361,8 +361,8 @@ def _pushed(c: np.ndarray, ok: np.ndarray) -> np.ndarray:
     return got
 
 
-def colour(neck: Neck, head: Surface, of_head: np.ndarray, body: Surface, of_body: np.ndarray, wide: float, size: int = 2048) -> np.ndarray:
-    """The picture of our skin: the head's where that shows it, and further down the body's led to it."""
+def colour(neck: Neck, head: Surface, of_head: np.ndarray, body: Surface, of_body: np.ndarray, wide: float, tone, size: int = 2048) -> np.ndarray:
+    """The picture of our skin: the head's where that shows it, and further down the body's led to it. ``tone``: how much a colour is one of its skin's."""
     from scipy.ndimage import map_coordinates
 
     n, m = neck.far.shape
@@ -375,7 +375,7 @@ def colour(neck: Neck, head: Surface, of_head: np.ndarray, body: Surface, of_bod
     inward = lambda ok: _spread(~ok, cell=cell) / wide  # noqa: E731
     oks = []
     for x in (h, b):  # skin, and as skin is about it: near a border a mesh wears some of what is on the other side
-        ok = x.is_(SKIN, .6) & ~x.worn
+        ok = x.is_(SKIN, .6) & ~x.worn & (tone(x.colour) > .3)
         s = .05 * wide / cell[0]
         sure = (ok & (inward(ok) > .03))[..., None] * 1.0
         k = _blurred(sure, s)
@@ -674,12 +674,15 @@ def joined(h, body: Surface, tree, shots: tuple, log=lambda *_: None) -> tuple[S
     """A head (``head.Head``) set on its body, whose bones ``tree`` names: the face, what else of the head stays, the neck between, and what stays of the
     body. ``shots``: the pictures that the two meshes were made from, as far as there are any (``stuffs.Shot``)."""
     marks, wide, at = h.marks, h.marks.wide, dict(zip(tree.names, tree.places))
-    chin, quiet = marks.at[152], lambda *_: None
+    chin = marks.at[152]
     close = lambda s: (np.linalg.norm(s.points - chin, axis=1) < 1.95 * wide) | (np.linalg.norm(s.points[:, :2] - chin[:2], axis=1) < 2.5 * wide) & (s.points[:, 2] > chin[2])  # noqa: E731
     # What each of the two wears, as far as it is seen from anywhere.
     whole, shows = outside(h.whole), outside(body)
-    what_h, what_b = (settled(s, told(s, some, marks.at[:468], [*([x] if x else []), *around(s, marks.at[:468], wide)], wide, log), chin, wide)
-                      for s, some, x in ((whole, np.linalg.norm(whole.points - chin, axis=1) < 9 * wide, shots[0]), (shows, close(shows), shots[1])))
+    tell = lambda s, some, x, **k: settled(s, told(s, some, marks.at[:468], [*([x] if x else []), *around(s, marks.at[:468], wide)], wide, log, **k), chin, wide)  # noqa: E731
+    what_h = tell(whole, np.linalg.norm(whole.points - chin, axis=1) < 9 * wide, shots[0])
+    # Whether there is a beard says the head, which was made from near.
+    front = np.linalg.norm(whole.points - (marks.at[152] + marks.at[17]) / 2, axis=1) < .12 * wide
+    what_b = tell(shows, close(shows), shots[1], beard=bool(front.any() and np.median(what_h[front, HAIR]) > .5))
     fan = fan_of(marks, shows, what_b, at.get("neck", at["head"] - (0, 0, .5 * wide)))
     edge = h.face.points[_open(h.face)]
     edge = edge[edge[:, 2] < marks.at[1, 2]]
@@ -689,7 +692,7 @@ def joined(h, body: Surface, tree, shots: tuple, log=lambda *_: None) -> tuple[S
     hung = lay(whole, what_h[:, HAIR])
     neck, seen, _ = made(fan, marks, hung, what_h, bare, bare_is, edge, log)
     ours = surface(neck, wide)
-    ours.pictures["colour"] = colour(neck, hung, what_h, shows, what_b, wide)
+    ours.pictures["colour"] = colour(neck, hung, what_h, shows, what_b, wide, Skin(whole, marks).of)
     body = replace(body, bones=_loosely(body, tree, neck, chin, wide))
     # What stays of the head.
     near = Near(whole.points, whole.faces)

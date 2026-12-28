@@ -77,7 +77,7 @@ def headed(plain_face: plain.Face, h: Surface, marks: Marks, log=lambda *_: None
     tone, outer = Skin(h, marks), (seen(h.points, h.faces, ways=24) > .04)[h.faces].any(1)  # and what lies hidden, as skin under a modelled brow, is nothing to go by
     at_rest = _onto(f, room, _hung(f, room, rest), h, h.faces[outer], tone, marks, log)
     at_rest = _drawn_out(f, room, _beside(f, room, at_rest, h, tone, marks), h, h.faces[outer])
-    at_rest = _tucked(f, _shut(f, _before(f, room, _flat(f, _dented(f, at_rest, h, marks))), marks), marks)
+    at_rest = _tucked(f, _shut(f, _before(f, room, _flat(f, room, _dented(f, at_rest, h, marks))), marks), marks)
     shapes = {n: filled(d, f.nostrils, f.mean) if np.abs(d[f.nostrils]).max(initial=0) > 1e-6 else d for n, d in _shapes(f, room, rest, at_rest).items()}
     much = _smiles(f, at_rest, shapes, wide)
     if much > .05:
@@ -229,6 +229,7 @@ def _onto(f, room, q, h, outer, tone, marks, log) -> np.ndarray:
     top = max(marks.at[list(BROWS[s][0]), 2].max() for s in SIDES) + .02 * wide
     q = _unfolded(f, room, _bulb(f, q), still | (eyes < 2))
     brows = _brows(q, marks) < .035 * wide
+    shows, thick = Rays(h.points, outer), np.flatnonzero(brows & ~still & ~free)
     first = q
     for reach, stiff in ((.07, 3000), (.05, 100), (.05, 2)):
         n = normals(q, f.three)
@@ -240,8 +241,12 @@ def _onto(f, room, q, h, outer, tone, marks, log) -> np.ndarray:
         for _ in range(3):
             paint = f.mean @ paint.astype(float) > 0
         ok = (np.linalg.norm(there - q, axis=1) < reach * wide) & (much + (q[:, 2] < top) > .5) & ~still & ~free & ~(paint & (eyes < 2.4))
+        # A brow may stand on the skin as a thick piece, with more skin under it: what shows is what counts.
+        hit = shows.cast(q[thick] + .055 * wide * n[thick], -n[thick], .055 * wide)
+        off[thick] = np.where(hit.face >= 0, np.maximum(.055 * wide - hit.far, off[thick]), off[thick])
+        ok[thick] |= hit.face >= 0
         sure = np.where(ok, step(lips, .002, .02) * np.clip((f.mean @ ok.astype(float) - .4) / .4, 0, 1), 0)
-        q = q + n * laid(off, sure, still, f.mean, stiff, np.where(brows, .05, .01) * wide)[:, None]  # a brow may stand on the skin as a thick piece
+        q = q + n * laid(off, sure, still, f.mean, stiff, np.where(brows, .05, .01) * wide)[:, None]
     may = sure
     q = _tucked(f, _shut(f, _together(f, q, first), marks), marks)
     q = _before(f, room, q)
@@ -307,7 +312,8 @@ def _drawn_out(f, room, q, h, outer) -> np.ndarray:
 
     near, q, e = Near(h.points, outer, unit(across(h.points, outer))), q.copy(), edges(f.three)
     long = room.size * np.linalg.norm(f.points[e[:, 0]] - f.points[e[:, 1]], axis=1)
-    may = ~f.inner & ~f.behind & (_open(f, room, q) > 1.6) & (from_line(f.points, f.marks_of(LIPS_IN + LIPS_IN[:1])) > .02 * .14) & (f.edge > .002)
+    lips = from_line(f.points, f.marks_of(LIPS_IN + LIPS_IN[:1])) / .14
+    may = ~f.inner & ~f.behind & (_open(f, room, q) > 2.2) & (lips > .02) & (f.edge > .002)
     nose = cKDTree(f.points[f.nostrils]).query(f.points)[0] < .015 if f.nostrils.any() else np.zeros(len(q), bool)
     for on, rounds in ((nose & may, 160), (None, 60), (None, 60)):
         if on is None:
@@ -318,6 +324,9 @@ def _drawn_out(f, room, q, h, outer) -> np.ndarray:
             q[on] = .4 * q[on] + .6 * (f.mean @ q)[on]
             if i % 2:
                 q[on] = near.at(h.points, near(q[on], among=8, facing=normals(q, f.three)[on]))
+    on = may & (lips < .07)  # without a ledge where it goes over into the lips, which stay
+    for _ in range(12):
+        q[on] = .4 * q[on] + .6 * (f.mean @ q)[on]
     return q
 
 
@@ -328,13 +337,18 @@ def _dented(f, q, h, marks) -> np.ndarray:
     hit = Rays(h.points, h.faces).cast(q[about] + .01 * wide * n[about], -n[about], .07 * wide)
     deep = np.zeros(len(q))
     deep[about] = np.where(hit.face >= 0, np.maximum(hit.far - .01 * wide, 0), 0)
-    deep = smoothed(deep, f.mean, 4)
-    return q - n * (deep * step(deep / wide, .006, .015))[:, None]
+    # A nostril is a hollow and no scratch: its half is deep.
+    of = groups(len(q), *f.three[about[f.three].all(1)][:, [[0, 1], [1, 2]]].reshape(-1, 2).T)
+    for i in np.unique(of[f.nostrils]):
+        its = about & (of == i)
+        if np.median(deep[its & f.nostrils]) < .015 * wide:
+            deep[its] = 0
+    return q - n * smoothed(deep, f.mean, 4)[:, None]
 
 
-def _flat(f, q) -> np.ndarray:
-    """What is still folded, flat between what is around it, further and further out. The lids and what lies behind the lips stay."""
-    may = ~f.inner & ~_wider(f, f.lining > .05, 2) & (from_line(f.points, f.marks_of(LIPS_IN + LIPS_IN[:1])) > .03 * .14)
+def _flat(f, room, q) -> np.ndarray:
+    """What is still folded, flat between what is around it, further and further out. What hangs about the eyes and what lies behind the lips stay."""
+    may = ~f.inner & (_open(f, room, q) > 2.2) & (from_line(f.points, f.marks_of(LIPS_IN + LIPS_IN[:1])) > .03 * .14)
     for rings in (2, 4, 7, 11):
         bad = _folded(f, q, may)
         if not bad.any():

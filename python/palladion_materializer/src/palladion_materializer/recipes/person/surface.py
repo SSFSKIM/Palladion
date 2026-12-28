@@ -10,7 +10,7 @@ import numpy as np
 
 from ..bake import _nearest_on, covered, opened
 from ..clean import cleaned, groups, places
-from ..colour import looked_up, step
+from ..colour import looked_up
 from ..glb import Glb, shown, textures
 from ..over import edges, mean_of, normals, smoothed  # noqa: F401 - others here take them from this module
 from ..rays import Rays, across, dot, in_parts, unit

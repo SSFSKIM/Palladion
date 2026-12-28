@@ -89,9 +89,9 @@ def _bearded(out: np.ndarray, x: np.ndarray, c: np.ndarray, mean, face: np.ndarr
     return out + k * (-1.0 * np.eye(3)[SKIN] + np.eye(3)[HAIR])
 
 
-def told(s: Surface, near: np.ndarray, face: np.ndarray, shots: list[Shot], wide: float, log=lambda *_: None) -> np.ndarray:
+def told(s: Surface, near: np.ndarray, face: np.ndarray, shots: list[Shot], wide: float, log=lambda *_: None, beard: bool = True) -> np.ndarray:
     """How surely each point is clothes, skin or hair (points, 3), 1 together. ``near``: the points that are asked about; ``face``: the marks of the face in
-    space; ``wide``: how wide that is."""
+    space; ``wide``: how wide that is; ``beard``: whether there may be one."""
     from scipy.sparse import coo_matrix, diags
     from scipy.sparse.linalg import splu
     from scipy.spatial import cKDTree
@@ -133,7 +133,7 @@ def told(s: Surface, near: np.ndarray, face: np.ndarray, shots: list[Shot], wide
         w = np.exp(-d ** 2)
         says = says + .35 * (first[some][k] * w[..., None]).sum(1) / np.maximum(w.sum(1), .3)[:, None]
         first = spread(says)
-    first = _bearded(first, x, lab(s.colours)[on], mean, face, wide)
+    first = _bearded(first, x, lab(s.colours)[on], mean, face, wide) if beard else first
     out = np.zeros((len(s.points), 3))
     out[on] = first
     log(f"of its {len(on)} points about the neck {np.bincount(first.argmax(1), minlength=3).tolist()} are clothes, skin and hair")

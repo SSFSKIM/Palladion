@@ -15,10 +15,9 @@ from test_recipes import png
 
 from palladion_materializer import bodies, recipes
 from palladion_materializer.formats.recipes import DEFAULT, FACE_LEAST
-from palladion_materializer.recipes.colour import lab
 from palladion_materializer.recipes.glb import Glb
 from palladion_materializer.recipes.measure import measure
-from palladion_materializer.recipes.person import detect, fit, gaze, head, make, marks, paint, plain, wears, whole, within
+from palladion_materializer.recipes.person import detect, fit, gaze, head, make, marks, paint, plain, wears, within
 from palladion_materializer.recipes.person import surface as S
 
 SKIN = np.array([198, 150, 128], "u1")
