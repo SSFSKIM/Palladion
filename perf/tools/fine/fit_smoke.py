@@ -1,5 +1,6 @@
 import numpy as np
 from fit import Pixel, fit, rebuild, warp
+from fit_parts import variance
 from fit_ratio import images
 
 # Known affine jump, no depth cues. Smoothing the direct sum would blur this.
@@ -54,3 +55,20 @@ def row(lamp, lit):
 source = row([1, 3, 1], [0, 3, 0])
 target = row([2, 2, 2], [0, 0, 0])
 assert np.allclose(dict(images(source, target, False))["box1"][0, 1], 1.2)
+
+# Enumerate all independent signs of look, direction pair, primary lamps
+# and continuations. One shader record packs root means over four members.
+bits = np.arange(2048)[:, None] >> np.arange(11)
+sign = 2 * (bits & 1) - 1
+rest = 2 * sign[:, [1, 1, 2, 2]] + 4 * sign[:, 3:7]
+direct = 20 + sign[:, 0:1] + 3 * sign[:, 7:]
+all_light = direct + rest
+
+
+def saved(value, pairs):
+    return sum(np.mean((value[:, i] - value[:, j]) ** 2) * 0.5 for i, j in pairs) / 4
+
+
+paired = [(0, 1), (2, 3)]
+planes = np.sqrt([np.mean(all_light**2), saved(rest, paired), saved(rest, [(0, 2), (1, 3)]), saved(direct, paired)])
+assert np.allclose(variance(planes, all_light.mean()), [4.0, 9.0, 16.0, 1.0])
