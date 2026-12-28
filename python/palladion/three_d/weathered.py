@@ -89,7 +89,7 @@ class Weathered(_Modelled):
         skin = None
         found = forms.bodies_of(solid, "P.Weathered(...)") if hasattr(solid, "get_family") else []
         if len(found) == 1 and found[0][0].node.mesh is not None and len(found[0][0].node.mesh[1]) // 3 >= _DENSE and finest is None:
-            points, normals, faces = forms.drawn(*found[0], "P.Weathered(...)")
+            points, normals, faces = forms.drawn(*found[0][:3], "P.Weathered(...)")
             form = forms.of_triangles(points, normals, faces)
         else:
             form = forms.form_of(solid, "P.Weathered(...)")
@@ -122,18 +122,19 @@ class Weathered(_Modelled):
                 values["under"] = tuple(.6 * a)
         values["relief"] *= z
         values["thick"] *= z
-        lean = np.ones(3)
-        pith = np.zeros(3)
+        lean, pith, frame = np.ones(3), np.zeros(3), np.eye(3)
         if kind in ("wood", "rough wood", "painted wood") or grain is not None:
-            way = np.eye(3)[int(np.argmax(wide))] if grain is None else np.abs(forms.unit(np.asarray(grain, float)))
-            lean = 3.2 - 2.9 * way
+            way = np.eye(3)[int(np.argmax(wide))] if grain is None else forms.unit(np.asarray(grain, float))
+            # The patterns are laid out along it, across it in the broad side, and out of that.
+            thin = min((k for k in range(3) if abs(way[k]) < .8), key=lambda k: wide[k])
+            out = forms.unit(np.eye(3)[thin] - way[thin] * way)
+            frame, lean = np.stack([way, np.cross(out, way), out]), np.array([.3, 3.2, 3.2])
             # A board lies some way out from the middle of its trunk, below its broad side.
-            out, side = sorted((k for k in range(3) if k != int(np.argmax(way))), key=lambda k: wide[k])
-            pith = (form.low + form.high) / 2
             chance = np.random.default_rng(int(seed)).uniform(-1, 1, 2)
-            pith[out] -= (.055 + .5 * wide[out] + .03 * chance[0]) * (1 if seed % 2 else -1)
-            pith[side] += .3 * wide[side] * chance[1]
-        material = ShaderMaterial(_SHADER, "Weathered", values=dict(values, size=z, grain=tuple(lean), pith=tuple(pith), draw=(int(seed) * 16) & 0xFFFF))
+            pith = frame @ ((form.low + form.high) / 2)
+            pith[2] -= (.055 + .5 * wide[thin] + .03 * chance[0]) * (1 if seed % 2 else -1)
+            pith[1] += .3 * float(np.abs(frame[1]) @ wide) * chance[1]
+        material = ShaderMaterial(_SHADER, "Weathered", values=dict(values, size=z, grain=tuple(lean), pith=tuple(pith), way=tuple(frame[0]), side=tuple(frame[1]), draw=(int(seed) * 16) & 0xFFFF))
         Mesh.__init__(self, points, faces, normals=normals, closed=True, color=own if color is None else color, material=material,
                       vertex_colors=_shown(seen), **look)
 

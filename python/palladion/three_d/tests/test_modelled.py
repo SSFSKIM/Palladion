@@ -308,6 +308,9 @@ def test_the_side_of_a_tube_that_widens_faces_as_it_should():
     (lambda: P.Union(P.Box(1, 1, 1).cut_by(P.HalfSpace(P.RIGHT)), finest=.08), "cut open"),
     (lambda: P.Relief(P.Box(1, 1, .1), lambda r: -.08 + 0 * r.chance, finest=.04), "inside out"),
     (lambda: P.Union(P.Weathered(P.Box(1, 1, 1), "stone"), P.Sphere(radius=.6)), "lay the look on"),
+    (lambda: P.Union(P.Sphere(radius=.6), P.Group(P.Box(1, 1, 1), P.Weathered(P.Box(1, 1, 1), "stone"))), "lay the look on"),
+    (lambda: P.Extrusion(P.Square(.2), along=[(0, 0, 0), (1, 0, 0), (.2, 0, 0)]), "fold"),
+    (lambda: P.Relief(P.Box(1, 1, .1), lambda r: -.055 * np.exp(-(r.place[:, 0] ** 2 + r.place[:, 1] ** 2) / .03) * (np.abs(r.normal[:, 2]) > .7), finest=.02), "inside out"),
 ))
 def test_what_would_come_out_wrong_is_refused(make, words):
     with pytest.raises(DiagnosticError, match=words):
@@ -384,3 +387,42 @@ def test_a_thing_goes_over_land_on_the_triangles_that_are_drawn():
     scene.add(land, ball)
     scene.play(way.animate.set_value(30))
     scene.to_wire()
+
+
+def test_a_deep_dent_on_one_side_is_no_hole():
+    m = P.Relief(P.Box(1, 1, .1), lambda r: -.075 * np.exp(-(r.place[:, 0] ** 2 + r.place[:, 1] ** 2) / .03) * (r.normal[:, 2] > .7), finest=.02)
+    assert open_edges(m) == 0 and turned_over(m) < .01
+
+
+def test_a_colour_changes_no_form():
+    def both(a, b):
+        return P.Rounded(P.Group(P.Extrusion(P.Square(1), 1, color=a), P.Extrusion(P.Square(1), 1, color=b).shift((.8, 0, 0))), .16, finest=.04)
+
+    alike, unlike = both("#ff0000", "#ff0000"), both("#ff0000", "#0000ff")
+    assert np.allclose(mesh(alike)[0], mesh(unlike)[0]) and volume(alike) > 1.7
+
+
+def test_each_part_is_cut_open_in_its_own_inside():
+    a, b = (P.Box(1, 1, 1, color="#ff0000", inside=c).shift((x, 0, 0)) for x, c in ((-1, "#00ff00"), (1, "#ffff00")))
+    for body in (P.Group(a, b), P.Union(a, b), P.Rounded(P.Group(a, b), .05)):
+        cut = P.Difference(body, P.Box(4, 1, 1).shift((0, 0, .5)), finest=.05)
+        p = mesh(cut)[0]
+        colour, floor = np.asarray(cut.node.colors).reshape(len(p), -1)[:, :3], np.abs(p[:, 2] - p[:, 2].max()) < 1e-6
+        deep = floor & (np.abs(p[:, 1]) < .3)
+        for side, want in ((-1, (0, 1, 0)), (1, (1, 1, 0))):
+            assert np.allclose(colour[deep & (np.abs(p[:, 0] - side) < .3)], want, atol=.05)
+
+
+def test_the_tint_of_a_mesh_goes_along():
+    box = P.Box(1, 1, 1)
+    p, t, _ = mesh(box)
+    m = P.Union(P.Mesh(p, t, vertex_colors=np.ones((len(p), 3)), color="#ff0000", closed=True), finest=.1)
+    assert np.allclose(np.asarray(m.node.colors).reshape(-1, 4)[:, :3] if m.node.colors is not None and np.size(m.node.colors) % 4 == 0 else
+                       np.asarray(m.node.colors).reshape(-1, 3), (1, 0, 0), atol=.02)
+
+
+def test_thinning_turns_nothing_over():
+    m = P.Weathered(P.Box(2, 1, .3).rotate(.4, axis=(1, 1, 0)), "wood", finest=.036)
+    p, t, n = mesh(m)
+    area = (np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]) * n[t].mean(1)).sum(1)
+    assert open_edges(m) == 0 and area.min() > -1e-4

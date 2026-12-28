@@ -26,27 +26,24 @@ def _surfaces(thing) -> list:
     return [m for m in thing.get_family() if isinstance(m, SurfaceHandle) and isinstance(m.node, Surface)]
 
 
-def _inside(thing) -> np.ndarray | None:
-    """The colour that a solid was said to have inside, `inside=`."""
-    c = _surfaces(thing)[0]._style.get("cut_color")
-    try:
-        return None if c is None else np.array(_color(c), float)[:3]
-    except TypeError:
-        return None
-
-
-def _look(thing, look: dict) -> dict:
-    """What `look` leaves unsaid of its material, roughness and the like, as the first solid of `thing` has it. Its colour goes with the form."""
+def _look(things: tuple, look: dict) -> dict:
+    """What `look` leaves unsaid of its material, roughness and the like, as the first solid of `things` has it. Its colour goes with the form."""
     from .materials import worn_material
     from .terrain import Terrain
     from .weathered import Weathered
 
-    m = _surfaces(thing)[0]
-    if "material" not in look and "color" not in look and (worn := worn_material(m.node)) is not None:
-        if isinstance(m, (Weathered, Terrain)):
-            forms.refuse(f"what is made of a {type(m).__name__} can't wear its look, which goes by the form that it was laid on",
-                         "make the whole first and lay the look on that, or say a color=")
-        return {"material": worn, **look}
+    every = [m for t in things for m in _surfaces(t)]
+    m = every[0]
+    if not {"material", "color", "color_by", "vertex_colors"} & look.keys():
+        for one in every:
+            if isinstance(one, (Weathered, Terrain)) and worn_material(one.node) is not None:
+                forms.refuse(f"what is made of a {type(one).__name__} can't wear its look, which goes by the form that it was laid on",
+                             "make the whole first and lay the look on that, or say a color=")
+        if (worn := worn_material(m.node)) is not None:
+            return {"material": worn, **look}
+        if forms._hue(m) is None:
+            forms.refuse(f"the colour of this {type(m).__name__} is a picture's, a scale's or a value's, which doesn't go over to what is made of it",
+                         "say a color= or a material= for the whole")
     out = dict(look)
     if look.get("material") is None:
         for name in ("roughness", "metalness", "specular"):
@@ -75,6 +72,8 @@ class _Modelled(Mesh):
             forms.refuse(f"{what}: nothing is left of it", "see that the solids meet, or a smaller finest= if what is left is thinner than that")
         forms.tell_lost(form, step, what)
         look, hue = _coloured(form, skin.points, step, look)
+        if form.inner is not None and not callable(form.inner) and "inside" not in look:
+            look = {**look, "inside": tuple(form.inner)}
         super().__init__(skin.points, skin.triangles, normals=skin.normals, closed=True, **look)
         self._form = form._replace(hue=hue)
 
@@ -88,30 +87,28 @@ def _radius(value, what: str) -> float:
 class Union(_Modelled):
     def __init__(self, *solids, inner_radius: float = 0, finest: float | None = None, **look):
         r = _radius(inner_radius, "P.Union(inner_radius)")
-        self._shape(forms.joined([forms.form_of(s, "P.Union(...)") for s in solids], r), finest, _look(solids[0], look))
+        self._shape(forms.joined([forms.form_of(s, "P.Union(...)") for s in solids], r), finest, _look(solids, look))
 
 
 class Difference(_Modelled):
     def __init__(self, solid, *tools, bevel: float = 0, finest: float | None = None, **look):
         body, cuts = forms.form_of(solid, "P.Difference(...)"), [forms.form_of(t, "P.Difference(...)") for t in tools]
-        r, inside = _radius(bevel, "P.Difference(bevel)"), _inside(solid)
+        r, inside = _radius(bevel, "P.Difference(bevel)"), body.inner
         form = forms.without(body, cuts, r)
         if inside is not None and (skin := body.hue) is not None:
 
             def hue(points, step):  # the skin where it was, and what it is made of where something was cut out
                 deep = np.clip((-body.at(points, False)[0] - .3 * step) / max(.3 * r, .5 * step), 0, 1)[:, None]
-                return (skin(points, step) if callable(skin) else skin) * (1 - deep) + inside * deep
+                return (skin(points, step) if callable(skin) else skin) * (1 - deep) + (inside(points, step) if callable(inside) else inside) * deep
 
             form = form._replace(hue=hue)
-        self._shape(form, finest, _look(solid, look))
-        if inside is not None and "inside" not in look:
-            self.inside = tuple(inside)
+        self._shape(form, finest, _look((solid,), look))
 
 
 class Intersection(_Modelled):
     def __init__(self, *solids, bevel: float = 0, finest: float | None = None, **look):
         self._shape(forms.shared([forms.form_of(s, "P.Intersection(...)") for s in solids], _radius(bevel, "P.Intersection(bevel)")), finest,
-                    _look(solids[0], look))
+                    _look(solids[:1], look))
 
 
 class Rounded(_Modelled):
@@ -125,7 +122,7 @@ class Rounded(_Modelled):
             raise ValueError("P.Rounded(radius=0): metres, above 0")
         form = forms.form_of(solid, "P.Rounded(...)")
         step = forms.step_of(form._replace(fine=forms._least([r, form.fine])), finest, "P.Rounded")
-        self._shape(forms.rounded(form, r, step), step, _look(solid, look))
+        self._shape(forms.rounded(form, r, step), step, _look((solid,), look))
 
 
 class Tube(_Modelled):
@@ -182,13 +179,15 @@ class Relief(_Modelled):
         for m in made:
             place = place + way * np.broadcast_to(np.asarray(m.height(place, way), float), len(place))[:, None]
             way = forms.normals_of(place, faces)
-        # What went in further than half through has passed what came from the other side.
-        far = np.linalg.norm(place - start, axis=1)
-        sunk = np.flatnonzero(((place - start) * forms.unit(np.stack([put(skin.normals[:, c]) for c in range(3)], 1))).sum(1) < -.5 * step)
-        if len(sunk) and (forms._asked(form, place[sunk], False)[0] > -.45 * far[sunk]).sum() > .01 * len(np.unique(faces)):
-            forms.refuse("P.Relief(...): it goes in further than the solid is thick there, and would turn it inside out", "a smaller height=, or a thicker solid")
+        # What went in so far that it passed what came from the other side has its outside inside: just below its skin lies no body.
+        if (((place - start) * forms.unit(np.stack([put(skin.normals[:, c]) for c in range(3)], 1))).sum(1) < -.5 * step).any():
+            of = np.unique(faces)
+            of = of[:: max(1, len(of) // 20_000)]
+            below = place[of] - .2 * step * way[of]
+            if (forms.of_triangles(place, way, faces).at(below, False)[0] > .02 * step).mean() > .004:
+                forms.refuse("P.Relief(...): it goes in further than the solid is thick there, and would turn it inside out", "a smaller height=, or a thicker solid")
         used, back = np.unique(faces, return_inverse=True)
         place, normals, faces = place[used], way[used], back.reshape(-1, 3)
         if len(used) != len(skin.same):  # it has sharp edges, which a relief leaves
             place, faces, normals, _ = smoothed(place, faces, _CREASE)
-        Mesh.__init__(self, place, faces, normals=normals, closed=True, **_coloured(form, place, step, _look(solid, look))[0])
+        Mesh.__init__(self, place, faces, normals=normals, closed=True, **_coloured(form, place, step, _look((solid,), look))[0])

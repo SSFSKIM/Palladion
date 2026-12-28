@@ -19,11 +19,12 @@ struct Look {
     float size;               // metres: the largest of the patches
     float relief;             // metres: how uneven the skin is
     float thick;              // metres: how thick a skin the wear goes through
-    float3 grain;             // how many times as often along each axis
+    float3 grain;             // how many times as often along each of its axes
     float scratched;          // 0 to 1: fine lines in the skin
     float polished;           // 1: hands and cloths make it darker and smoother where they pass, and nothing comes off
     float fibre, years;       // metres of wood: how far apart its fibres and its rings lie; 0: it is none
-    float3 pith;              // a place on the middle of the trunk it was cut from
+    float3 way, side;         // along the grain, and across it in the broad side: the patterns' own axes, x and y
+    float3 pith;              // a place on the middle of the trunk it was cut from, in those
     uint draw;
 }
 
@@ -33,9 +34,9 @@ struct Weathered : ISurfaceMaterial {
 
     // Wood: rings about the pith, darker towards the end of each year, and fibres with their pores along it. x: how dark, y: how rough.
     static float2 cutOfWood(Look p, MaterialPoint at) {
-        const float3 way = saturate((3.2 - p.grain) / 2.9), across = 1.0 - way;
-        const float along = dot(at.own - p.pith, way), wide = 1.0 / p.years;
-        const float3 leans = across * float3(0.021, -0.017, 0.026) * along;  // a trunk is no cylinder, and a saw doesn't follow it: arches
+        const float3 way = float3(1.0, 0.0, 0.0), across = float3(0.0, 1.0, 1.0);
+        const float along = at.own.x - p.pith.x, wide = 1.0 / p.years;
+        const float3 leans = float3(0.0, 0.021, 0.026) * along;  // a trunk is no cylinder, and a saw doesn't follow it: arches
         const float3 off = (at.own - p.pith) * across + leans;
         const float bends = 9.0 * (at.noise(wide * (across * 0.045 + way * 0.006), 3, 0.0, p.draw + 10u) - 0.5);
         const float r = length(off) * wide + bends, year = frac(r);
@@ -56,7 +57,12 @@ struct Weathered : ISurfaceMaterial {
         return 1.15 * edge + 0.9 * large * (0.5 + edge) + 0.75 * fine - lerp(1.55, 0.12, pow(p.wear, 0.65));
     }
 
-    static Material eval(Look p, MaterialPoint at) {
+    // As the point lies along the pattern's axes.
+    static float3 laid(Look p, float3 v) { return float3(dot(v, p.way), dot(v, p.side), dot(v, cross(p.way, p.side))); }
+
+    static Material eval(Look p, MaterialPoint seen) {
+        MaterialPoint at = seen;
+        at.own = laid(p, seen.own), at.ownX = laid(p, seen.ownX), at.ownY = laid(p, seen.ownY);
         const float3 often = p.grain / p.size;
         const float edge = at.color.r, hollow = at.color.g, open = at.color.b;
         const float a = at.noise(often, 4, 0.0, p.draw + 3u), b = at.noise(often * 3.3, 5, 0.0, p.draw + 4u), c = at.noise(often * 21.0, 4, 0.0, p.draw + 5u);
@@ -106,7 +112,7 @@ struct Weathered : ISurfaceMaterial {
         // Dirt: in the hollows, where little comes by, and in streaks below what sticks out.
         if (p.dirt > 0.0) {
             const float3 along = float3(6.0, 6.0, 0.55) / p.size;
-            const float streak = at.noise(along, 4, 0.0, p.draw + 9u), upright = 1.0 - abs(at.normal.z);
+            const float streak = seen.noise(along, 4, 0.0, p.draw + 9u), upright = 1.0 - abs(at.normal.z);
             const float held = 1.1 * hollow + 0.9 * (1.0 - open) + 0.55 * upright * smoothstep(0.45, 0.8, streak) + 0.5 * (b - 0.5) - 0.8 * edge;
             const float much = saturate(1.25 * p.dirt * smoothstep(0.10, 0.95, held));
             color = lerp(color, p.grime * (0.8 + 0.4 * c), much);

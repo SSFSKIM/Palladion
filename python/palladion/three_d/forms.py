@@ -46,6 +46,7 @@ class Form(NamedTuple):
     fine: float | None = None  # the smallest radius that it has, if anybody said one
     thin: float | None = None  # how thick the thinnest thing is that went into it
     hue: object = None  # its colour as it is written: three numbers, or a function of places and of how wide a border is; None: nobody can say
+    inner: object = None  # and that of what it is made of, which a cut shows, where one was said
 
     @property
     def size(self) -> float:
@@ -99,8 +100,8 @@ def _moved(form: Form, m: np.ndarray, k: float) -> Form:
         return away * k, out @ turn.T if way else None
 
     corners = np.array([[(form.low, form.high)[b >> c & 1][c] for c in range(3)] for b in range(8)]) @ m[:3, :3].T + back
-    hue = form.hue if not callable(form.hue) else lambda p, step: form.hue((p - back) @ turn / k, step / k)
-    return Form(at, corners.min(0), corners.max(0), form.fine and form.fine * k, form.thin and form.thin * k, hue)
+    hue, inner = (h if not callable(h) else (lambda h: lambda p, step: h((p - back) @ turn / k, step / k))(h) for h in (form.hue, form.inner))
+    return Form(at, corners.min(0), corners.max(0), form.fine and form.fine * k, form.thin and form.thin * k, hue, inner)
 
 
 def _alike(m: np.ndarray) -> float | None:
@@ -111,7 +112,7 @@ def _alike(m: np.ndarray) -> float | None:
 
 
 def bodies_of(thing, what: str) -> list:
-    """`[(surface, from its node's space to the scene, whether its triangles run the other way)]` of the solid, or of all of a group or a
+    """`[(surface, from its node's space to the scene, whether its triangles run the other way, the number of its body)]` of the solid, or of all of a group or a
     model, as they stand now. What has no one form, and what bounds nothing, is refused."""
     from .coloring import SurfaceHandle, _warn_not_closed
 
@@ -135,14 +136,15 @@ def bodies_of(thing, what: str) -> list:
         if id(m.node) in seen:
             continue
         if m.node.alone():
-            found.append((m, _placed(m), False))
+            found.append((m, _placed(m), False, len(found)))
         elif (b := bodies.of(m.node)) is None:
             sheets.append(m)
         elif not all(id(n) in held for n in b.surfaces):
             refuse(f"{what}: this is one of {len(b.surfaces)} surfaces that bound a solid together", "give the part of the model that holds them all")
         else:
             seen |= {id(n) for n in b.surfaces}
-            found += [(held[id(n)], _placed(held[id(n)]), id(n) in b.turned) for n in b.surfaces]
+            at = len(found)
+            found += [(held[id(n)], _placed(held[id(n)]), id(n) in b.turned, at) for n in b.surfaces]
     if not found:
         refuse(f"{what}: this {type(thing).__name__} is an open sheet, with no inside", "close it, or give a solid; `closed = True` says that it is one all the same")
     if sheets:
@@ -161,29 +163,45 @@ def form_of(thing, what: str) -> Form:
     """The solid `thing`, or all of a group or a model together."""
     if isinstance(thing, Form):
         return thing
-    parts, loose = [], {}
-    for m, placed, turned in bodies_of(thing, what):
-        hue = _hue(m)
+    parts, skins = [], {}
+    for m, placed, turned, body in bodies_of(thing, what):
+        hue, inner = _hue(m), _inner(m)
         if (own := m.__dict__.get("_form")) is not None and (k := _alike(placed)):
-            parts.append(_moved(own._replace(hue=own.hue if m.node.colors is not None and callable(own.hue) else hue), placed, k))
+            if m.node.colors is not None and callable(own.hue) and np.allclose(_tint(m), 1):
+                hue = own.hue
+            parts.append(_moved(own._replace(hue=hue, inner=own.inner if inner is None else inner), placed, k))
         elif getattr(m, "_deep", None) is not None and not frame.is_live(*m._made[2]) and (k := _alike(_unmade(m, placed))):
             low, high = m._box()
             parts.append(_moved(Form(_by_formula(m._deep, float(np.linalg.norm(high - low))), low, high, getattr(m, "_fine", None),
-                                     float((high - low).min()), hue), _unmade(m, placed), k))
+                                     float((high - low).min()), hue, inner), _unmade(m, placed), k))
         else:
-            # What only together bounds a solid stays together, whatever its colours.
-            key = None if not m.node.alone() else "?" if hue is None else hue.tobytes() if not callable(hue) else id(m)
-            loose.setdefault(key, []).append((drawn(m, placed, turned, what), hue, placed, (getattr(m, "_fine", None) or 0) * float(np.cbrt(abs(np.linalg.det(placed[:3, :3]))))))
-    for of in loose.values():
-        count = np.cumsum([0, *(len(one[0][0]) for one in of)])
-        points, normals = (np.concatenate([one[0][c] for one in of]) for c in (0, 1))
-        hue, back = of[0][1], np.linalg.inv(of[0][2])
-        if callable(hue):
-            hue = (lambda own, m: lambda p, step: own(p @ m[:3, :3].T + m[:3, 3], step))(hue, back)
-        thin = min(float(np.ptp(one[0][0], 0).min()) for one in of) if None not in loose else float(np.ptp(points, 0).min())
-        parts.append(of_triangles(points, normals, np.concatenate([one[0][2] + c for one, c in zip(of, count)]))._replace(
-            fine=_least(one[3] for one in of), thin=thin or None, hue=hue))
+            skins.setdefault(body, []).append((m, placed, drawn(m, placed, turned, what), hue, inner))
+    for of in skins.values():  # each body by itself: what is buried of it in another is no skin of the two
+        count = np.cumsum([0, *(len(p) for _, _, (p, _, _), _, _ in of)])
+        points, normals = (np.concatenate([d[c] for _, _, d, _, _ in of]) for c in (0, 1))
+        colours = [_together([one[c] for one in of], of, points, count) for c in (3, 4)]
+        fine = _least((getattr(m, "_fine", None) or 0) * float(np.cbrt(abs(np.linalg.det(placed[:3, :3])))) for m, placed, _, _, _ in of)
+        parts.append(of_triangles(points, normals, np.concatenate([d[2] + c for (_, _, d, _, _), c in zip(of, count)]))._replace(
+            fine=fine, thin=float(np.ptp(points, 0).min()) or None, hue=colours[0], inner=colours[1]))
     return joined(parts)
+
+
+def _together(hues: list, of: list, points: np.ndarray, count: np.ndarray):
+    """The colour of a body whose surfaces say `hues`, each in its own node's space, in the scene."""
+    if len(of) == 1:
+        if not callable(hues[0]):
+            return hues[0]
+        back = np.linalg.inv(of[0][1])
+        return lambda p, step: hues[0](p @ back[:3, :3].T + back[:3, 3], step)
+    if any(h is None for h in hues):
+        return next((h for h in hues if h is not None and not callable(h)), None)
+    if not any(map(callable, hues)) and all(np.allclose(h, hues[0], atol=1e-9) for h in hues):
+        return hues[0]
+    at_each = []
+    for h, (_, placed, _, _, _), a, b in zip(hues, of, count, count[1:]):
+        back = np.linalg.inv(placed)
+        at_each.append(h(points[a:b] @ back[:3, :3].T + back[:3, 3], 0.0) if callable(h) else np.broadcast_to(h, (b - a, 3)))
+    return _by_points(points, np.concatenate(at_each))
 
 
 def encoded(c) -> np.ndarray:
@@ -192,17 +210,33 @@ def encoded(c) -> np.ndarray:
     return np.where(c <= .0031308, 12.92 * c, 1.055 * np.maximum(c, .0031308) ** (1 / 2.4) - .055)
 
 
+def _tint(m) -> np.ndarray | None:
+    c = m.node.current("base_color")
+    return None if any(is_expr(v) for v in c) else np.array([float(v) for v in c[:3]])
+
+
 def _hue(m):
     """The colour of a surface as it is written, a function of the places of its own space if it says one at each point; None where
-    a picture, a scale or a material says it."""
+    a picture, a scale, a material or a value says it."""
     from .materials import worn_material
 
-    if m.node.color_by is not None or m.node.maps or worn_material(m.node) is not None:
+    if m.node.color_by is not None or m.node.maps or worn_material(m.node) is not None or (tint := _tint(m)) is None:
         return None
     if m.node.colors is not None and m.node.mesh is not None:
-        return _by_points(np.asarray(m.node.mesh[0], float).reshape(-1, 3), encoded(np.asarray(m.node.colors, float).reshape(len(m.node.mesh[0].reshape(-1, 3)), -1)[:, :3]))
-    c = m.node.current("base_color")
-    return None if any(is_expr(v) for v in c) else encoded([float(v) for v in c[:3]])
+        points = np.asarray(m.node.mesh[0], float).reshape(-1, 3)
+        return _by_points(points, encoded(np.asarray(m.node.colors, float).reshape(len(points), -1)[:, :3] * tint))
+    return encoded(tint)
+
+
+def _inner(m) -> np.ndarray | None:
+    """The colour that a solid was said to have inside, `inside=`."""
+    from palladion.theme.colors import color
+
+    c = m._style.get("cut_color")
+    try:
+        return None if c is None else np.array(color(c), float)[:3]
+    except TypeError:
+        return None
 
 
 def _by_points(points: np.ndarray, colours: np.ndarray) -> Callable:
@@ -311,22 +345,32 @@ def joined(parts: list[Form], radius: float = 0.0) -> Form:
 
     more = wide * min(1.0, (len(parts) - 1) / 6)  # each seam may stand out by a sixth, and all in one place never by more than the whole
     return Form(at, np.min([p.low for p in parts], 0) - more, np.max([p.high for p in parts], 0) + more, _least([radius, *(p.fine for p in parts)]),
-                _least(p.thin for p in parts), _mixed(parts, radius))
+                _least(p.thin for p in parts), _mixed(parts, [p.hue for p in parts], radius),
+                None if all(p.inner is None for p in parts) else _mixed(parts, [p.hue if p.inner is None else p.inner for p in parts], radius))
 
 
-def _mixed(parts: list[Form], radius: float):
-    """On what several were joined to, the colour of the one that a place belongs to, gone over into the next as the seam is."""
-    hues = [p.hue for p in parts]
-    if any(h is None for h in hues):
+def _mixed(parts: list[Form], hues: list, radius: float):
+    """On what several were joined to, the colour of the one that a place belongs to, gone over into the next as the seam is. One that can't
+    say its colour takes the first's, as it takes its gloss."""
+    if hues[0] is None:
         return None
+    hues = [hues[0] if h is None else h for h in hues]
     if not any(map(callable, hues)) and all(np.allclose(h, hues[0], atol=1e-9) for h in hues):
         return hues[0]
 
     def at(places, step):
-        away = np.stack([p.at(places, False)[0] for p in parts], 1)
-        near = np.exp(-(away - away.min(1, keepdims=True)) / max(.35 * radius, .3 * step))
+        soft = max(.35 * radius, .3 * step, 1e-9)
+        away = np.stack([np.sqrt((np.maximum(np.maximum(p.low - places, places - p.high), 0) ** 2).sum(1)) for p in parts], 1)
+        for k, p in enumerate(parts):  # what a place is far from has no share in its colour
+            some = np.flatnonzero(away[:, k] <= away.min(1) + 8 * soft)
+            away[some, k] = p.at(places[some], False)[0]
+        near = np.exp(-(away - away.min(1, keepdims=True)) / soft)
         near /= near.sum(1, keepdims=True)
-        return sum(near[:, k:k + 1] * (h(places, step) if callable(h) else h) for k, h in enumerate(hues))
+        out = np.zeros((len(places), 3))
+        for k, h in enumerate(hues):
+            some = np.flatnonzero(near[:, k] > 1e-4)
+            out[some] += near[some, k:k + 1] * (h(places[some], step) if callable(h) else h)
+        return out
 
     return at
 
@@ -346,7 +390,7 @@ def shared(parts: list[Form], radius: float = 0.0) -> Form:
         return _inside_out(out)
 
     return Form(at, np.max([p.low for p in parts], 0), np.min([p.high for p in parts], 0), _least([radius, *(p.fine for p in parts)]),
-                _least(p.thin for p in parts), parts[0].hue)
+                _least(p.thin for p in parts), parts[0].hue, parts[0].inner)
 
 
 def without(body: Form, tools: list[Form], radius: float = 0.0) -> Form:
@@ -398,7 +442,7 @@ def rounded(form: Form, radius: float, step: float) -> Form:
     core = meshed(grown(form, -radius), step)
     if not len(core.triangles):
         refuse(f"P.Rounded(..., {radius:g}): the solid is nowhere as thick as a ball of this radius, so nothing would be left", "a smaller radius")
-    return grown(of_triangles(core.points, core.normals, core.triangles, straight=True), radius)._replace(fine=_least([radius, form.fine]), thin=form.thin, hue=form.hue)
+    return grown(of_triangles(core.points, core.normals, core.triangles, straight=True), radius)._replace(fine=_least([radius, form.fine]), thin=form.thin, hue=form.hue, inner=form.inner)
 
 
 def sharp(form: Form) -> bool:
@@ -585,39 +629,46 @@ def _split(form: Form, point, triangles, normals, sharp, cell) -> Skin:
 def thinned(skin: Skin, step: float, more: np.ndarray, off: float = .02) -> tuple[Skin, np.ndarray]:
     """The same skin with one point in place of all in a block of 2, 4, 8 ... cells a side, where they lie in one plane and `more`, the numbers
     that go with them (n x k), are alike to within `off`. Points that become one leave a closed skin closed. And those numbers, of its points."""
-    n = len(skin.points)
-    alone = np.bincount(skin.same)[skin.same] == 1
-    to = np.arange(n)
-    place, normal, held = skin.points.copy(), skin.normals.copy(), more.copy()
-    size = skin.cell.max(0) + 1
-    for level in range(1, 8):
-        c = skin.cell >> level
-        order = np.argsort(c[:, 0] + size[0] * (c[:, 1] + size[1] * c[:, 2]), kind="stable")
-        key = (c[:, 0] + size[0] * (c[:, 1] + size[1] * c[:, 2]))[order]
-        first = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
-        many = np.diff(np.r_[first, n])
-        of = np.repeat(np.arange(len(first)), many)
-        mean = lambda v: np.add.reduceat(v[order], first) / many[:, None]  # noqa: E731
-        way, middle, much = unit(mean(skin.normals)), mean(skin.points), mean(more)
-        flat = ((skin.normals[order] * way[of]).sum(1) > .99995) & (np.abs(((skin.points[order] - middle[of]) * way[of]).sum(1)) < .01 * step)
-        good = np.logical_and.reduceat(flat & alone[order] & (np.abs(more[order] - much[of]) < off).all(1), first) & (many > 1)
-        if not good.any():
+    n, alone = len(skin.points), np.bincount(skin.same)[skin.same] == 1
+    size, most, first_two = skin.cell.max(0) + 1, np.full(n, 8), np.split(skin.triangles, 2)  # of each quad (`meshed`): its corners 0, 1, 2 and 0, 2, 3
+    for _ in range(9):
+        to, level_of = np.arange(n), np.zeros(n, int)
+        place, normal, held = skin.points.copy(), skin.normals.copy(), more.copy()
+        for level in range(1, 8):
+            c = skin.cell >> level
+            key = c[:, 0] + size[0] * (c[:, 1] + size[1] * c[:, 2])
+            order = np.argsort(key, kind="stable")
+            key = key[order]
+            first = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
+            many = np.diff(np.r_[first, n])
+            of = np.repeat(np.arange(len(first)), many)
+            mean = lambda v: np.add.reduceat(v[order], first) / many[:, None]  # noqa: E731, B023
+            way, middle, much = unit(mean(skin.normals)), mean(skin.points), mean(more)
+            flat = ((skin.normals[order] * way[of]).sum(1) > .99995) & (np.abs(((skin.points[order] - middle[of]) * way[of]).sum(1)) < .01 * step)
+            good = np.logical_and.reduceat(flat & (alone & (most >= level))[order] & (np.abs(more[order] - much[of]) < off).all(1), first) & (many > 1)
+            if not good.any():
+                break
+            some = good[of]
+            to[order[some]], level_of[order[some]] = order[first[of[some]]], level
+            at = order[first[good]]
+            place[at], normal[at], held[at] = middle[good], way[good], much[good]
+        a, b = first_two
+        whole = (a[:, 0] == b[:, 0]) & (a[:, 2] == b[:, 1])
+        a, b = to[a], to[b]
+        q = np.column_stack([a, b[:, 2]])
+        turned = lambda i, j, k: (np.cross(place[q[:, j]] - place[q[:, i]], place[q[:, k]] - place[q[:, i]]) * normal[q[:, 0]]).sum(1)  # noqa: E731, B023
+        as_is = np.minimum(turned(0, 1, 2), turned(0, 2, 3))
+        other = (whole & (as_is < 0) & (as_is < np.minimum(turned(1, 2, 3), turned(1, 3, 0))))[:, None]
+        t = np.concatenate([np.where(other, q[:, [1, 2, 3]], a), np.where(other, q[:, [1, 3, 0]], b)])
+        t = t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 2] != t[:, 0])]
+        # A block whose one point turned a triangle beside it over is left finer.
+        over = (np.cross(place[t[:, 1]] - place[t[:, 0]], place[t[:, 2]] - place[t[:, 0]]) * normal[t].sum(1)).sum(1) < 0
+        blocks = np.zeros(n, bool)
+        blocks[t[over]] = True
+        blocks = blocks[to] & (level_of > 0)
+        if not blocks.any():
             break
-        some = good[of]
-        to[order[some]] = order[first[of[some]]]
-        at = order[first[good]]
-        place[at], normal[at], held[at] = middle[good], way[good], much[good]
-    a, b = np.split(skin.triangles, 2)  # of each quad (`meshed`): its corners 0, 1, 2 and 0, 2, 3
-    whole = (a[:, 0] == b[:, 0]) & (a[:, 2] == b[:, 1])
-    a, b = to[a], to[b]
-    p = [place[a[:, 0]], place[a[:, 1]], place[a[:, 2]], place[b[:, 2]]]
-    turned = lambda i, j, k: (np.cross(p[j] - p[i], p[k] - p[i]) * normal[a[:, 0]]).sum(1)  # noqa: E731
-    other = whole & (np.minimum(turned(0, 1, 2), turned(0, 2, 3)) < np.minimum(turned(1, 2, 3), turned(1, 3, 0)) - 1e-12 * step * step) & (
-        np.minimum(turned(0, 1, 2), turned(0, 2, 3)) < 0)
-    q = np.column_stack([a, b[:, 2]])
-    a, b = np.where(other[:, None], q[:, [1, 2, 3]], a), np.where(other[:, None], q[:, [1, 3, 0]], b)
-    t = np.concatenate([a, b])
-    t = t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 2] != t[:, 0])]
+        most[blocks] = level_of[blocks] - 1
     used, back = np.unique(t, return_inverse=True)
     return Skin(place[used], back.reshape(-1, 3), normal[used], skin.same[used], skin.cell[used]), held[used]
 

@@ -155,6 +155,8 @@ def swept(pieces: list, line: np.ndarray, closed: bool, *, size=1.0, turn=0.0, u
     if vary[1]:
         turns = np.abs(np.diff(_over(turn, np.linspace(0, 1, 257), "turn"))).sum()
     at, comes, goes, gone = _stations(line, closed, any(vary), whole / max(_FINE, math.ceil(turns / _TURN)), crease)
+    if (back := (comes * goes).sum(1) < math.cos(math.radians(165))).any():  # no mitre joins two pieces that lie on one another
+        raise Folds(at[np.nonzero(back)[0][0]])
     corner = (comes * goes).sum(1) < math.cos(crease) - 1e-9
     if not closed:
         corner[[0, -1]] = False
