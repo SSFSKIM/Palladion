@@ -34,6 +34,7 @@ A shot is built so that `--light all`, the engine's own path tracer, takes the s
 | **Shafts of sun through leaves**: `P.Haze` is lit evenly and takes no shadow, `P.LightShaft` takes none either | wood | C12-densities with 3d-light | to be asked |
 | A leaf has one look for both sides | wood | C5-3d-content | proposed in the same page |
 | `--light all` refuses a scene under `P.ClearSky` and one with haze, so no outdoor shot can be set beside it as it is | wood | the exact renderer | to be asked; for now the script has a plain sky and a lamp (`PLAIN=1`) |
+| **A cut of the camera between two frames shows both shots in one.** The camera's place is a function of time that jumps at 6.12 s; at 60 frames a second that is a fifth of the way into frame 367, and its open shutter mixes the two. A scene has no word for a cut that would lie on a frame, and nothing warns | the scene of three, 6.12 s, on every head | C4, the camera | to be asked: a word for a cut that goes to the next frame, or a shutter that stays on one side of a jump |
 | `P.Smoke` is worked out and not yet drawn | table | `c12/smoke` | known |
 
 ## The wood, judged
@@ -50,10 +51,13 @@ A shot is built so that `--light all`, the engine's own path tracer, takes the s
 
 **It also found a fault of mine.** The trunks were black in the path tracer's picture and olive in the engine's: the grower made its stems with their fronts inwards. The two renderers disagree about such a mesh, and neither says a word. It is mended in the script and drawn again: the trunks are pale birch bark with dark marks, bright on the side of the sun (the picture above). For after the pause: `P.Mesh` could say that a mesh is inside out when it is built, as `clear=` already turns one.
 
+## The scene of three, judged
+
+An older scene, a girl and an old man on a seesaw, drawn again on `C2`'s newest head because the rule for elbows is new there. **Her arms are right now:** bent over the handle at 2.6 s both upper arms hang, where they stood up before her chin and hid her mouth on the head before. Looked at frame by frame from 2.45 to 4.83 s and across the whole: no elbow turns over, no sleeve tears, both mittens stay on the grips and his fingers on the hat's brim. What is left is the script's: his bald head comes through the front of the hat until he lifts it (4.85 to 5.2 s), her raised arm stands behind her own head at the end, and the cut in the table above.
+
 ## How to go on
 
-1. The scene of three people (`three` on the same head of `C2`) waits for a card; look whether both arms hang at 2.6 s, and write to PC-characters-3d.
-2. The wood's whole move of the camera; crowns that flutter leaf by leaf; someone who walks towards us and brushes a fern, and drops that fall from it.
-3. Put linen and night on their owners' next heads: same moments, same path-traced pictures.
-4. Build a tree of `p3/liquids` and run the table.
-5. Put the second make of the people, the lens and the new shelves into the hands, and draw it once more, for the last time.
+1. The wood's whole move of the camera; crowns that flutter leaf by leaf; someone who walks towards us and brushes a fern, and drops that fall from it.
+2. Put linen and night on their owners' next heads: same moments, same path-traced pictures.
+3. Build a tree of `p3/liquids` and run the table.
+4. Put the second make of the people, the lens and the new shelves into the hands, and draw it once more, for the last time.
