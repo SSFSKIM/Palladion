@@ -981,6 +981,9 @@ public struct Answer {
         return a;
     }
 
+    // For the compiler: follow the shares up to the answer, before packing clips and quantizes even a linear one.
+    public uint4 beforePacking() { return uint4(asuint(colour), asuint(share) | (light ? 0x80000000u : 0u)); }
+
     // For the engine: the 16 bytes that it is handed on in.
     public uint4 packed(float exposure) {
         return light ? packedLight(toLight(colour) * exposure, share) : packedShown(colour, share);

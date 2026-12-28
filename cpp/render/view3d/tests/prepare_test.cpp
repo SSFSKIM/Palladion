@@ -635,6 +635,63 @@ TEST(View3dPrepare, SurfacesKeepTheirDrawIndicesAndStepCounts) {
   EXPECT_EQ(l.surfaces[1].triangles(1), l.surfaces[0].layout.bytes() + l.surfaces[1].layout.index_offset(1));
 }
 
+// What the card makes a grid of is the places among themselves and their light over the largest number: neither where the camera
+// stands nor how bright all of it is.
+TEST(View3dPrepare, TheGridOfWhatSurfacesSendOnIsThePlacesAlone) {
+  const auto sending = [](double x, float bright, bool changes) {
+    scene::Scene3 s;
+    s.origin = {x, 2 * x, -x};
+    ir::SentValue v;
+    for (int k = 0; k < 5; ++k) {
+      s.sent.reaches.push_back(.5f + .1f * float(k));
+      for (int c = 0; c < 3; ++c) v.at[size_t(k)][size_t(c)] = {bright * float(k + 1), bright * .5f, 0, -bright, bright * .25f};
+    }
+    const double step = ir::sent_step(s.sent.reaches);
+    for (int k = 0; k < 5; ++k) {  // as the frame has them (eval/src/frame_light.h); the first lies next to the middle between two
+      const double at[3] = {k * 1.1 + step * .5000001, k * k * .3, 2.5 - k};
+      auto& to = s.sent.places.emplace_back();
+      for (size_t c = 0; c < 3; ++c) to[c] = float(std::nearbyint(at[c] / step) * step - s.origin[c]);
+    }
+    s.sent.light.values = {v};
+    if (changes) {
+      ir::SentValue w = v;
+      w.at[0][0][0] = 0;
+      s.sent.light.values.push_back(w), s.sent.light.steps = {0, 1, 1, 0};
+    }
+    return s;
+  };
+  const SentPlaces one = SentPlaces::of(sending(0, 1, false), 0);
+  EXPECT_EQ(one.at.size(), 5u);
+  EXPECT_EQ(one.most, 5.f);
+  const SentPlaces moved = SentPlaces::of(sending(8, 1, false), 0), brighter = SentPlaces::of(sending(0, 4, false), 0);
+  EXPECT_EQ(moved.hash, one.hash);
+  for (size_t x = 0; x < 3; ++x) EXPECT_EQ(moved.middle[x] - one.middle[x], (x == 1 ? -2 : x ? 1 : -1) * 8.f);
+  EXPECT_EQ(brighter.hash, one.hash);
+  EXPECT_EQ(brighter.most, 20.f);
+  const scene::Scene3 changing = sending(0, 1, true);
+  EXPECT_EQ(SentPlaces::of(changing, 0).hash, one.hash);
+  EXPECT_NE(SentPlaces::of(changing, 1).hash, one.hash);
+  const SentPlaces mean = SentPlaces::of(changing, 4);  // past the steps
+  EXPECT_FLOAT_EQ(mean.light[0][0] * mean.most, .5f);
+  // Where some of it comes straight of glows, the same without that follows, over the same number.
+  scene::Scene3 glows = sending(0, 1, false);
+  glows.sent.straight.values = {ir::SentValue{}};
+  glows.sent.straight.values[0].at[2][1][0] = 2;
+  const SentPlaces apart = SentPlaces::of(glows, 0);
+  EXPECT_FALSE(one.apart);
+  ASSERT_TRUE(apart.apart);
+  ASSERT_EQ(apart.light.size(), 10u);
+  EXPECT_EQ(apart.most, one.most);
+  for (size_t i = 0; i < 5; ++i) {
+    EXPECT_EQ(apart.light[i], one.light[i]);
+    auto rest = one.light[i];
+    if (i == 2) rest[4] -= 2 / one.most;
+    for (size_t x = 0; x < 16; ++x) EXPECT_FLOAT_EQ(apart.light[5 + i][x], rest[x]) << i << ", " << x;
+  }
+  EXPECT_NE(apart.hash, one.hash);
+  EXPECT_FALSE(sends(scene::Scene3{}));
+}
+
 // The images follow every other record, a head and an entry for each, and a draw without one has a record as before.
 TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
   using enum schema::SurfaceMapKind;

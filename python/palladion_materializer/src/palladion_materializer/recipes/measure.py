@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import signs
 from .glb import Glb, Unread, picture_size, shown, summary
 
 _PICTURES = (("colour", ("pbrMetallicRoughness", "baseColorTexture"), "srgb"),
@@ -62,6 +63,8 @@ def measure(path: str | Path, container: str = "glb") -> dict:
     media = {**empty, "parts": []}
     try:
         g = Glb.read(path)
+        if marks := signs.model(g.doc, g.view):
+            empty["signs"] = media["signs"] = marks
         media.update(summary(g.doc))
         drawn = list(g.drawn())
         low, high = g.box(drawn)

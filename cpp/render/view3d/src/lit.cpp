@@ -1,4 +1,5 @@
 #include "palladion/ir/light.h"
+#include "palladion/render/view3d/sent_grid.h"
 #include "palladion/render/view3d/lit.h"
 
 #include <algorithm>
@@ -162,6 +163,7 @@ struct Lit {
   Mirror mirror;
   Bytes through_heads = 0, through_entries = 0, through_looks = 0;
   Glow glow;
+  Bytes sent = 0, linear = 0;  // handles
 };
 static_assert(sizeof(Lit) == kLitWords * sizeof(Bytes));
 struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces)
@@ -196,6 +198,11 @@ void read(PassTemplate& pass, const NodeShape& node, U port, std::span<const U> 
       for (const U component : {GlowLightPart, GlowLightRest, GlowLightGlints}) pass.uses.push_back({SlotRef::input(port, std::int32_t(e), component), gpu::Access::Read, stage});
       continue;
     }
+    if (node.inputs[port][e].form == kSentGridForm) {
+      if (e + 1 != node.inputs[port].size()) throw std::logic_error("a lit view's grid of what surfaces send on is not the last of its port");
+      pass.uses.push_back({SlotRef::input(port, std::int32_t(e), 0), gpu::Access::Read, stage});
+      continue;
+    }
     for (const U component : components) pass.uses.push_back({SlotRef::input(port, std::int32_t(e), component), gpu::Access::Read, stage});
     if (node.inputs[port][e].form == kKnottedForm) pass.uses.push_back({SlotRef::input(port, std::int32_t(e), AroundKnots), gpu::Access::Read, stage});
   }
@@ -219,6 +226,9 @@ void front_uses(PassTemplate& pass, const NodeShape& node, U stage) {
   read_shares(pass, node, FrontShares, stage);
   read(pass, node, FrontAround, kRound, stage);
   if (const U port = through_port(node.kind)) read(pass, node, port, kThrough, stage);
+  if (node.inputs[AllRound].empty() || node.inputs[AllRound].back().form != kSentGridForm) return;
+  const SlotRef sent = SlotRef::input(AllRound, std::int32_t(node.inputs[AllRound].size()) - 1, 0);
+  if (std::ranges::none_of(pass.uses, [&](const UseTemplate& u) { return u.slot == sent && u.stages == stage; })) pass.uses.push_back({sent, gpu::Access::Read, stage});
 }
 U through_port(std::string_view kind) { return kind == kMaterialLit || kind == kMaterialLitClean || kind == kWideMaterialLit || kind == kShutterMaterialGlass ? U(Materials) + 1 : 0; }
 bool makes_through(std::string_view kind) { return kind == kThroughMaterials || kind == kWideThroughMaterials; }
@@ -244,10 +254,12 @@ std::size_t rounds_of(const SizeContext& c, U port) {
 
 std::string refusal(const SizeContext& c, const FrameData& f) {
   const std::size_t have = c.nodes.front()->inputs.at(Shares).size(), want = many_lamps(*f.source->scene3) ? 1 : share_nodes(*f.source->scene3).size();
-  if (const std::size_t n = rounds_of(c, AllRound); n > (f.view3d.around.empty() ? 0u : 1u))
+  const std::size_t n = rounds_of(c, AllRound), grid = sends(*f.source->scene3), all = c.nodes.front()->inputs.at(AllRound).size();
+  if (all < grid) return "a lit view has no grid of what its surfaces send on (engine.sent_grid), which its frame says it has";
+  if (n > (f.view3d.around.empty() ? 0u : 1u))
     return "a lit view has " + std::to_string(n) + " products of the light from all round, which its frame does not say it has";
-  if (const auto& in = c.nodes.front()->inputs; in.at(Mirrored).size() > in[AllRound].size())
-    return "a lit view has " + std::to_string(in[Mirrored].size()) + " products of what is mirrored of the light from all round, and " + std::to_string(in[AllRound].size()) + " of that light";
+  if (const auto& in = c.nodes.front()->inputs; in.at(Mirrored).size() > all - grid)
+    return "a lit view has " + std::to_string(in[Mirrored].size()) + " products of what is mirrored of the light from all round, and " + std::to_string(all - grid) + " of that light";
   if (const auto& in = c.nodes.front()->inputs; in.size() > Front) {
     const std::size_t front = in[Front].size(), shares = in[FrontShares].size(), around = rounds_of(c, FrontAround);
     if (front && front != classes(f).size())
@@ -452,6 +464,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   };
   if (const std::vector<U> all = elements(c.tmpl.uses, AllRound, false); !all.empty()) lit.around = round(AllRound, all[0]);
   lit.glow = glow(AllRound, 0);
+  if (sends(*f.source->scene3)) lit.sent = e.handle(use(AllRound, U(in.at(AllRound).size()) - 1, 0)), lit.linear = f.smooth();
   if (!in.at(Mirrored).empty()) {
     const U rest = use(Mirrored, 0, MirrorRest);
     lit.mirror = {e.address(rest), e.handle(use(Mirrored, 0, MirrorLight)), U(bytes_of(rest) / kMirrorBytes)};
@@ -631,6 +644,7 @@ void register_lit_kind(Registry& r) {
       if (painted) m.params.insert(m.params.end(), placed.begin(), placed.end());
       require(r.add_kind(std::move(m), &error));
     }
+  register_sent_grid(r);
 }
 
 }  // namespace palladion::render::view3d
