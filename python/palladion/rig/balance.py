@@ -116,6 +116,7 @@ class Told:
     keeps: np.ndarray  #: n x len(WAYS)
     presses: np.ndarray  #: n x 2, where on the ground it still presses, by itself
     still: np.ndarray  #: n, by how much it has to be there
+    caught: np.ndarray  #: n, how far beyond the feet the weight may come down besides: of who begins out of balance, for nobody is back at once
     rests: np.ndarray  #: n x 2, by how much each of two places of the body itself lies on something
     spots: np.ndarray  #: n x 2 x 3, these, on the body as it stands at rest
     low: np.ndarray  #: n x 2, whether each belongs to the hips and not to the chest
@@ -127,7 +128,7 @@ class Told:
     def of(body: Body, n: int) -> "Told":
         full = lambda v: np.broadcast_to(np.asarray(v, float), (n, *np.shape(v))).copy()  # noqa: E731
         return Told(n, full(body.hands), np.zeros((n, 2)), np.zeros((n, 2, 3)), full(body.hands - body.shoulders), np.ones((n, 2)), full(body.ankles), np.zeros((n, 2)), np.ones((n, 2)),
-                    np.zeros((n, 2)), np.zeros((n, 2)), np.zeros((n, len(WAYS))), np.zeros((n, len(WAYS)), bool), np.zeros((n, 2)), np.ones(n), np.zeros((n, 3)), np.zeros((n, len(WAYS))), np.zeros((n, len(WAYS))), np.zeros((n, 2)), np.zeros(n),
+                    np.zeros((n, 2)), np.zeros((n, 2)), np.zeros((n, len(WAYS))), np.zeros((n, len(WAYS)), bool), np.zeros((n, 2)), np.ones(n), np.zeros((n, 3)), np.zeros((n, len(WAYS))), np.zeros((n, len(WAYS))), np.zeros((n, 2)), np.zeros(n), np.zeros(n),
                     np.zeros((n, 2)), np.zeros((n, 2, 3)), np.zeros((n, 2)), np.zeros((n, 2, 3)), np.zeros((n, 2, 3)), np.zeros((n, 3)))
 
     def rows(self, which) -> "Told":
@@ -139,7 +140,7 @@ class Told:
         return Told(sum(t.n for t in them), **{k: np.concatenate([getattr(t, k) for t in them]) for k in _ROWS})
 
 
-_ROWS = ("hands", "on", "force", "hang", "arm", "feet", "turned", "bears", "steps", "look", "wants", "held", "leans", "dear", "going", "pins", "keeps", "presses", "still", "rests", "spots", "low", "faces", "outs", "works")
+_ROWS = ("hands", "on", "force", "hang", "arm", "feet", "turned", "bears", "steps", "look", "wants", "held", "leans", "dear", "going", "pins", "keeps", "presses", "still", "caught", "rests", "spots", "low", "faces", "outs", "works")
 
 
 def _rolled(yaw, nod, tilt) -> np.ndarray:
@@ -264,6 +265,11 @@ def _over(v):
     return np.maximum(v, 0.0)
 
 
+def beyond(body: Body, told: Told, b: Bearing) -> np.ndarray:
+    """How far beyond the edge of the feet that bear the weight comes down."""
+    return _over(np.einsum("nj,rj->nr", b.comes_down, _ROUND) - edges(body, told, b.feet)).max(1) * (told.bears.max(1) > .5)
+
+
 def trouble(body: Body, told: Told, b: Bearing, long: np.ndarray) -> np.ndarray:
     """All that is dear of standing so, one row a moment, to be squared and added."""
     x, L, A = b.x, body.L, body.A
@@ -294,7 +300,7 @@ def trouble(body: Body, told: Told, b: Bearing, long: np.ndarray) -> np.ndarray:
     out.append(2.0 * _over(.45 - legs))
     # The weight, and what the hands do, over the feet.
     stand = told.bears.max(1)
-    beyond = _over(np.einsum("nj,rj->nr", b.comes_down, _ROUND) - edges(body, told, b.feet) + INSIDE * L) / L
+    beyond = _over(np.einsum("nj,rj->nr", b.comes_down, _ROUND) - edges(body, told, b.feet) + INSIDE * L - told.caught[:, None]) / L
     out.append(FALLS / 2.0 * (stand * (1.0 - told.still))[:, None] * beyond)
     out.append(FALLS / 2.0 * told.still[:, None] * (b.comes_down - told.presses) / L)
     whole = told.bears.sum(1, keepdims=True) + 1e-9
@@ -412,4 +418,4 @@ def _solve(body: Body, told: Told, start: np.ndarray | None, rounds: int) -> Bea
     return out
 
 
-__all__ = ["Bearing", "Body", "Told", "WAYS", "comes_down", "edges", "legs_may", "solve", "stands", "trouble"]
+__all__ = ["Bearing", "Body", "Told", "WAYS", "beyond", "comes_down", "edges", "legs_may", "solve", "stands", "trouble"]

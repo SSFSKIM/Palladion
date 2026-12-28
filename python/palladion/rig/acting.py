@@ -918,9 +918,12 @@ class Walk(Animation):
         rig = self._rig
         if not self._feet_say() or rig._in_space is None:
             return []
-        its = [t for leg in rig._in_space.legs if (t := rig._said.get((ANSWERS, (leg[2], "goes x")))) is not None]
-        here = self._gone()
-        return [(t, here) for t in its] if len(its) == 2 and any(abs(float(now([current_value(t)], "a walk")[0]) - here) > 1e-9 for t in its) else []
+        feet = [(ANSWERS, (leg[2], "goes x")) for leg in rig._in_space.legs]
+        if not any(c in rig._said for c in feet):
+            return []
+        its, here = [rig._value(c) for c in feet], self._gone()
+        up = [(t, 0.0) for j, _ in (c[1] for c in feet) if (t := rig._said.get((ANSWERS, (j, "tips")))) is not None]
+        return [*((t, here) for t in its), *up] if any(abs(float(now([current_value(t)], "a walk")[0]) - here) > 1e-9 for t in its) else []
 
     def _ends_so(self, row: dict) -> bool:
         return all(abs(row[n] - v) < 1e-6 for n, v in self._end.items())

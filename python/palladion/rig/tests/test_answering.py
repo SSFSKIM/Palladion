@@ -295,6 +295,116 @@ def test_ways_of_standing_have_names(says, error) -> None:
         man().pose({"stands": says})
 
 
+# -- one act after another -----------------------------------------------------------------------
+PUSH, FEET = both(1.6, 2.7, pushes=1), ("left foot", "right foot")
+
+
+def goes(g: P.Rig, act: P.Act, foot: str, t) -> np.ndarray:
+    """How far a foot is from home over the ground through an act, by itself and where it is put."""
+    c = "answers", (foot, "goes x")
+    return act._ways[c](t) if c in act._ways else np.full(np.shape(t), act._stay[c].values[0] if c in act._stay else act._start.get(c, 0.0))
+
+
+@pytest.mark.parametrize("acts", (
+    ({1: PUSH}, {1: PUSH}, {1: FREE}, {.6: {"head": .2}}),
+    ({1: PUSH, 1.6: both(1.6, 2.7, pushes=1, gives=1)}, {1: FREE}),
+    ({1: PUSH}, {0: {"head": .1}, 1: FREE}),
+    ({1: PUSH}, {1: {"answers": .5}}, {1: {"answers": 1}}, {1: {"answers": 0}}),
+), ids=("work and what comes after it", "what gave way", "a pose at once", "how much of it"))
+def test_a_foot_that_is_away_goes_on_from_there(acts) -> None:
+    s, g, t = P.Scene(fps=20), man(), np.arange(0, 3, 1 / 48)
+    s.add(g)
+    was = dict.fromkeys(FEET, 0.0)
+    for poses in acts:
+        s.play(a := P.Act(g, poses))
+        for foot in FEET:
+            x = goes(g, a, foot, t)
+            assert x[0] == pytest.approx(was[foot], abs=1e-6) and np.abs(np.diff(x)).max() < .2 * LEG  # by a step, and no sooner than one can
+            was[foot] = x[-1]
+
+
+def test_a_foot_that_is_put_where_it_stands_stays_there() -> None:
+    s, g = P.Scene(fps=20), man()
+    s.add(g)
+    s.play(P.Act(g, {1: PUSH, 2: FREE}))
+    x = float(g["right foot"].get_center()[0])
+    assert x < -.3 * LEG
+    a = P.Act(g, {.8: {"right foot": {"at": (x + .02, .24, 0)}}, 1.6: {"head": .2}})
+    assert np.abs(seen(g, a, np.arange(0, 1.6, 1 / 24))["right foot"][:, 0] - x).max() < .05
+
+
+@pytest.mark.parametrize("t", (.4, .6, 1))
+def test_a_step_takes_time_also_where_there_is_none(t) -> None:
+    for a in (P.Act(man(), {t: PUSH}), P.Act(man(), {t: {"left hand": {"at": (1.8, 3.3, 0), "pushes": 1}}})):
+        steps = [(b - a_, a_) for c, w in a._ways.items() if c[0] == "answers" and c[1][1] == "goes y" for a_, b, *_ in w.steps]
+        assert steps and min(takes for takes, _ in steps) > .2 and min(begins for _, begins in steps) > -1e-9
+
+
+def test_who_walks_away_from_work_ends_with_his_feet_together(pld_ir, tmp_path) -> None:  # noqa: F811
+    s, g = P.Scene(fps=20), man()
+    s.add(g, *(dots := [P.Dot(key=f"at {j}").move_to(g[j].live) for j in FEET]))
+    s.play(P.Act(g, {1: PUSH, 2: FREE}))
+    s.play(P.Walk(g, by=1.5))
+    s.play(P.Wait(.5))
+    x = np.array([[place(f, d.key)[0] for d in dots] for f in values(s, tmp_path, pld_ir)])
+    assert np.abs(np.diff(x[-14:], axis=0)).max() < .1 * LEG and abs(x[-1, 0] - x[-1, 1]) < .15 * LEG
+
+
+def test_what_gives_way_does_so_at_the_first_pose_and_at_the_last() -> None:
+    P.Act(man(), {0: both(1.6, 2.7, pushes=1, gives=1), 1: FREE})
+    a = P.Act(man(), {.8: both(1.6, 2.7, pushes=.3), 1.5: both(1.6, 2.7, pushes=.1, gives=1)})
+    assert a.seconds == pytest.approx(1.5)
+
+
+def test_hands_stay_where_they_work_while_he_looks_round() -> None:
+    for a in ({1: {**both(1.5, 2.7), "face": {"turn": -.5}}}, {1: {**both(1.5, 2.7), "face": {"turn": 1.5}}, 2: {"face": {"turn": -.5}}}):
+        g, f = man(views=True), face()
+        g.add(f.scale(.3).move_to(g["head"].get_center()), on="head", name="face")
+        g.set_pose({"turn": 1.57})
+        s = P.Scene()
+        s.add(g)
+        s.play(P.Act(g, a))
+        for x in ("left", "right"):
+            assert np.abs(g[f"{x} hand"].get_center()[:2] - (1.5, 2.7)).max() < .02
+
+
+def test_nobody_throws_his_shoulders_about_for_a_balance_that_a_pose_denies_him() -> None:
+    g = man()
+    at = seen(g, P.Act(g, {1: {"hips": {"shift": (1, 0)}}}), np.arange(0, 1.8, 1 / 24))
+    up = at["right shoulder"][:, 1] - at["chest"][:, 1]
+    assert np.ptp(up) < .06 and np.abs(np.diff(at["hips"][:, 0])).max() < .1 * LEG
+
+
+# -- the words -----------------------------------------------------------------------------------
+def test_none_lets_go_of_what_a_hand_did() -> None:
+    g = man()
+    s = P.Scene()
+    s.play(P.Act(g, {1: PUSH}))
+    s.play(P.Act(g, {1: dict.fromkeys(FREE)}))
+    assert g["left hand"].get_center()[1] < 2 and abs(g["hips"].get_center()[1] - 2.74) < .1
+
+
+def test_what_a_hand_is_against_goes_on_with_the_words_of_that() -> None:
+    g, r = man(answers=0), P.Rectangle(width=1, height=6).move_to((1.6, 3, 0))
+    for word in ("press", "rubs", "pushes"):
+        assert dict(g.pose({"right hand": {word: .5}})) == {("right hand", word): .5}
+    p = man().pose({"right hand": {"against": r, "pushes": .5}})
+    assert p["right hand", "pushes"] == .5 and p["right hand", "rests"] == 1
+
+
+@pytest.mark.parametrize("says", ("side", (1,), P.ValueTracker(1.0), P.ValueTracker(1.0).value, {"up": 1, "sideways": 1}))
+def test_a_force_is_a_number_or_a_way(says) -> None:
+    with pytest.raises(ValueError, match="'right hand': `pushes`"):
+        man().pose({"right hand": {"at": (1, 3, 0), "pushes": says}})
+
+
+@pytest.mark.parametrize("much", ("a lot", float("nan"), -1, True))
+def test_how_much_a_body_answers_is_a_number(much) -> None:
+    for make in (lambda: man(answers=much), lambda: P.Act(man(), {1: PUSH}, answers=much)):
+        with pytest.raises(TypeError, match="answers="):
+            make()
+
+
 # -- with the rest of the film --------------------------------------------------------------------
 def test_the_engine_has_it_as_the_script_reads_it_and_a_walk_begins_there(pld_ir, tmp_path) -> None:  # noqa: F811
     s, g = P.Scene(fps=10), man()

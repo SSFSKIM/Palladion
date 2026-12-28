@@ -31,9 +31,16 @@ def is_answer(c) -> bool:
     return c[0] == ANSWERS and not is_said(c)
 
 
+def amount(v) -> float:
+    """How much of its answers there is, where a figure or an act says it."""
+    if isinstance(v, bool) or not isinstance(v, (int, float, np.integer, np.floating)) or not 0 <= v < float("inf"):
+        raise TypeError(f"answers=: how much a body does by itself for its hands and feet is a number, 0 nothing, 1 as people do, not {v!r}")
+    return float(v)
+
+
 def works(name: str, says: dict, s: Skeleton, number: Callable) -> dict:
     """The controls of how hard a hand works, taken out of what a pose says of it."""
-    out = dict.fromkeys(((ANSWERS, (name, w)) for w in WORKS), 0.0)
+    out = dict.fromkeys(((ANSWERS, (name, w)) for w in WORKS), 0.0) if any(w in says for w in FORCES) else {}
     if GIVES in says:
         v = says.pop(GIVES)
         out[ANSWERS, (name, GIVES)] = float(v) if isinstance(v, bool) else number(name, v)
@@ -56,11 +63,11 @@ def works(name: str, says: dict, s: Skeleton, number: Callable) -> dict:
             if odd := [k for k in v if k not in ways]:
                 raise ValueError(f"{name!r}: `{word}` is how hard it works there, 1 as hard as it can, or one of {', '.join(map(repr, ways))}, several with how much of each, or (x, y), not {odd[0]!r}")
             v = [sum(number(name, m) * ways[k][i] for k, m in v.items()) for i in (0, 1)]
-        if len(v) not in (2, 3):
-            raise ValueError(f"{name!r}: `{word}`={v!r} is no way in the picture: (x, y), as long as it is hard, 1 as hard as it can")
+        if not isinstance(v, (list, tuple, np.ndarray)) or np.shape(v) not in ((2,), (3,)):
+            raise ValueError(f"{name!r}: `{word}`={v!r} is neither how hard it works there, 1 as hard as it can, nor a way in the picture, (x, y), as long as it is hard")
         for k, x in zip(("works x", "works y"), v):
             out[ANSWERS, (name, k)] += number(name, x)
     return out
 
 
-__all__ = ["ANSWERS", "FORCES", "GIVES", "LEFT", "MUCH", "WORKS", "is_answer", "is_said", "works"]
+__all__ = ["ANSWERS", "FORCES", "GIVES", "LEFT", "MUCH", "WORKS", "amount", "is_answer", "is_said", "works"]

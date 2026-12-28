@@ -18,6 +18,10 @@ from .balance import _ROWS, WAYS, Bearing, Body, Told, comes_down, edges, legs_m
 FALLS_AT = 6.1
 #: How dear it is that a way changes its speed, by `WAYS`, a second for each second: the longer a part takes to anywhere, the dearer.
 HEAVY = np.array([.020, .022, .021, .016, .012, .024, .006, .011, .020, .012, .012, .012, .012, .02, .02, .02, .02])
+#: Hips that are to gather more speed than so many legs a second for each second do that hardly at all: how dear what is more is.
+AT_ONCE = 18.0, .12
+#: How much more so of a shoulder whose arm hangs: nobody throws his arms up to keep his balance where a pose has him out of it.
+IDLE = 14.0
 #: From what share of its weight on it is dear to have the body gather speed upwards or let it down, and how dear.
 LETS_DOWN = .32, 1.6
 #: How dear it is to have an arm go out or in while it works, a length of it in a second, for the whole of a force: the legs drive, and the arms hand that on.
@@ -60,7 +64,9 @@ def _goes(body: Body, told: Told, step: float, start: np.ndarray, speed: np.ndar
     along = force / np.maximum(strong, 1e-9)[..., None]
     drives = DRIVES * np.sqrt(strong) / (body.A * 2 * step)
     drives[[0, -1]] = 0.0
-    heavy = HEAVY[ways] / step ** 2
+    heavy = np.tile(HEAVY, (n, 1))
+    heavy[:, 9:13] *= 1.0 + IDLE * np.repeat(1.0 - told.on, 2, 1)
+    heavy = heavy[:, ways] / step ** 2
 
     def look(x) -> tuple:
         """What is dear, and how that changes with the ways of the moment before, its own and the next."""
@@ -91,11 +97,13 @@ def _goes(body: Body, told: Told, step: float, start: np.ndarray, speed: np.ndar
         J[-1] += Ra[-1] @ C[-1]
         # The ways' own changes of speed.
         X = np.concatenate([begins[1][None], x, x[-1:]])[:, ways]
-        r = np.concatenate([r, heavy * (X[2:] - 2 * X[1:-1] + X[:-2])], 1)
-        eye = np.eye(m) * heavy
-        E = np.broadcast_to(eye, (n, m, m))
+        gathers = X[2:] - 2 * X[1:-1] + X[:-2]
+        much = np.abs(gathers) / step ** 2 - AT_ONCE[0]
+        more = AT_ONCE[1] / step ** 2 * ((much > 0) & (ways < 3))
+        r = np.concatenate([r, heavy * gathers + more * step ** 2 * np.sign(gathers) * np.maximum(much, 0.0)], 1)
+        E = np.eye(m) * (heavy + more)[:, None]
         J = np.concatenate([J, -2 * E * mask], 1)
-        J[-1, -m:] += (eye * mask[-1])
+        J[-1, -m:] += E[-1] * mask[-1]
         Jm = np.concatenate([Jm, E * np.concatenate([0 * mask[:1], mask[:-1]])], 1)
         Jp = np.concatenate([Jp, E * np.concatenate([mask[1:], 0 * mask[:1]])], 1)
         # How fast the arms go out and in that work.

@@ -40,6 +40,7 @@ from .draped import Drapes
 from .drawn import Drawings
 from .felt import Feels
 from .felt import body as felt_by
+from .forces import amount
 from .gaze import GAZE
 from .hands import DrawnHands
 from .hang import LOW, RISE, SHIN, THICK, Falling, Hang, Hem, Legs as Beneath, Threads
@@ -119,7 +120,7 @@ class Rig(Answers, DrawnHands, Drapes, Breathes, Stages, Feels, Sees, Rests):
         self._columns: dict = {}  # a way of bending, and the values that its parts bend by: (a chain or marks, which of them)
         self._marks: dict[str, _Hung] = {}
         self._drawn: dict[str, Mobject] = {}  # its parts that have a name
-        self.gives, self.answers = float(gives), float(answers)
+        self.gives, self.answers = float(gives), amount(answers)
         self._controls.answers = self.answers
         self.alive, self._late = float(alive), {}  # what the body does by itself, and the values in it that come after
         self._breath: tuple | None = None  # the time and how much, by which it breathes
