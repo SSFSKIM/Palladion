@@ -502,3 +502,22 @@ def test_a_copy_shows_the_drawing_of_how_it_stands_itself(pld_ir, tmp_path) -> N
     last = values(s, tmp_path, pld_ir)[-1]
     assert seen(last, g) == {"stand": 1.0, "sit": 0.0}
     assert last["copy: sit there"]["visible"] and not last["copy: stand there"]["visible"]
+
+
+@pytest.mark.parametrize("turn", (1.57, -1.57, 0.0))
+def test_a_shoe_stays_flat_from_whichever_side_it_is_seen(turn) -> None:
+    """The shin leans over it as he goes down; how short a foot is past the ankle, against the shin, doesn't count."""
+    leg = {"hips": (0, 2.6), "chest": (0, 3.6), "hip": (0, 2.5), "knee": (.03, 1.4), "foot": (0, .24), "toe": (.38, .07)}
+    g = P.Rig(joints=leg, chains={"back": "hips chest", "leg": "hips hip knee foot toe"}, sides=("leg",), profile="right")
+    sides = {f"{a} {n}": leg[n] for a in ("left", "right") for n in ("hip", "knee", "foot", "toe")} | {n: leg[n] for n in ("hips", "chest")}
+    g.drawn("front", {n: ((.15 if "left" in n else -.15) if n not in ("hips", "chest") else 0, y) for n, (_, y) in sides.items()}, turn=0)
+    g.drawn("other", {n: (-x, y) for n, (x, y) in sides.items()}, turn=-1.57)
+    for a in ("right", "left"):
+        shoe = lambda way, at=0: P.Polygon(*((at + way * x, y, 0) for x, y in ((-.1, .3), (.08, .3), (.5, .06), (.5, 0), (-.1, 0))), fill_opacity=1, stroke_width=0)  # noqa: E731
+        front = P.Polygon(*(((.15 if a == "left" else -.15) + x, y, 0) for x, y in ((-.08, .3), (.08, .3), (.12, 0), (-.12, 0))), fill_opacity=1, stroke_width=0)
+        g.add(P.Drawings({"side": shoe(1), "front": front, "other": shoe(-1)}), on=f"{a} leg", name=f"{a} shoe")
+    g.set_pose({"turn": turn, "hips": {"shift": (0, -.8)}})
+    seen = {0.0: "front", 1.57: "side", -1.57: "other"}[turn]
+    for a in ("right", "left"):
+        points = np.asarray(g[f"{a} shoe"].part._ones[seen].get_all_points() if hasattr(g[f"{a} shoe"], "part") else g._staged[f"{a} shoe"].part._ones[seen].get_all_points())[:, :2]
+        assert abs(points[:, 1].min()) < .02 and np.sum(points[:, 1] < .02) >= 3, points
