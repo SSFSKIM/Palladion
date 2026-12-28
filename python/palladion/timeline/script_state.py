@@ -656,6 +656,12 @@ _SPLIT = ("To read it here, say which plays first and which after it: put them i
           "calls, which run one after another and so changes the timing. ")
 
 
+def _as_one(item) -> bool:
+    """Whether the change of shape `item` takes the two over as one shape."""
+    ask = getattr(item, "_goes_as_one", None)
+    return ask is not None and ask()
+
+
 class _Unknown:
     """Why a handle's state at the script's line is not known: the item that left it so.
     `reads`: None where no read is known, else the kinds of read refused (`_category`: a
@@ -1116,6 +1122,11 @@ class ScriptState:
     def _made_since(self, h):
         """What a change of shape made `h` of, where it draws other parts than its own since; else None."""
         return self.makeup.last(h) if id(h) in self.worn else None
+
+    def taken_over(self, h):
+        """The object that `h` was a part of when a change of shape took it over as one shape; None: there is none."""
+        one = self._inside.get(id(h))
+        return one if one is not None and (made := self._made_since(self.made_for(one))) is not None and made.whole else None
 
     def _drawn_with(self, h, now, draws) -> list:
         """What draws each part of `h`, which a change of shape gave others than its members, with the members `now`; `draws(m)`: a member."""
@@ -2653,7 +2664,8 @@ class ScriptState:
         if d.kind == _REPLACE:
             goes_on = GoesOn(self, leaf.item, writing, leaf.began)
             worn = self._worn(leaf.item)
-            pairs = vars(leaf.item).get("_comes_out_as") or self._pairs(leaf.item, worn)
+            one = _as_one(leaf.item)
+            pairs = vars(leaf.item).get("_comes_out_as") or (None if one else self._pairs(leaf.item, worn))
             if pairs is not None:
                 self._edited(leaf.item, worn, pairs)
                 draws = [(h, self.state(h)) for h, _ in pairs if h.node is not None]
@@ -2666,6 +2678,8 @@ class ScriptState:
                                   reads=_PLACING)
             if goes_on.by is not None:
                 try:
+                    if one:
+                        raise NotKnown("what follows a value as one shape goes over into another")
                     goes_on.apply(draws)
                 except (NotKnown, _ValueUnknown, _ShadowUnavailable, DiagnosticError, NotImplementedError, TypeError, ValueError):
                     goes_on.lost()
@@ -2912,8 +2926,8 @@ class ScriptState:
         from palladion.mobject.membership import reachable
         from palladion.mobject.typeset import Typeset
 
-        source, target = item.mobjects[0], item.target_mobject
-        a = self._tree(source, gone=True)
+        source, target, one = item.mobjects[0], item.target_mobject, _as_one(item)
+        a = None if one else self._tree(source, gone=True)
         self._played_on(item, *reachable([source, target]))
         made: dict = {}
         parts = reachable([source])[1:]
@@ -2927,12 +2941,25 @@ class ScriptState:
         with settling_reads():
             now = self._worn(item)
             worn = copy_placed(now, made)
-            its, draws = self._goes_over(item, a, now, made)
-            worn = its.get(id(self.made_for(source)), (source, worn))[1]
+            if one:
+                from palladion.mobject import VGroup
+                from palladion.mobject.collection import projection
+
+                worn = projection(VGroup(), [worn]) if worn._submobjects else worn  # what comes into the object is not in what places that
+                its, draws = {id(it := self.made_for(source)): (it, worn)}, [(self.state(source), worn)]
+                had = self.makeup.last(it)
+                self.makeup.take_over(it, item, tuple(worn._submobjects), it._submobjects if had is None else self.makeup.parts(had, it._submobjects),
+                                      itself=bool(worn._has_own_points()))
+            else:
+                its, draws = self._goes_over(item, a, now, made)
+                worn = its.get(id(self.made_for(source)), (source, worn))[1]
         self._drew(item, source, worn._carriers(), True)
         for real in parts:
             if id(real) in self.vanished:
                 self._mark(real, _Unknown(item, f"leaves nothing of {real!r}", remedy=f"Read {source!r} or {target!r}. "))
+            elif one:
+                self._mark(real, _Unknown(item, f"takes {source!r} over as one shape, which has the parts of {target!r} from then on and not {real!r}",
+                                          remedy=f"Read {source!r} or {target!r}, or write `ReplacementTransform(x, y, as_one=True)` there and read the parts of y. "))
             elif id(real) not in its:
                 self._mark(real, _Unknown(item, f"leaves {real!r} as a part of {target!r} that is not told at this line",
                                           remedy=f"Read {source!r} or {target!r}. "))

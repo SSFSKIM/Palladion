@@ -339,6 +339,36 @@ def test_post_refuses_filters_and_dirty_trees(repo):
     assert r.returncode != 0 and "clean worktree" in r.stderr
 
 
+@pytest.mark.parametrize("ends", ["true", "false"])
+def test_a_job_ahead_of_others_goes_before_them_in_a_run_of_both_and_a_fault_of_it_skips_them(repo, tmp_path, ends):
+    write(repo, "ci/jobs.d/k0.toml", f"""
+        [[job]]
+        name = "draw"
+        hosts = ["a", "b"]
+        run = "date +%s%N > $PALLADION_ARTIFACTS/at"
+        groups = ["premerge"]
+        [[job]]
+        name = "other"
+        hosts = ["a"]
+        run = "true"
+        groups = ["premerge"]
+        [[job]]
+        name = "check"
+        hosts = ["a"]
+        run = "sleep 0.1; date +%s%N > $PALLADION_ARTIFACTS/at; {ends}"
+        groups = ["premerge"]
+        ahead_of = ["draw"]
+    """)
+    r, status, rd = run(repo, tmp_path, "premerge")
+    well = ends == "true"
+    assert status == {("draw", "a"): "pass" if well else "skip", ("draw", "b"): "pass", ("other", "a"): "pass",
+                      ("check", "a"): "pass" if well else "fail"}, r.stdout
+    if well:
+        assert (rd / "a/check/artifacts/at").read_text() < (rd / "a/draw/artifacts/at").read_text()
+    r, status, _ = run(repo, tmp_path / "alone", "draw")
+    assert status == {("draw", "a"): "pass", ("draw", "b"): "pass"}, r.stdout
+
+
 def test_resume_skips_nodes_that_already_passed(repo, tmp_path):
     write(repo, "ci/jobs.d/k0.toml", """
         [[job]]
@@ -361,6 +391,7 @@ def test_resume_skips_nodes_that_already_passed(repo, tmp_path):
     ('[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\ntimout = 3\n', "unknown keys"),
     ('[[job]]\nname = "x"\nhosts = ["zz"]\nrun = "true"\n', "unknown host"),
     ('[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\nneeds = ["nope"]\n', "needs unknown job"),
+    ('[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\nahead_of = ["nope"]\n', "is ahead of 'nope', no job of its hosts"),
     ('[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\nconsumes = [{job = "x", hosts = ["b"]}]\n', "does not run"),
     ('[[job]]\nname = "premerge"\nhosts = ["a"]\nrun = "true"\ngroups = ["premerge"]\n', "both a group and a job"),
     ('[[job]]\nname = "y"\nhosts = ["b"]\nrun = "true"\n[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\n'

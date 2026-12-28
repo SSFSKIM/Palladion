@@ -20,14 +20,17 @@ struct ClipColour {
   bool full = false;
   unsigned chroma_at = 0;  // 0 left, 1 in the middle, 2 upper left
 };
-/// A decoded frame: its planes' numbers, `bits` each.
+/// A decoded frame: its planes' numbers, `bits` each. Of one that holds red, green and blue (a matrix of 0) green, blue and red, as H.273 has
+/// them. `alpha`: of one that has it, over all that `bits` hold.
 struct ClipFrame {
   int width = 0, height = 0, bits = 8;
   bool half_across = true, half_down = true;  // of the colours' planes
-  std::vector<std::uint16_t> y, cb, cr;
+  std::vector<std::uint16_t> y, cb, cr, alpha;
 };
-/// Three a pixel, encoded, 0 to 1.
-std::vector<double> colours(const ClipFrame& frame, const ClipColour& colour);
+/// Three a pixel, encoded, 0 to 1. `under`: the alpha, one a pixel, that they are multiplied by as the file has them, or none.
+std::vector<double> colours(const ClipFrame& frame, const ClipColour& colour, const std::vector<double>& under = {});
+/// How bright each pixel is as the file has it, 0 at black to 1 at white: what a matte's frame says of its picture.
+std::vector<double> brightness(const ClipFrame& frame, const ClipColour& colour);
 /// The affine map, a row for each channel, that brings `got` nearest to `wanted`, both as `colours`.
 std::array<double, 12> match(const std::vector<double>& got, const std::vector<double>& wanted);
 

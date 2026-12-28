@@ -19,6 +19,7 @@
 #include "palladion/graph/neighbours.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
+#include "palladion/media/pictures.h"
 #include "palladion/render/exprnodes/package.h"
 #include "palladion/render/source/package.h"
 #include "palladion/scene/frame_program.h"
@@ -91,6 +92,7 @@ struct PackageFacts {
   std::string wears = {};                 // the first surface that wears a shader (wears_a_shader below); "": none
   bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)
   bool draws_3d = false;
+  std::vector<media::PictureFile> pictures = {};  // the files that it names for its pictures
   std::string unfinished = {};            // the first simulation that isn't worked out to its end, and how far it is; "": none
   std::string draft = {};                 // the first that is a draft (Bake.draft); "": none
   std::vector<std::int64_t> jumps = {};   // eval/watch.h
