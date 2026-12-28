@@ -631,6 +631,42 @@ TEST(ExactFormulas, AReadingThatIsNotAsSaidIsNamed) {
   other.tables[1] = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = 0, .domain_max = 2, .dims = 2, .values = {4, 0, 4, 1, 4, 5}});
   EXPECT_EQ(read_otherwise(other, all_say(S::SamplesBetween::Straight)), "");
   EXPECT_NE(read_otherwise(other, all_say(S::SamplesBetween::Nearest)), "");
+  // What eval is found to read alike, slopes too, stays its own reading; else it is written out.
+  for (const auto between : {S::SamplesBetween::Curve, S::SamplesBetween::Straight}) {
+    S::SampledFieldT f;
+    auto& axis = *f.axes.emplace_back(std::make_unique<S::FieldAxisT>());
+    axis.count = 6, axis.past = S::Spread::Pad, axis.first = 0, axis.step = .5;
+    auto& c = *f.columns.emplace_back(std::make_unique<S::ColumnT>());
+    c.name = "n", c.kind = S::ColumnKind::Number, c.width = 1, c.between = between, c.data = std::make_unique<S::ResourceRef>(0);
+    S::ColumnDataT d;
+    d.doubles = {0, 0, 1, 3, 2, 2};
+    flatbuffers::FlatBufferBuilder one, two;
+    one.Finish(S::ColumnData::Pack(one, &d)), two.Finish(S::SampledField::Pack(two, &f));
+    const auto grid = std::make_shared<const eval::GridField>(*flatbuffers::GetRoot<S::SampledField>(two.GetBufferPointer()),
+        eval::PackageResources{.bytes = [&](std::uint32_t) { return std::span<const std::uint8_t>(one.GetBufferPointer(), one.GetSize()); }, .count = 1});
+    const auto reading = std::make_shared<const eval::FieldReading>(eval::FieldReading{grid, 0, 0});
+    eval::Builder b;
+    const eval::E place[] = {b.param(0), b.constant(0)};
+    const std::array outputs{b.field(reading, 0, place).id};
+    ReadAlike alike;
+    ASSERT_EQ(read_otherwise(b.graph, all_say(between), &alike), "");
+    const WrittenOut written(b.graph, outputs, all_say(between), alike);
+    ASSERT_EQ(written.outputs.size(), 1u);
+    if (between == S::SamplesBetween::Curve) EXPECT_TRUE(alike.fields.contains(b.graph.fields.begin()->first));
+    if (!alike.fields.empty()) EXPECT_EQ(written.graph.nodes.size(), b.graph.nodes.size());
+    EXPECT_TRUE(Smoothed(written.graph, written.facts, written.outputs, 0, written.own).outputs.empty());
+    std::string error;
+    const auto program = eval::Program::compile(written.graph, written.outputs, 2, error, written.facts);
+    ASSERT_TRUE(program) << error;
+    for (double x = -.3; x < 3; x += .17) {
+      eval::Dual got;
+      program->evaluate({.time = 0, .params = std::array{x, 0.}}, std::span(&got, 1));
+      const double k = std::clamp(std::floor(x / .5), 0., 4.);
+      const bool out = x < 0 || x > 2.5;
+      if (between == S::SamplesBetween::Straight) EXPECT_NEAR(got.d[0], out ? 0 : (d.doubles[std::size_t(k) + 1] - d.doubles[std::size_t(k)]) / .5, 1e-9) << x;
+      else EXPECT_NEAR(got.v, by_the_page(x / .5, 6, [&](double i) { return d.doubles[std::size_t(i)]; }), 1e-9) << x;
+    }
+  }
 }
 
 // However small the numbers are, and in a loop.
