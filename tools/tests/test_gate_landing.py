@@ -290,6 +290,18 @@ while [ ! -e ~/go ]; do sleep .1; done; exit 1'''
                       "FAILED python/t.py::test_a"], "".join(said)
 
 
+@pytest.mark.parametrize("line, is_one", [
+    ("FAILED: [code=1] tests/reference/scene/CMakeFiles/pld_reference_scene.dir/world.cpp.o ", True),
+    ("../../tests/reference/scene/world.cpp:696:24: error: variable has incomplete type 'std::exception_ptr'", True),
+    ("a.cpp:1:10: fatal error: 'b.h' file not found", True),
+    ("../../tests/reference/scene/tree.h:108:130: warning: missing field 'on' initializer", False),
+    ("[1642/2677] Building CXX object cpp/render/loop/CMakeFiles/pld_loop_engine.dir/src/engine.cpp.o", False),
+])
+def test_a_build_s_faults_are_said_as_they_come(line, is_one):
+    """A build goes on past the first, so its end is an hour after it on some machines."""
+    assert bool(gate_lib().FAULT_RE.search(line)) is is_one
+
+
 @pytest.mark.parametrize("workers", [[], ["-n", "2"]])
 def test_pytest_names_a_failure_as_it_comes_in_a_gate_job(tmp_path, workers):
     """The root conftest's line, in a copy of it beside a few tests, is one the gate says at once."""
@@ -381,8 +393,8 @@ def test_the_real_configuration_halves_gpu_smoke_and_orders_every_role():
     order = lib.run_order(cfg, ns)
     mac = [j for j, h in order if h == "mac"]
     assert set(mac[:mac.index("unit-sanitize")]) >= {"build", "unit", "gpu-smoke", "loop-check", "replay"}
-    for h in ("mac", "l4"):  # pictures before any suite
-        assert next(j for j, x in order if x == h) == "first-pictures"
+    # pictures before any suite, and on the mini the making of every pipeline before them
+    assert mac[:2] == ["pipelines", "first-pictures"] and next(j for j, h in order if h == "l4") == "first-pictures"
     # every GPU program is of one half, and neither has much more than the other to do
     w, default = shard.ctest_weights("release")
     gpu = [k for k in w if k.endswith("_gpu_test")]
