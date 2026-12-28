@@ -747,8 +747,9 @@ GlossAsked asksNothing() {
     GlossAsked o = {};
     return o;
 }
-// How much of its gloss the fitted lobe keeps, by the highlight's width: what is polished mirrors a lamp as it is, and the lobe has that.
-float fittedShare(float width) { return 1.0 - smoothstep(0.004, 0.008, width); }
+// How much of a lamp's gloss the fitted lobe keeps, by the highlight's width and by how much of the lobe the lamp holds: what is polished
+// mirrors a lamp as it is, which the lobe has; the glow beside that it has not, but for the most polished, whose glow none sees.
+float fittedShare(float width, float held) { return max(1.0 - smoothstep(0.004, 0.008, width), (1.0 - smoothstep(0.015, 0.03, width)) * smoothstep(0.1, 0.5, held)); }
 
 // A rectangle of even luminance, one-sided (light leaves it against cross(x, y)) or two-sided.
 //   Diffuse: exact.
@@ -787,7 +788,7 @@ LampLight rectangleLight(Scattering s, Lobe lobe, float3 middle, float3 x, float
     o.mirrored = mirrored * lobe.bounces;
 #ifndef LAMPS_FITTED  // a kernel that asks how bright a lamp is about, or of what a mirror shows, doesn't need the rest
     // The fitted lobe has what is polished; the rest is walked, where it would be seen beside the matte part.
-    const float fitted = fittedShare(s.width);
+    const float fitted = fittedShare(s.width, flux.z);
     if (fitted < 1.0 && lobe.whole > 0.0) {
         asked.c = c, asked.x = x, asked.y = y, asked.h = h, asked.way = wayInLobe(lobe, flux), asked.held = flux.z, asked.disc = false;
         const float dark = kGlossDark / max(max(luminance.r, max(luminance.g, luminance.b)), 1e-9);
@@ -930,7 +931,7 @@ LampLight ballLight(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel, inout Glo
         const float over = lobeOverBall(lobe, ball, wide, w, fills);
         const float3 lobes = lobeFresnel(s, lobe, w, fills) * over;
 #ifndef LAMPS_FITTED
-        const float fitted = fittedShare(s.width);
+        const float fitted = fittedShare(s.width, fills);
         if (fitted < 1.0 && lobe.whole > 0.0) {  // as a rectangle's, over the disc of ways to it
             const float3 a = normalize(abs(l.x) < 0.7 ? float3(0.0, l.z, -l.y) : float3(-l.z, 0.0, l.x));
             asked.c = l * cosine, asked.x = a * sine, asked.y = cross(l, a) * sine, asked.disc = true;
