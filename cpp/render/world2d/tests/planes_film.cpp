@@ -1,7 +1,9 @@
 // A film's frames in the world as engine.world2d lays them, beside what the lens's own points see: a picture through one point of
 // the lens is sharp, and the camera's is their mean. A real film so has a picture to be judged by.
 //   pld-world2d-film PACKAGE DIR WIDTHxHEIGHT POINTS FRAME...
+//   pld-world2d-film PACKAGE - WIDTHxHEIGHT LAPS FRAME...
 // Each frame is drawn at one instant, its layers in the world alone: DIR/FRAME.ppm, and with POINTS over 0 DIR/FRAME-exact.ppm.
+// Or what the passes take of the GPU's time, the least of so many laps, with half a frame's shutter: on a machine of its own.
 // PLD_WORLD_ROOM as the tests have it.
 #include <cstdio>
 #include <filesystem>
@@ -60,7 +62,8 @@ int run(int argc, char** argv) {
   ir::Diagnostics said;
   const auto opened = scene::OpenedScene::open(bytes, said);
   if (!opened) return std::fprintf(stderr, "%s\n", kit::messages(said).c_str()), 1;
-  std::filesystem::create_directories(argv[2]);
+  const bool times = argv[2] == std::string("-");
+  if (!times) std::filesystem::create_directories(argv[2]);
   Stage stage;
   stage.resources = [&](const ir::Hash& h) {
     if (const auto r = opened->evaluator().resource(h)) return r.value();
@@ -68,13 +71,28 @@ int run(int argc, char** argv) {
   };
   for (int k = 5; k < argc; ++k) {
     scene::Worker worker(opened);
-    const Frame whole = worker.describe(std::stoll(argv[k]), {1, 360}, said, true);
+    const Frame whole = worker.describe(std::stoll(argv[k]), {times ? 16u : 1u, times ? 180u : 360u}, said, true);
     if (!whole) return std::fprintf(stderr, "%s\n", kit::messages(said).c_str()), 1;
     auto d = std::make_shared<scene::FrameDescription>(*whole);  // without what is done to the finished picture
     d->effects.clear(), d->finish = nullptr;
     scene::seal(*d);
     const std::string to = std::string(argv[2]) + "/" + argv[k];
     stage.forget();
+    if (times) {
+      std::map<std::string, double> best;
+      stage.draw(d, width, height);
+      for (int lap = 0; lap < points; ++lap) {
+        stage.draw(d, width, height, false, true);
+        std::map<std::string, double> now;
+        for (const auto& [pass, us] : stage.times) now[pass.substr(pass.rfind('.', pass.rfind('.') - 1) + 1)] += us;
+        for (const auto& [pass, us] : now) best[pass] = best.contains(pass) ? std::min(best[pass], us) : us;
+      }
+      std::printf("frame %s, %d lines, us:", argv[k], height);
+      for (const auto& [pass, us] : best)
+        if (us >= 20) std::printf(" %s %.0f", pass.c_str(), us);
+      std::printf("\n"), std::fflush(stdout);
+      continue;
+    }
     write(to + ".ppm", stage.draw(d, width, height));
     if (!points) continue;
     Picture mean;
