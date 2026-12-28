@@ -12,6 +12,9 @@ case "$(uname -s)" in
   *) echo "Palladion needs macOS or Linux" >&2; exit 1 ;;
 esac
 
+# A machine Palladion has no build for is refused before anything is installed.
+tools/env --platform >/dev/null
+
 # Ubuntu's rustup puts the proxies on both bash and zsh's PATH without
 # editing shell startup files. Respect an existing user install too.
 export PATH="$PATH:$HOME/.cargo/bin"
