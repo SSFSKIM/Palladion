@@ -149,7 +149,7 @@ def main():
                 to = np.array((at.x, at.y, at.z), np.float32) - place
                 d2 = (to ** 2).sum(2)
                 cos, fall = (normal * to).sum(2) / np.sqrt(d2), 1 / d2
-            face = np.maximum(cos, 0) if not body or o.facing == "cos" or at.far else np.maximum(.35 + .65 * cos, 0) if form else .5 + .5 * cos
+            face = np.maximum(cos, 0) if not body or o.facing == "cos" or at.far and not o.flame else np.maximum(.35 + .65 * cos, 0) if form else .5 + .5 * cos
             x = lamp["strength"] * face * fall  # near: the square of the distance at which it is half as strong
             held = x if at.far else x / (1 + x)
             if o.flame and not at.far:

@@ -210,7 +210,8 @@ TEST_F(LightGpu, WhatStandsInTheWayThrowsItsShadow) {
           const Place c = light_at(w, *wall.lit, {0, -1, 0}, {(x + .5 - kWide / 2.) * kPx * .3, 6, (kHigh / 2. - y - .5) * kPx * .3 + 1.5}, boards);
           for (std::size_t k = 0; k < 3; ++k) want(x, y)[k] = float(c[k]);
         }
-      near(name + ", " + std::to_string(way), stage->draw(lit_world({wall}, w), kWide, kHigh), want, .6, 6);
+      // Edges sharper than a pixel's, all of them: a parabola's instead of a disc's, a tenth of what the edge steps by at the most.
+      near(name + ", " + std::to_string(way), stage->draw(lit_world({wall}, w), kWide, kHigh), want, .3, 12);
     }
 }
 

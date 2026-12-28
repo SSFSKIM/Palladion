@@ -132,4 +132,4 @@
 # 87: light that drawn things give: FormPaint.wide and WideLight.
 #     And lamps in a drawn world: Composition.world_light (WorldLight) and Node.lit (Lit).
 version = 87
-fingerprint = "2da9be6175b50dc57deaf5dc53b4da759285ea118fd2d4ff920cc06e3a054a33"
+fingerprint = "c117adb90ff33110f20d5c744f556ae1f990e07b1ae8a5d7373737b88f6d6a6b"

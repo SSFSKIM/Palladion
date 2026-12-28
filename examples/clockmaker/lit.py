@@ -1,6 +1,6 @@
 """The clockmaker's room lit by the engine (C4): its plain drawings by day (day.py), a lamp where the flame burns and a moon through the window. No light is painted.
 
-    python3 lit.py [--directed] [--flame 1] [--day] ...      --directed: the helpers beside the two; --day: no lamp; the rest is palladion's
+    python3 lit.py [--directed] [--flame 1] [--no-shadows] [--day] ...      --directed: the helpers beside the two; --day: no lamp; the rest is palladion's
 """
 import sys
 from pathlib import Path
@@ -16,10 +16,10 @@ import day as D  # noqa: E402
 import scene as S  # noqa: E402
 from scene import BENCH, EYE, FLAT, LAMP, shown  # noqa: E402
 
-WARM, MOON, REST = "#ffbf7c", shown(np.array((.24, .36, .82))), np.array((.020, .032, .085))
+WARM, MOON, BLUE, REST = "#ffbf7c", shown(np.array((.24, .36, .82))), shown(np.array((.10, .25, 1.0))), np.array((.020, .032, .085))
 
 
-def room(strength=1.0, directed=False, day=False):
+def room(strength=1.0, directed=False, day=False, shadows=True):
     scene = P.Scene(fps=24, background="#05060c", fill_light=1)
     camera = scene.camera
     camera.set(fov=48 * P.DEGREES)
@@ -55,15 +55,16 @@ def room(strength=1.0, directed=False, day=False):
     scene.add(halo, foot, flame, chimney, out["cup"], moth, out["post"])
     if not day:
         scene.core.fill_color = tuple(int(shown(REST)[k:k + 2], 16) / 255 for k in (1, 3, 5))
-        said = dict(color=WARM, strength=strength)
-        moon = P.Lamp(direction=(-.5, 1, -1.25), color=MOON, strength=1.6)
+        said = dict(color=WARM, strength=strength, radius=.045)
+        moon = P.Lamp(direction=(-.5, 1, -1.25), color=BLUE if directed else MOON, strength=1.6, angular_size=.012, casts_shadows=shadows)
         if directed:
             cat, front, back, left, window = (out[n] for n in ("cat", "bench front", "back", "left", "window"))
-            scene.add(P.Lamp(flame, reach=1.7, exclude=cat, **said), moon, P.Lamp(flame, reach=1.7, only=[cat, front], casts_shadows=False, **said),
+            scene.add(P.Lamp(flame, reach=1.7, exclude=cat, casts_shadows=shadows, **said), moon, P.Lamp(flame, reach=1.7, only=[cat, front], casts_shadows=False, **said),
                       P.Lamp((0, 0), reach=.95, only=[back, left, window], casts_shadows=False, **said).stand_on(floor, at=(-1.5, 5.9), above=1.35),
+                      P.Lamp(direction=(.3, .2, 1), color=WARM, strength=.045, only=front, casts_shadows=False),
                       P.Lamp(direction=(-.35, 1, -1.5), color="#89bcff", strength=1.9, only=cat, casts_shadows=False))
         else:
-            scene.add(P.Lamp(flame, reach=1.7, **said), moon)
+            scene.add(P.Lamp(flame, reach=1.7, casts_shadows=shadows, **said), moon)
     camera.set(focus=flame, aperture=.085, bloom=1, bloom_from=1, halation=.6, grain=1, contrast=1.08, saturation=1.05, tint_darks="#28407a", tint=.06)
     go = camera.animate(run_time=8).travel(1.35, aside=.62, up=-.12)
     scene.play(go, camera.animate(run_time=2.6).set(focus=7.2).at(go.start + 3.4))
@@ -71,4 +72,4 @@ def room(strength=1.0, directed=False, day=False):
 
 
 if __name__ == "__main__":
-    P.run(room(float(D.arg("--flame", 1)), D.flag("--directed"), D.flag("--day")))
+    P.run(room(float(D.arg("--flame", 1)), D.flag("--directed"), D.flag("--day"), not D.flag("--no-shadows")))
