@@ -48,7 +48,16 @@
 | up to 10 s long | 38 | **78** | 43 | 14 | 2 | 9 | 25 |
 | 11 to 120 s | 41 | **251** | 183 | 52 | 8 | 10 | 1 |
 
-- The slowest are two: 1,652 ms, of which 1,397 are its script, and 1,225 with a thousand bands over each other, which take 528 to draw.
+The same lesson-length shots **on the Mac mini** (M2 Pro, the mini to itself, the 52nd's line at 433cf2562a; the 41 of 43 that have a colour to change; medians):
+
+| | picture | script | compile | build | frame | under 0.1 s |
+|---|---:|---:|---:|---:|---:|---:|
+| `palladion preview`, a ready process | **131** | 70 | 28 | 4 | 7 | 10 |
+| a fresh Python instead | 394 | 228 | 35 | 4 | 12 | 0 |
+
+- Half of them lie between 100 and 160 ms, the slowest takes 615. The script is the half that is left, and no single cost in it stands out.
+- *Classroom* took 403 ms there, where the 50th had 135: its copy for the one frame was stopped after a second, and the picture was the whole build's. Since the 54th such a copy is waited for. Why it took over a second on the Mac isn't known yet.
+- On the L4 the slowest are two: 1,652 ms, of which 1,397 are its script, and 1,225 with a thousand bands over each other, which take 528 to draw.
 - **#1074** (some twenty small savings, no package changed): the script of 43 of these lessons 82.6 → 72.3 ms on palladion-cpu, a mean ratio of 0.886.
 - **An edit that moves the lines** costs more than one that changes a colour, since what is kept by its place in the file is not found again. The lessons' scripts on palladion-cpu, before and with #1050, means in ms: 96 → 87 where the lines stay, 123 → 82 where they move. `edit_preview.py --moved` times every scene that way.
 
@@ -84,6 +93,9 @@ The whole wait, from the save to the picture, on a quiet L4 host in the 53rd (4d
 | the other 15, medians | 463 | 60 | 53 | 38 | 23 | 169 |
 
 - The order of size is the scripts, then the bake, then the frame, 150 to 680 ms where a lesson's is 10. 3d-light takes the bake for the one frame alone, and leaves out what a colour doesn't change (the 55th).
+- **On an L4 most of a frame's time is the card waking up.** After a pause of seconds its clock is low, and the same passes take 150 to 360 ms where they take 4 to 19 at full speed. On the Mac a pause costs some 13 ms. So the column "frame" says little about the work, and nothing about the owner's machine.
+- **What a large scene's frame asked for twice is kept now** (#1184, the 55th): the pipelines of its own shaders and lights, the package's file that the daemon had just written and read back whole, and a count over all that changes for each stretch of light. The daemon's whole request on a shared L4, old and new by turns, medians in ms: hub_gear 158 → 94, container_port 219 → 124, reading_room 479 → 334, saddle 397 → 320; no difference above the noise for classroom, gearbox and lens_aperture.
+- **Later films by agents mark their slow functions themselves.** Of the eleven that run of the wide set (`perf/c11/wide/1`), ten use `@P.cached`. The script of a later run takes 0.02 to 1.8 s where the first took up to 42, in all but one (`drawn_and_strange`, 5.3 s, three functions that the run names). So keeping every slow function without a mark, which would have to trust more than it can see, would gain little: still set aside.
 - A new daemon's first look at such a shot takes 1 to 26 s, most of it the script and functions that `@P.cached` keeps afterwards.
 
 **What authors ask for is mostly not `--at`.** Of 202 runs that agents started to look at shots of theirs (23 to 26 December, counted in their transcripts), 93 asked for `--strip A-B`, mostly with `--lint`, 40 for `--at`, 39 for `--storyboard` and 5 for a sheet alone. Only 18 went through `palladion preview`, all of them `--at`; the others were `python3 scene.py`. And an agent sees nothing before the command ends. So these are the waits that count next. Eight lesson-length shots on a quiet L4 host (the 51st's line, medians of 3, then of the eight, start of the command to its end, in ms):
