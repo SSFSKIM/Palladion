@@ -675,6 +675,7 @@ loop::Engine& LoopRequest::engine() {
 }
 
 bool LoopRequest::let_go() {
+  let_go_of_bakes();
   bool left = false;
   g.presence.alone([&] {
     if (!empty(g)) end_daemon(q, "the frame loop did not settle; the daemon ends");

@@ -413,6 +413,14 @@ Progress Runner::run(List& list, gpu::Device* card, const Stop& stop, std::uint3
       list.add(e);
     });
   };
+  const auto keep = [&] {
+    const auto began = Clock::now();
+    Bytes state = solver_->keep();
+    // Hashed and written too, beside the steps: some half a gigabyte a second.
+    unkept_ = 0, keeping_ = std::chrono::duration<double>(Clock::now() - began).count() + double(state.size()) / 5e8;
+    return state;
+  };
+  const auto worth = [&] { return !stays_ || unkept_ >= 10 * keeping_; };
   std::uint32_t still = out.reached == 0 ? 0 : still_at(out.reached), since = 0;
   bool kept_here = out.reached > 0 && list.find(names_.names[std::size_t(end)])->kept_size;
   for (std::uint32_t n = out.reached; n <= last; ++n) {
@@ -430,10 +438,11 @@ Progress Runner::run(List& list, gpu::Device* card, const Stop& stop, std::uint3
     }
     at_ = n;
     e.measures.seconds = std::chrono::duration<double>(Clock::now() - began).count();
+    unkept_ += e.measures.seconds;
     const bool same = n > plan_.settle && std::all_of(blocks.begin(), blocks.end(), [](const Block& b) { return b.same; });
     still = same && rested(n) ? still + 1 : 0;
     Bytes state;
-    if (!asleep && (++since >= often || n == last)) state = solver_->keep(), since = 0;
+    if (!asleep && ((++since >= often && worth()) || n == last)) state = keep(), since = 0;
     kept_here = !state.empty();
     note(std::move(e), std::move(blocks), std::move(state));
     ++out.worked_out, out.slept += asleep;
@@ -441,9 +450,9 @@ Progress Runner::run(List& list, gpu::Device* card, const Stop& stop, std::uint3
   }
   behind.wait();
   // Who goes on in another process begins here.
-  if (out.worked_out && !kept_here) {
+  if (out.worked_out && !kept_here && worth()) {
     Entry e = *list.find(names_.names[out.reached - 1]);
-    const Bytes state = solver_->keep();
+    const Bytes state = keep();
     e.kept = store_.put(state), e.kept_size = state.size();
     list.add(e);
   }
