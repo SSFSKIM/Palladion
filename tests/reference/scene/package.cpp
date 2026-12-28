@@ -1508,6 +1508,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         if (!eval::opacity_shows(shown.opacity * (drawn ? shown[PropertyId::StrokeOpacity][0] : 1))) break;
         if (grouped[i]) refuse("lines in a group that shows as one picture");
         else if (lines.casts_shadows()) refuse("lines in space that cast shadows");
+        else if (lines.glow() != schema::LineGlow::None) refuse("lines in space that glow");
         else if (!drawn && says(node, i, scene, PropertyId::BaseColor) && largest(vec(shown[PropertyId::BaseColor])) > 0) refuse("lines in space that lamps light");
         else {
           lined.push_back(i);

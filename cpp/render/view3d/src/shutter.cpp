@@ -20,6 +20,7 @@
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/composite_step.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/view.h"
@@ -1380,6 +1381,8 @@ ShutterRefuses shutter_refuses(const scene::FrameDescription& d, U width, U heig
   if (d.scene3->draw_count + d.scene3->cards.size() > kCodedDraws) return ShutterRefuses::Many;
   // In the air the views have the cards, drawn from their paths.
   if (scene::moving_steps(d) > 1 && !d.scene3->densities.empty() && std::ranges::any_of(d.scene3->cards, card_as_picture)) return ShutterRefuses::Air;
+  // What the air takes of the light round lines is known where that light lies in it (air.slang), and not yet of its picture (lines_glow.slang).
+  if (scene::moving_steps(d) > 1 && !d.scene3->densities.empty() && halos_of(d)) return ShutterRefuses::AirGlow;
   const U margin = most_margin(height);
   // Every pixel may be listed then, 256 to a group of one dispatch.
   if (d.overlay.size() > 1 && Address(width) * height > Address(65535) * 256) return ShutterRefuses::LargeUnder2d;

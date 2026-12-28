@@ -2405,8 +2405,7 @@ TEST(InSteps, SaysWhatInTheSceneAsksForEveryStep) {
   };
   const auto moves = [](eval::test::Package& p, std::uint32_t node) { p.tween(node, P::Translation, p.t().root, constant({0, 0, 0}), constant({9, 0, 0})); };
   const auto told = [&](const Made& make, const With& with) {
-    eval::test::Package p;
-    p.t().root = p.frames(60);
+    eval::test::Rows p;
     p.base(p.camera(), P::Translation, constant({0, 0, 10}));
     make(p);
     const auto package = eval::test::build(p);
@@ -2480,6 +2479,20 @@ TEST(InSteps, SaysWhatInTheSceneAsksForEveryStep) {
     one([&](auto& p) { ball(p), card(p, true); }, "", {});
     one([&](auto& p) { ball(p), fog(p), card(p, true); }, outlined, {"the `Group` (scene.py:9)"});
     one([&](auto& p) { p.mesh(0), fog(p), card(p, true); }, "", {});  // where all of it rests
+  }
+  {
+    SCOPED_TRACE("a line that glows");
+    const auto line = [&](eval::test::Package& p, bool glows) {
+      auto& rows = static_cast<eval::test::Rows&>(p);
+      const auto table = rows.table(3);
+      rows.constants(table, "at", eval::test::Kind::Place, 3, {-1, 0, 1, 0, 1, 1, 1, 0, 1});
+      const auto drawn = from(p, rows.lines(table, 0), 23);
+      p.base(drawn, P::Emission, constant({4, 2, 1})), p.base(drawn, P::StrokeWidth, constant({.02}));
+      if (glows) rows.of_lines(drawn).glow = schema::LineGlow::Own, p.base(drawn, P::GlowSize, constant({.5})), p.base(drawn, P::GlowStrength, constant({1}));
+    };
+    one([&](auto& p) { ball(p), line(p, true); }, "", {});
+    one([&](auto& p) { ball(p), fog(p), line(p, false); }, "", {});
+    one([&](auto& p) { ball(p), fog(p), line(p, true); }, "lines glow in the air of a frame that moves", {"the `Lines` (scene.py:23)"});
   }
   {
     SCOPED_TRACE("a cut that moves in what it cuts");

@@ -143,5 +143,6 @@
 #     And a part of an open sea: LiquidSolver.sea (LiquidSea).
 #     And smoke that comes out in patches: Vent.patches.
 #     And heaps, sand and snow and mud: LiquidSolver.heap (HeapStuff), and where the pattern of a mesh that bends lies: ShapeMesh.owns.
+#     A line's own glow: Lines.glow (LineGlow), GlowColor, GlowSize and GlowStrength.
 version = 87
-fingerprint = "e7e017b2c1783167c770a70184f91762ade6ad71f7b329d9752c6abb7747d52b"
+fingerprint = "6eb992031f063c1e71fc9f85dc2d26ab606b9055d0b4cf33f306bd3217a442bf"

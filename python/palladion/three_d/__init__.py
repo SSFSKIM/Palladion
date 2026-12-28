@@ -25,11 +25,12 @@ from .shards import Shards
 from .sky import ClearSky, SkyPicture
 from .smoke import Smoke
 from .solids import Arrow3D, Box, Cone, Cube, Cylinder, Dot3D, Extrusion, Line3D, Prism, SolidOfRevolution, Sphere, Torus
+from .sparks import Sparks
 from .surface import ParametricSurface, SurfaceLines
 from .tap import Tap
 
 __all__ = ["Camera", "frame_of", "Mesh", "Model", "ParametricSurface", "SurfaceLines", "Sphere", "Dot3D", "Box", "Cube", "Prism", "Cylinder", "Cone", "Torus", "Line3D", "Extrusion",
            "SolidOfRevolution", "Arrow3D", "Curve3D", "HalfSpace", "Mark", "ThreeDAxes", "Polyhedron", "Tetrahedron", "Octahedron", "Dodecahedron",
            "Icosahedron", "ConvexHull3D", "Copies", "Cloud", "Clouds", "Puffs", "ClearSky", "SkyPicture", "Halo", "Haze", "LightCone", "LightShaft", "PointSource",
-           "ShaderVolume", "Clear", "measured_exposure", "Cloth", "Fabric", "Wind", "Smoke", "Liquid", "Heap", "Tap",
+           "Sparks", "ShaderVolume", "Clear", "measured_exposure", "Cloth", "Fabric", "Wind", "Smoke", "Liquid", "Heap", "Tap",
            "Loose", "Shards", "Hinge", "Tether", "Rope"]

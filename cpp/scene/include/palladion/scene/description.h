@@ -1051,6 +1051,11 @@ struct Lines {
   float width = 0;      // over 0; its StrokeScale is in it
   float most_smear = 0; // in its own widths; 0: no end
   float blur = 1;       // the share of the shutter that it is seen for
+  /// Its glow, None where that gives nothing: whoever asks for a picture of the glows asks for lines that have one. The rest is 0 then.
+  schema::LineGlow glow = schema::LineGlow::None;
+  Vec3 glow_color{};      // where it is Stated: linear, as `color` is
+  float glow_size = 0;    // over 0, and counted as `width` is
+  float glow_strength = 0;  // over 0
   std::vector<Pose> pose;  // per shutter step, or one
   std::vector<Vec2> part;  // the share of every line that is there, from and to; per shutter step, or one
   std::shared_ptr<const Copied> copied;  // null: drawn once
@@ -1185,7 +1190,7 @@ struct Scene3 {
   /// shown as it is.
   bool develops() const {
     const auto needs = [](const auto& a) { return a.domain == schema::RadiometricDomain::SceneReferred || !a.covers; };
-    return std::any_of(densities.begin(), densities.end(), needs) || std::any_of(lines.begin(), lines.end(), needs);
+    return std::any_of(densities.begin(), densities.end(), needs) || std::any_of(lines.begin(), lines.end(), [&](const auto& l) { return needs(l) || l.glow != schema::LineGlow::None; });
   }
   void add(std::shared_ptr<const Run3> run) {
     const std::uint32_t first = draw_count;

@@ -385,7 +385,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
 #ifdef VIEW_AIR
     // As see_through.slang's keepSeen.
     AirHead* air = (AirHead*)(gScene.step + 1);
-    const AirSum before = airSum(air, float2(p) + 0.5, airDistance(air, z));
+    const AirSum before = airSum(air, float2(p) + 0.5, airDistance(air, z), true, float4(airLean(air, z, dp.slope), 0.0, 0.0));
     if (displayReferred(key >> 16)) straight = airOnShown(air, before).over(straight);
     else {
         const AirFragment a = throughFragment(airOver(before), straight, h2f(alpha));
@@ -445,7 +445,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("body", (here.parent / "package" / "palladion" / "body.slang").read_text())
     for name in ("developed", "air_meets"):
         emit(name, replace((here / f"{name}.slang").read_text(), '#include "../common/', '#include "'))
-    for name in ("its_own", "lines_laid", "lines_over"):
+    for name in ("its_own", "lines_laid", "lines_over", "lines_halo.h"):
         emit(name, (here / f"{name}.slang").read_text())
     airy = ids + "#define VIEW_AIR\n#define VIEW_RESOLVE\n"
     emit("view_shade_air", airy + shallow)

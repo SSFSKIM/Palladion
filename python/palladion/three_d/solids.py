@@ -480,7 +480,7 @@ class Line3D(LineHandle, _Rod):
 
     With `stroke_width=4` in its place it is drawn as a line, as `Curve3D` draws one: in its `color` as that is written, or as light
     of its own by `emission=`, as wide on the screen wherever it stands, with no lamp on it and no shadow of it; and `blend=`,
-    `motion_blur=`, `smears=` and `cap_style=` are as there.
+    `motion_blur=`, `smears=`, `cap_style=` and `glow=` are as there.
 
     Its ends may follow what moves: `Line3D(a.live.get_center(), b.live.get_center())`. `Create` draws it on."""
 

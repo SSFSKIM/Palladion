@@ -947,7 +947,7 @@ void put_instant(const scene::FrameDescription& d, const AirPicture& p, const In
   const double half = std::tan(double(at.lens.vertical_fov) / 2);
   abi::AirHead head{n, U(bodies.size() + std::size_t(std::ranges::count_if(order, &Density::covers))), tiles(p.width), tiles(p.height),
                     {float(2. / p.width), float(-2. / p.height)}, {float(-1 - e.moved[0]), float(1 - e.moved[1])}, {depth[0], depth[1]}, {0, 0},
-                    e.perspective, own, look, products, table, 0, 0, 0};
+                    e.perspective, own, look, products, table, 0, 0, 0, p.lines ? halos_of(d) : 0, 2 * U(bodies.size()), {}};  // view.cpp's put_table
   if (e.perspective) head.half[0] = float(half * p.width / (p.height - 2 * p.margin)), head.half[1] = float(half * p.height / (p.height - 2 * p.margin));
   if (e.perspective && at.lens.aperture > 0 && at.lens.focus > 0)
     head.kr = float((p.height - 2 * p.margin) / 2. / half * double(at.lens.aperture) / 2), head.focus = 1 / at.lens.focus;
@@ -1264,6 +1264,7 @@ AirTiles air_tiles(const scene::FrameDescription& d, const AirPicture& p, U step
     (walked[t] ? out.bodies : has[t] ? out.some : out.none).push_back(y * columns + x);
   };
   if (p.lines && !d.scene3->lines.empty()) has.assign(has.size(), true);  // where they are is known on the GPU alone
+  if (p.lines && halos_of(d)) walked.assign(walked.size(), true);         // and so is the light round them, which the same kernels ask for as they do for bodies
   if (among.empty())
     for (U y = 0; y < rows; ++y)
       for (U x = 0; x < columns; ++x) put(x, y);
