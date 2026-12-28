@@ -211,3 +211,29 @@ From `science-animation`'s shots, 2026-12-25. Times are an L40S's; an L4 takes t
 - A glow over the whole picture costs at most 0.05 ms sharp and 0.3 blurred at 1080p on an L4. (2026-12-25: the first layer .31, each further one .05; a lamp .12; a frame has .68 without. What the first one pays is the long way that its tiles take, four samples read and four pictures written. *Later, expected −.25:* where a frame has neither glass nor blur, the finish asks the air itself.)
 - A solid's edge, a pane and a card that pass slowly through a marched body show no jump from frame to frame.
 - The four scenes above, written by an author who has read only the guide, look right without tuning.
+
+## What is open
+
+*As of 2026-12-28, when new work paused. In the order in which it is worth taking up; each with what it brings.*
+
+**On branches, each with a draft pull request that says how far it is**
+- `c12/kept-walks`: a drifting sky, or a camera that goes by it, reads its walk from a moment that was walked before. 38 to 82 ms a frame on an L4 at 1080p are to become a few.
+- `c12/smoke`: the gas of a simulation (`P.Smoke`), through the same place for marched bodies.
+- `c12/air-one-view`: the air over one view of the shutter in place of two (`c12/one-view-54` is what it stands on). To be joined with both newest heads first.
+- `c12/lit-in-air` (`C12-cards`): cards that are read as pictures, in a frame with something in its air: knots for each tile and card. Until then such a frame takes eight steps. Lines in space the same way: `c12/air-lines` (`incremental-animation`).
+
+**The picture**
+1. *What gave our skies away to fresh eyes* (the clouds' ledger, last page): detail on the face and not on the outline; flat dark bases at one height; shreds, veils and a second layer; whites that are white. Then stratus, cirrus and fog as kinds, and "overcast".
+2. *One air for sky, light and distance.* The clear sky's light by direction in the walk of clouds and mist, from the tables that the sky, the blue of far things and a planet's rim have, with one check against measured radiance at noon, late afternoon, sunset and the blue hour. `air_light.py` of the clouds' study is the definition.
+3. *Light that meets the air on its way.* Solids that shade a haze that shines (shafts between trees, a post in a cone), clouds that shade a haze, mist lit by the lamps near it, clouds lit by what the ground sends on. A coarse grid of the air's light, asked by all kinds, does all four.
+4. *Through glass and in mirrors:* the air at a read's own moment behind a pane (a small light that crosses there stands twice now), and clouds' shadows in what a mirror shows.
+5. Balls and ellipsoids of glass and of matter by a formula; no bands in dark gradients on 8 bits.
+
+**Speed**
+1. An author's volume is walked for the whole shutter by 1 to 8 walks; the walk itself is what costs (316 ms for one picture of the science film's body). Which steps share one is by parallax alone: a formula that draws by the ray's direction and not by a place, in a thin box that a quick camera goes by, is dragged along with its box (`served_by_one`, `kWithoutPlace`). Rare, and the cure, to know which of the ray's numbers a formula reads, is `C12-package-shaders`'.
+2. The air's answer by a kernel of its own where only it is needed, so that surfaces with authors' shaders don't each carry it.
+3. `engine.air.over` where something marched fills the picture (an author's fog, a sky): 40 to 56 ms of a frame of the river film at 1080p on an L4. A tile with a body asks for every pixel, as a body is taken to change from pixel to pixel (`AirShutter`'s `needs_`, soft 1): one walked at a quarter of the picture is as smooth as its texels. And a third set of places along the distance (`air_over.slang`, `nodesOff`): where the air is straight between two distances, no pixel asks it itself.
+4. What a read of the shutter lays over its texels holds 17 vectors a pixel, 10 of them for what is shown as it is, which most frames have none of: a constant of the pipeline like `kLines` leaves that out, code and registers.
+5. Sparse forms for clouds; cells of their light by their size in the picture.
+
+**On a Mac** a frame with something moving still takes whole steps: `engine.shutter`'s implementations are Vulkan's. Nobody has run the clouds' newest kernels there.
