@@ -20,7 +20,7 @@ struct SceneWatch {
   std::vector<float> moved;
   /// Ascending: f is one where the whole picture is seen or lit otherwise from here on: the camera, a lamp or a sky changes by far more
   /// from f - 1 to f than it does before and after that, by a cut, a switch, a step of a track or of a formula. What moves fast and evenly
-  /// doesn't jump, nor does one that begins to. And one where a body that is seen large, a twentieth of the picture's height, can't have come
+  /// doesn't jump, nor does one that begins to. And one where a body that is seen large, a fifth of the picture's height, can't have come
   /// by moving: more than half of it is there at once, or no longer, or the middle of its box is farther off than half the box's diagonal,
   /// and far farther than it goes beside that. It is taken where its node has it, a rigged one where its bones do. Another look is no
   /// jump, nor another shape or turn as long as its box stays about there; and the copies that rows place are not looked at.

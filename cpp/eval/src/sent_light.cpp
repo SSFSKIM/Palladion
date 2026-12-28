@@ -791,10 +791,11 @@ class Gatherer {
       out.leads.push_back(one);
     }
   }
-  static constexpr float kLarge = .05f;  // of the picture's height, as a body would be seen that is as far from the eye
+  static constexpr float kLarge = .2f;  // of the picture's height, as a body would be seen that is as far from the eye
   /// Whether a large body can't have come from where it stood at `a` to where it stands at `b` by moving: more than half of it comes or goes
   /// at once, or its way is longer than half its box's diagonal, and either is far more than beside. What begins to move goes on as fast, so
-  /// it is none. A small one's leap is none either: a mirror shows it wrongly for a frame, but over few pixels.
+  /// it is none. A small one's leap is none either: a mirror shows it wrongly for three frames on
+  /// each side, but over few pixels, and a film may turn pages or work a machine all the while, each time at the whole picture's cost.
   bool leaps(const Stood* before, const Stood& a, const Stood& b, const Stood* after) const {
     struct Seen {
       V3 at;           // the middle of its box
