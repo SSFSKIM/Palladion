@@ -502,7 +502,8 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
 
 // A colour changes at a different instant for each copy, including the last one of a short group of rows.
 // Even at a boundary between stretches of frames the change belongs to just that row and frame.
-TEST(SceneWatch, EachCopyChangesColourWhenItsOwnColumnSays) {
+void watch_property(P property) {
+  SCOPED_TRACE(S::EnumNamePropertyId(property));
   Rows s;
   s.t().root = s.frames(70);
   s.base(s.camera(), P::Translation, constant({0, 0, 9}));
@@ -519,16 +520,40 @@ TEST(SceneWatch, EachCopyChangesColourWhenItsOwnColumnSays) {
   const auto tile = s.mesh(s.add(std::move(k), 0, "Copies"));
   const E at = s.b.column(s.reads(table, 0));
   const E red = select(lt(s.b.time() * 60.0 + .5, at), s.b.constant(.25), s.b.constant(.75));
-  s.base(tile, P::BaseColor, expr({red.id, s.b.constant(.25).id, s.b.constant(.5).id}));
-  const auto b = build(s);
+  s.pkg->composition->nodes[tile]->domain = S::RadiometricDomain::SceneReferred;
+  const auto zero = s.b.constant(0).id;
+  if (property == P::ShaderElement) {
+    const auto shader = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "stone"), v = s.shader_value(shader, "rough", {0});
+    s.pkg->composition->nodes[tile]->kind.AsSurface()->shader = shader;
+    s.pkg->composition->nodes[v]->properties.clear();
+    s.base(v, property, expr({red.id, zero, zero, zero}));
+  } else if (property == P::Emission || property == P::BaseColor) s.base(tile, property, expr({red.id, zero, zero}));
+  else s.base(tile, property, expr({red.id}));
+  const auto b = build(s, [&](ir::PackageBuild& pb) {
+    if (property == P::ShaderElement) add_shaders(pb, {{"Stone", {shader_field("rough", S::ShaderFieldType::Float)}}});
+  });
   ASSERT_TRUE(b) << refusal(s);
+  // Keep all non-row shader arguments constant. The watcher asks for no shading, only a call's identity.
+  struct Fixed : SurfaceAnswers {
+    struct Same : Call {
+      void at(std::span<const SurfacePoint>, std::span<SurfaceAnswer>) const override { ADD_FAILURE(); }
+      std::shared_ptr<const Call> with(std::span<const Own>) const override { ADD_FAILURE(); return {}; }
+    };
+    std::shared_ptr<const Call> call(std::uint32_t, const EvaluatedScene&) override { return std::make_shared<Same>(); }
+  };
+  const bool shader = property == P::ShaderElement;
   std::vector<float> changes(70);
-  changes[7] = changes[32] = changes[65] = .5f;
+  changes[7] = changes[32] = changes[65] = shader ? 1e-6f : property == P::Emission ? 2.f / 3 : .5f;
   for (const unsigned workers : {1, 4}) {
-    const auto watched = watch_scene(*b->container, workers);
-    EXPECT_EQ(watched.jumps, (std::vector<std::int64_t>{7, 32, 65}));
+    const auto watched = watch_scene(*b->container, workers, [](const auto&, const auto&) { return std::make_unique<Fixed>(); });
+    if (shader) EXPECT_TRUE(watched.jumps.empty());
+    else EXPECT_EQ(watched.jumps, (std::vector<std::int64_t>{7, 32, 65}));
     EXPECT_EQ(watched.moved, changes);
   }
+}
+
+TEST(SceneWatch, EachCopyChangesWhenItsOwnColumnSays) {
+  for (const auto p : {P::BaseColor, P::Roughness, P::Opacity, P::Emission, P::ShaderElement}) watch_property(p);
 }
 
 // A view through another camera goes by that camera's cuts and not by the film's, and the film not by its.

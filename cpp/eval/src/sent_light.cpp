@@ -354,17 +354,16 @@ class Gatherer {
       Gatherer watch(*this, Watching{});
       // Of the frame before the stretch and the one after it, too.
       const std::size_t first = k * kStretch + 1, end = std::min(first + kStretch, std::size_t(frames)), from = std::max<std::size_t>(first, 2) - 1, to = std::min(end + 1, std::size_t(frames));
-      std::vector<Change> changes;
+      // A jump compares three neighbours; a change may have one number per copy.
+      std::array<Change, 3> changes;
       Instant before = watch.at(std::int64_t(from) - 1);
       for (std::size_t f = from; f < to; ++f) {
         Instant now = watch.at(std::int64_t(f));
-        changes.push_back(watch.change(before, now)), before = std::move(now);
+        changes[f % 3] = watch.change(before, now), before = std::move(now);
+        if (f >= first && f < end) out.moved[f] = changes[f % 3].moved;
+        if (f > first) jumps[f - 1] = changes[(f - 1) % 3].jumps(f - 1 > from ? &changes[(f - 2) % 3] : nullptr, &changes[f % 3]);
       }
-      for (std::size_t f = first; f < end; ++f) {
-        const std::size_t c = f - from;
-        out.moved[f] = changes[c].moved;
-        jumps[f] = changes[c].jumps(c ? &changes[c - 1] : nullptr, c + 1 < changes.size() ? &changes[c + 1] : nullptr);
-      }
+      if (end == to) jumps[end - 1] = changes[(end - 1) % 3].jumps(end - 1 > from ? &changes[(end - 2) % 3] : nullptr, nullptr);
     });
     for (std::size_t f = 1; f < jumps.size(); ++f)
       if (jumps[f]) out.jumps.push_back(std::int64_t(f));
@@ -2679,6 +2678,13 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     times.points += std::uint32_t(m.seen.size());
     m.seen.open_by(near);
     gather.release(m.in);
+    // The fit keeps the observations, not an acceleration tree and a copy of every body per
+    // moment. Only the first is traced again to choose places (and every one for a check).
+    if (!options.check && m.in.frame != 0) {
+      const auto frame = m.in.frame;
+      m.in = {};
+      m.in.frame = frame;
+    }
     took(times.traced);
   };
   std::vector<Moment> looks;
