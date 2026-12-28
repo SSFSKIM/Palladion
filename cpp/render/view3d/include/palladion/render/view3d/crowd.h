@@ -12,7 +12,8 @@
 //                      a place there that has it; `taken`, see engine.crowd.cards. Its handles are the frame's, so it is never kept for another.
 //   engine.crowd.light what light each copy that is seen sends, at each of its poses (crowdLightAt): it is lit at its middle, by the
 //                      lamps' own functions, as it stands at both ends of the slice. Inputs: the list; `shares`, how much of each lamp
-//                      arrives at them (shadows.h's placed_light.v1, in the order in which they are seen), or none: all of it.
+//                      arrives at them (shadows.h's placed_light.v1, in the order in which they are seen), or none: all of it;
+//                      `sent`, the grid of what the scene's surfaces send on (sent_grid.h), where they do.
 //                      An opaque one is lit at up to eight moments of a slice (crowdCardLight).
 //   engine.crowd.low   the coarse layer: copies with nothing finer than its texels, which stay about where they are, in one
 //                      slice, a quarter of the size, by depths (crowdLow in crowd_over.slang reads it).
@@ -213,13 +214,15 @@ struct CrowdBehind {
 };
 /// Adds what says how much of the lamps arrives at the copies of a list: the products for engine.crowd.light, by share_nodes.
 using CrowdShares = std::function<std::vector<graph::NodeRef>(graph::GraphBuilder&, graph::NodeRef list)>;
+/// And what has the grid of what the scene's surfaces send on at a step (sent_grid.h), where they do.
+using CrowdSent = std::function<graph::NodeRef(graph::GraphBuilder&, std::uint32_t step)>;
 /// The list alone, as add_crowd has it.
 graph::NodeRef add_crowd_list(graph::GraphBuilder&, const scene::FrameDescription&, const CrowdView&);
 /// What the copies ask of engine.solids, for that node's readers; `tiles`: engine.solids.tiles'.
 graph::NodeRef add_crowd_asks(graph::GraphBuilder&, const scene::FrameDescription&, const CrowdView&, graph::NodeRef tiles);
 /// `behind`: none where nothing else is in the frame. `parted`: some of it lets the copies through.
 CrowdNodes add_crowd(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, const CrowdView&,
-                     std::optional<CrowdBehind> behind, bool parted, const CrowdShares& shares = {});
+                     std::optional<CrowdBehind> behind, bool parted, const CrowdShares& shares = {}, const CrowdSent& sent = {});
 bool has_crowd(const scene::FrameDescription&);
 /// Whether the camera or something in 3D moves while the shutter is open, as the crowd takes it: with it alone there are opaque copies
 /// in a crowd. The light may change without that.

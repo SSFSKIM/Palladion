@@ -8,6 +8,7 @@
 #include "palladion/render/loop/finish.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/glow.h"
+#include "palladion/render/view3d/sent_grid.h"
 #include "palladion/scene/moments.h"
 #include "shutter_frames.h"
 
@@ -26,6 +27,7 @@ struct Case {
   double over = 1;     // times the eight steps' error that it may have
   float glows = 0;     // what is brighter glows; 0: there is no finish
   float lamp = 0;      // a lamp behind the copies in the place of the panel, so bright
+  bool sends = false;  // the scene's surfaces send light on, another colour from each side
 };
 void PrintTo(const Case& c, std::ostream* to) { *to << c.name; }
 
@@ -62,6 +64,18 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
     pl_ = Pipelines::begin(*reg_, *dev_, nullptr, &why);
     ASSERT_TRUE(pl_) << why;
   }
+  /// Of eight places about the copies: from the left red, from the right blue, and green from below; near the camera half as much of it.
+  static ir::SentAround sent() {
+    ir::SentAround s;
+    ir::SentValue v;
+    for (int k = 0; k < 8; ++k) {
+      s.places.push_back({k & 1 ? 2.f : -2.f, k & 2 ? 1.5f : -1.5f, k & 4 ? 3.f : -3.f}), s.reaches.push_back(2);
+      const float much = k & 4 ? .25f : .5f;
+      v.at[std::size_t(k)] = {{{much, -.8f * much, 0, 0, 0}, {much, 0, -.8f * much, 0, 0}, {much, .8f * much, 0, 0, 0}}};
+    }
+    s.light.values = {v};
+    return s;
+  }
   enum class How { Steps, OneView };
   void draw(Case c, How how, U steps, bool copies, std::vector<std::uint8_t>& out, U fine = 1) {
     c.shot.width *= fine, c.shot.height *= fine, overlay_fine = fine;
@@ -82,6 +96,7 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
       }
       if (copies)
         for (scene::Draw3& d : flocked_->draws(c.shot, times)) b.draw3(std::move(d));
+      if (c.sends) b.sent(sent());
     };
     std::shared_ptr<const scene::FrameDescription> desc = shutter_frame(meshes_, s, c.shot.width, c.shot.height);
     const ResourceFn resources = [&](const ir::Hash& h) { return meshes_(h); };
@@ -108,6 +123,7 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
     ask.pools = {{"nodes", A(c.shot.width) * c.shot.height * (fine > 1 ? 24 : 64)}, {"tail32", 60'000 * fine * fine}, {"tail128", 60'000 * fine * fine}, {"tail512", 20'000 * fine * fine}, {"lists", 4 * A(c.shot.width) * c.shot.height}};
     ask.more = [&](const auto& d, const auto&, TestStore& store, regions::Producers& producers, TodayRoots& roots) {
       const auto works = rows::works_of(*d->scene3);
+      if (sends(*d->scene3)) roots.sent = [d](GraphBuilder& b, U light) { return add_sent_grid(b, *d->scene3, light); };
       if (works.empty()) return;
       auto residents = std::make_shared<rows::Residents>(works, nullptr);
       residents->found(store.request(residents->requests()), 0);
@@ -126,8 +142,8 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
       if (c.largest > 0) crowd->head.largest = c.largest;
       producers.crowd = std::move(crowd);
       roots.crowd_asks = [d, hides](GraphBuilder& b, NodeRef tiles) { return add_crowd_asks(b, *d, hides, tiles); };
-      roots.crowd = [d, c, hides](GraphBuilder& b, NodeRef tiles, NodeRef solids, bool parted) {
-        const CrowdNodes n = add_crowd(b, *d, c.shot.width, c.shot.height, hides, CrowdBehind{tiles, solids}, parted);
+      roots.crowd = [d, c, hides, roots_sent = roots.sent](GraphBuilder& b, NodeRef tiles, NodeRef solids, bool parted) {
+        const CrowdNodes n = add_crowd(b, *d, c.shot.width, c.shot.height, hides, CrowdBehind{tiles, solids}, parted, {}, roots_sent);
         TodayRoots::Crowd to{{Input::of(n.list)}, {Input::of(n.crowd)}, {}, {}};
         if (n.low) to.coarse.push_back(Input::of(*n.low));
         if (n.cards) to.cards.push_back(Input::of(*n.cards));
@@ -282,7 +298,8 @@ INSTANTIATE_TEST_SUITE_P(Cards, CopiesOverAShutter,
                                            Case{.name = "leaping", .shot = cards({.rows = 300, .large = .2, .leap = 1.5}), .over = 1.5},
                                            Case{.name = "small", .shot = cards({.rows = 4000, .large = .03}), .over = 1.2}, Case{.name = "cards_glass", .shot = cards({.rows = 400}), .shutter = {.glass = true}, .over = 1.2},
                                            // A card's edge hides what lets light through behind it by whole halves of a slice, and not by the share of the pixel that it covers.
-                                           Case{.name = "mixed", .shot = {.rows = 1500, .large = .1, .light = true, .mixed = true, .matte = true}, .largest = 4000, .over = 1.45}, Case{.name = "mixed_glass", .shot = {.rows = 1500, .large = .1, .light = true, .mixed = true, .matte = true}, .shutter = {.glass = true}, .largest = 4000, .over = 1.45}),
+                                           Case{.name = "mixed", .shot = {.rows = 1500, .large = .1, .light = true, .mixed = true, .matte = true}, .largest = 4000, .over = 1.45}, Case{.name = "mixed_glass", .shot = {.rows = 1500, .large = .1, .light = true, .mixed = true, .matte = true}, .shutter = {.glass = true}, .largest = 4000, .over = 1.45},
+                                           Case{.name = "cards_sent", .shot = cards({.rows = 400, .shown = false, .light = true, .matte = true}), .largest = 4000, .over = 1.2, .sends = true}),
                          [](const auto& p) { return std::string(p.param.name); });
 INSTANTIATE_TEST_SUITE_P(Copies, CopiesThatGlow,
                          ::testing::Values(Case{.name = "sparks", .shot = lit({.rows = 60, .large = .12, .gives = 30}), .glows = 1}, Case{.name = "sparks_glass", .shot = lit({.rows = 60, .large = .12, .gives = 30}), .shutter = {.glass = true}, .glows = 1},
@@ -295,7 +312,7 @@ INSTANTIATE_TEST_SUITE_P(Rooms, CopiesOverAShutter,
                                            Case{.name = "overlays", .shutter = {.moving_overlay = true}}, Case{.name = "overlays_glass", .shutter = {.moving_overlay = true, .glass = true}}, Case{"light", lit({.opacity = .7, .gives = 5}), {}}, Case{"lamps", lit({.rows = 1500, .large = .1, .matte = true}), {}},
                                            Case{"light_glass", lit({.gives = 5}), {.glass = true}}, Case{"both", {.rows = 80, .light = true}, {.glass = true}}, Case{"camera", {.shift = .1}, {.pan = true}}, Case{.name = "leaping_leaves", .shot = {.rows = 150, .large = .25, .leap = 1.5}, .over = 3},
                                            // From their fronts alone, in a space that a mirror has turned over; without a sheen; and with a picture of its own for what they give off.
-                                           Case{"one_sided", {.one_sided = true, .turned = true}, {}}, Case{"matt", lit({.rows = 1500, .large = .1, .matte = true, .specular = 0}), {}}, Case{"other_glow", lit({.gives = 3, .other = true}), {}},
+                                           Case{"one_sided", {.one_sided = true, .turned = true}, {}}, Case{"matt", lit({.rows = 1500, .large = .1, .matte = true, .specular = 0}), {}}, Case{"other_glow", lit({.gives = 3, .other = true}), {}}, Case{.name = "sent", .shot = lit({.rows = 1500, .large = .1, .matte = true}), .sends = true},
                                            Case{"floor_still", still({.rows = 400, .large = .3, .floor = 1.2}), {.way = 0}}, Case{.name = "floor", .shot = {.rows = 400, .large = .3, .shift = .2, .spin = .5, .floor = 1.2}, .shutter = {.way = 0}, .over = 1.05},
                                            Case{.name = "coarse", .shot = {.rows = 40, .picture = puff(), .large = 3, .shift = .15, .spin = .1, .lean = .05}, .shutter = {.glass = true}},
                                            Case{.name = "coarse_as_sharp", .shot = {.rows = 40, .picture = puff(), .large = 3, .shift = .15, .spin = .1, .lean = .05}, .shutter = {.glass = true}, .sharp = true},

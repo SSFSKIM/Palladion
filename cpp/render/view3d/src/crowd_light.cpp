@@ -8,6 +8,7 @@
 #include "palladion/graph/graph.h"
 #include "palladion/render/view3d/crowd.h"
 #include "palladion/render/view3d/lit.h"
+#include "palladion/render/view3d/sent_grid.h"
 #include "palladion/shaders/pld_crowd_shaders.h"
 #include "shutter_step.h"
 
@@ -18,7 +19,7 @@ using U = std::uint32_t;
 using Bytes = std::uint64_t;
 using enum gpu::Access;
 
-enum Port : U { List, Shares };
+enum Port : U { List, Shares, Sent };
 enum Param : U { View, Scene, Margin, Step };
 enum Slot : U { Lamps, Uniforms, Of };
 enum Pass : U { Clear, Light };
@@ -50,6 +51,7 @@ Fragment plan(const NodeShape& node) {
   light.uses = {{SlotRef::input(List, 0, CrowdListHead), Read, cs | gpu::kStageIndirect}, {SlotRef::input(List, 0, CrowdListCopies), Read, cs}, {SlotRef::input(List, 0, CrowdListSeen), Read, cs},
                 {SlotRef::output(), ReadWrite, cs}, {SlotRef::own(Lamps), Read, cs}, {SlotRef::own(Uniforms), Read, cs}, {SlotRef::own(Of), Read, cs}};
   for (U k = 0; k < node.inputs[Shares].size(); ++k) light.uses.push_back({SlotRef::input(Shares, std::int32_t(k)), Read, cs});
+  for (U k = 0; k < node.inputs[Sent].size(); ++k) light.uses.push_back({SlotRef::input(Sent, std::int32_t(k)), Read, cs});
   light.table = Of;
   light.cost.emplace();
   light.cost->fixed = Cost::Fs::fs(30'000'000);  // provisional
@@ -64,6 +66,7 @@ Sizes sizes(const SizeContext& c) {
   const Crowd& all = crowd_of(c.frame);
   const std::size_t have = c.nodes.front()->inputs[Shares].size(), want = share_nodes(*all.view->source->scene3).size();
   if (have && (have != want || have > kMostNodes)) s.error = "engine.crowd.light has " + std::to_string(have) + " products of its lamps' shares, not " + std::to_string(want) + " of at most " + std::to_string(kMostNodes);
+  if (all.light && sends(*all.view->source->scene3) && c.nodes.front()->inputs[Sent].size() != 1) s.error = "engine.crowd.light has no grid of what the frame's surfaces send on (engine.sent_grid)";
   s.slots = {lit_step::bytes(*all.view), sizeof(StepUniforms), sizeof(CrowdLit)};
   return s;
 }
@@ -86,7 +89,7 @@ void record(RecordContext& c) {
   if (row.bytes.empty()) return;  // the recording is refused
   const std::size_t shares = c.nodes.front()->inputs[Shares].size();
   CrowdLit of;
-  of.lit = lit_step::bare_head(*all.view, at(SlotRef::own(Lamps)), shares != 0);
+  of.lit = lit_step::bare_head(*all.view, at(SlotRef::own(Lamps)), shares != 0, c.nodes.front()->inputs[Sent].empty() ? 0 : c.handle(*e, SlotRef::input(Sent)));
   of.step = at(SlotRef::own(Uniforms));
   for (std::size_t k = 0; k < shares; ++k) {
     const SlotRef slot = SlotRef::input(Shares, std::int32_t(k));
@@ -109,6 +112,7 @@ void register_crowd_light(Registry& r) {
   constexpr char kPlaced[] = "placed_light.v1";  // shadows.h's, of a registry that has it
   i.forms = {kCrowdLightForm, "", {{kCrowdListForm}}};
   i.forms.inputs.push_back(r.form(kPlaced) ? std::vector<std::string>{kPlaced} : std::vector<std::string>{});
+  i.forms.inputs.push_back(r.form(kSentGridForm) ? std::vector<std::string>{kSentGridForm} : std::vector<std::string>{});
   i.exec.modules = {shaders::crowd_light()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "crowdLight", "crowd.light"}};
   i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes.front()); };

@@ -59,6 +59,6 @@ template <class Node>
 std::uint32_t head_words(const Node& n) { return kLitWords + (n.inputs.size() <= Front || n.inputs[Front].empty() ? 0 : kFrontWords + (makes_through(kind_of(n)) ? 2 * kLitWords : 0)); }
 std::vector<std::uint64_t> head(const graph::RecordContext&, const gpu::PassEncoder&, const FrameData&, std::uint64_t camera);
 /// A Lit for who lights places of its own and no surfaces of a view: its lamps, and by which place each one's share is known.
-std::array<std::uint64_t, kLitWords> bare_head(const FrameData&, std::uint64_t camera, bool shares);
+std::array<std::uint64_t, kLitWords> bare_head(const FrameData&, std::uint64_t camera, bool shares, std::uint64_t sent = 0);  // `sent`: the handle of engine.sent_grid's product, where the scene has some
 
 }  // namespace palladion::render::view3d::lit_step

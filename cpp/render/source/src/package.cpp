@@ -1292,7 +1292,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       view3d::CrowdShares shares;
       if (!casters.empty() && registry_->kind(shadows::kPlacedLight))
         shares = [&](graph::GraphBuilder& of, graph::NodeRef list) { return shadows::add_crowd_light(of, *description, list, add_casters(of), hides.step); };
-      const view3d::CrowdNodes n = view3d::add_crowd(b, *description, settings.output_width, settings.output_height, hides, view3d::CrowdBehind{tiles, solids}, parted, shares);
+      const view3d::CrowdNodes n = view3d::add_crowd(b, *description, settings.output_width, settings.output_height, hides, view3d::CrowdBehind{tiles, solids}, parted, shares, roots.sent);
       graph::TodayRoots::Crowd out{{graph::Input::of(n.list)}, {graph::Input::of(n.crowd)}, {}, {}};
       if (n.low) out.coarse.push_back(graph::Input::of(*n.low));
       if (n.cards) out.cards.push_back(graph::Input::of(*n.cards));

@@ -376,8 +376,9 @@ Lit lamps_of(const FrameData& f, Bytes camera) {
 }
 }  // namespace
 
-std::array<Bytes, kLitWords> bare_head(const FrameData& f, Bytes camera, bool shares) {
+std::array<Bytes, kLitWords> bare_head(const FrameData& f, Bytes camera, bool shares, Bytes sent) {
   Lit lit = lamps_of(f, camera);
+  if (sent) lit.sent = sent, lit.linear = f.smooth();
   if (shares) lit.shares.where = shares_where(*f.source->scene3);
   std::array<Bytes, kLitWords> words;
   std::memcpy(words.data(), &lit, sizeof lit);

@@ -806,7 +806,7 @@ NodeRef add_crowd_asks(GraphBuilder& b, const scene::FrameDescription& d, const 
   return b.add(kCrowdAsks, crowd_params(d, of), {{graph::Input::of(add_crowd_list(b, d, of))}, {graph::Input::of(tiles)}});
 }
 
-CrowdNodes add_crowd(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, const CrowdView& of, std::optional<CrowdBehind> behind, bool parted, const CrowdShares& shares) {
+CrowdNodes add_crowd(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, const CrowdView& of, std::optional<CrowdBehind> behind, bool parted, const CrowdShares& shares, const CrowdSent& sent) {
   const CrowdPlan plan = CrowdPlan::of(d, width, height, parted);
   const Params what = crowd_params(d, of);
   const auto sized = [&](const std::array<U, 2>& size) {
@@ -820,7 +820,9 @@ CrowdNodes add_crowd(GraphBuilder& b, const scene::FrameDescription& d, U width,
   std::vector<graph::Input> arrives;
   if (plan.light && shares)
     for (const NodeRef n : shares(b, out.list)) arrives.push_back(graph::Input::of(n));
-  const graph::Input light = graph::Input::of(b.add(kCrowdLight, what, {{list}, std::move(arrives)}));
+  std::vector<graph::Input> grid;
+  if (plan.light && sent) grid.push_back(graph::Input::of(sent(b, of.step)));
+  const graph::Input light = graph::Input::of(b.add(kCrowdLight, what, {{list}, std::move(arrives), std::move(grid)}));
   if (plan.low) out.low = b.add(kCrowdLow, sized(plan.low_size), {{list}, {light}});
   const auto maybe = [](const std::optional<NodeRef>& n) { return n ? std::vector{graph::Input::of(*n)} : std::vector<graph::Input>{}; };
   std::vector<graph::Input> tiles, stands;
@@ -908,10 +910,10 @@ void register_crowd_kinds(Registry& r) {
     require(r.add_kind(std::move(k), &error), error);
   };
   PortDecl rows = port("rows", true), list = port("list", false);
-  PortDecl light = port("light", false), shares = port("shares", true);
+  PortDecl light = port("light", false), shares = port("shares", true), sent = port("sent", true);
   rows.structure = list.structure = light.structure = shares.structure = Structure::Records;
   add(kCrowdList, {rows}, false);
-  add(kCrowdLight, {list, shares}, false);
+  add(kCrowdLight, {list, shares, sent}, false);
   add(kCrowdLow, {list, light}, true);
   PortDecl tiles = port("tiles", true), stands = port("solids", true), all_tiles = port("tiles", false);
   tiles.structure = stands.structure = all_tiles.structure = Structure::Records;
