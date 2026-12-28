@@ -591,6 +591,8 @@ class Walk(Animation):
             raise TypeError(f"along: the walk of another figure that this one goes along with, `go = P.Walk(mom, to=door)` and `P.Walk(girl, along=go)`, not {along!r}")
         if along is not None and (to is not None or by is not None or through or before is not None or run_time is not None):
             raise ValueError("a walk `along` another's goes where that one does and takes as long: `to`, `by`, `through`, `before` and `run_time` are that one's")
+        if along is not None and flies:
+            raise ValueError("flies: a walk `along` another's is on the ground: tell one that flies beside another its own way, `to=` and `through=`")
         if along is None and (to is not None and by is not None or to is None and by is None and facing is None):
             raise ValueError("a walk goes `to` a place or a thing, or `by` a distance, or turns on the spot to what it is `facing`: say one of them")
         if late is not None and not 0 <= late < math.inf:
