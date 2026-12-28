@@ -1142,14 +1142,16 @@ bool linesAmong(uint2 xy, LinedHere here, out LinedFront front, out float left, 
     const CardWord word = CardWord(cards->tiles[xy.y / kTile * g.p->tiles.x + xy.x / kTile]);
     if (word.word == 0u) return false;
     const uint2 pixel = xy - g.p->margin;
-    const float away = awayOf(here), one = 1.0 / float(LINE_PARTS);
+    const float away = awayOf(here), one = 1.0 / float(kMoments);
     const bool rests = word.still() && !word.cut(), still = rests && word.fixed();
     bool asked = false;
     CardsFront now = CardsFront();
     float4 covers = float4(0.0), through = float4(0.0);
     float leaves = 0.0;
-    [loop] for (uint q = 0; q < LINE_PARTS; ++q) {
-        const float from = max(linesDuring.x, one * float(q)), to = min(linesDuring.y, one * float(q + 1u)), lasts = to - from;
+    // At all of the cards' moments: at one for each part of the lines' an edge that goes by would be seen in four steps.
+    [loop] for (uint j = 0; j < kMoments; ++j) {
+        const uint q = j * LINE_PARTS / kMoments;
+        const float from = max(linesDuring.x, one * float(j)), to = min(linesDuring.y, one * float(j + 1u)), lasts = to - from;
         if (lasts <= 0.0) continue;
         if (!still || !asked) {
             asked = true, now = CardsFront();
