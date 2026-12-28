@@ -140,6 +140,8 @@ struct TodayRoots {
   /// A frame that is measured, not shown: engine.meter's numbers are in the place of its picture (render/view3d/meter.h),
   /// before its effects and its finish. Asked for without two views.
   bool measured = false;
+  /// Its overlay is drawn for the whole shutter at once, of this name (coverage2d/moving.h): an engine.overlay2d.moving is in the place of the steps'.
+  std::optional<ir::Hash> swept{};
   /// Not 0: the 3D is drawn with all of its light, as the first so many of its sums have it (cpp/render/traced, source/sums.h), in one
   /// view over the whole shutter that `traced` adds. The frame is then described with all_light, and none of what stands for that light is
   /// asked for.

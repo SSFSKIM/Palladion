@@ -135,6 +135,52 @@ std::vector<Contour> contours_of(const Path32& path, double tolerance, const Box
   return out;
 }
 
+/// The points of `b`, cut as `a` is: a contour that `a` has alone stays as it is. None: they can't be told from each other. `to_a`,
+/// `to_b`: where a point of each lies among the other's.
+template <class A, class B>
+std::optional<std::vector<V>> as_cut(const std::vector<Contour>& a, const std::vector<Contour>& b, const A& to_a, const B& to_b) {
+  if (a.empty() || b.empty() || a.size() > kMostContours || b.size() > kMostContours) return std::nullopt;
+  // Two contours are one where each is the other's nearest.
+  const auto far = [&](const Contour& x, const Contour& y) {
+    if (x.closed != y.closed) return HUGE_VAL;
+    double sum = 0;
+    for (const double s : {0., .25, .5, .75, 1.}) sum += apart(to_a(x.at(s)), to_b(y.at(s)));
+    return sum;
+  };
+  std::vector<std::size_t> nearest(a.size()), back(b.size());
+  std::vector<double> least(a.size(), HUGE_VAL), least_back(b.size(), HUGE_VAL);
+  for (std::size_t i = 0; i < a.size(); ++i)
+    for (std::size_t j = 0; j < b.size(); ++j) {
+      const double d = far(a[i], b[j]);
+      if (d < least[i]) least[i] = d, nearest[i] = j;
+      if (d < least_back[j]) least_back[j] = d, back[j] = i;
+    }
+  std::vector<V> out;
+  bool any = false;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    const bool found = least[i] < HUGE_VAL && back[nearest[i]] == i;
+    any = any || found;
+    const std::size_t n = a[i].points.size() - (a[i].closed ? 1 : 0);
+    for (std::size_t k = 0; k < n; ++k) out.push_back(found ? b[nearest[i]].at(a[i].share[k]) : a[i].points[k]);
+  }
+  if (!any) return std::nullopt;
+  return out;
+}
+std::vector<std::uint8_t> verbs_of(const std::vector<Contour>& contours) {
+  std::vector<std::uint8_t> out;
+  for (const Contour& c : contours) {
+    const std::size_t n = c.points.size() - (c.closed ? 1 : 0);
+    for (std::size_t k = 0; k < n; ++k) out.push_back(std::uint8_t(k == 0 ? schema::PathVerb::MoveTo : schema::PathVerb::LineTo));
+    if (c.closed) out.push_back(std::uint8_t(schema::PathVerb::Close));
+  }
+  return out;
+}
+std::vector<V> points_of(const std::vector<Contour>& contours) {
+  std::vector<V> out;
+  for (const Contour& c : contours) out.insert(out.end(), c.points.begin(), c.points.end() - (c.closed ? 1 : 0));
+  return out;
+}
+
 /// A draw over the steps.
 struct Track {
   std::vector<const Draw2*> at;        // by step; null: it isn't there
@@ -160,49 +206,11 @@ struct Track {
   /// None: they can't be told from each other.
   std::optional<std::vector<V>> as(std::size_t own, std::size_t other) {
     if (!at[own]->geometry.path || !at[other]->geometry.path || !at[own]->geometry.path->widths.empty() || !at[other]->geometry.path->widths.empty()) return std::nullopt;
-    const auto &a = cut(own), &b = cut(other);
-    if (a.empty() || b.empty() || a.size() > kMostContours || b.size() > kMostContours) return std::nullopt;
-    // Two contours are one where each is the other's nearest.
-    const auto far = [&](const Contour& x, const Contour& y) {
-      if (x.closed != y.closed) return HUGE_VAL;
-      double sum = 0;
-      for (const double s : {0., .25, .5, .75, 1.}) sum += apart(on(place[own], x.at(s)), on(place[other], y.at(s)));
-      return sum;
-    };
-    std::vector<std::size_t> nearest(a.size()), back(b.size());
-    std::vector<double> least(a.size(), HUGE_VAL), least_back(b.size(), HUGE_VAL);
-    for (std::size_t i = 0; i < a.size(); ++i)
-      for (std::size_t j = 0; j < b.size(); ++j) {
-        const double d = far(a[i], b[j]);
-        if (d < least[i]) least[i] = d, nearest[i] = j;
-        if (d < least_back[j]) least_back[j] = d, back[j] = i;
-      }
-    std::vector<V> out;
-    bool any = false;
-    for (std::size_t i = 0; i < a.size(); ++i) {
-      const bool found = least[i] < HUGE_VAL && back[nearest[i]] == i;
-      any = any || found;
-      const std::size_t n = a[i].points.size() - (a[i].closed ? 1 : 0);
-      for (std::size_t k = 0; k < n; ++k) out.push_back(found ? b[nearest[i]].at(a[i].share[k]) : a[i].points[k]);
-    }
-    if (!any) return std::nullopt;
-    return out;
+    return as_cut(cut(own), cut(other), [&](const V& v) { return on(place[own], v); }, [&](const V& v) { return on(place[other], v); });
   }
   /// The outline of `own` as those lines.
-  std::vector<std::uint8_t> verbs(std::size_t own) {
-    std::vector<std::uint8_t> out;
-    for (const Contour& c : cut(own)) {
-      const std::size_t n = c.points.size() - (c.closed ? 1 : 0);
-      for (std::size_t k = 0; k < n; ++k) out.push_back(std::uint8_t(k == 0 ? schema::PathVerb::MoveTo : schema::PathVerb::LineTo));
-      if (c.closed) out.push_back(std::uint8_t(schema::PathVerb::Close));
-    }
-    return out;
-  }
-  std::vector<V> own_points(std::size_t own) {
-    std::vector<V> out;
-    for (const Contour& c : cut(own)) out.insert(out.end(), c.points.begin(), c.points.end() - (c.closed ? 1 : 0));
-    return out;
-  }
+  std::vector<std::uint8_t> verbs(std::size_t own) { return verbs_of(cut(own)); }
+  std::vector<V> own_points(std::size_t own) { return points_of(cut(own)); }
 };
 
 class Motion {
@@ -591,6 +599,24 @@ class Motion {
 std::vector<OverlayPart> overlay_parts(std::span<const Step> steps, double pixels_per_unit, const Vec2& frame, const PathExtent& extent) {
   if (steps.size() < 2 || std::ranges::all_of(steps, [&](const Step& s) { return s->hash == steps[0]->hash; })) return {};
   return Motion(steps, pixels_per_unit, frame, extent).parts();
+}
+
+std::optional<std::array<Path32, 3>> cut_alike(const std::array<Path32, 3>& outlines, const Vec2& picture) {
+  const double x = .125 * double(picture[0]), y = .125 * double(picture[1]);
+  const Box box{-x, -y, double(picture[0]) + x, double(picture[1]) + y};
+  std::array<std::vector<Contour>, 3> cut;
+  for (std::size_t k = 0; k < 3; ++k) cut[k] = contours_of(outlines[k], 1. / 32, box);
+  const auto here = [](const V& v) { return v; };
+  std::array<Path32, 3> out;
+  const std::vector<std::uint8_t> verbs = verbs_of(cut[1]);
+  for (std::size_t k = 0; k < 3; ++k) {
+    const auto points = k == 1 ? std::optional(points_of(cut[1])) : as_cut(cut[1], cut[k], here, here);
+    if (!points) return std::nullopt;
+    out[k].verbs.assign(verbs.begin(), verbs.end());
+    out[k].points.reserve(points->size());
+    for (const V& v : *points) out[k].points.push_back({float(v[0]), float(v[1])});
+  }
+  return out;
 }
 
 }  // namespace palladion::scene

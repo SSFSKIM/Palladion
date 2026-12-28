@@ -92,6 +92,7 @@ struct Blur {
   bool beside = false;  // a frame may share its light with those beside it (graph/neighbours.h)
   bool cards = false;
   bool all_light = false;  // scene::WorkerOptions'
+  bool moving = false;     // a flat frame that moves is described at every step, for coverage2d::Moving
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);

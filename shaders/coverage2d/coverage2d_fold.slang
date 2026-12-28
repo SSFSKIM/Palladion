@@ -8,8 +8,13 @@
 //
 // DEEP 2, coverage2d_fold_any.slang, folds the tiles that the host names (C_DEEP): those that may have more than either has
 // room for. Its arrays lie in `work`, where the host has given each tile room for all that it can have.
+//
+// SWEEP, coverage2d_fold_sweep.slang and coverage2d_fold_sweep_deep.slang: of a sweep (bin_layout.h, "Sweeps"), every tile is held.
 #ifndef DEEP
 #define DEEP 0
+#endif
+#ifndef SWEEP
+#define SWEEP 0
 #endif
 #include "coverage2d_groups_common.slang"
 #if DEEP == 2
@@ -324,7 +329,7 @@ void put_steps(uint tile, uint first, Folding f) {
     if ((sWhat[ENT(k)]&E_EDGED) != 0u || (more&0xffffu) != 0u) ++edged;
     for (uint c = more&0xffffu; c != 0u && !clip_used(c); c = clip_around(c)) sClip[ENT(c-1u)] |= C_USED;
   }
-  if (DEEP == 2 && n != 0u) all |= A_HELD;  // P6 has room for no such tile
+  if ((DEEP == 2 && n != 0u) || SWEEP) all |= A_HELD;  // P6 has room for no such tile, or draws none
   if ((all&A_HELD) == 0u) {
     const uint list = at(R_ENT,G2_ENT_WORDS,first,0u);
     for (uint i=0u; i<n; ++i) {
@@ -339,7 +344,7 @@ void put_steps(uint tile, uint first, Folding f) {
   for (uint c=1u; c<=f.clips; ++c)
     if (clip_used(c)) name_clip(c,clips++);
   uint steps, covers, slot;
-  const bool fits = take(B_STEP_WORDS,n+2u*(edged+clips),steps) && take(B_COVERS,own+clips,covers) && take(B_HELD,1u,slot);
+  const bool fits = take(B_STEP_WORDS,n+2u*(edged+clips)+(SWEEP ? G2_SWEEP_STEPS : 0u),steps) && take(B_COVERS,own+clips,covers) && take(B_HELD,1u,slot);
   if (!fits) return;
   const bool value = edged == 0u && (all&A_GRADED) == 0u;
   const uint kind = (all&A_DRAWN) != 0u || cU(C_ABOVE) != 0u || (all&(A_GROWS|A_RARE)) == (A_GROWS|A_RARE) ? 3u : (all&A_RARE) != 0u ? 2u : (all&A_LEAN) != 0u || levels > 1u ? 1u : 0u;
@@ -364,6 +369,10 @@ void put_steps(uint tile, uint first, Folding f) {
     gWork[list+2u*k] = tile|(sFlags[ENT(e)]&1u)<<30|1u<<31;
     gWork[list+2u*k+1u] = sWhat[ENT(e)]&E_PATH_TILE;
   }
+  if (SWEEP) {
+    gWork[after+2u*clips] = covers;
+    gWork[after+2u*clips+1u] = own+clips;
+  }
   uint layer = 0u, next = clips;
   for (uint i=0u; i<n; ++i) {
     const uint kind = sStep[STEP(i)]>>30, k = sStep[STEP(i)]&0x3fffffffu, taken = sMore[STEP(i)]>>16, clip = sMore[STEP(i)]&0xffffu;
@@ -379,7 +388,7 @@ void put_steps(uint tile, uint first, Folding f) {
         gWork[to+n+2u*layer+1u] = clip != 0u ? clip_number(clip) : G2_NONE;
         ++layer;
         if (own_edge) {
-          gWork[list+2u*next] = tile|(sFlags[ENT(k)]&1u)<<30;
+          gWork[list+2u*next] = tile|(sFlags[ENT(k)]&1u)<<30|(SWEEP && taken == 0u && (what&E_OPAQUE) != 0u ? G2_COVER_OPAQUE : 0u);
           gWork[list+2u*next+1u] = what&E_PATH_TILE;
           ++next;
         }
@@ -484,12 +493,14 @@ groupshared uint sSome;
 // One tile, by a group.
 void fold_tile(uint tile, uint lid) {
   const uint word = at(R_TCNT,1u,tile,0u), taken = gWork[word], n = taken&0xffffu, first = gWork[at(R_TOFF,1u,tile,0u)];
-  if ((taken&G2_FLAT) != 0u) return;
+  if (SWEEP == 0 && (taken&G2_FLAT) != 0u) return;
+  // Where nothing moves in the frame its first part draws it.
+  if (SWEEP != 0 && cU(C_PART) != 0u && ((gDraws[cU(C_STILL)+(tile>>5)]>>(tile&31u))&1u) != 0u) return;
   if (n > MOST_ENT || named(tile)) {
     if (lid == 0u) gWork[word] = taken|G2_DEEP;
     return;
   }
-  if (lid == 0u) sSome = 0u;
+  if (lid == 0u) sSome = SWEEP;
   for (uint i=lid; i<n; i+=LANES) sKeys[i] = gWork[at(R_ENT,G2_ENT_WORDS,first+i,0u)];
   GroupMemoryBarrierWithGroupSync();
   for (uint i=lid; i<n; i+=LANES) {  // draws are distinct within a tile

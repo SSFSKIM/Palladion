@@ -431,7 +431,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const auto blurred = [&] { return blurred_nodes(b, soft); };
   // The overlay: one node per step with draws (equal hashes become one node).
   std::vector<std::optional<NodeRef>> ov(roots.ids_alone ? std::min<std::size_t>(1, d.overlay.size()) : d.overlay.size());
-  for (std::size_t k = 0; k < ov.size(); ++k) {
+  if (roots.swept) ov = {b.add("engine.overlay2d.moving", {Value::of(*roots.swept), Value::f32s(view.frame_size), Value::f32s(view.middle)}, {blurred()})};
+  for (std::size_t k = 0; k < ov.size() && !roots.swept; ++k) {
     if (d.overlay[k]->draws.empty()) continue;
     const auto node = [&](const ir::Hash& step, std::span<const Params> layers, std::vector<Input> runs, std::span<const ShaderPaint> shaders, bool views) {
       std::vector<Input> read, seen;
@@ -477,7 +478,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const auto over = [&](std::size_t k) { return d.overlay.empty() ? Input::absent() : at(ov, k); };
   std::optional<Seen> seen;
   if (has3d && !pair) seen = {at(v3, steps3 / 2), {}, {}, over(ov.size() / 2), {}, view_params(steps3 / 2), surfaces};
-  if (!has3d && ov.size() == 1 && !roots.measured) seen = {.overlay = over(0)};  // the meter takes one without a view for blur
+  if (!has3d && ov.size() == 1 && !roots.measured && !roots.swept) seen = {.overlay = over(0)};  // the meter takes one without a view for blur
   if (in_world) {
     if (!world || has3d || ov.size() > 1) {
       BuildResult r;

@@ -77,7 +77,8 @@
 #define R_COVERS 11 // G2_COVER_WORDS an edge list whose coverage they take
 #define R_ARGS 12   // the indirect dispatches of coverDraws, layTiles and the deep coverDraws, xyz each
 #define R_ROOM 13   // foldAny's arrays
-#define R_COUNT 14
+#define R_PIECES 14 // of a sweep, G2_PIECE_WORDS each (below, "Sweeps")
+#define R_COUNT 15
 #define C_PROMISE (C_REG + 2 * R_COUNT)
 #define C_BASE (C_PROMISE + B_COUNT)  // these where a step folds: the colour the draws lie on, 2^-24; alpha 0: nothing
 #define C_ROWS (C_BASE + 4)            // a paint's row of eight words, less its number: in such rows from the draws' start
@@ -100,7 +101,14 @@
 #define C_DEEP_BITS (C_ABOVE + 7) // a bit a tile: whether it is one of those
 #define C_UNNAMED (C_ABOVE + 8)   // whether the step folds for this alone: then no tile's record says that all of it is opaque, as the CPU's don't
 #define C_CELLS (C_ABOVE + 9)     // whether a pixel is a cell of a blurred picture: sixteen bits a channel in place of halves, and no alphas at its points
-#define C_WORDS (C_ABOVE + 10)
+// Of a sweep, else 0. By how many words its draws at its begin, and those at its end, lie behind those in its middle (int); words
+// there: by draw the tiles that it sweeps, and by tile a bit where nothing moves in the frame; and which part of how many it is.
+#define C_POSES (C_ABOVE + 10)
+#define C_SWEPT (C_ABOVE + 12)
+#define C_STILL (C_ABOVE + 13)
+#define C_PART (C_ABOVE + 14)
+#define C_PARTS (C_ABOVE + 15)
+#define C_WORDS (C_ABOVE + 16)
 #define G2_RUN_WORDS 4   // x | end << 16, first path tile, draw, row of tiles
 #define G2_DEEP_WORDS 4  // tile, first word in R_ROOM, entries and steps at most
 
@@ -144,6 +152,42 @@
 #define GROUP_NORMAL 16u
 #define GROUP_PLUS 32u
 #define GROUP_WHOLE 64u   // of opacity 1
+
+// Sweeps (sweep.h): what of a step moves while the shutter is open, drawn at the times that each pixel finds for itself. The shutter is
+// in 1, 2, 4 or 8 parts, each an upload whose draws have their place at three times: its middle, which the draws are of, its begin
+// and its end, whose draws lie elsewhere (C_POSES). A path has the same verbs in all three. P0 to P5 bin what a chord
+// sweeps, with a point at m + t w + t t b for t from -1/2 to 1/2 (coverage2d_sweep.slang); R_SEGT names pieces of R_PIECES.
+// Folding holds every tile. Then `nearDraws` finds the pieces that come near each pixel, by path and tile; `lookTimes` when an edge
+// comes into the pixel or leaves it, and with that at which times to look at it and what each look counts; the looks' kernels
+// are the levels' with a cover that is worked out for a time (coverage2d_looks.slang), and `looksMean` leaves their mean as light.
+#define G2_PIECE_WORDS 16   // m, w, b, each of a start and an end in 2^-10 px; the draw; three unused
+#define G2_SWEPT_WORDS 2    // by draw: its first tile x | y << 16, and tiles across | down << 16
+#define G2_COVER_OPAQUE 0x20000000u  // in R_COVERS, of a sweep: what it covers it hides
+// After a tile's steps, edged entries and clips in R_STEPS: its first cover and how many it has.
+#define G2_SWEEP_STEPS 2
+#define SW_LISTS 4          // looks: kind | SW_MANY
+#define SW_DRAWN 1u         // H_KIND above 0
+#define SW_MANY 2u          // several edges in the pixel at once
+#define SW_COUNTS 12        // in the cover slot, by list how many it has, behind the lists' indirect dispatches
+#define SW_LANES 256        // looks a group of a list takes
+#define SW_LANES_MANY 128
+#define SW_RAW_WORDS 26     // V_RAW: sixteen rows (covered | touched << 16), by two rows the first word of their pixels in the cover
+                            // slot; words a pixel | rule << 31; the first segment
+// A touched pixel's words (V_PIXELS): the winding at its corner in the middle, 24 bits, but for what the pieces near it add there if
+// one of them moves (SW_MOVES); then by 64 of the path's segments in the tile two words, a bit each: those near it.
+#define SW_MOVES 0x80000000u
+// A look: the held tile's place | the pixel in it << 16 | the first entry that shows << 24; and the time in 2^-12 of its part | what it
+// counts, 2^-12 of it << 12 | the first edged entry that shows << 25.
+#define SW_LOOK_WORDS 2
+#define SW_EVENTS 14
+#define SW_MOST_LOOKS 512   // of a pixel in a frame
+// What the looks add up to. By tile eight words: three sums of light, its mark, and whether pixels have looks of their own; then by
+// pixel of a tile four: the sums and the mark. A mark is 0, or that of the one value seen (it lies in the output then), with
+// SW_VARIES where there were several.
+#define SW_TILE_SUMS 8
+#define SW_PIXEL_SUMS 4
+#define SW_VARIES 0x80000000u
+#define SW_LIGHT 134217728.0f  // 2^27
 
 // The cover slot. First the composite's indirect dispatches: V_KINDS x 2
 // lists of held tiles {tile, record's first word}, those of the second half the
@@ -205,4 +249,8 @@
 #define B_HEADS 34
 #define B_CHUNK_WORDS 35
 #define B_ROUGH 36       // promised 1: B_PIXELS and B_CHUNK_WORDS are what there is room for, and may be passed (Upload::rough)
-#define B_COUNT 37
+#define B_PIECES 37      // of a sweep
+#define B_NEAR 38        // the words of its touched pixels, and
+#define B_LOOKS 39       // its looks, plain and drawn: what there is room for, and may be passed
+#define B_LOOKS_DRAWN 40
+#define B_COUNT 41

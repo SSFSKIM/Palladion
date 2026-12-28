@@ -947,9 +947,11 @@ uint64_t drawn_points(const scene::FrameDescription& frame, size_t step, const C
   return points;
 }
 
-Upload build(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
+// `outlines`: the draws' paths and maps alone, for a step whose others say what paints them (sweep.h). One whose place is its paint's
+// isn't there.
+static Upload lay_out(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
              float tolerance, PathStore* kept, bool lanes, SoftStore* soft, const ResidentPlaces* resident, const StepLayers* layers, bool fold,
-             const TileWindow& window, bool above, See look, bool rough) try {
+             const TileWindow& window, bool above, See look, bool rough, bool outlines) try {
   if (look == See::Auto) look = see_as.load(std::memory_order_relaxed);
   if (width<=0 || height<=0 || width>kGridLimit || height>kGridLimit ||
       !(tolerance>0 && tolerance<=curve::kMaxDeviceTolerance) ||
@@ -1031,11 +1033,11 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     const bool nothing = (d->color[3]*d->opacity == 0 && !clips) || at < hidden;
     if (nothing && scene::needs_pictures(*d)) continue;  // so that none is made for it
     const bool solid = d->paint == scene::PaintKind::Solid && !d->edge;
-    if (!solid && !pictures) pictures = &own.emplace();
-    Paint paint = solid ? paint_of(*d,{},width,height,drawn.gradients)
+    if (!solid && !pictures && !outlines) pictures = &own.emplace();
+    Paint paint = solid || outlines ? paint_of(*d,{},width,height,drawn.gradients)
                               : paint_draw(*d,to_pixels(*d,s.header,px,width,height,aside),width,height,resources,*pictures,drawn,s.over_scene,layers ? layers->of(*d) : nullptr);
-    if (nothing) continue;
-    light_paint(paint,drawn.gradients,d->brightness,above);
+    if (nothing || (outlines && whole_pixels(*d))) continue;
+    if (!outlines) light_paint(paint,drawn.gradients,d->brightness,above);
     plain = plain && paint.plain(), solids_only = solids_only && paint.plain();
     const auto& ref = d->geometry;
     const scene::Path32* src = ref.path.get();
@@ -1151,7 +1153,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
       if (!p.words[0]) hidden = std::max(hidden,m.clips);  // a clip without inside
     }
     if (!p.words[0]) continue;  // it draws nothing
-    if (!walk && u.draws.size() >= G2_BLOCK*G2_MAX_BLOCKS) throw Refused{"P1 scan"};
+    if (!walk && !outlines && u.draws.size() >= G2_BLOCK*G2_MAX_BLOCKS) throw Refused{"P1 scan"};
     U& offset = offsets[d.path];
     if (offset == kNone) {
       offset = u.path_words;
@@ -1161,10 +1163,11 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     named_by.push_back(d.path);
     d.path = offset;
     u.draws.push_back(d);
+    if (outlines) continue;
     if (!walk) summary.draw(U(u.draws.size())-1,d,p,!members.empty() && members[at].clips);
     if (look == See::Auto && u.bounds.path_tiles > kDeepFrame*U(tiles)) {
       // As good as refused (kDeepFrame). The walk's steps are laid out for folding.
-      if (plain) return build(frame,step,width,height,resources,tolerance,kept,lanes,soft,resident,layers,fold,window,above,See::Always,rough);
+      if (plain) return lay_out(frame,step,width,height,resources,tolerance,kept,lanes,soft,resident,layers,fold,window,above,See::Always,rough,false);
       walk = true;
     }
     if (members.empty()) continue;
@@ -1172,6 +1175,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     paints.push_back(members[at].paint);
     if (!walk) extents.push_back(summary.last);
   }
+  if (outlines) return u;
   GroupTable groups = groups_of(s.groups,places,above);
   std::optional<Seen> seen;
   std::optional<Summary> anew;
@@ -1239,10 +1243,18 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   if (seen) put_seen(u,*seen,bounds.deep);
   return u;
 } catch (Refused failure) {
-  if (look == See::Auto)  // what can be seen of it may fit
-    return build(frame,step,width,height,resources,tolerance,kept,lanes,soft,resident,layers,fold,window,above,See::Always,rough);
+  if (look == See::Auto && !outlines)  // what can be seen of it may fit
+    return lay_out(frame,step,width,height,resources,tolerance,kept,lanes,soft,resident,layers,fold,window,above,See::Always,rough,false);
   Upload refused;
   refused.refusal = failure.why;
   return refused;
+}
+Upload build(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
+             float tolerance, PathStore* kept, bool lanes, SoftStore* soft, const ResidentPlaces* resident, const StepLayers* layers, bool fold,
+             const TileWindow& window, bool above, See look, bool rough) {
+  return lay_out(frame,step,width,height,resources,tolerance,kept,lanes,soft,resident,layers,fold,window,above,look,rough,false);
+}
+Upload outlines_of(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources, float tolerance, PathStore* kept) {
+  return lay_out(frame,step,width,height,resources,tolerance,kept,true,nullptr,nullptr,nullptr,true,{},false,See::Never,false,true);
 }
 }  // namespace palladion::render::coverage2d::bin

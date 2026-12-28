@@ -38,9 +38,3 @@ bool refused(uint lid, uint pool) {
   return sRefused;
 }
 uint cover_at(uint part) { return cU(C_COVER+part); }
-
-// A pixel's share of a path.
-struct Sampled {
-  uint area;  // as in a record: the area | the four points << 17
-  uint2 mask;
-};

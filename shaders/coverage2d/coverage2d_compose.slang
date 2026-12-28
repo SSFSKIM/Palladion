@@ -9,11 +9,14 @@
 // each tile also writes what its loops did, which a test compares with the
 // counts the passes were priced by. COVERAGE2D_FAULT_* are the harness's
 // controls (CMakeLists.txt): one bounded fault each, that has to be seen.
+//
+// LOOKS: the pixels alone, for who names their entries and covers itself and has a `g` of its own (coverage2d_looks.slang).
 import palladion.gpu.push;
 #include "coverage2d_paint.slang"
 #include "overlay_record.slang"
 #include "coverage2d_parts.slang"
 
+#ifndef LOOKS
 struct Compose {
     uint* tiles;
     uint* words;
@@ -107,6 +110,8 @@ void store<let IDS : bool>(uint tile, uint q, uint2 p, uint4 y5, uint entity, bo
     if (IDS && (PAINTS == 0 || (g.base >> 31) != 0u)) storeId(p, entity);
 }
 
+#endif
+
 Row rowOf(uint entry) {
     uint4* at = (uint4*)g.paints + PAINT_WORDS / 4 * (entry & 0x3FFFFFFFu);
     return Row(at[0], at[1]);
@@ -162,6 +167,7 @@ interface IWalk {
     Row row(uint entry);
 };
 
+#ifndef LOOKS
 // A record as one pixel walks it. An edged entry covers the pixel wholly,
 // not at all, or by a payload.
 struct Walk : IWalk {
@@ -258,6 +264,7 @@ void coverage_flat_ids(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
     const uint2 p = pixelOf(f.tile, q);
     if (inside(p)) storeId(p, f.entity);
 }
+#endif
 
 #ifdef COVERAGE2D_FOUND
 static uint tTrips = 0u, tRead = 0u;  // of a lane: entries gone over, and those of them with a payload
@@ -307,6 +314,7 @@ Shown edgedPixel<W : IWalk>(inout W w, uint2 p) {
     return s;
 }
 
+#ifndef LOOKS
 void edgedTile<let IDS : bool>(uint3 group, uint q) {
     if (elsewhere(group)) return;
     const uint slot = slotOf(group);
@@ -372,6 +380,7 @@ struct ComplexPixels {
         return 32u * r + nthSetBit(in_, n - start);
     }
 };
+#endif
 uint pointBits(uint2 m) {
     uint bits = 0u;
     [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
@@ -419,6 +428,7 @@ Shown complexPixel<W : IWalk>(inout W w, uint2 p) {
     return s;
 }
 
+#ifndef LOOKS
 // A lane takes every 32nd of the tile's complex pixels.
 void complexTile<let IDS : bool>(uint3 group, uint lane) {
     if (elsewhere(group)) return;
@@ -464,6 +474,7 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
 
 COVERAGE2D_ENTRY(coverage_edged, 256, edgedTile)
 COVERAGE2D_ENTRY(coverage_complex, 32, complexTile)
+#endif
 #if PAINTS
 #include "coverage2d_levels.slang"
 #endif

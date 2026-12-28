@@ -20,6 +20,7 @@
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/layer.h"
+#include "palladion/render/coverage2d/moving.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/coverage2d/on_processor.h"
 #include "palladion/render/coverage2d/soft.h"
@@ -241,6 +242,7 @@ Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot&
   Blur out{eval::Shutter::of(settings), only_3d, kept};
   out.beside = !preset.group(graph::kRecord).empty();
   out.cards = !preset.group(coverage2d::kCardsKind).empty();
+  out.moving = two_views && !preset.group(coverage2d::kMovingKind).empty();
   if (!two_views || preset.group(view3d::kShutter).empty()) return out;
   out.size = {settings.output_width, settings.output_height};
   out.lit = registry.kind(view3d::kShutterLookup) != nullptr;
@@ -329,7 +331,8 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
-  if (auto two = at_two(frame, blur)) return two;
+  // One that is drawn for the whole shutter goes the way that it does, and not straight on between two moments.
+  if (auto two = at_two(frame, blur); two && !(blur.moving && !has_3d(*two) && two->world.empty() && coverage2d::overlay_moves(*two))) return two;
   return worker_.describe(frame, blur.shutter, diagnostics, keeps(blur), blur.cards, drawn_);
 }
 
@@ -986,6 +989,32 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return refuse("LAYER_UNSUPPORTED: a layer stands in the world, which only the frame loop draws, with layers kept and without entity ids");
   if (!layers_only && on_planes)
     return refuse("LAYER_UNSUPPORTED: a layer lies on a plane beside things in 3D, which no pass draws yet");
+  // A flat frame that moves, for its whole shutter.
+  std::shared_ptr<coverage2d::Moving> swept;
+  if (!has_3d(*description) && !layers_only && description->world.empty() && views.empty() && !painted && !roots.ids && !roots.measured && !preset.group(coverage2d::kMovingKind).empty() &&
+      coverage2d::overlay_moves(*description)) {
+    // With what is kept of it drawn: a kept picture has no outlines.
+    std::shared_ptr<const scene::FrameDescription> drawn_all = description;
+    std::vector<ir::Hash> all;
+    for (std::size_t before = SIZE_MAX; drawn_all && all.size() != before;) {
+      before = all.size();
+      for (const auto& step : drawn_all->overlay)
+        for (const scene::Draw2* d : step->draws)
+          if (d->picture && d->picture->soft && d->picture->kept > 0 && std::ranges::find(all, d->picture->soft->content->hash) == all.end()) all.push_back(d->picture->soft->content->hash);
+      if (all.size() == before) break;
+      ir::Diagnostics said;  // what it says was said of the first
+      drawn_all = describe(said, all);
+      if (said.has_errors()) drawn_all = nullptr;
+      if (drawn_all) drawn_all = place_views(drawn_as(std::move(drawn_all)).description, settings.output_width, settings.output_height, on).frame;
+    }
+    try {
+      if (drawn_all && coverage2d::overlay_moves(*drawn_all)) swept = coverage2d::Moving::of(*drawn_all, int(settings.output_width), int(settings.output_height), resources, paths_.get(), soft_.get());
+    } catch (const std::exception& e) {
+      return failed(e);
+    }
+    if (swept && !swept->swept) swept = nullptr;  // the steps draw it
+    if (swept) roots.swept = swept->hash, description = drawn_all;
+  }
   // How far a moving frame's two views reach past it is known before they are nodes. Those of a scene with a finish are nodes
   // in all its frames: its glow reads one. And those of a frame with lines, which are laid against what two such views show.
   const bool wide = two && (roots.lit || roots.wide[0] || brought.glows || view3d::has_lines(*description));
@@ -1010,7 +1039,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       in_world = world2d::world_inputs(*world.world);
     }
     const std::uint64_t flat = layer_bytes_ ? layer_bytes_ : most;
-    for (std::vector<ir::Hash> over; layers;) {
+    for (std::vector<ir::Hash> over; layers && !swept;) {
       kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_,
                                      flat - std::min(flat, world.bytes), alone && !preset.group(coverage2d::kPartsKind).empty());
       // Layers that take too much together: the frame is described with the draws of the lowest in their place.
@@ -1168,10 +1197,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (node.context != 0) continue;
       // Empty until the node's own preparation: a section already published is never built
       // (N5's may still have the input of its front passes laid out, which says which member would draw it).
-      if ((node.kind->id == "engine.overlay2d" || node.kind->id == coverage2d::kLayersKind) && !data.overlay && !data.coverage) {
+      if ((node.kind->id == "engine.overlay2d" || node.kind->id == coverage2d::kMovingKind || node.kind->id == coverage2d::kLayersKind) && !data.overlay && !data.coverage) {
         if (outlines_) {
           if (!coverage) open_coverage(false);
           const auto keep = keep_with(room_beside({first.get(), samples ? samples->set().get() : nullptr}, store_->limit() / beside));
+          if (swept) coverage->sweep(swept);
           coverage->settle(light, &keep);
           data.coverage = std::move(coverage);
         } else {

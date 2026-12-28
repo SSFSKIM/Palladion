@@ -984,7 +984,8 @@ constexpr FigureName kFigures[B_COUNT] = {
     "coverage2d: segments placed of a chord", "coverage2d: the entries' end", "coverage2d: the segments' end",
     "coverage2d: chords", "coverage2d: chords of a verb", "coverage2d: words of folded tiles", "coverage2d: tiles held for their groups or paints",
     "coverage2d: edge lists of such tiles", "coverage2d: their pixels", "coverage2d: words of their records",
-    "coverage2d: words of the records' chunks", "coverage2d: a step whose rooms may be passed"};
+    "coverage2d: words of the records' chunks", "coverage2d: a step whose rooms may be passed",
+    "coverage2d: pieces of a sweep", "coverage2d: words of its touched pixels", "coverage2d: its looks", "coverage2d: its looks at paints"};
 
 Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Judgement j;

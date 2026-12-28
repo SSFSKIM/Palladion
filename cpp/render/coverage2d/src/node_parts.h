@@ -124,6 +124,8 @@ graph::Implementation parts_member(const Options&, bool folds);
 // Of engine.layers2d: by the front passes, and by the CPU's records.
 graph::Implementation layers2d_member(const Options&, bool folds);
 graph::Implementation layers2d_records(const Options&);
+// Of engine.overlay2d.moving.
+graph::Implementation moving_member();
 // Of engine.soft2d.
 graph::Implementation soft_member(const Options&);
 // The scratch between a picture's two passes.

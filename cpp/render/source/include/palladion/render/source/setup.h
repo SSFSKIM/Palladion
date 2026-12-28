@@ -28,7 +28,8 @@ struct Parts {
   // On Apple's GPUs a view's transparent layers in tile memory (view3d::Layers::TileMemory), where the frame fits it: whole
   // videos on an M2 Pro mostly took 0.2 to 0.8 of the time that they take with lists in device memory, which draw the others.
   bool tile_layers = true;
-  // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone).
+  // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone), and with "coverage2d" the one that draws a flat frame's
+  // whole shutter (coverage2d/moving.h): a preset whose line of it is empty has the shutter's steps.
   bool two_views = false;
   bool under = true;  // register_shutter's
   // And those that one with TodayRoots::lit asks for. A source of a registry that has them draws a frame

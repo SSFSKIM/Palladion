@@ -11,6 +11,7 @@
 #include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/image.h"
 #include "palladion/render/coverage2d/layer_view.h"
+#include "palladion/render/coverage2d/moving.h"
 #include "palladion/render/coverage2d/on_processor.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/loop/residency.h"
@@ -142,6 +143,8 @@ void FrameData::settle(LightSteps light, const KeepPictures* keep) {
   }
   standing_.clear();
   if (drawn_soft_) drawn_soft_->places(residents_ ? uint32_t(residents_->size()) : 0, resident_);
+  if (moving_)
+    for (auto& part : moving_->swept.parts) part.upload.paints.reside(resident_);
   // The others go with the frame. Blurred ones are drawn here, and the store has them for the one thread that writes all
   // frames, which would draw them else; where the frames under way together take little of what it holds (soft.h).
   std::map<ir::Hash, const PictureWords*> blurred;

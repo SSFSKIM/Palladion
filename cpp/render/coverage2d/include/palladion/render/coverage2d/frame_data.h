@@ -80,6 +80,7 @@ struct KeepPictures {
 
 class ProcessorFrame;
 class DrawnSoft;
+struct Moving;
 struct PaintsWith;
 
 class FrameData {
@@ -105,6 +106,9 @@ class FrameData {
                                          std::shared_ptr<CpuReuse> reuse, std::shared_ptr<bin::PathStore> paths, std::shared_ptr<SoftStore> soft,
                                          const KeepPictures* keep, std::shared_ptr<const FrameLayers> layers,
                                          std::shared_ptr<const DrawnLayers> pictures, bool device, uint64_t most = UINT64_MAX);
+  // What engine.overlay2d.moving draws in place of the steps (moving.h); before `settle`.
+  void sweep(std::shared_ptr<Moving> moving) { moving_ = std::move(moving); }
+  const Moving* moving() const { return moving_.get(); }  // null: nothing
   void settle(LightSteps light, const KeepPictures* keep);
   ~FrameData();
 
@@ -167,6 +171,7 @@ class FrameData {
   std::shared_ptr<SoftStore> soft_;
   const StepLayers* read(uint32_t step) const { return layers_ ? &layers_->read[step] : nullptr; }
   std::shared_ptr<const FrameLayers> layers_;
+  std::shared_ptr<Moving> moving_;
   std::shared_ptr<const loop::ResidentSet> residents_;
   // By picture that lies in the device's memory where: in a range of that set, or, numbered from its size on, of the product
   // of one of drawn_soft_'s nodes.

@@ -91,6 +91,7 @@ struct Levels<let N : uint, let DRAWN : bool> {
     }
 };
 
+#ifndef LOOKS
 // One whole opaque form. The CPU list holds a record as for coverage_drawn. The front passes put
 // the sole entry itself in the list (from the far end), skipping the record and a dependent load.
 void litTile<let DIRECT : uint>(uint3 group, uint q) {
@@ -119,6 +120,7 @@ void coverage_lit(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { litTile<FO
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void coverage_brush(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { litTile<FORM_BRUSH>(group, q); }
+#endif
 
 // A pixel that no two edges cross.
 Shown levelsPixel<W : IWalk, let N : uint, let RARE : bool, let DRAWN : bool>(inout W w, uint2 p) {
@@ -172,6 +174,7 @@ Shown levelsPixel<W : IWalk, let N : uint, let RARE : bool, let DRAWN : bool>(in
     return Shown(at.top.color, at.top.at);
 }
 
+#ifndef LOOKS
 void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, uint q) {
     if (elsewhere(group)) return;
     const uint slot = slotOf(group);
@@ -195,6 +198,7 @@ void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, ui
     if (any_ == 0u && q < 4u) g.found[8u * tile + 4u + q] = 0u;
 #endif
 }
+#endif
 
 struct Complex {
     Fragments f;
@@ -275,6 +279,42 @@ Shown levelsComplexPixel<W : IWalk, let N : uint, let RARE : bool, let DRAWN : b
     return Shown(meanOf(top.f), top.at);
 }
 
+// All of a tile that has one value (H_VALUE): its draws are of one colour (EVEN_PAINT), and all cover.
+Shown valueOf(uint* entry_, uint entries, uint tile) {
+    Levels<kMostBelow, true> at;
+    at.start();
+    [loop] for (uint j = 0u; j < entries; ++j) {
+        const uint entry = entry_[j];
+        uint4 c;
+        uint mode;
+        if ((entry >> 30) == 3u) {
+            const uint kind = (entry >> 28) & 3u;
+            if (kind != 2u) {
+                at.open(kind == 1u);
+                continue;
+            }
+            const End e = endOf(entry);
+            c = at.close(e);
+            mode = e.blend;
+        } else {
+            let row = rowOf(entry);
+            Drawn d = solidOf(row.color, row.keep(), row.what());
+            if ((row.what() & 15u) == PAINT_FORM) {
+                const uint2 p = pixelOf(tile, 0u);
+                d.color = formAt<FORM_SIMPLE>(g.paints, g.places, row, pixelPlace(g.paints, g.places, row, PAINT_FORM, p, false), uint4(0u));
+                if (unseen(row, d)) continue;
+                d.keep = float4(BLEND_KEEPS(d.mode) ? 1.0f : float(kOne - d.color.w) * asfloat(0x33800000u));
+            }
+            c = d.color;
+            mode = d.mode;
+            drawPoints<true>(at.top.at, 15u, d, row);
+        }
+        if (any(c != 0u)) at.top.color = blend<true>(mode, at.top.color, c);
+    }
+    return Shown(at.top.color, at.top.at);
+}
+
+#ifndef LOOKS
 void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, uint lane) {
     if (elsewhere(group)) return;
     const uint slot = slotOf(group);
@@ -317,8 +357,7 @@ COVERAGE2D_LEVELS(coverage_many_complex, 32, levelsComplexTile, kMostBelow, true
 COVERAGE2D_LEVELS(coverage_drawn, 256, levelsTile, kMostBelow, true, true)
 COVERAGE2D_LEVELS(coverage_drawn_complex, 32, levelsComplexTile, kMostBelow, true, true)
 
-// The tiles that have one value each (H_VALUE): their draws are of one colour (EVEN_PAINT), and all cover. A lane a tile, whose
-// record it writes.
+// The tiles that have one value each (H_VALUE). A lane a tile, whose record it writes.
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void coverage_values(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
@@ -327,38 +366,9 @@ void coverage_values(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (slot >= g.tiles[g.one]) return;
     let pair = g.tiles + g.list + 2u * slot;
     let record = g.words + pair[1];
-    Levels<kMostBelow, true> at;
-    at.start();
-    const uint entries = record[0], first = (record[1] & 1u) != 0u ? 10u : 2u;
-    [loop] for (uint j = 0u; j < entries; ++j) {
-        const uint entry = record[first + j];
-        uint4 c;
-        uint mode;
-        if ((entry >> 30) == 3u) {
-            const uint kind = (entry >> 28) & 3u;
-            if (kind != 2u) {
-                at.open(kind == 1u);
-                continue;
-            }
-            const End e = endOf(entry);
-            c = at.close(e);
-            mode = e.blend;
-        } else {
-            let row = rowOf(entry);
-            Drawn d = solidOf(row.color, row.keep(), row.what());
-            if ((row.what() & 15u) == PAINT_FORM) {
-                const uint2 p = pixelOf(pair[0], 0u);
-                d.color = formAt<FORM_SIMPLE>(g.paints, g.places, row, pixelPlace(g.paints, g.places, row, PAINT_FORM, p, false), uint4(0u));
-                if (unseen(row, d)) continue;
-                d.keep = float4(BLEND_KEEPS(d.mode) ? 1.0f : float(kOne - d.color.w) * asfloat(0x33800000u));
-            }
-            c = d.color;
-            mode = d.mode;
-            drawPoints<true>(at.top.at, 15u, d, row);
-        }
-        if (any(c != 0u)) at.top.color = blend<true>(mode, at.top.color, c);
-    }
-    g.records[pair[0]] = recordOf(at.top.color, at.top.at.keep);
+    const Shown s = valueOf(record + ((record[1] & 1u) != 0u ? 10u : 2u), record[0], pair[0]);
+    g.records[pair[0]] = recordOf(s.color, s.at.keep);
 }
 
 #include "coverage2d_lean.slang"
+#endif

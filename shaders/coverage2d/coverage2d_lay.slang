@@ -1,7 +1,7 @@
 // N5 G.2, a step with groups or paints: lays the clips over the coverage of a tile's draws, and writes the tile's record
 // as record.h has it (bin_layout.h, "Groups").
 #include "coverage2d_groups_common.slang"
-#include "coverage2d_area.slang"
+#include "coverage2d_meeting.slang"
 
 groupshared uint sOnce[64], sTwice[64];  // eight parts of the layers, by two rows each
 groupshared uint sComplex[8];

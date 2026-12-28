@@ -16,6 +16,7 @@
 #include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/layer.h"
+#include "palladion/render/coverage2d/moving.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/finish.h"
@@ -87,6 +88,11 @@ void register_two_views(graph::Registry& r, const view3d::ShutterOptions& with) 
   if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r, with);
 }
 
+// And what draws the overlay of a whole shutter, where that is N5's.
+void register_moving(graph::Registry& r) {
+  if (!r.members(coverage2d::kKind, coverage2d::kGroup).empty()) coverage2d::register_moving2d(r), prefer_coverage(r, coverage2d::kMovingKind);
+}
+
 }  // namespace
 
 std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cls, const Parts& parts) {
@@ -129,6 +135,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   const view3d::ShutterOptions shutter{.under = parts.under, .cards = cards};
   if (parts.two_views) register_two_views(r, shutter);
   register_overlay(r, parts.overlay, parts.layers, cards, parts.soft);
+  if (parts.two_views) register_moving(r);
   if (parts.outputs) {
     parts.outputs(r);
   } else {
@@ -213,6 +220,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::Regist
   graph::Registry r(base);
   const view3d::ShutterOptions with{.cards = reads_cards(base)};
   register_two_views(r, with), view3d::register_shutter_codes(r, with);
+  register_moving(r);
   return r.freeze();
 }
 

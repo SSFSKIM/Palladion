@@ -7,6 +7,10 @@
 #ifndef RUNS
 #define RUNS 0
 #endif
+// SWEEP: of a sweep (bin_layout.h, "Sweeps"), whose curves lie in three places; coverage2d_sweep.slang has what is its own.
+#ifndef SWEEP
+#define SWEEP 0
+#endif
 #include "coverage2d_bin_float.slang"
 #include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/bin_layout.h"
 struct BinPush {
@@ -118,6 +122,17 @@ void binDraws(uint3 tid : SV_DispatchThreadID) {
   gWork[xb + 5u] = seen[2];
   gWork[xb + 6u] = size>>16;
   gWork[xb + 7u] = seen[3];
+#elif SWEEP
+  uint* swept = gDraws+cU(C_SWEPT)+G2_SWEPT_WORDS*d;
+  const uint xb = at(R_DRAWX, G2_DX_WORDS, d, 0u), size = swept[1], across = size&0xffffu, down = size>>16;
+  gWork[xb] = swept[0]&0xffffu;
+  gWork[xb + 1u] = swept[0]>>16;
+  gWork[xb + 2u] = across;
+  gWork[xb + 3u] = down;
+  gWork[xb + 4u] = across != 0u ? path_of(d*G2_DRAW_WORDS)[0] : 0u;
+  gWork[xb + 5u] = across*down;
+  gWork[xb + 6u] = down;
+  gWork[xb + 7u] = 0u;
 #else
   const int TX = cI(C_TX), TY = cI(C_TY);
   uint db = d * G2_DRAW_WORDS;
@@ -516,6 +531,9 @@ Curve reversed(Curve c, uint np) {
   return r;
 }
 
+#if SWEEP
+#include "coverage2d_sweep.slang"
+#else
 // P2, first half (a thread per verb): how many chords it takes, and a record
 // for each. A lane a chord then does the walk, here and in P5: with a lane a
 // verb both passes took as long as the frame's longest curve. The host
@@ -616,6 +634,7 @@ void binCount(uint3 tid : SV_DispatchThreadID) {
   uint g = pc.first+tid.x;
   if (g < actual(B_CHORDS)) run_chord(g,kModeCount);
 }
+#endif
 
 // ---------------------------------------------------------------- P3
 // Path tiles side by side, from `ptb`, in row y from column tx0 on: turns the changes of winding into windings, from that
@@ -701,6 +720,10 @@ void binRows(uint3 tid : SV_DispatchThreadID) {
 
 // Whether a tile is one of those that are drawn (C_WINDOW).
 bool drawn_tile(uint tile) {
+#if SWEEP
+  // Where nothing moves in the frame its first part draws it.
+  if (cU(C_PART) != 0u && ((gDraws[cU(C_STILL)+(tile>>5)]>>(tile&31u))&1u) != 0u) return false;
+#endif
   const uint4 w = uint4(cU(C_WINDOW),cU(C_WINDOW+1u),cU(C_WINDOW+2u),cU(C_WINDOW+3u));
   if (w.z == 0u) return true;
   const uint TX = cU(C_TX);
@@ -775,7 +798,11 @@ void binPlace(uint3 tid : SV_DispatchThreadID) {
   if (tid.x >= pc.count || stopped(5)) return;
   const uint g = tid.x+pc.first, all = actual(B_TILES), runs = (all+G2_PLACE_TILES-1u)/G2_PLACE_TILES;
   if (g >= runs) {
+#if SWEEP
+    if (g - runs < actual(B_PIECES)) place_piece(g - runs);
+#else
     if (g - runs < actual(B_CHORDS)) run_chord(g - runs, kModePlace);
+#endif
     return;
   }
   const uint TX = cU(C_TX), first = G2_PLACE_TILES*g;

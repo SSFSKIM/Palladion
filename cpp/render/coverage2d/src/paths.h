@@ -142,4 +142,6 @@ class Outlining {
   std::vector<std::pair<uint64_t, std::shared_ptr<PathStore::Strokes::One>>> own_;
   std::vector<Other> others_;
 };
+// Of a step the draws' paths and maps alone (sweep.h): nothing of its paints or bounds, and no draw whose place is its paint's.
+Upload outlines_of(const scene::FrameDescription&, size_t step, int width, int height, const CpuResources&, float tolerance, PathStore* kept);
 }  // namespace palladion::render::coverage2d::bin

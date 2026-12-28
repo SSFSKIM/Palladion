@@ -513,6 +513,8 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       set_output(*p.settings, settings);
       set_edges(p, settings);
       set_asking(p, settings, what_ == For::Video);
+      for (auto& line : p.class_preferences)
+        if (line->node == render::coverage2d::kMovingKind && how.only_3d) line->implementations.clear();  // its flat frames are sharp
       if (!kernels_) return;
       p.settings->expr_evaluator = schema::ExprEvaluator::Kernel;
       for (const auto& line : p.class_preferences)
