@@ -385,8 +385,8 @@ TEST_F(SurfaceFields, AStoredFieldIsReadAsItsDefinitionHasIt) {
   readings_.back().slopes = false;
   of("after the last", cubic, 0, 0, across, 7);
   of("by the scene's time", mixed, 0, 0, across, std::nullopt);
-  // Its record says both where its textures and where its folds are.
-  read(s, {.name = "on a folded surface, by the scene's time", .node = mixed, .column = 0, .component = 0, .place = across, .teeth = true}, 25);
+  // Its record says both where its textures and where its folds are. No line of the surface's lies on the field's own.
+  read(s, {.name = "on a folded surface, by the scene's time", .node = mixed, .column = 0, .component = 0, .place = {{0.413, 6, 0.3}, {0.28, 0.2, 3}}, .teeth = true}, 25);
   s.t().root = s.frames(60);
   draw(s, 2);
 }
