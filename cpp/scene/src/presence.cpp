@@ -37,6 +37,7 @@
 //
 // Where a step's reads cannot be followed (a read N1 has no rule for, one of a step not yet reached), presence is off:
 // every step is needed at every frame, as before it.
+#include "palladion/eval/wide_selection.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -136,7 +137,11 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts, bool 
   const auto unknown = [&] {
     if (parts)
       for (Parts3::Part& p : parts->parts)
-        for (std::uint32_t x = p.begin; x < p.end; ++x) p.always |= node_varies(parts->nodes[x]) || (e_.nodes[parts->nodes[x]].copied >= 0 && node_varies(std::uint32_t(e_.nodes[parts->nodes[x]].copied)));
+        for (std::uint32_t x = p.begin; x < p.end; ++x) p.always |= std::ranges::any_of(e_.nodes[parts->nodes[x]].marks, [&](std::uint32_t m) {
+            for (std::int32_t up = std::int32_t(e_.marks[m].node); up >= 0; up = e_.nodes[std::size_t(up)].parent)
+              if (node_varies(std::uint32_t(up))) return true;
+            return false;
+          }) || node_varies(parts->nodes[x]) || (e_.nodes[parts->nodes[x]].copied >= 0 && node_varies(std::uint32_t(e_.nodes[parts->nodes[x]].copied)));
   };
   auto off = [&](std::string why) {
     presence_off_ = std::move(why);
@@ -479,6 +484,9 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts, bool 
   std::vector<char> above(count, 0);
   if (e_.view_group != eval::kWorldFrame)
     for (std::int32_t m = std::int32_t(e_.view_group); m >= 0; m = e_.nodes[std::size_t(m)].parent) above[std::size_t(m)] = 1;
+  std::vector<char> holds_mark(count, 0);  // marks lie over one another in the scene's order, though nothing else that is drawn goes by it
+  for (const auto& mark : e_.marks)
+    for (std::int32_t m = e_.nodes[mark.node].parent; m >= 0; m = e_.nodes[std::size_t(m)].parent) holds_mark[std::size_t(m)] = 1;
   const std::uint32_t slots = std::uint32_t(ever_.size());
   std::vector<std::int32_t> opacity_of(slots, -1);
   std::uint32_t items = slots;
@@ -495,7 +503,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts, bool 
     const std::uint32_t n = step.node;
     const eval::NodePrep& p = e_.nodes[n];
     const bool screen = p.embedding == S::Embedding::Screen && p.card < 0 && p.kind != S::NodeKind::Surface &&
-                        p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera && p.kind != S::NodeKind::Cutter && p.kind != S::NodeKind::Density &&
+                        p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera && p.kind != S::NodeKind::Cutter && p.kind != S::NodeKind::Density && p.kind != S::NodeKind::SurfaceMark &&
                         !eval::is_shader(p.kind) && (!p.copies || p.flat_copies()) && p.kind != S::NodeKind::FrameFinish && p.kind != S::NodeKind::Footage && p.kind != S::NodeKind::Lines && !above[n] &&
                         std::int32_t(n) != e_.camera;
     const bool places = step.kind == Kind::Property &&
@@ -519,7 +527,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts, bool 
       if (opacity_of[j] >= 0) need[std::size_t(opacity_of[j])] = present_[n];
       continue;
     }
-    if (places) need[j] = placed(n);
+    if (places) need[j] = holds_mark[n] ? all : placed(n);
     if (step.kind == Kind::Paint ||
         (step.kind == Kind::Property && (step.property == P::Visible || step.property == P::LayerOpacity)))
       need[j] = present_[n];
@@ -546,7 +554,32 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts, bool 
       if (const EvalStep& step = e_.order[s]; step.kind == Kind::Gradient && e_.nodes[step.node].any_paint([](const auto& use) { return use.form != eval::kNone; })) lights[step.node] = std::int32_t(s);
     for (std::uint32_t j = 0; j < slots; ++j) {
       const std::uint32_t n = e_.order[ever_[j]].node;
-      if (e_.order[ever_[j]].kind != Kind::Content || e_.nodes[n].kind != S::NodeKind::SoftPicture) continue;
+      if (e_.order[ever_[j]].kind != Kind::Content) continue;
+      if (e_.nodes[n].kind == S::NodeKind::WideLight) {
+        // Its read graph follows the *inputs* of the pictures' paints to avoid a cycle. At writing
+        // time the paints themselves must exist too, even those of a Source the film never shows.
+        if (lit_in.empty()) lit_in.resize(count);
+        const auto& comp = *e_.pkg->composition();
+        const auto& w = *comp.nodes()->Get(n)->kind_as_WideLight();
+        std::vector<char> shown(count);
+        const auto include = [&](const auto* list) {
+          const eval::WideSelection selected(comp, *list);
+          for (std::uint32_t i = 0; i < count; ++i)
+            if (selected.of[i] >= eval::WideSelection::mask) shown[i] = 1;
+        };
+        for (const auto* g : *w.gives()) {
+          if (const auto* p = g->kind_as_WideSurface()) {
+            include(p->nodes());
+            if (p->within()) include(p->within());
+          }
+          if (const auto* p = g->kind_as_WidePicture()) include(p->nodes());
+        }
+        if (w.stoppers()) for (const auto* p : *w.stoppers()) include(p->nodes());
+        for (std::uint32_t s = 0; s < e_.order.size(); ++s)
+          if (e_.order[s].kind == Kind::Gradient && shown[e_.order[s].node]) lit_in[n].push_back(s);
+        continue;
+      }
+      if (e_.nodes[n].kind != S::NodeKind::SoftPicture) continue;
       if (below.empty()) {
         below.resize(count), lit_in.resize(count);
         for (std::uint32_t i = 0; i < count; ++i)
@@ -722,6 +755,26 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts, bool 
         if (const std::int32_t over = e_.nodes[parts->nodes[k]].copied; over >= 0)
           if (const std::int32_t s = geometry_step[std::size_t(over)]; s >= 0 && slot_of[std::size_t(s)] >= 0)
             start.emplace_back(std::uint32_t(x), std::uint32_t(slot_of[std::size_t(s)]));
+    if (!e_.marks.empty()) {  // and what lies painted on it
+      std::vector<std::vector<std::uint32_t>> items_of(e_.marks.size());
+      std::map<std::uint32_t, std::size_t> mark_at;
+      for (std::size_t m = 0; m < e_.marks.size(); ++m) mark_at.emplace(e_.marks[m].node, m);
+      for (std::uint32_t j = 0; j < slots; ++j)
+        if (const auto at = mark_at.find(e_.order[ever_[j]].node); at != mark_at.end()) items_of[at->second].push_back(opacity_of[j] >= 0 ? std::uint32_t(opacity_of[j]) : j);
+      std::map<std::uint32_t, std::vector<std::uint32_t>> ranks;  // by node, the items of its PaintRank
+      for (std::uint32_t j = 0; j < slots; ++j)
+        if (const EvalStep& step = e_.order[ever_[j]]; e_.nodes[step.node].holds_mark && step.kind == Kind::Property && step.property == P::PaintRank) ranks[step.node].push_back(j);
+      for (std::size_t m = 0; !ranks.empty() && m < e_.marks.size(); ++m)  // with the ranks of what holds it
+        for (std::int32_t up = e_.nodes[e_.marks[m].node].parent; up >= 0; up = e_.nodes[std::size_t(up)].parent)
+          if (const auto at = ranks.find(std::uint32_t(up)); at != ranks.end()) items_of[m].insert(items_of[m].end(), at->second.begin(), at->second.end());
+      for (std::size_t m = 0; m < e_.marks.size(); ++m)  // and the rows that it is there for
+        if (const std::uint32_t over = e_.marks[m].copies; over != eval::kNone)
+          if (const std::int32_t s = geometry_step[over]; s >= 0 && slot_of[std::size_t(s)] >= 0) items_of[m].push_back(std::uint32_t(slot_of[std::size_t(s)]));
+      for (std::size_t x = 0; x < parts->parts.size(); ++x)
+        for (std::uint32_t k = parts->parts[x].begin; k < parts->parts[x].end; ++k)
+          for (const std::uint32_t m : e_.nodes[parts->nodes[k]].marks)
+            for (const std::uint32_t item : items_of[m]) start.emplace_back(std::uint32_t(x), item);
+    }
     std::sort(start.begin(), start.end());
     // Following is seldom more than a few items an object. Past these, a table shared by all has its readers walk it whole.
     std::size_t visits = 64 * std::size_t(items) + (std::size_t(1) << 20);

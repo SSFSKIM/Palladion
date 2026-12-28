@@ -1,5 +1,6 @@
 #include "palladion/daemon/cli/film.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -28,19 +29,21 @@ struct Wrong : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
-// One object of the file, by its place in it: every field is there, and no other.
+// One object of the file, by its place in it: every field is there, and no other but those that it `may` have.
 class Fields {
  public:
-  Fields(const Value& v, std::string where, std::initializer_list<const char*> names) : v_(v), where_(std::move(where)) {
+  Fields(const Value& v, std::string where, std::initializer_list<const char*> names, std::initializer_list<const char*> may = {})
+      : v_(v), where_(std::move(where)) {
     if (v.type != Value::Type::Object) throw Wrong(where_ + " is not an object");
     std::set<std::string> known;
     for (const char* n : names) known.insert(n);
     for (const auto& [name, x] : v.fields)
-      if (!known.contains(name)) throw Wrong(where_ + " has a field this engine does not know: \"" + name + "\"");
+      if (!known.contains(name) && std::ranges::none_of(may, [&](const char* n) { return name == n; })) throw Wrong(where_ + " has a field this engine does not know: \"" + name + "\"");
     for (const std::string& n : known)
       if (!v.get(n)) throw Wrong(where_ + " has no \"" + n + "\"");
   }
   const std::string& where() const { return where_; }
+  bool has(const char* name) const { return v_.get(name) != nullptr; }
   void call(const std::string& name) { where_ += " \"" + name + "\""; }
 
   std::string text(const char* name) const {
@@ -236,7 +239,7 @@ std::optional<Film> parse_film(std::string_view text, const fs::path& directory,
   names.clear();
   for (const Value& x : top.list("music")) {
     Fields f(x, "music " + std::to_string(film.music.size() + 1),
-             {"name", "blob", "start", "end", "offset", "gain_db", "fade_in", "fade_out"});
+             {"name", "blob", "start", "end", "offset", "gain_db", "fade_in", "fade_out"}, {"loop", "gain", "under_speech"});
     Film::Music m;
     f.call(m.name = f.text("name"));
     m.blob = f.hash("blob");
@@ -248,8 +251,28 @@ std::optional<Film> parse_film(std::string_view text, const fs::path& directory,
     if (double(m.offset_num) / double(m.offset_den) > double(kMostSeconds))
       throw Wrong(f.where() + ": its \"offset\" is past the end of any file");
     m.gain_db = f.number("gain_db");
+    if (m.gain_db > Film::kMostGainDb) throw Wrong(f.where() + ": its \"gain_db\" is over 40");
     m.fade_in = f.whole("fade_in"), m.fade_out = f.whole("fade_out");
     if (m.fade_in + m.fade_out > m.end - m.start) throw Wrong(f.where() + ": its fades are longer than it plays");
+    if (f.has("loop")) {
+      const auto [num, den] = f.fraction("loop", 0);
+      const double overlap = double(num) / double(den);
+      if (overlap > double(kMostSeconds)) throw Wrong(f.where() + ": its \"loop\" is longer than any file");
+      m.loops = true, m.overlap = std::llround(overlap * 705'600'000);
+    }
+    if (f.has("under_speech")) {
+      m.under_speech = f.number("under_speech");
+      if (!(m.under_speech >= 0 && m.under_speech <= 60)) throw Wrong(f.where() + ": its \"under_speech\" is not from 0 to 60 LU");
+    }
+    if (f.has("gain"))
+      for (const Value& p : f.list("gain")) {
+        const auto place = p.type == Value::Type::Array && p.items.size() == 2 ? args::whole(p.items[0].text) : std::nullopt;
+        if (!place || p.items[0].type != Value::Type::Number || p.items[1].type != Value::Type::Number || !std::isfinite(p.items[1].number) ||
+            *place > film.frames() || (!m.gain.empty() && *place <= m.gain.back().first))
+          throw Wrong(f.where() + ": its \"gain\" is not a list of a frame of the film and decibels, each later than the one before");
+        if (p.items[1].number > Film::kMostGainDb) throw Wrong(f.where() + ": its \"gain\" goes over 40 decibels");
+        m.gain.emplace_back(*place, std::max(p.items[1].number, Film::kSilenceDb));
+      }
     film.music.push_back(std::move(m));
   }
   return film;

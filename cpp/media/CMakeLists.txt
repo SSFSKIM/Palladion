@@ -31,11 +31,11 @@ target_link_libraries(pld_faac PUBLIC m)
 
 # Final assembly (C7): encoded chunks joined, the narration mixed once, the captions. No device and no daemon: the
 # native command line links it.
-pld_library(pld_media_assembly SOURCES src/aac.cpp src/assembly.cpp src/captions.cpp src/loudness.cpp src/sound_work.cpp src/mp4.cpp PUBLIC_DEPS pld_media_io DEPS pld_hevc_repeats pld_faac)
+pld_library(pld_media_assembly SOURCES src/aac.cpp src/assembly.cpp src/captions.cpp src/loudness.cpp src/make_way.cpp src/sound_work.cpp src/mp4.cpp PUBLIC_DEPS pld_media_io DEPS pld_hevc_repeats pld_faac)
 target_compile_options(pld_media_assembly PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 # Media in (C7 D10): which frame of a locked clip is shown when, what its planes mean, and reading them. No device.
-pld_library(pld_media_clip SOURCES src/clip.cpp src/conform.cpp src/placed_clip.cpp src/footage.cpp PUBLIC_DEPS pld_ir pld_media_io)
+pld_library(pld_media_clip SOURCES src/clip.cpp src/conform.cpp src/conform_lanes.cpp src/placed_clip.cpp src/footage.cpp PUBLIC_DEPS pld_ir pld_media_io)
 target_compile_options(pld_media_clip PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 # The pictures that a package names as files (resources.fbs ImageData.file), read by the library that reads an SVG's.
@@ -46,7 +46,7 @@ pld_test(pld_media_pictures_test SOURCES tests/pictures_test.cpp DEPS pld_media_
 # Chunks and the store they are kept in (C7): the plan, the keys and the entries on disk, for the daemon that encodes
 # them and the client that joins them.
 find_package(zstd CONFIG REQUIRED)  # small.cpp
-pld_library(pld_media_chunks SOURCES src/chunks.cpp src/store.cpp src/small.cpp DEPS zstd::libzstd_static PUBLIC_DEPS pld_ir pld_media_io)
+pld_library(pld_media_chunks SOURCES src/chunks.cpp src/store.cpp src/small.cpp src/blur_steps.cpp DEPS zstd::libzstd_static PUBLIC_DEPS pld_ir pld_media_io)
 target_compile_options(pld_media_chunks PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 set(_media_sources src/convert.cpp src/output.cpp src/readback.cpp src/sink.cpp)
@@ -96,7 +96,7 @@ pld_test(pld_media_test SOURCES tests/media_test.cpp DEPS pld_media)
 
 # Assembly, without a GPU: the caption rules, the loudness meter against ffmpeg's, and whole files made with the pinned
 # ffmpeg and read back.
-pld_test(pld_media_assembly_test SOURCES tests/captions_test.cpp tests/loudness_test.cpp tests/assembly_test.cpp
+pld_test(pld_media_assembly_test SOURCES tests/captions_test.cpp tests/loudness_test.cpp tests/make_way_test.cpp tests/assembly_test.cpp
   DEPS pld_media_assembly pld_hevc_repeats)
 pld_source_paths(tests/assembly_test.cpp PLD_HEVC_REPEATS_DATA=${CMAKE_CURRENT_SOURCE_DIR}/tests/hevc_repeats)
 
@@ -106,7 +106,7 @@ pld_source_paths(tests/clip_test.cpp PLD_MEDIA_TEST_DATA=${CMAKE_CURRENT_SOURCE_
 pld_source_paths(tests/footage_test.cpp PLD_MEDIA_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/tests/data)
 pld_source_paths(tests/placed_clip_test.cpp PLD_MEDIA_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/tests/data)
 
-pld_test(pld_media_chunks_test SOURCES tests/chunks_test.cpp tests/store_test.cpp tests/small_test.cpp DEPS pld_media_chunks)
+pld_test(pld_media_chunks_test SOURCES tests/chunks_test.cpp tests/store_test.cpp tests/small_test.cpp tests/blur_steps_test.cpp DEPS pld_media_chunks)
 add_executable(pld-chunk-seal tests/chunk_seal.cpp)  # for worker_check.py
 target_compile_options(pld-chunk-seal PRIVATE -Wall -Wextra)
 target_link_libraries(pld-chunk-seal PRIVATE pld_media_chunks)

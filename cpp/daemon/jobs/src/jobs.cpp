@@ -743,7 +743,7 @@ JobReply painted(const JobRequest& q) {
       if (e.of_mixed) throw;
       if (const std::string overlay = overlay_name(r.settings()); !overlay.empty() && overlay != ipc::kTodaysOverlay) throw;
       refused = e.what();
-      if (const std::string what = only_the_loops(q, r); !what.empty()) throw JobError(refused + "; " + what);
+      if (const std::string what = only_the_loops(q, r); !what.empty()) throw JobError(refused + "  The fallback renderer cannot take over because " + what);
       std::fprintf(stderr, "palladiond: FRAME_LOOP_REFUSED: the present renderer draws this picture: %s\n", refused.c_str());
     }
   try {
@@ -786,7 +786,7 @@ JobReply build_job(const JobRequest& q) {
   o.threads = r.threads();
   o.blob_root = q.roots.blobs, o.kept_light = &kept_sent_light();
   std::vector<std::pair<std::string, double>> stage_seconds;
-  o.stage_seconds = &stage_seconds;
+  o.stage_seconds = &stage_seconds, o.drawn_here = r.drawn_here();
   std::vector<BakeState> bakes;
   o.bakes = &bakes;
   const detail::HangReport hang(q.hung);
@@ -1716,7 +1716,10 @@ JobReply blobs_job(const JobRequest& q) {
   return reply_of(fbb, b.Finish());
 }
 
-void register_k9_jobs(JobRegistry& registry) { register_jobs(registry); }
+void register_k9_jobs(JobRegistry& registry) {
+  register_jobs(registry);
+  detail::keep_answers();  // the daemon's alone: a test's builds ask the compiler
+}
 
 }  // namespace
 

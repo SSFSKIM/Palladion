@@ -12,6 +12,7 @@
 //       MIRROR: one of mirror.h's qualities. BESIDE=0: what is mirrored is not shared with the frames beside each; else their records are kept
 //       from frame to frame, and each makes the one that is new to it.
 //       PLD_LEAST: goes through FRAMES so many times and counts the least of each frame's times, on a card that others use too.
+//       PALLADION_BLOB_ROOT: where the files lie that the package names, shapes by samples among them; else the usual store.
 //       EDGES: from how much on a sharp frame's edges are cleaned, one of view.h's kEdgeContrasts.
 #include <chrono>
 #include <iostream>
@@ -20,6 +21,7 @@
 
 #include "palladion/graph/neighbours.h"
 #include "palladion/ir/container.h"
+#include "palladion/media/pictures.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "choose.h"
@@ -97,7 +99,7 @@ TEST(Package, Times) {
   job.pipelines = Pipelines::begin(*job.registry, *dev, nullptr, &refused, 0, &*job.preset);  // what these frames ask for, not the whole registry's
   ASSERT_TRUE(job.pipelines) << refused;
   const auto store = std::make_shared<view3d::TestStore>(*dev);
-  source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,
+  source::PackageSource source(std::make_shared<source::SceneWorkers>(scene, source::Brought{.blobs = media::usualBlobs()}), frames, job.registry, job.preset, store,
                                graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, two_views}, source::ViewBounds::Whole, source::Positions::Frames);
   LocalResolver resolver(*dev, dev->derivedBudget());
   // With room to spare, as the frame loop has it: a need that grows by a little in every frame would have each drawn twice.
@@ -192,6 +194,8 @@ TEST(Package, Times) {
   std::printf("{\"frames\":%zu,\"without_a_key_view\":%zu,\"ms\":%.3f,\"mean_of_all\":%.3f", frames.size() - 1, all.size(), middle(all),
               std::accumulate(every.begin(), every.end(), 0.0, [](double sum, const auto& of) { return sum + of.second; }) / double(every.size()));
   std::printf(",\"span\":%.3f,\"span_mean\":%.3f", middle(whole), std::accumulate(whole.begin(), whole.end(), 0.0, [](double sum, const auto& of) { return sum + of.second; }) / double(whole.size()));
+  // As resolved, and not as asked for: the preset, and who evaluates its formulas.
+  std::printf(",\"preset\":\"%s\",\"formulas\":\"%s\"", job.preset->table.name.c_str(), schema::EnumNameExprEvaluator(job.preset->table.settings->expr_evaluator));
   const auto slowest = std::ranges::max_element(every, {}, &Times::value_type::second);
   std::printf(",\"slowest\":[%lld,%.3f]", static_cast<long long>(frames[slowest->first]), slowest->second);
   for (const auto& [kind, n] : built) std::printf(",\"%s a frame\":%.3f", kind.c_str(), double(n) / double((frames.size() - 1) * turns));

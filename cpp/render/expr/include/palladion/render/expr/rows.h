@@ -2,7 +2,8 @@
 // other words in them. Thread (i, s) works out row i of step s.
 //   job     kRows* below
 //   leaves  the values of Time and Read leaves, step after step
-//   aux     the hoisted constants, then a Use for each value of a table that the formula reads
+//   aux     the hoisted constants, the headers of the sampled functions it reads (columns.h), then a Use for each value of a
+//           table; the functions' samples lie anywhere after those
 //   uv      the values of all rows, 32-bit floats, in the words the fields below say
 //   out     the same words, to write
 // A value that is not there is not a number, and what is read of such a one is not either.

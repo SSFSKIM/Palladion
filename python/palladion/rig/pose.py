@@ -15,9 +15,10 @@ import numpy as np
 
 from palladion import expr as X
 
-from . import breath, gaze
-from .places import AT_ONCE, GROUND, STEP, Round, is_amount, is_place, shared, stepping, through
+from . import against, breath, gaze
+from .places import AT_ONCE, GROUND, STEP, Round, is_amount, is_place, is_rest, shared, stepping, through
 from .places import told as _place
+from .points import Joint
 from .setting_out import BY_HOW_FAR, takes
 from .skeleton import SIDES, Reach, Skeleton, _list, _near
 
@@ -28,6 +29,8 @@ _REST = {"turn": 0.0, "swing": 0.0, "stretch": 1.0, "x": 0.0, "y": 0.0, "twist":
 #: What a pose says of a hand besides its place and its drawing (`Controls._held`).
 HELD = ("holds", "round", "lies", "with", "aims", "fingers")
 _ANGLES = {("number", "turn"), ("number", "nod"), ("number", "tilt")}  # of a head
+#: What a pose says of a feeling (`feels`), of a figure with a face; and what is added to it for as long as that lasts, by the name of these controls.
+FEELINGS, FELT = ("feels", "hides", "swallows", "trembles"), "felt"
 
 
 class Controls:
@@ -54,7 +57,9 @@ class Controls:
         self.marks: tuple[str, ...] = ()  # places a drawing bends by: a pose says how far each is out of its own
         self.stances: dict[str, dict] = {}  # how a figure stands in the drawings it has besides its first ones (`stances`): the controls that have it stand so
         self.view: float | None = None  # from which side a figure is seen as it was drawn first, of one that turns
+        self.turned: dict[str, str] = {}  # and what of it a pose may turn by itself: "chest turn" and the joint that is of
         self.left: tuple[str, ...] = ()  # parts whose drawing follows from how the figure stands, where no pose says one
+        self.strands: dict[str, tuple] = {}  # chains that hang over things (`draped`): their joints, and over what
         if both := {*self.drawings, *self.pairs, *self.whole} & {*self.skeleton.rest, *self.skeleton.chains}:
             raise ValueError(f"{sorted(both)[0]!r} is a joint or a chain and a part with drawings: a pose would not say which it means")
         for name, expressions in self.whole.items():
@@ -84,7 +89,10 @@ class Controls:
         where they stand whatever the body does; of a joint there are two of, x is outwards.
         `{"right hand": "fist"}` is a drawing, `{"mouth": {"oh": .6}}` some way to one from the first; `{"face": "happy"}` is
         an expression and `{"face": {"happy": .5, "surprised": .3}}` some way to two. `{"right hand": {"at": (2, 1)}}` is where a hand, a
-        foot or a mark is (`places`), `{"gaze": {"at": clock, "head": .3}}` what the eyes are on and how much of the way the head goes with them. What comes later in the dict goes over what came before. `figure`: whose pose it is; its own points
+        foot or a mark is (`places`), `{"gaze": {"at": clock, "head": .3}}` what the eyes are on and how much of the way the head goes with them.
+        `{"left shoulder": {"against": door}}` has the outline of what is drawn there lie on a straight side of a thing, or `{"head": {"against": her["left shoulder"]}}` on somebody, wherever that goes: the body leans and bends
+        to it and the feet stay (`against`); `None` leaves it. Beside it, 0 to 1: "pushes", how hard it works at what is to move, and "rubs", how much what slides along there is held back; `"moves": True` has the thing go before it.
+        What comes later in the dict goes over what came before. `figure`: whose pose it is; its own points
         are meant by their names, and so by a copy's pose for the copy's. `"sit"` alone is how the figure stands in its drawings of that name (`stances`), and what is
         said `beside` it is from there: a turn and a shift are so much more, a stretch so many times what it is, a place and a drawing as said."""
         if isinstance(says, str) and says in self.stances:
@@ -108,23 +116,36 @@ class Controls:
 
         out: dict = {}
         if self.alone in self.whole:
-            mine = {n: v for n, v in says.items() if n != self.alone}
-            says = {n: v for n, v in says.items() if n == self.alone}
+            mine = {n: v for n, v in says.items() if n != self.alone and n not in FEELINGS}
+            says = {n: v for n, v in says.items() if n not in mine}
             if mine:
                 says[self.alone] = {**_told(says.get(self.alone)), **mine}
         elif self.alone:
             mine = {n: v for n, v in says.items() if n in self.drawings[self.alone] or n == self.rows.get(self.alone, ("",))[0]}
             if mine and mine.keys() != {self.alone}:
                 says = {n: v for n, v in says.items() if n not in mine} | {self.alone: mine}
+        if self.sees and any(n in says for n in FEELINGS):  # what it feels is said beside its face too (`feels`)
+            from . import feels
+
+            if "hides" in says and feels.FEELS not in says:
+                raise ValueError("hides: how much of what it feels it keeps to itself is said with that, {'feels': 'sad', 'hides': .7}")
+            for n in FEELINGS:
+                if n in says:
+                    out |= feels.told(n, says[n], self.whole[self.sees], number)
+            says = {n: v for n, v in says.items() if n not in FEELINGS}
         if gaze.GAZE in says and self.sees:  # it is the face's, and said beside it
             says = {**{n: v for n, v in says.items() if n != gaze.GAZE}, self.sees: {**_told(says.get(self.sees)), gaze.GAZE: says[gaze.GAZE]}}
         for name, v in says.items():
             if name == breath.BREATH and self._has_breath:
                 out.update(breath.told(v, number))
                 continue
-            if name == TURN and self.view is not None:
-                out[TURN, "view"] = number(name, v)
+            if name == TURN and self.view is not None or name in self.turned:
+                out[self.turned.get(name, TURN), "view"] = number(name, v)
                 continue
+            if isinstance(v, _Mapping) and (name in self.skeleton.rest or name in self.skeleton.chains) and any(k in v for k in against.WORDS):
+                out.update(against.told(name, v, number))
+                if not (v := {k: x for k, x in v.items() if k not in against.WORDS}):
+                    continue
             if name in self.whole:
                 out.update(self._expression(name, v, number, own))
                 continue
@@ -132,13 +153,35 @@ class Controls:
                 for part in self.pairs[name]:
                     out.update(self._drawing(part, v, number))
                 continue
-            if name in self.skeleton.rest and isinstance(v, _Mapping) and v.get("hold") and hasattr(v.get("at"), "live") and "holds" not in v and "round" not in v:
-                from .holding import Hold
+            if isinstance(v, str) and name in self.skeleton.rest and name not in self.drawings and (hand := self._hand_on(name)) is not None:
+                from .elbows import number_of
 
-                out.update(self._held(name, {"round": Hold(v["at"])}))  # closed on what it is on, it has hold of that for as long as it is there
+                out[hand, "elbow"] = number_of(name, v)
+                continue
+            if name in self.skeleton.rest and isinstance(v, _Mapping) and "joins" in v:
+                from .clasp import joined
+
+                v, its = joined(figure, name, v)
+                out.update(its)
+                if not v:
+                    continue
+            if name in self.skeleton.rest and isinstance(v, _Mapping) and v.get("hold") and hasattr(v.get("at"), "live") and "holds" not in v and "round" not in v:
+                from .clasp import held_on
+
+                out.update(self._held(name, {"round": v["at"]}, figure) | {(name, "stays"): 1.0})  # closed on what it is on, it has hold of that for as long as it is there
+                if figure is not None and isinstance(v["at"], Joint):
+                    out.update(held_on(figure, name, v["at"], v))
+                if "hold" not in self.drawings.get(name, ()):  # a hand that is drawn in one way has hold of it as it is
+                    v = {k: x for k, x in v.items() if k != "hold"}
             if name in self.skeleton.rest and isinstance(v, _Mapping) and any(k in v for k in HELD):
-                out.update(self._held(name, {k: x for k, x in v.items() if k in HELD}))
+                out.update(self._held(name, {k: x for k, x in v.items() if k in HELD}, figure))
                 v = {k: x for k, x in v.items() if k not in HELD}
+                if not v:
+                    continue
+            if isinstance(v, _Mapping) and "over" in v and (hung := [c for c in (name, *(f"{side} {name}" for side in SIDES)) if c in self.strands]):
+                for c in hung:
+                    out.update(self._hangs(c, v["over"]))
+                v = {k: x for k, x in v.items() if k != "over"}
                 if not v:
                     continue
             if name in self.curls and isinstance(v, _Mapping):
@@ -192,7 +235,20 @@ class Controls:
                 out.update({(j, "stretch"): number(name, v["stretch"]) for j in bones})
         return out
 
-    def _held(self, name: str, says: Mapping) -> dict:
+    def _hand_on(self, name: str) -> str | None:
+        """The hand or the foot that a limb goes on to from its elbow or its knee."""
+        s, limbs = self.skeleton, self.skeleton.limbs()
+        is_second = name in limbs and s.parent[name] in limbs and s.parent[s.parent[name]] not in limbs
+        return next((j for j, up in s.parent.items() if up == name), None) if is_second else None
+
+    def _hangs(self, name: str, over) -> dict:
+        """What a pose says of what a chain hangs over (`draped`)."""
+        _, among = self.strands[name]
+        if over is not None and over not in among:
+            raise KeyError(f"{name!r} can't hang over {over!r}: {_near(over, among) if isinstance(over, str) else _list(among)}")
+        return {(name, ("over", k)): float(k == over) for k in among}
+
+    def _held(self, name: str, says: Mapping, figure=None) -> dict:
         """What a pose says of how a hand is held and of what it holds."""
         from . import between
         from .grips import GRIPS as PARTS
@@ -210,10 +266,20 @@ class Controls:
             out |= {(name, ("with", k)): float(k == part) for k in PARTS if k != "palm" and k in there}
         if "fingers" in says:
             out |= {(name, "points"): 0.0} if says["fingers"] is None else {(name, "points"): 1.0, (name, "way"): self._points(name, says["fingers"])}
+            if self.view is not None and says["fingers"] is not None and not isinstance(says["fingers"], (str, _Mapping)):
+                out[name, "seen"] = 1.0
         if "aims" in says:
             out[name, "aims"] = self._points(name, says["aims"])
         if "holds" in says:
             thing = says["holds"]
+            if isinstance(thing, str) and figure is not None and thing in self.skeleton.rest:
+                thing = figure[thing]
+            if isinstance(thing, Joint):  # the end of something loose, which stays the strand's own
+                from .draped import grip
+
+                return out | {(name, "grips"): grip(figure, name, thing)}
+            if any(self.strands) or figure is not None and getattr(figure, "_ends_held", 0):
+                out[name, "grips"] = 0.0
             if thing is not None and not hasattr(thing, "live"):
                 raise ValueError(f"{name!r}: what it holds is a thing of the scene, or None for nothing any longer, not {thing!r}")
             out[name, ("holds", None if thing is None else Thing(thing))] = 1.0
@@ -262,15 +328,17 @@ class Controls:
     def names(self) -> list[str]:
         """All that a pose may speak of."""
         s = self.skeleton
-        looks = [gaze.GAZE] * bool(self.sees) + [breath.BREATH] * bool(self._has_breath) + [TURN] * (self.view is not None)
+        looks = [gaze.GAZE, *FEELINGS] * bool(self.sees) + [breath.BREATH] * bool(self._has_breath) + [TURN, *self.turned] * (self.view is not None)
         return [n for n in (*s.rest, *s.chains, *self.marks, *self.whole, *looks, *self.pairs, *self.drawings) if n != "root" or len(s.rest) > 1]
 
     def named(self, name: str) -> tuple[str, ...]:
         """The joints and parts a name stands for, any name a pose may say; for one of a whole's numbers its controls."""
         if name in self.whole:
             return (*self.parts[name], *([name] if name in self.numbers else ()))
-        if name in self.marks or name == gaze.GAZE and self.sees or name == breath.BREATH and self._has_breath or name == TURN and self.view is not None:
+        if name in self.marks or name in (gaze.GAZE, *FEELINGS) and self.sees or name == breath.BREATH and self._has_breath or name == TURN and self.view is not None:
             return (name,)
+        if name in self.turned:
+            return (self.turned[name], "view"),
         if name in self.pairs or name in self.drawings:
             return self.pairs.get(name, (name,))
         if name not in self.skeleton.chains and name not in self.skeleton.rest and (
@@ -371,18 +439,19 @@ class Controls:
         for p in self.drawings:
             out |= self._drawing(p, None if p in self.left else self.drawings[p][0], _number)
         out |= {(w, ("number", n)): float(v) for w, among in self.numbers.items() for n, v in among.items()}
+        out |= dict.fromkeys(((n, "rests") for n in (*self.skeleton.rest, *self.skeleton.chains)), 0.0)
         if self.view is not None:
-            out[TURN, "view"] = self.view
+            out |= {(TURN, "view"): self.view} | {(j, "view"): 0.0 for j in self.turned.values()}
         return Pose(out, self)
 
     def value_at_rest(self, control) -> float:
         name, what = control
         if name == breath.BREATH and self._has_breath:
             return breath.REST.get(what, 0.0)
-        if is_place(what) or name in (gaze.GAZE, "holds") or what[0] in ("holds", "round", "curl"):
+        if is_place(what) or is_rest(what) or name in (gaze.GAZE, "holds", FEELINGS[0], FELT) or what == "grips" or what[0] in ("holds", "round", "curl", "over"):
             return Reach.soft if what == "soft" else 0.0
         if isinstance(what, str):
-            return self.view if what == "view" else _REST[what]
+            return (self.view if name == TURN else 0.0) if what == "view" else _REST[what]
         if what[0] == "number":
             return float(self.numbers[name][what[1]])
         return next(iter(self.rows[name][1].values())) if what[0] == "along" else float(name not in self.left and self.drawings[name][0] == what[1])
@@ -415,8 +484,11 @@ class Pose(_Mapping):
         """What `other` says, and this where it says nothing. `other` may be a plain dict, as `pose` takes it."""
         other = other if isinstance(other, Pose) else self.of.pose(other, self.figure)
         self._same(other)
-        placed = {c[0] for c in other._says if c[1] == "reach" or c == gaze.AT}  # where a hand is and what the eyes are on is said as a whole
-        return Pose({**{c: v for c, v in self._says.items() if not (c[0] in placed and (c[0] == gaze.GAZE or is_place(c[1])))}, **other._says}, self.of, self.figure)
+        # Where a hand is, what the eyes are on and what is felt is said as a whole.
+        placed = {c[0] for c in other._says if c[1] == "reach" or c == gaze.AT or c[0] == FEELINGS[0] and c[1][0] == "it"}
+        rests = {c[0] for c in other._says if c[1] == "rests"}  # and so is what a part rests on
+        return Pose({**{c: v for c, v in self._says.items() if not (c[0] in placed and (c[0] in (gaze.GAZE, FEELINGS[0]) or is_place(c[1])) or c[0] in rests and is_rest(c[1]))},
+                     **other._says}, self.of, self.figure)
 
     def __ror__(self, other) -> "Pose":
         """A plain dict first, `{"right hand": {"at": cup}} | girl.pose("sit")`: what this says, and that where this says nothing."""
@@ -430,14 +502,14 @@ class Pose(_Mapping):
         """What it says of these joints, chains and parts."""
         keep: set = set()
         for n in names:
-            keep |= set(self.of.named(n))
+            keep |= {*self.of.named(n), *([n] if n in self.of.strands else ())}
         return Pose({c: v for c, v in self._says.items() if c[0] in keep or c in keep}, self.of, self.figure)
 
     def mirrored(self) -> "Pose":
         """Left for right: the same gesture on the other side, and what is in the middle turned the other way. A figure seen from
         the side goes on looking to that side, so its back stays and only its limbs are changed."""
         def swapped(name: str, what) -> str:
-            among = (self.of.skeleton.rest, self.of.marks) if isinstance(what, str) or is_place(what) or what[0] in ("holds", "round", "curl") else (self.of.drawings,)
+            among = (self.of.strands,) if what[0] == "over" else (self.of.skeleton.rest, self.of.marks) if isinstance(what, str) or is_place(what) or what[0] in ("holds", "round", "curl", "against") else (self.of.drawings,)
             for a, b in (SIDES, SIDES[::-1]):
                 if name.startswith(a + " ") and any(b + name[len(a):] in names for names in among):
                     return b + name[len(a):]
@@ -450,16 +522,16 @@ class Pose(_Mapping):
             to = swapped(name, what)
             if isinstance(what, tuple) and (is_place(what) or name == gaze.GAZE) and isinstance(what[1], str):
                 what = what[0], swapped(what[1], "turn")
-            other_way = what == "x" and (to == name or name in self.of.marks) or what[0] == "by x" or to == name and what in ("turn", "swing") or what[0] == "number" and what[1] in ("turn", "tilt", "look x")
+            other_way = what == "x" and (to == name or name in self.of.marks) or what[0] == "by x" or to == name and what in ("turn", "swing") or what[0] == "number" and what[1] in ("turn", "tilt", "look x") or name == FELT and what in (("head", "turn"), ("head", "tilt"))
             if what in ("way", "aims") and not self.of.skeleton.profile:
                 v = math.pi - v
-            out[to, what] = -v if what == "twist" or other_way and not self.of.skeleton.profile else v
+            out[to, what] = -v if what == "twist" or what == "side" and not self.of.skeleton.profile or what == "view" and name != TURN or other_way and not self.of.skeleton.profile else v
         return Pose(out, self.of, self.figure)
 
     def __repr__(self) -> str:
         def one(c, v):
-            what = "" if c[1] == "turn" else f" {c[1] if isinstance(c[1], str) else ' '.join(map(str, c[1])) if is_place(c[1]) or c[0] == gaze.GAZE else c[1][1]}"
-            return f"{c[0]}{what} {math.degrees(v):.4g} deg" if c[1] in ("turn", "swing", "twist", *_ANGLES) else f"{c[0]}{what} {v:.4g}"
+            what = "" if c[1] == "turn" else " turn" * (c[0] != TURN) if c[1] == "view" else f" {c[1] if isinstance(c[1], str) else ' '.join(map(str, c[1])) if is_place(c[1]) or is_rest(c[1]) or c[0] == gaze.GAZE else c[1][1]}"
+            return f"{c[0]}{what} {math.degrees(v):.4g} deg" if c[1] in ("turn", "swing", "twist", "view", *_ANGLES) else f"{c[0]}{what} {v:.4g}"
 
         return "<Pose " + ", ".join(one(c, v) for c, v in self._says.items()) + ">"
 
@@ -476,7 +548,7 @@ def mix(a, b, share: float):
 
     def told(p: Pose, other: Pose, c) -> float:
         """What `p` says of a control. A hand that it has at no place, it has at the other's by nothing."""
-        lone = is_place(c[1]) and c[1] not in ("reach", "soft") and not (p.get((c[0], "reach")) and is_amount(c[1]))
+        lone = is_place(c[1]) and c[1] not in ("reach", "soft") and not (p.get((c[0], "reach")) and is_amount(c[1])) or is_rest(c[1]) and c[1] != "rests" and not p.get((c[0], "rests"))
         return p.get(c, other.get(c) if lone else at(c))
 
     return Pose({c: (1 - share) * told(a, b, c) + share * told(b, a, c) for c in {**a._says, **b._says}}, a.of, a.figure)
@@ -547,6 +619,8 @@ class Way:
 #: How animation goes from one stand to another, for `act(push=1)`: this share of the way back before it goes and past where it
 #: stops, the longest those take in seconds, and how long a move has to last to have all of the one before it.
 BACK, PAST, WIND, SETTLE, LONG = .13, .10, .24, .36, .55
+#: How long before the moment at which it lies there what hangs over things is thrown (`draped`): less than half a second in the air.
+THROWN = .42
 #: How long a hand stands where it takes something or puts it down, in seconds.
 STANDS = .08
 
@@ -571,7 +645,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     `within`: how long a change takes at most, or `BY_HOW_FAR` (`setting_out`). Before it the control stands where it was, so that what isn't moving is still; as a dict by
     joint, chain or part, and `...` for all others. A pose that it only passes, going on the same way, it goes through where it would stand there
     for less than that. 0: it changes at its moment, and so does a pose whose way begins there. `begins`: for a pose's moment, or that and a control
-    or a hand, `(1.2, c)`, when the way to it begins, which goes before `within`. `drawn`: how long the changes between a part's drawings take where
+    or a hand, `(1.2, c)`, when the way to it begins, which goes before `within`; as a pair when it begins and when it is there, whatever comes after its joint. `drawn`: how long the changes between a part's drawings take where
     `within` doesn't name the part, for the joint that it may lie on has times of its own; with 0 they are at the moment, whatever comes after its joint.
     `stops`: `(moment, hand)` where a hand takes or puts down something, or a
     moment and one control: all of it is there on the moment, stands a little, and neither goes past the place nor back from it."""
@@ -596,6 +670,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     at_most = by_part({n: v for n, v in within.items() if n is not ...}) if isinstance(within, _Mapping) else {}
     others = within.get(...) if isinstance(within, _Mapping) else within
     long = takes(of.skeleton, keys, start, of.value_at_rest, about or {}) if BY_HOW_FAR in (others, *at_most.values()) else None
+    slides = against.sliding(of.skeleton, keys, start) if any(c[1] == "rests" for p in (start, *keys.values()) for c in p) else None
     out, begins, rests, stops = {}, begins or {}, set(), set(stops)  # at which moments a hand has stood that the poses don't have standing
     for c in dict.fromkeys(c for t in moments for c in keys[t]):
         x, y, first, still = [0.0], [start.get(c, of.value_at_rest(c))], None, set()
@@ -605,22 +680,30 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
         longest = next((at_most[n] for n in own if n in at_most), drawn[c[0]] if drawing and c[0] in (drawn or ()) else others)
         breathes = c[0] == breath.BREATH and of._has_breath
         longest, behind = breath.TURNS if breathes and longest is None else longest, 0.0
-        chain, k = ("", 0) if is_place(c[1]) or drawing and longest == 0 else late.get(c[0], ("", 0))
+        chain, k = ("", 0) if is_place(c[1]) or is_rest(c[1]) or c[1] == "view" or drawing and longest == 0 else late.get(c[0], ("", 0))
         if isinstance(overlap, _Mapping):
             behind = alone[told] if (told := next((n for n in own if n in alone), None)) is not None else k * chains.get(chain, 0.0) + sum(v for j, v in more.items() if late[j][0] == chain and 0 < late[j][1] <= k)
         else:
             behind = k * overlap
         said_long = longest
+        over, takes_hold = isinstance(c[1], tuple) and c[1][0] == "over", c[1] == "grips"
+        if over or takes_hold:  # what is thrown flies, what is let go of falls at once, and so a hand takes hold and lets go
+            chain, behind, said_long = "", 0.0, 0.0 if takes_hold else longest
         for t in moments:
             if c in keys[t]:
                 if t == 0:
                     y[0] = keys[t][c]
                 else:
-                    longest = long(c, t) if said_long is BY_HOW_FAR else said_long
+                    longest = (THROWN if said_long in (None, BY_HOW_FAR) else said_long) if over and keys[t][c] else 0.0 if over else long(c, t) if said_long is BY_HOW_FAR else said_long
+                    rested, rests_there, rubs = slides(c, t) if slides else (False, False, 0.0)
+                    if rubs and said_long is BY_HOW_FAR:
+                        longest *= 1 + against.SLOWER * rubs
                     stop = (t, c[0]) in stops or (t, c) in stops
                     v, there = keys[t][c], t if stop else max(t + behind, .5 * t)
                     leaves, said = None, next((begins[k] for k in ((t, c), (t, c[0]), t) if k in begins and (k != (t, c[0]) or is_place(c[1]))), None)
-                    if said == t:  # it is held until then
+                    if isinstance(said, tuple):
+                        leaves, there = said
+                    elif said == t:  # it is held until then
                         leaves, there = t - STEP, t
                     elif said is not None:
                         leaves = max(said + behind, .5 * said)
@@ -634,8 +717,15 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                         x.append(leaves), y.append(y[-1])
                         if is_place(c[1]):
                             rests.add(leaves)
-                    x.append(max(there, x[-1] + 1e-3)), y.append(v)
-                    first = first or tuple(x[-2:])
+                    there = max(there, x[-1] + 1e-3)
+                    if rested:  # what lies on something doesn't go back before it goes, nor on past where it comes to
+                        still.add(x[-1])
+                    if rests_there:
+                        still.add(there)
+                    first = first or (x[-1], there)
+                    if rubs and there - x[-1] > .2 and v != y[-1]:  # it comes out of its place late, and then goes the faster
+                        x.append(x[-1] + .6 * (there - x[-1])), y.append(y[-1] + max(.65 - .7 * rubs, .1) * (v - y[-1]))
+                    x.append(there), y.append(v)
                 if t and stop:
                     still.add(x[-1])
                     if t not in jumps.get(c, {}) and (after := next((u for u in moments if u > t and c in keys[u]), None)) is not None:
@@ -643,7 +733,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                         still.add(x[-1])
                 if t in (to := jumps.get(c, {})):
                     x.append(x[-1] + AT_ONCE), y.append(to[t])
-        if push and not breathes and not (is_place(c[1]) and is_amount(c[1])):
+        if push and not (breathes or over or takes_hold) and not ((is_place(c[1]) or is_rest(c[1])) and is_amount(c[1])) and not any(isinstance(begins.get((t, c)), tuple) for t in moments):
             x, y = _pushed(x, y, push * (1.0 if isinstance(c[1], str) and not is_place(c[1]) else .5), still)
         x, y = np.array(x), np.array(y)
         out[c] = Way(x, y, _slopes(x, y), first)

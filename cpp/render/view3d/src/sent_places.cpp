@@ -14,7 +14,7 @@ ir::SentValue light_of(const ir::SentAround& s, std::uint32_t light) {
   if (!steps || light < steps) return s.light.at(light);
   std::vector<double> many(s.light.values.size());
   for (const std::uint16_t v : s.light.steps) many[v] += 1. / double(steps);
-  ir::SentValue out;
+  ir::SentValue out{std::vector<ir::SentValue::Place>(s.places.size())};
   for (std::size_t k = 0; k < s.places.size(); ++k)
     for (std::size_t c = 0; c < 3; ++c)
       for (std::size_t x = 0; x < ir::SentValue::kNumbers; ++x) {

@@ -147,6 +147,36 @@ TEST(Rigs, WhatAThreadKeepsOfOneIsNoOtherAnswer) {
   EXPECT_EQ(asked(kept, part, .25, 1), asked(made(), part, .25, 1));
 }
 
+// Near an instant a pose goes by the time alone: an input that goes by anything else worked out in the scene is as at rest.
+TEST(Rigs, StandNearAnInstantByTheTimeAlone) {
+  Builder b;
+  const auto skin_bytes = packed<S::SkinData>(bend_skin());
+  const auto bytes = packed<S::RigProgram>(bend_program());
+  static std::uint64_t ids = std::uint64_t(1) << 61;
+  const auto near = [&](std::uint32_t output, std::int64_t seconds) {
+    std::string why;
+    const std::vector<std::uint32_t> outputs{output};
+    const auto compiled = Program::compile(b.graph, outputs, 0, why);
+    EXPECT_TRUE(compiled) << why;
+    RigPrep rig;
+    rig.program = read_rig(*flatbuffers::GetRoot<S::RigProgram>(bytes.data()), why);
+    rig.told = {0}, rig.timed = true, rig.id = ++ids, rig.reads = 1;
+    rig.values.push_back({std::make_shared<Program>(*compiled), {0}, {0}, nullptr, true});
+    SkinPrep skin;
+    skin.numbers = {34, 35, 36, 37}, skin.part = rig_part(rig.program, skin.numbers), skin.data = &read(skin_bytes);
+    skin.rig = std::make_shared<const RigPrep>(std::move(rig));
+    const auto one = bent_near(skin, seconds * kFlicksPerSecond);
+    EXPECT_EQ(one, bent_near(skin, seconds * kFlicksPerSecond)) << "worked out once";
+    for (int k = 1; k < 9; ++k) bent_near(skin, (seconds + k) * kFlicksPerSecond);
+    EXPECT_EQ(*one, *bent_near(skin, seconds * kFlicksPerSecond));
+    return one->at(1);
+  };
+  const std::uint32_t timed = (.5 * b.time()).id, told = (b.read(0) + .5 * b.time()).id;
+  EXPECT_NEAR(near(timed, 1), std::sin(.25), 1e-6);
+  EXPECT_NEAR(near(timed, 3), std::sin(.75), 1e-6);
+  EXPECT_NEAR(near(told, 3), 0, 1e-6);
+}
+
 TEST(Rigs, OnTheWayFromTheirRestTakeAllThatGoesWithThem) {
   for (const auto& [rests, told] : std::vector<std::pair<bool, double>>{{true, 0}, {true, .5}, {true, 1}, {false, 0}, {false, .5}}) {
     BentSheet s;

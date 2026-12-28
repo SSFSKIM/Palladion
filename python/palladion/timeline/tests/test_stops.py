@@ -536,12 +536,18 @@ def test_an_updater_writes_stops_at_moments(pld_ir, first) -> None:
     np.testing.assert_allclose(middle("grows", len(v) - 1), v[1:].sum() / FPS, atol=1e-6)
 
 
-def test_an_ago_in_a_row_is_what_is_refused_not_the_stops_beside_it() -> None:
-    s, t, go = P.Scene(fps=FPS), P.ValueTracker(0), P.Wait(1)
-    s.add(t, P.Copies(P.Cube(1), P.Rows(2, place=lambda r: (P.stops({go.start: 0, go.end: 3}), X.ago(t.get_value(), .5), r.number))))
-    s.play(go)
+def test_what_a_row_was_a_moment_ago_is_what_is_refused_not_a_value_or_the_stops_beside_it() -> None:
+    def scene(of) -> P.Scene:
+        s, t, go = P.Scene(fps=FPS), P.ValueTracker(0), P.Wait(1)
+        rows = P.Rows(2, late=[.1, .5], goes=lambda r: X.time() * r.number, place=lambda r: (P.stops({go.start: 0, go.end: 3}), of(t, r), r.number))
+        s.add(t, P.Copies(P.Cube(1), rows))
+        s.play(go)
+        return s
+
+    for ago in (lambda t, r: X.ago(t.get_value(), .5), lambda t, r: X.ago(t.get_value(), r.late)):
+        scene(ago).to_wire()
     with pytest.raises(NotImplementedError, match=r"^ago\(\.\.\.\) in a value the timeline"):
-        s.to_wire()
+        scene(lambda t, r: X.ago(r.goes, .5)).to_wire()
 
 
 # -- a frame alone, and what a layer does ------------------------------------------------------------------------------

@@ -61,7 +61,7 @@ def beside(words, eye: Eye, at, way, buff: float, reach=0.0) -> None:
     """Keeps `words` beside the point `at` of the scene, their nearest edge `buff` from it along `way` (a direction of the
     frame) and `reach` more, in units of the scene there."""
     x, y, unit = eye.sees(at)
-    wide, high = float(words.width) / 2, float(words.height) / 2
+    wide, high = float(words.width) / 2, float(words._picture_height()) / 2
     # As far as its box is deep that way: none of it is nearer than the edge that a line across `way` touches.
     out = add(add(add(mul(wide, abs(way[0])), mul(high, abs(way[1]))), buff), mul(reach, unit))
     words.always.move_to(point([add(x, mul(way[0], out)), add(y, mul(way[1], out)), 0.0]))

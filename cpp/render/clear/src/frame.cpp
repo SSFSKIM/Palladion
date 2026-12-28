@@ -45,9 +45,10 @@ std::vector<Pair> pairs_of(const void* frame, U step, std::vector<U>* round) {
     if (one.draw >= ids.first.size() || !ids.first[one.draw]) continue;  // as put_frame numbers them
     const scene::Draw3& w = s.draw(one.draw);
     const U at = which++;
-    if (!w.casts_shadows || w.kind != scene::Draw3::Kind::Mesh) continue;  // how large a formula's surface is only the GPU knows
+    const bool mesh = w.kind == scene::Draw3::Kind::Mesh;
+    if (!w.casts_shadows || (!mesh && (!w.shape || w.shape->skinned()))) continue;  // how large a formula's surface is only the GPU knows
     const scene::Mat4 m = scene::seen_from(w.model[w.model.size() == 1 ? 0 : step], s.origin);
-    const regions::Box own = view.mesh(one.draw).bounds;
+    const regions::Box own = mesh ? view.mesh(one.draw).bounds : regions::Box{{w.shape->low[0], w.shape->low[1], w.shape->low[2]}, {w.shape->high[0], w.shape->high[1], w.shape->high[2]}};
     Stands o{at, one.draw, {{INFINITY, INFINITY, INFINITY}, {-INFINITY, -INFINITY, -INFINITY}}, w.material.base_color[3]};
     for (U corner = 0; corner < 8; ++corner)
       for (std::size_t c = 0; c < 3; ++c) {

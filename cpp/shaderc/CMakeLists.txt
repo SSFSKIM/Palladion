@@ -7,7 +7,7 @@
 find_package(flatbuffers CONFIG REQUIRED)
 find_package(slang CONFIG REQUIRED PATHS "${PALLADION_ENV_SLANG_DIR}" NO_DEFAULT_PATH)
 
-pld_library(pld_shaderc_code SOURCES src/spirv.cpp src/loops.cpp src/run.cpp src/passes.cpp src/asked.cpp)
+pld_library(pld_shaderc_code SOURCES src/spirv.cpp src/loops.cpp src/run.cpp src/passes.cpp src/asked.cpp src/splice.cpp)
 target_include_directories(pld_shaderc_code SYSTEM PRIVATE "${PALLADION_ENV_VULKAN_SDK}/include")
 
 set(_schema "${CMAKE_CURRENT_SOURCE_DIR}/schema/shaderc.fbs")
@@ -26,7 +26,7 @@ set(_modules "${CMAKE_SOURCE_DIR}/shaders/package/palladion/shader.slang" "${CMA
              "${CMAKE_SOURCE_DIR}/shaders/package/palladion/body.slang" "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/space_rays.slang"
              "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/tables.slang" "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/skin_depth.slang"
              "${CMAKE_BINARY_DIR}/shaders/view3d/kernels/found_points.slang")  # shaders/view3d's, bound to the records of the engine's kernels
-set(_generator src/wrapper.cpp src/compile.cpp src/spirv.cpp)
+set(_generator src/wrapper.cpp src/compile.cpp src/spirv.cpp src/splice.cpp src/trim.cpp)
 list(TRANSFORM _generator PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 add_custom_command(
   OUTPUT "${_gen}/modules.cpp"
@@ -46,14 +46,18 @@ target_include_directories(pld_shaderc_messages PRIVATE "${CMAKE_CURRENT_SOURCE_
 pld_library(pld_shaderc_answers SOURCES src/wrapper.cpp src/answers.cpp PUBLIC_DEPS pld_shaderc_code pld_shaderc_messages)
 target_include_directories(pld_shaderc_answers PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
-add_executable(pld-shaderc src/main.cpp src/compile.cpp src/said.cpp src/check.cpp)
+add_executable(pld-shaderc src/main.cpp src/compile.cpp src/said.cpp src/check.cpp src/shells.cpp src/trim.cpp)
 target_compile_options(pld-shaderc PRIVATE -Wall -Wextra)
 target_link_libraries(pld-shaderc PRIVATE pld_shaderc_answers pld_shaderc_code pld_shaderc_messages slang::slang)
 set_target_properties(pld-shaderc PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-pld_library(pld_shaderc SOURCES src/client.cpp PUBLIC_DEPS pld_shaderc_messages)
+pld_library(pld_shaderc SOURCES src/client.cpp DEPS pld_cache_file PUBLIC_DEPS pld_shaderc_messages)
+target_include_directories(pld_shaderc PRIVATE "${CMAKE_SOURCE_DIR}/cpp/gpu/src")  # cache_file.h
 add_dependencies(pld_shaderc pld-shaderc)
 target_compile_definitions(pld_shaderc PRIVATE PLD_SHADERC="$<TARGET_FILE:pld-shaderc>")
 
 pld_test(pld_shaderc_test SOURCES tests/shaderc_test.cpp DEPS pld_shaderc pld_shaderc_code)
 target_compile_definitions(pld_shaderc_test PRIVATE PLD_SPIRV_VAL="${PALLADION_ENV_VULKAN_SDK}/bin/spirv-val")
+
+add_executable(edit-times EXCLUDE_FROM_ALL tests/edit_times.cpp)
+target_link_libraries(edit-times PRIVATE pld_shaderc)

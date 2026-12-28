@@ -53,7 +53,7 @@ def test_what_leans_is_blurred_as_wide_every_way(kind, how, pld_ir) -> None:
 
     a, scene, width = P.Layer(P.Square(fill_opacity=1)), P.Scene(fps=10), .1
     if kind == "a shadow on a wall":
-        scene.add(wall := P.CastShadow(a, P.ORIGIN, size=1, blur=width))
+        scene.add(wall := P.CastShadow(a, P.ORIGIN, size=1, blur=width / .4))  # which says within how much its edge goes from light to dark
         paint = wall[0].node.fill_paint.node
     else:
         said = {"shadow": [P.Shadow(blur=width)], "glow": P.Glow(size=width), "blur": width}
@@ -415,7 +415,7 @@ def test_solids_say_what_to_write_in_place_of_a_blur_and_it_works(pld_ir, tmp_pa
             solid.set_blur(.2)
         with pytest.raises(NotImplementedError, match="thrown by the scene's lamps"):
             solid.set_shadow()
-    with pytest.raises(ValueError, match="for solid in group: solid.set_glow()"):
+    with pytest.raises(ValueError, match="for thing in group: thing.set_glow()"):
         P.Group(ball, box).set_glow()
     for solid in P.Group(ball, box):
         solid.set_glow()

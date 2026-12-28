@@ -1,0 +1,45 @@
+{
+  "approval": {"at": "2026-12-26T05:35:01Z", "blob": "sha256:e5dd784f4f89b2cbb740b581e28ac639db86b843c0b2768247d614bb43214353", "by": "policy:speech-auto"},
+  "blob": "sha256:e5dd784f4f89b2cbb740b581e28ac639db86b843c0b2768247d614bb43214353",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2424823800, "sample_rate": 24000, "samples": 82477},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-83498b064a8403f6be0653f0641f1355",
+    "cost": {"amount": "23", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:35:00Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:41f2d282069fd2d5552524905cee4de7ee3e44d478576465ab48096ea729c95a",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "CbNPxQwoxWQr37wCdkZl", "request-id": "P5dlhCXVga7Ond1WEh91"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "At one size of step, it lies exactly on what was measured.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:41f2d282069fd2d5552524905cee4de7ee3e44d478576465ab48096ea729c95a",
+  "size": 164998,
+  "speech": {
+    "alignment_blob": "sha256:3527cb701a44412a525147e4f39639edea9536dc49c00e34e0d801ab46796229",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 115012800, "w": "At"},
+      {"c0": 3, "c1": 6, "t0": 163699200, "t1": 286473600, "w": "one"},
+      {"c0": 7, "c1": 11, "t0": 319636800, "t1": 515793600, "w": "size"},
+      {"c0": 12, "c1": 14, "t0": 540489600, "t1": 573652800, "w": "of"},
+      {"c0": 15, "c1": 20, "t0": 614577600, "t1": 843897600, "w": "step,"},
+      {"c0": 21, "c1": 23, "t0": 982900800, "t1": 1064750400, "w": "it"},
+      {"c0": 24, "c1": 28, "t0": 1097913600, "t1": 1236916800, "w": "lies"},
+      {"c0": 29, "c1": 36, "t0": 1277841600, "t1": 1597478400, "w": "exactly"},
+      {"c0": 37, "c1": 39, "t0": 1646870400, "t1": 1695556800, "w": "on"},
+      {"c0": 40, "c1": 44, "t0": 1728720000, "t1": 1810569600, "w": "what"},
+      {"c0": 45, "c1": 48, "t0": 1835265600, "t1": 1900886400, "w": "was"},
+      {"c0": 49, "c1": 58, "t0": 1949572800, "t1": 2212056000, "w": "measured."}
+    ]
+  },
+  "tier": "final"
+}

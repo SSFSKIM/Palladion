@@ -629,11 +629,11 @@ class Node:
             else:
                 parent.children.append(c)
             made[id(n)] = c
-            if c.NAMES or c.order_by or c.cut_by or any(entry.on is not None for entry in c.world):
+            if c.NAMES or c.order_by or c.cut_by or isinstance(c, WideLight) or any(entry.on is not None for entry in c.world):
                 naming.append(c)
             if c.READS:
                 readers.append(c)
-            simulated += [(c, name) for name in ("cloth", "smoke", "piece") if vars(c).get(name) is not None]
+            simulated += [(c, name) for name in ("cloth", "smoke", "liquid", "piece") if vars(c).get(name) is not None]
             stack.extend((ch, c) for ch in reversed(n.children))
         for c in naming:
             for name in c.NAMES:
@@ -651,6 +651,10 @@ class Node:
                 c.casters = tuple(replace(by, node=made.get(id(by.node), by.node), form=made.get(id(by.form), by.form), picture=made.get(id(by.picture), by.picture),
                                                   lamp=made.get(id(by.lamp), by.lamp), stands=made.get(id(by.stands), by.stands),
                                                   softer=tuple(made.get(id(p), p) for p in by.softer)) for by in c.casters)
+            if isinstance(c, WideLight):
+                its = lambda them: tuple(made.get(id(m), m) for m in them)  # noqa: E731
+                c.gives = tuple(replace(by, nodes=its(by.nodes), within=its(by.within), stands=made.get(id(by.stands), by.stands)) for by in c.gives)
+                c.stoppers = tuple(replace(by, nodes=its(by.nodes), stands=made.get(id(by.stands), by.stands)) for by in c.stoppers)
             if c.order_by:  # beside the copy of a node copied with it
                 c.order_by = tuple((made.get(id(o), o), behind) for o, behind in c.order_by)
             if c.cut_by:  # by the copy of a cutter copied with it
@@ -1319,11 +1323,15 @@ class RadialGradient(_Gradient):
 
 class SoftPicture(_Paint):
     """The picture of what `source` and its subtree draw, blurred by `blur_sigma`, as a paint (package.fbs SoftPicture).
-    Its translation, angle and scale move it from where its source lies, in the coordinates of what it paints."""
+    Its translation, angle and scale move it from where its source lies, in the coordinates of what it paints.
+    `blur_growth` (a, gx, gy) and `blur_horizon` (hx, hy) make the blur grow: at a place of the source's own space it is
+    `blur_sigma` times (a + gx x + gy y) / (1 + hx x + hy y)."""
 
     KIND = fb.NodeKind.SoftPicture
     NAMES = ("source",)
     blur_sigma = Prop(P.BlurSigma, 2)
+    blur_growth = Prop(P.BlurGrowth, 3)
+    blur_horizon = Prop(P.BlurHorizon, 2)
 
     def __init__(self, source: Node, *children: Node, tinted: bool = False, inverse: bool = False, mix: str = "srgb",
                  **kw):
@@ -1447,19 +1455,21 @@ class FormPaint(_Paint):
     use of a gradient, an ImagePaint or a FieldPaint that lies there in place of `fill_color`. Where no light is, `shade` and a
     sheen of `shade_sheen` are what is left of its colour. `casters` take of its lights what each has `shadowed`; `shadow`: how
     far that reaches (0: without an end), how soft its edge is, and how far above the form it is read, lengths of the form's, and
-    what its softness gains by each unit it has gone; `ground`: a Form that a caster lies on, None for `form`."""
+    what its softness gains by each unit it has gone; `ground`: a Form that a caster lies on, None for `form`. `wide`: the light that comes to it from
+    what is drawn, which its shade is made of."""
 
     KIND = fb.NodeKind.FormPaint
-    NAMES = ("form", "strokes", "base_paint", "ground", "stands")
+    NAMES = ("form", "strokes", "base_paint", "ground", "stands", "wide")
     fill_color = Prop(P.FillColor, 3)
     shade = Prop(P.Shade, 3)
+    gain = Prop(P.LightGain, 1)  # how much of what `wide` brings reaches it
 
     def __init__(self, form: Form, *children: Node, strokes: PaintUse | None = None, reach: float = 0.0, share: float = 0.0,
                  base: PaintUse | None = None, shade_sheen: float = 0.0, casters: Iterable[FormCaster] = (),
                  shadow: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0), ground: Form | None = None, torn: float = 0.0,
-                 stands: Form | None = None, **kw):
+                 stands: Form | None = None, wide: WideLight | None = None, **kw):
         super().__init__(*children, **kw)
-        self.casters, self.shadow, self.ground, self.stands = tuple(casters), shadow, ground, stands
+        self.casters, self.shadow, self.ground, self.stands, self.wide = tuple(casters), shadow, ground, stands, wide
         self.form, self.strokes, self.reach, self.share, self.torn = form, strokes, float(reach), float(share), float(torn)
         self.base_paint, self.shade_sheen = base, float(shade_sheen)
 
@@ -1492,6 +1502,45 @@ class FormLight(Node):
 
     def stop_list(self) -> StopList:
         return self.stops if self.stops is not None else next(c for c in self.children if isinstance(c, StopList))
+
+
+@dataclass(frozen=True)
+class WideGiver:
+    """What gives light in a WideLight (package.fbs WideGiver): a "surface", a "picture" that shines or a "sky", its `kind`. The `nodes` that draw it, as one
+    drawing, lie in the sheet `stands`, a Form of one Plane; a sky has neither. `at`: where the light's numbers have what is said of it, for each node of
+    a surface how much it gives, for a picture its strength, and for each way of a sky the first of six, the way and its colour. `within`: of a surface, the
+    nodes of it that are drawn only in pictures that some of `nodes` are painted with, and `within_at` how much each of these gives."""
+
+    kind: str
+    at: tuple[int, ...]
+    nodes: tuple[Node, ...] = ()
+    stands: Form | None = None
+    within: tuple[Node, ...] = ()
+    within_at: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class WideStopper:
+    """What stands in the way of a WideLight (package.fbs WideStopper): the `nodes` that draw it, in the sheet `stands`."""
+
+    nodes: tuple[Node, ...]
+    stands: Form
+
+
+class WideLight(_Paint):
+    """The light in a room that comes from what is drawn there and from the sky, for the FormPaints that name it as `wide` (package.fbs WideLight).
+    `components`: its numbers, each a number or an Expr, which `gives` and `factor`, how many times the light drawn on a surface that is given back,
+    count in. `closed`: how much of the ways where nothing stands is walls that aren't drawn."""
+
+    KIND = fb.NodeKind.WideLight
+
+    def __init__(self, numbers, gives: Iterable[WideGiver], stoppers: Iterable[WideStopper] = (), *children: Node, factor: int = 0, closed: float = 0.0, **kw):
+        super().__init__(*children, **kw)
+        self.components, self.gives, self.stoppers = tuple(map(lift, numbers)), tuple(gives), tuple(stoppers)
+        self.factor, self.closed = factor, float(closed)
+
+    def named(self) -> list[Node]:
+        return [n for by in (*self.gives, *self.stoppers) for n in (*by.nodes, *getattr(by, "within", ()), by.stands) if n is not None]
 
 
 class Edge(_Paint):
@@ -2527,7 +2576,9 @@ class Surface(Node):
     what Manim's `Surface(resolution=)` and the SDK's `ParametricSurface(resolution=)`
     count), or a mesh (positions n x 3, indices m x 3) as a resource. `resolution=` is
     taken as `samples=` with a warning (SURFACE_RESOLUTION_KEYWORD): that name counts faces
-    everywhere else.
+    everywhere else. `samples="auto"`: triangles by the picture, as many in each frame as it shows of the surface, none of
+    whose edges is over a quarter of a pixel off it as far as triangles of 4 pixels go, or with "fast" of 8. A mesh keeps the
+    triangles it has.
 
     A function's surface is shaded by the derivatives of its function, `fn(u, v) -> (x, y, z)`, which returns a fourth number
     where a `color_by` of "formula" colours it by that. A mesh is shaded flat, a
@@ -2541,7 +2592,8 @@ class Surface(Node):
     out, so where that isn't set, a frame whose camera is in the box round it draws both sides. A surface that is a side of
     something has `closed_box`, the box round the whole in its own space: the lowest corner's numbers, then the highest's.
 
-    `casts_shadows` False: it keeps no light out, a lamp's or the sky's. It is seen, and lit, as any other.
+    `casts_shadows` False: it keeps no light out, a lamp's or the sky's. It is seen, and lit, as any other, and what falls
+    on it it sends on to what stands about it.
     `lights_others`: how much its emission lights other things, over what is seen of it. 0 (or False): it is only seen. So it is
     too in a scene whose lights all throw no shadows (GLOW_LIGHTS_NOTHING): where one of them throws some, or none is stated, it lights others.
 
@@ -2571,8 +2623,13 @@ class Surface(Node):
     shader: Node | None = None
     color_scale: Node | None = None
     cut = 0.0
+    by_picture = ""  # "auto" or "fast": a function's surface has its triangles by the picture, and `samples` is for who can't draw such
     closed_box: tuple = ()
     sides_stated = False  # the author said how many sides it has: no look of it changes that
+    # Where what its source puts at x, y, z goes, in its own space (package.fbs Surface.bend): three expressions of param(0) to
+    # param(2). A mesh has it where its points are a `shape`'s.
+    bend: tuple = ()
+    rounder = None  # of a round thing: how it is cut finer where the camera comes near it (three_d/roundness.py)
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
     mathematics = None  # "formula", drawn from a function, or "body", one of the SDK's plain ones: a ball, an axis, an arrow (`lighting.clean_mathematics`)
@@ -2642,7 +2699,8 @@ class Surface(Node):
                 raise ValueError("a surface has 3 components, and a fourth, the number its colour follows, with a color_by of \"formula\"")
             self.u_range = (float(u_range[0]), float(u_range[1]))
             self.v_range = (float(v_range[0]), float(v_range[1]))
-            self.samples = surface_counts((32, 32) if samples is None else samples, 2, "samples")
+            self.by_picture = _by_picture(samples)
+            self.samples = BY_PICTURE if self.by_picture else surface_counts((32, 32) if samples is None else samples, 2, "samples")
             self.mesh = None
         else:
             if positions is None or indices is None:
@@ -2709,7 +2767,16 @@ class Surface(Node):
     def resolution(self, value) -> None:
         written = f"surface.resolution = {value!r}"
         _warn_resolution_keyword(written)
-        self.samples = surface_counts(value, 2, "samples", written=written)
+        self.by_picture = _by_picture(value)
+        self.samples = BY_PICTURE if self.by_picture else surface_counts(value, 2, "samples", written=written)
+
+
+# The grid of a surface with triangles by the picture where a picture is drawn without them.
+BY_PICTURE = (129, 129)
+
+
+def _by_picture(samples) -> str:
+    return samples if isinstance(samples, str) and samples in ("auto", "fast") else ""
 
 
 class SurfaceKeywordWarning(UserWarning):
@@ -2751,7 +2818,7 @@ def surface_counts(value, least: int, keyword: str, *, written: str | None = Non
         if isinstance(n, bool) or not isinstance(n, (int, np.integer)):
             file, line = call_site()
             raise DiagnosticError("SURFACE_RESOLUTION_INVALID", f"{written}: {keyword} is a whole number of {unit}, "
-                                  f"or a pair of them along u and v, not {value!r}.", file, line)
+                                  f"a pair of them along u and v, or \"auto\" or \"fast\", not {value!r}.", file, line)
     short = [(name, int(n)) for name, n in (("u", nu), ("v", nv)) if n < least]
     if short:  # the count it names raises every short one, so it builds as written
         file, line = call_site()
@@ -2807,6 +2874,68 @@ class Camera(Node):
         if not orthographic and "far" not in self.stated_properties():
             self.far = self.UNENDING
         self.projection = fb.Projection.Orthographic if orthographic else fb.Projection.Perspective
+
+
+@dataclass(frozen=True, eq=False)
+class LaidOn:
+    """How `on`, a surface, stood as a mark was laid on it, in the space of what holds both: `way` has the columns of its map, three
+    numbers each, the last its place (package.fbs LaidOn)."""
+
+    on: Node
+    way: tuple[float, ...]
+
+
+@dataclass(frozen=True, eq=False)
+class TakenAlong:
+    """From `start` to `end`, points of the timing, a mark goes with the surfaces `on`, by what moves them all: as it moves itself, or as
+    `by` does, a mark, or by `way` where that is at one moment (package.fbs TakenAlong)."""
+
+    start: object
+    end: object
+    on: tuple[Node, ...]
+    way: object = None  # a 4 x 4 matrix
+    by: Node | None = None
+
+
+class SurfaceMark(Node):
+    """Something painted onto surfaces, which draws nothing itself (package.fbs SurfaceMark). Its picture lies in x and y of its node,
+    `size` wide and high about the origin, and what it is painted on faces +z; without a size it has no edge and no picture. It counts
+    where z lies from `near` to `far`, whole on what leans by up to `full` radians from +z and not at all from `none` on.
+
+    `on`: the nodes whose surfaces it lies on, with what is below them; None: every surface. `laid_at`: the moment (`timing.TimePoint`)
+    from which on it goes along with them; None: the scene's start. `maps` has the image of its colour. What of its look isn't stated
+    is plain paint's, or, of one that is `sheer`, that of what is below. `goes_along`: it sticks, and what places it, the rows of a
+    Copies, goes along with what it lies on by itself, so nothing is remembered of when it was laid."""
+
+    KIND = fb.NodeKind.SurfaceMark
+    NAMES = ("maps", "on")
+    SIDES = {"front": fb.MarkSides.Front, "back": fb.MarkSides.Back, "both": fb.MarkSides.Both}
+    in_space = True
+    base_color = Prop(P.BaseColor, 3)
+    metalness = Prop(P.Metalness, 1)
+    roughness = Prop(P.Roughness, 1)
+    emission = Prop(P.Emission, 3)
+    coat = Prop(P.Coat, 1)
+    coat_roughness = Prop(P.CoatRoughness, 1)
+    maps: tuple[SurfaceMap, ...] = ()
+    shader: Node | None = None
+    goes_along: bool = False
+    by_row: tuple | None = None  # of one that says no place of its own: the line that made it (three_d/marks.py)
+    laid_at: object = None
+    laid_on: tuple[LaidOn, ...] = ()  # of those that the moment doesn't say
+    taken: tuple[TakenAlong, ...] = ()
+    # What the words on images and qualities (three_d/images.py) ask of a surface: its picture's places are the mark's own.
+    mesh, uvs, sides_stated, color_by, clear = None, (), True, None, None
+
+    def __init__(self, *children: Node, on=None, size=None, near: float = -math.inf, far: float = math.inf, full: float = math.pi / 3,
+                 none: float = 4 * math.pi / 9, soft: float = 0.0, sticks: bool = True, sheer: bool = False, sides: str = "front", **kw):
+        if sides not in self.SIDES:
+            raise ValueError(f"SurfaceMark(sides={sides!r}): one of {', '.join(map(repr, self.SIDES))}")
+        super().__init__(*children, **kw)
+        self.on = _things("on", on, "SurfaceMark")
+        self.size = None if size is None else (float(size[0]), float(size[1]))
+        self.near, self.far, self.full, self.none, self.soft = map(float, (near, far, full, none, soft))
+        self.sticks, self.sheer, self.sides = bool(sticks), bool(sheer), sides
 
 
 class Cutter(Node):
@@ -2873,8 +3002,8 @@ def thrown(value) -> float:
     return out
 
 
-def _things(what: str, things) -> tuple[Node, ...] | None:
-    """The nodes that a lamp's `what` lists: one, or several."""
+def _things(what: str, things, of: str = "Light") -> tuple[Node, ...] | None:
+    """The nodes that `what` of an `of`, a lamp or a mark, lists: one, or several."""
     if things is None:
         return None
     try:
@@ -2882,10 +3011,10 @@ def _things(what: str, things) -> tuple[Node, ...] | None:
     except TypeError:
         nodes = (things,)
     if not nodes:
-        raise ValueError(f"Light({what}=[]) lists nothing: leave it out where it is every thing")
+        raise ValueError(f"{of}({what}=[]) lists nothing: leave it out where it is every thing")
     for n in nodes:
         if not isinstance(n, Node):
-            raise TypeError(f"Light({what}=…) lists nodes, not {type(n).__name__}")
+            raise TypeError(f"{of}({what}=…) lists nodes, not {type(n).__name__}")
     return tuple(dict.fromkeys(nodes))
 
 

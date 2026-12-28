@@ -301,7 +301,7 @@ FramePlanes frame_planes(const scene::FrameDescription& frame, int width, int he
       if (m.finish(width, height)) out.pictures.push_back(std::move(m.p));
   }
   if (drawn.empty()) return out;
-  out.cards = std::make_shared<const coverage2d::DrawnCards>(std::move(drawn), std::move(laid));
+  out.cards = std::make_shared<coverage2d::DrawnCards>(std::move(drawn), std::move(laid));
   if (out.cards->makers().front().bytes >> 34) throw std::invalid_argument("world2d: the layers on planes take more than sixteen gigabytes");
   for (PlanePicture& p : out.pictures)
     for (std::size_t k = 0; k < p.sheets.size(); k += SHEET_WORDS) p.sheets[k + SHEET_FIRST] = U(out.cards->laid()[p.sheets[k + SHEET_FIRST]].first / 4);

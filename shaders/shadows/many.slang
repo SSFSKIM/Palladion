@@ -18,6 +18,8 @@ struct ManyLamps {
     uint blocks, alone;  // and from the tables to theirs (ManyShares)
     uint aloneRoom;
     uint glasses;       // as `solids`
+    uint was;           // bytes from the frame to a Was, of a second view that has its light from the first; else 0
+    uint pad[3];
 };
 struct ManyGives {
     float light;     // pre-exposed: of a sun its illuminance, of a rectangle its luminance, of a ball the illuminance at one metre

@@ -161,7 +161,7 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
     } catch (const LoopRefusal& e) {
       if (!out.may_refuse || a.mixed || std::ranges::any_of(a.packages, [&](const ChunkPackage& p) { return stops(a, p); })) throw;
       for (const ChunkPackage& p : a.packages)
-        if (!p.facts.loop_only.empty()) throw JobError(std::string(e.what()) + "; " + p.facts.loop_only);
+        if (!p.facts.loop_only.empty()) throw JobError(std::string(e.what()) + "  The fallback renderer cannot take over because " + p.facts.loop_only);
       tell_refusal(out.refused = e.what());
       if (!stand_in) return out;
     }
@@ -392,7 +392,8 @@ struct Shelf {
   std::optional<media::EntryDir> kept;
   std::string store_error;  // the first one's
 
-  void publish(media::EntryDir::Staged staged, const std::string& key, std::int64_t frames, const media::SmallFrames& small) {
+  void publish(media::EntryDir::Staged staged, const std::string& key, std::int64_t frames, const media::SmallFrames& small,
+               const std::vector<media::BlurSteps>& in_steps) {
     const auto n = [](auto v) { return std::to_string(v); };
     const media::VideoFormat& format = maker.format;
     media::Facts facts = {{"frames", n(frames)},
@@ -408,6 +409,7 @@ struct Shelf {
                           {"device", maker.device}};
     // One that cannot be written is only not asked about.
     if (small.frames() == frames && small.write(staged.path() / media::SmallFrames::kFile)) facts["beside"] = media::SmallFrames::kFile;
+    media::putSteps(facts, in_steps);
     std::string error;
     if (!mine.publish(std::move(staged), key, file, std::move(facts), &error)) throw JobError("chunk_encode: " + error);
     std::string why;
@@ -463,7 +465,7 @@ class PlannedFiles final : public ChunkSupply {
   }
   void whole(ChunkFile& f) override {
     Made& m = static_cast<Made&>(f);
-    shelf_.publish(std::move(m.staged), m.chunk->key, m.count, m.small);
+    shelf_.publish(std::move(m.staged), m.chunk->key, m.count, m.small, m.in_steps);
     m.small = {};
     m.published = true;
   }
@@ -764,7 +766,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
                            .cache = r.cache(),
                            .cache_write = r.cache_write(),
                            .whole = [&](std::size_t i) {
-                             shelf.publish(std::move(todo[i]->staged), todo[i]->key, todo[i]->count, files[i].small);
+                             shelf.publish(std::move(todo[i]->staged), todo[i]->key, todo[i]->count, files[i].small, files[i].in_steps);
                              todo[i]->published = true;
                            },
                            .make_room = [&] { return makes_room(q, start); }},
@@ -779,7 +781,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
         return refused(e.what(), e.package, true, {}, &e);
       }
       if (!drawn.may_refuse || stops(asked, (*packages)[e.package])) throw;
-      if (const std::string& what = (*packages)[e.package].facts.loop_only; !what.empty()) throw JobError(std::string(e.what()) + "; " + what);
+      if (const std::string& what = (*packages)[e.package].facts.loop_only; !what.empty()) throw JobError(std::string(e.what()) + "  The fallback renderer cannot take over because " + what);
       tell_refusal(e.what());
       keep_sources();
       return refused(e.what(), e.package, false, e.file ? todo[std::size_t(e.file - files.data())]->key : "", &e);

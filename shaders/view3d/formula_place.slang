@@ -11,7 +11,7 @@ static ExprParams gExpr;
 #undef kPi
 SurfacePlace formulaPlace(float2 uv, float* leaves, uint* aux) {
     gExpr.leaves = leaves, gExpr.aux = aux;
-    const Sample at = { uv.x, uv.y, 0u };
+    const Sample at = { float3(uv, 0.0), float3(1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), 0u };
     SurfacePlace o;
     tapeAt(at, o.at, o.u, o.v);
     return o;

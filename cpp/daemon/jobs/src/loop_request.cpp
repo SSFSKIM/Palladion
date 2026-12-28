@@ -497,6 +497,11 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
   blur = source::blur_of(*preset, *drawing.registry, how.only_3d,
                          source::keeps_layers(*preset) ? source::Kept::All : worlds ? source::Kept::Worlds : source::Kept::None, how.two_views);
   if (light) blur.all_light = true, blur.beside = false;  // as they are drawn, and so are their keys
+  if (const std::uint32_t steps = settings ? settings->shutter_steps() : 0; what == For::Video && steps)
+    in_steps->plainly({"`--shutter-steps " + std::to_string(steps) + "` asks for them",
+                       g.device->deviceClass() == gpu::DeviceClass::VulkanCore ? "Without a number of steps the engine blurs from two pictures wherever it can." : "", {}});
+  else if (what == For::Video && g.device->deviceClass() != gpu::DeviceClass::VulkanCore && !blurred_unasked(settings))  // of that the job says so before it begins
+    in_steps->plainly({"a Mac has no quicker way yet", "`--shutter-steps 1` makes a sharp video to look at meanwhile.", {}});
   lap("preset");
 }
 
@@ -641,7 +646,8 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   const World world = !brought.world || blur.kept == source::Kept::None || light ? World::None : brought.planes ? World::Planes : World::Upright;
   const bool own = world != World::None;
   if (own && !lowered_) lowered_ = lower_frames(g, preset->table.settings->output_width, preset->table.settings->output_height);
-  out.pipelines = pipelines(world);
+  const auto engines = out.pipelines = pipelines(world);
+  std::size_t brings = 0;
   lap("pipelines");
   const Drawing& by = own ? drawing_of(g, overlay_of(settings), layers, how.two_views, world, false, quick) : drawing;
   out.registry = by.plain, out.preset = own ? preset_on(*by.plain) : preset;
@@ -655,6 +661,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     out.preset = preset_on(*out.registry);  // the same key, but of such a scene: a preset names the kernels' group, whichever scene's
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
+    brings += out.pipelines->created();
     if (out.pipelines->created()) when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
       std::fprintf(stderr, "palladiond: the formulas' %zu pipelines were ready in %.3f s\n", made, seconds);
     });
@@ -679,6 +686,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*with(drawing_of(g, overlay_of(settings), layers, false, world, false, quick).plain), true) : out.preset;
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *drawn, *g.device, out.pipelines.get());
+    brings += out.pipelines->created();
     if (out.pipelines->created()) when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
       std::fprintf(stderr, "palladiond: the package's own %zu pipelines were ready in %.3f s\n", made, seconds);
     });
@@ -696,12 +704,15 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     out.preset = preset_on(*out.registry);
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
+    brings += out.pipelines->created();
     if (out.pipelines->created()) when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
       std::fprintf(stderr, "palladiond: the tables' %zu pipelines were ready in %.3f s\n", made, seconds);
     });
     lap("tables");
   }
   if (how.only_3d) out.flat = preset_on(*out.registry, true);
+  // 0 for another still of the same package: who waits for a driver sees here whether anything was new (loop_check.py).
+  if (out.pipelines != engines) std::fprintf(stderr, "palladiond: the package brings %zu pipelines that the last ones didn't have\n", brings);
   return out;
 }
 
@@ -740,12 +751,13 @@ loop::Engine& LoopRequest::engine() {
 }
 
 bool LoopRequest::let_go() {
+  const bool bakes = let_go_of_bakes();
   bool left = false;
   g.presence.alone([&] {
     if (!empty(g)) end_daemon(q, "the frame loop did not settle; the daemon ends");
     left = std::exchange(g.last_request, {}) != std::chrono::steady_clock::time_point{};
   });
-  return left;
+  return left || bakes;
 }
 
 void LoopRequest::note(const std::string& what) const {

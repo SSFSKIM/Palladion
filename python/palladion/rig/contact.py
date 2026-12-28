@@ -10,11 +10,15 @@ from __future__ import annotations
 
 import contextlib
 import math
+from dataclasses import dataclass
 from typing import Iterable, NamedTuple, Sequence
 
 import numpy as np
 
 from palladion import expr as X
+from palladion.core.nodes import ReadTarget
+from palladion.expr import read
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.light import form as F
 from palladion.mobject.membership import owner_of
@@ -131,9 +135,24 @@ class Lies(NamedTuple):
     limb: bool = False
 
 
-def capsules(paths: Iterable, thick: float = 0.0, small: bool = True) -> list[Lies]:
+@dataclass(frozen=True, eq=False, repr=False)
+class _Whose(ReadTarget):
+    """A read of where a thing stands that knows whose it is: asked at a line of the script, it is answered as the script has that thing there."""
+
+    group: object = None
+
+    def _key(self):
+        return (*super()._key(), id(self.group))
+
+
+def stands(h, element: int) -> X.Expr:
+    """An element of an object's place in the scene."""
+    return read(_Whose(h.node, "world", fb.PropertyId.Translation, element, False, group=h))
+
+
+def capsules(paths: Iterable, thick: float = 0.0, small: bool = True, off: bool = False) -> list[Lies]:
     """Those of drawn paths, on figures or not. What goes together is one body: a head with its hair. `thick`: how thick what lies there is, in the scene; `small`: with what
-    is so much smaller than that that nothing would lie on it, a button or the bow of a pair of glasses."""
+    is so much smaller than that that nothing would lie on it, a button or the bow of a pair of glasses; `off`: with what nobody has put on the scene yet."""
     from .parts import Carried, ImageMobject, edge_of, half_stroke
     from .sheet import lying
 
@@ -141,7 +160,7 @@ def capsules(paths: Iterable, thick: float = 0.0, small: bool = True) -> list[Li
     for h in paths:
         if getattr(h.node, "points", None) is None or not h._has_own_points() or h._owns_members():
             continue
-        if (seen := _shown(h.node)) is None:
+        if (seen := _shown(h.node, off)) is None:
             continue
         on, joint, top = lying(h), None, h
         limb = on is not None
@@ -172,7 +191,7 @@ def capsules(paths: Iterable, thick: float = 0.0, small: bool = True) -> list[Li
     return out
 
 
-def _shown(node) -> dict | None:
+def _shown(node, off: bool = False) -> dict | None:
     """What says whether a path is on the scene and seen there, now: each by whose it is, for those that change; None for one that never is. Asked when the film is written, whose plays
     have by then said when a thing comes and goes."""
     out: dict = {}
@@ -185,7 +204,7 @@ def _shown(node) -> dict | None:
         elif seen <= .5:
             return None
         if (node := node.parent) is None:
-            return None  # nobody has put it on the scene
+            return out if off else None  # nobody has put it on the scene
     return out
 
 
@@ -201,8 +220,7 @@ def _hull(points: np.ndarray) -> np.ndarray:
 
 
 def _of_group(by, sheet, joint, seen: Iterable, limb: bool, outlines: list, thick: float, small: bool) -> list[Lies]:
-    node = by.node
-    a, b, c, d, x, y = (node.read_world(i) for i in (0, 1, 4, 5, 12, 13))
+    a, b, c, d, x, y = (stands(by, i) for i in (0, 1, 4, 5, 12, 13))
     size = X.sqrt(abs(a * d - b * c) + 1e-18)
     thick = thick / at_first(size, 1.0)
     ways = _ways([o[:2] for o in outlines if not o[2]], CLOSE * thick, None if sheet is None else lambda p: np.asarray(by._sheet(sheet).way.weights(p), float))

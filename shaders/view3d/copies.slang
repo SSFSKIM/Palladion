@@ -10,33 +10,44 @@ static const uint kFold = 32768;  // workgroups along x
 static const uint kNone = 0xFFFFFFFFu, kBlock = 256;
 static const uint kRunFrom = 13;  // of Chunk::looks and places
 
-struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
+struct Chunk { uint draw, place, looks, places, mesh, indices, triangles, points; };  // shade.slang's
 struct Place {
     float turn[9];  // where the axes of its space go, one after the other
     float high[3], low[3];  // its origin, as a sum
-    uint word;      // bit 0: it mirrors; bit 1: it is not at the same place at every step (copied.slang); then the row
+    uint word;      // bit 0: it mirrors; bit 1: it is not at the same place at every step; bit 2: it changes its shape between them (copied.slang); then the row
 };
 struct Look { float base[4], emission[4], params[4]; uint meta[4]; };  // of the draws' records, with the roughness in emission[3], the metalness in params[0]
 #include "copy_finish.slang"
+#include "thins.slang"
 struct Draw {
     uint* which;      // which child each row shows (rows.h), at the first step
     float* matrices;  // where each stands: three rows of four
     float* values;    // what each row has of its look
+    uint* forms;      // which form of its mesh each row's copy has, where that has several: the frame's table (cpp/render/shapes form.h)
+    float* boxes;     // of what is posed for the frame, the box of each form over the shutter, the least x, y and z, the greatest, and a stretch; null: it is the Step's
     uint whichStride, matrixStride;  // words from a step to the next
     uint rows, child;
     uint firstUnit, units, kind;
     uint firstStep;   // its first Step
     Chunk chunk;      // the first one's, with all its triangles
-    uint chunks;      // each copy's
+    uint chunks;      // each copy's, at most
     uint own[5];      // of the first row, words in `values`: its colour, metalness, roughness, emission, opacity; kNone: it is the look's
     uint params, paramCount;  // what its shader is called with by the row, among the Params
+    uint formWords;   // from a form's points to the next one's; 0: there is one form
+    uint bends;       // bit 2 of its places' words
+    uint2 rungs[3];   // of its mesh's coarser lists, which `forms` says in a row's upper four bits: where among its indices, and how many triangles
     Look look;
+    uint thins, pad;  // far copies may be fewer and larger
 };
 struct Step {
     float4 clip[4];    // from the space its rows' matrices lead to, to clip space, by columns
     float4 box[3];     // a mesh's box in the copied thing's space: its half axes as columns, and its middle
     Place place;       // of that space
     float4 below[3];   // from the mesh's own space to the copied thing's, by rows
+    float3 whole;      // the middle of the box about all that is copied together, in the copied thing's space
+    float focal;       // how many pixels a unit has one unit away
+    float3 half;       // and half that box's size
+    float pad;
 };
 struct Head {
     uint draws, steps, units, bits;
@@ -84,6 +95,15 @@ void rowOf(Draw d, uint step, uint row, out float4 r[3]) {
     r[0] = at[0], r[1] = at[1], r[2] = at[2];
 }
 
+static const uint kFormMask = 0x0FFFFFFFu;  // form.h's
+uint formOf(Draw d, uint row) { return d.formWords == 0 ? 0 : d.forms[row] & kFormMask; }
+// The box of a copy of what is posed, in the copied thing's space.
+void boxOf(Draw d, uint row, inout Step s) {
+    float* at = d.boxes + 7 * formOf(d, row);
+    const float3 lo = float3(at[0], at[1], at[2]), hi = float3(at[3], at[4], at[5]), mid = lo + (hi - lo) * .5, half = (hi - lo) * .5;
+    for (uint r = 0; r < 3; ++r) s.box[r] = float4(s.below[r].xyz * half, dot(s.below[r].xyz, mid) + s.below[r].w);
+}
+
 // Whether the row has all of its own look, which is worked out as the shutter opens: one that comes later has none until the
 // next frame, and is not drawn before.
 bool looked(Draw d, uint row) {
@@ -127,30 +147,93 @@ bool seen(Step s, float4 r[3], float2 size, float2 reach) {
     return false;
 }
 
-groupshared uint gRows[2];
+// Many small copies from afar (package.fbs Copies.thins; after Cook and others, "Stochastic Simplification of Aggregate
+// Detail"): none is drawn narrower than kLeast. Where one would be, the rows whose number by chance is below a share are
+// drawn and no others, and each is the larger for it, so that together they cover as much: wider first, up to as wide as
+// long, then in both. The last of the share shrink away, so that none leaves at once as the camera goes. Which rows go is
+// the same for all that is copied by the table.
+float chanceOf(uint row) {  // of 24 bits
+    uint v = row * 747796405u + 2891336453u;
+    v = ((v >> ((v >> 28) + 4)) ^ v) * 277803737u;
+    return float(((v >> 22) ^ v) >> 8) / 16777216.0;
+}
+// How much larger the row's copy is drawn along each axis of the copied thing's space; false: it is left out.
+bool drawnFor(Draw d, uint row, uint many, out float3 larger) {
+    larger = 1.0;
+    if (d.thins == 0) return true;
+    uint s = 0;
+    while (s < many && d.which[s * d.whichStride + row] != d.child) ++s;
+    if (s == many) return true;
+    const Step t = steps()[d.firstStep + s];
+    float4 r[3];
+    rowOf(d, s, row, r);
+    const float3 m = float3(dot(r[0], float4(t.whole, 1)), dot(r[1], float4(t.whole, 1)), dot(r[2], float4(t.whole, 1)));
+    const float away = t.clip[0].w * m.x + t.clip[1].w * m.y + t.clip[2].w * m.z + t.clip[3].w;
+    if (!(away > 0)) return true;
+    float3 side;  // in pixels
+    for (uint j = 0; j < 3; ++j) {
+        const float3 q = float3(r[0][j], r[1][j], r[2][j]);
+        const float3 w = float3(t.place.turn[0], t.place.turn[1], t.place.turn[2]) * q.x + float3(t.place.turn[3], t.place.turn[4], t.place.turn[5]) * q.y +
+                         float3(t.place.turn[6], t.place.turn[7], t.place.turn[8]) * q.z;
+        side[j] = 2.0 * t.half[j] * length(w) * t.focal / away;
+    }
+    const uint longest = side.x >= side.y && side.x >= side.z ? 0 : side.y >= side.z ? 1 : 2;
+    const float high = side[longest], wide = longest == 0 ? max(side.y, side.z) : longest == 1 ? max(side.x, side.z) : max(side.x, side.y);
+    if (!(wide > 0) || wide >= kLeast) return true;
+    const float slim = high / wide, share = shareOf(wide, high, d.rows);
+    if (share >= 1.0) return true;
+    const float last = lastOf(share), chance = chanceOf(row);
+    if (chance >= share) return false;
+    const float grown = grownOf(share);
+    const float across = min(grown, slim), both = sqrt(grown / across) * saturate((share - chance) / last);
+    larger = across * both;
+    larger[longest] = both;
+    return true;
+}
+void enlarge(Step t, float3 larger, inout float4 r[3]) {  // about the middle of the box
+    for (uint k = 0; k < 3; ++k) r[k] = float4(r[k].xyz * larger, r[k].w + dot(r[k].xyz, t.whole * (1.0 - larger)));
+}
+
+// How many triangles a row's copy is drawn with, and where among the mesh's indices they begin.
+uint2 listOf(Draw d, uint row) {
+    const uint rung = d.forms != nullptr ? d.forms[row] >> 28 : 0u;
+    return rung != 0u ? d.rungs[rung - 1u] : uint2(d.chunk.indices, d.chunk.triangles);
+}
+uint chunksOf(uint2 list, uint bits) { return (list.y + (1u << bits) - 1u) >> bits; }
+
+groupshared uint gRows[2], gChunks;
 [numthreads(64, 1, 1)]
 void copiesTest(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint unit = gPush.base + group.y * kFold + group.x;
     if (thread.x < 2) gRows[thread.x] = 0;
+    if (thread.x == 0) gChunks = 0;
     GroupMemoryBarrierWithGroupSync();
     if (unit < gPush.end) {
         const Head head = *gPush.head;
         const Draw d = drawOfUnit(unit);
         const uint row = (unit - d.firstUnit) * 64 + thread.x;
         bool shown = false;
-        for (uint s = 0; row < d.rows && s < head.steps && !shown; ++s) {
+        float3 larger = 1.0;
+        const bool there = row < d.rows && drawnFor(d, row, head.steps, larger);
+        for (uint s = 0; there && s < head.steps && !shown; ++s) {
             if (d.which[s * d.whichStride + row] != d.child) continue;
             float4 r[3];
             rowOf(d, s, row, r);
-            shown = seen(steps()[d.firstStep + s], r, float2(head.size), head.reach);
+            Step at = steps()[d.firstStep + s];
+            enlarge(at, larger, r);
+            if (d.boxes != nullptr) boxOf(d, row, at);
+            shown = seen(at, r, float2(head.size), head.reach);
         }
-        if (shown && looked(d, row)) InterlockedOr(gRows[thread.x / 32], 1u << (thread.x % 32));
+        if (shown && looked(d, row)) {
+            InterlockedOr(gRows[thread.x / 32], 1u << (thread.x % 32));
+            InterlockedAdd(gChunks, chunksOf(listOf(d, row), head.bits));
+        }
     }
     GroupMemoryBarrierWithGroupSync();
     if (thread.x != 0 || unit >= gPush.end) return;
     const uint copies = countbits(gRows[0]) + countbits(gRows[1]);
     gPush.scratch[2 * unit] = gRows[0], gPush.scratch[2 * unit + 1] = gRows[1];
-    sums()[2 * unit] = copies, sums()[2 * unit + 1] = copies * drawOfUnit(unit).chunks;
+    sums()[2 * unit] = copies, sums()[2 * unit + 1] = gChunks;
 }
 
 groupshared uint2 gCounts[kBlock];
@@ -191,13 +274,25 @@ void copiesBefore(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     before()[2 * unit] = all.x, before()[2 * unit + 1] = all.y;
 }
 
+groupshared uint gChunksOf[64];
 [numthreads(64, 1, 1)]
 void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint unit = gPush.base + group.y * kFold + group.x;
-    if (unit >= gPush.end) return;
-    const uint2 rows = uint2(gPush.scratch[2 * unit], gPush.scratch[2 * unit + 1]);
     const uint bit = thread.x % 32, word = thread.x / 32;
-    if ((rows[word] >> bit & 1u) == 0) return;
+    uint2 rows = 0;
+    if (unit < gPush.end) rows = uint2(gPush.scratch[2 * unit], gPush.scratch[2 * unit + 1]);
+    const bool shows = (rows[word] >> bit & 1u) != 0;
+    uint2 list = 0;
+    if (shows) {
+        const Draw of = drawOfUnit(unit);
+        list = listOf(of, (unit - of.firstUnit) * 64 + thread.x);
+    }
+    const uint its = chunksOf(list, gPush.head->bits);
+    gChunksOf[thread.x] = its;
+    GroupMemoryBarrierWithGroupSync();
+    if (!shows) return;
+    uint others = 0;  // the chunks of the unit's copies before it
+    for (uint i = 0; i < thread.x; ++i) others += gChunksOf[i];
     const uint rank = countbits(rows[word] & ((1u << bit) - 1u)) + (word != 0 ? countbits(rows.x) : 0);
     const Head head = *gPush.head;
     const Draw d = drawOfUnit(unit);
@@ -205,13 +300,16 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     Place* places = (Place*)(gPush.out + head.placesAt);
     Place start = {};
     bool moves = false, mirrors = false;
+    float3 larger;
+    drawnFor(d, row, head.steps, larger);
     for (uint s = 0; s < head.steps; ++s) {
         Place p = {};
-        p.word = row << 2;
+        p.word = row << 3 | d.bends;
         if (d.which[s * d.whichStride + row] == d.child) {
             const Step t = steps()[d.firstStep + s];
             float4 r[3];
             rowOf(d, s, row, r);
+            enlarge(t, larger, r);
             // The mesh's axes and origin, taken through `below`, the row's matrix and the draw's own place.
             float3 at[4];
             for (uint j = 0; j < 4; ++j) {
@@ -245,12 +343,13 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         }
     }
     Chunk* chunks = (Chunk*)(gPush.out + head.chunksAt);
-    const uint first = head.firstChunk[d.kind] + before()[2 * unit + 1] - before()[2 * head.firstUnit[d.kind] + 1] + rank * d.chunks;
-    for (uint c = 0; c < d.chunks; ++c) {
+    const uint first = head.firstChunk[d.kind] + before()[2 * unit + 1] - before()[2 * head.firstUnit[d.kind] + 1] + others;
+    for (uint c = 0; c < its; ++c) {
         Chunk k = d.chunk;
         k.place = place;
-        k.indices += c * (3u << head.bits);
-        k.triangles = min(d.chunk.triangles - (c << head.bits), 1u << head.bits);
+        k.points = formOf(d, row) * d.formWords;
+        k.indices = list.x + c * (3u << head.bits);
+        k.triangles = min(list.y - (c << head.bits), 1u << head.bits);
         chunks[first + c] = k;
     }
 }

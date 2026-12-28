@@ -764,5 +764,99 @@ TEST(LayerPlanes, WhatLightsAndShadesFollowsThePlanes) {
   }
 }
 
+/// What stands in one layer throws its shadow on what lies in another by the plane that it stands in: from a place of the lit plan towards the
+/// lamp, the numbers of its sheet are where that way meets the thing's plane, in the thing's own drawing, as the world has it. The plan turns, the
+/// thing goes away from it, and the camera is no part of it.
+TEST(LayerPlanes, AShadowComesOffThePlaneThatItsThingStandsIn) {
+  World w;
+  Package& s = w.s;
+  const auto turn = [](double angle) { return constant({std::sin(angle / 2), 0, 0, std::cos(angle / 2)}); };
+  const auto figure = w.layer(14), arm = s.path(w.at(figure, {1, 2, 0}), unit_square());
+  const auto lamp = s.form_lamp({2, 1, 0.5}, w.layer(12)), floor = w.layer(10), part = lit(w, floor, lamp);
+  auto& nodes = s.pkg->composition->nodes;
+  nodes[floor]->world[0]->plane = S::LayerPlane::InPlan;
+  nodes[floor]->world[0]->anchor = std::make_unique<S::Vec2>(0, -3);
+  s.base(floor, P::PlaneTurn, turn(-1.4));
+  s.tween(floor, P::PlaneTurn, w.after(4, 12), turn(-1.4), turn(-0.8));
+  s.tween(figure, P::Distance, w.after(0, 16), constant({14}), constant({12.5}));
+  s.tween(w.camera, P::Translation, w.after(0, 16), constant({0, 0, 20}), constant({4, 1, 16}));
+  s.base(arm, P::FillOpacity, constant({1}));
+  const auto zero = s.b.constant(0).id, one = s.b.constant(1).id;
+  S::FormPieceT plane;
+  plane.shape = S::FormShape::Plane, plane.to = 1;
+  const auto sheet = s.form({zero, zero, one, zero, one, zero, zero, zero, zero, one, zero, zero, zero, zero, zero, one, one, s.b.constant(0.25).id, zero, zero}, {plane}, figure);
+  auto& c = s.cast(nodes[part]->kind.AsPath2D()->fill_paint->node, arm);
+  c.stands = sheet, c.lamp = lamp, c.shadow = true, c.picture = s.soft_picture(arm, {0.1, 0.1}, true);
+  const Shown shown(w);
+  ASSERT_TRUE(shown.e);
+  for (const int f : {18, 9, 0}) {
+    const auto sc = shown.e->evaluate(shown.e->grid().frame_start(f));
+    const auto& paints = sc.nodes[part].paints;
+    ASSERT_TRUE(paints && paints->fill && paints->fill->form);
+    const auto& form = *paints->fill->form;
+    ASSERT_TRUE(form.lights.size() == 1 && form.casters.size() == 1 && form.casters[0].stands) << f;
+    const auto& m = *form.casters[0].stands;
+    const double t = std::min(1., f / 16.), a = -1.4 + 0.6 * std::clamp((f - 4) / 12., 0., 1.);
+    const std::array<double, 3> light = {1.2, 0.6, 8.3}, to = {form.lights[0].lamp[0], form.lights[0].lamp[1], form.lights[0].lamp[2]};
+    const double stands = 6 + 1.5 * t;  // where the world has the figure's plane
+    for (const std::array<double, 2> p : {std::array{0., 17.}, {3., 21.}, {-4., 25.}}) {
+      const auto row = [&](std::size_t k, const std::array<double, 3>& at) { return m[k] * at[0] + m[k + 1] * at[1] + m[k + 2] * at[2]; };
+      const std::array<double, 3> from = {p[0], p[1], 0}, way = {to[0] - p[0], to[1] - p[1], to[2]};
+      const double on = -(row(0, from) + m[3]) / row(0, way);
+      const std::array<double, 3> meets = {from[0] + on * way[0], from[1] + on * way[1], on * way[2]};
+      const double under = row(12, meets) + m[15];
+      const std::array<double, 3> foot = {p[0] / 2, -1.5 + (p[1] + 3) / 2 * std::cos(a), 10 + (p[1] + 3) / 2 * std::sin(a)};
+      const double share = (stands - foot[2]) / (light[2] - foot[2]);
+      EXPECT_NEAR(on, share, 1e-9) << f;
+      EXPECT_NEAR((row(4, meets) + m[7]) / under, (foot[0] + share * (light[0] - foot[0])) / 0.7, 1e-9) << f;
+      EXPECT_NEAR((row(8, meets) + m[11]) / under, (foot[1] + share * (light[1] - foot[1])) / 0.7, 1e-9) << f;
+    }
+    EXPECT_NEAR(m[16], 1, 0);
+    EXPECT_NEAR(m[17] / 0.25, 1.4, 1e-9) << "its softness, in the lengths of what is lit";
+    const auto& drawn = form.casters[0].place;
+    near({drawn[4], drawn[5], drawn[0] * drawn[3] - drawn[1] * drawn[2]}, {1, 2, 1}, "its drawing in its layer's own");
+  }
+}
+
+/// A lamp far away shines from a side of the picture, on a plan too, and a plan that shows its back, a ceiling, is lit on the side that is seen.
+TEST(LayerPlanes, APlanIsLitOnTheSideThatIsSeen) {
+  World w;
+  Package& s = w.s;
+  const auto turn = [](double angle) { return constant({std::sin(angle / 2), 0, 0, std::cos(angle / 2)}); };
+  const auto sun = s.form_lamp({0.3, 0.5, 0.9}, w.view, S::FormLampKind::Far), lamp = s.form_lamp({2, 1, 0.5}, w.layer(12));
+  auto& nodes = s.pkg->composition->nodes;
+  std::array<std::array<std::uint32_t, 2>, 2> parts;
+  constexpr std::array<double, 2> turns = {-1.4, -1.5}, from = {-1.5, 1.5};
+  for (const std::size_t k : {0, 1}) {
+    const auto l = w.layer(10);
+    nodes[l]->world[0]->plane = S::LayerPlane::InPlan;
+    nodes[l]->world[0]->anchor = std::make_unique<S::Vec2>(0, k ? 3 : -3);
+    s.base(l, P::PlaneTurn, turn(turns[k]));
+    parts[k] = {lit(w, l, sun), lit(w, l, lamp)};
+  }
+  s.tween(w.camera, P::Translation, w.after(0, 16), constant({0, 0, 20}), constant({4, 1, 16}));
+  const Shown shown(w);
+  ASSERT_TRUE(shown.e);
+  for (const int f : {9, 0}) {
+    const auto sc = shown.e->evaluate(shown.e->grid().frame_start(f));
+    for (const std::size_t k : {0, 1}) {
+      const double c = std::cos(turns[k]), n = std::sin(turns[k]), side = k ? -1 : 1;
+      const auto along = [&](double x, double y, double z) { return std::array<double, 3>{x, y * c + z * n, side * (z * c - y * n)}; };
+      const auto light = [&](std::uint32_t part) {
+        const auto& l = sc.nodes[part].paints->fill->form->lights[0].lamp;
+        return std::array<double, 3>{l[0], l[1], l[2]};
+      };
+      auto far = light(parts[k][0]);
+      const double size = std::hypot(far[0], far[1], far[2]), had = std::hypot(0.3, 0.5, 0.9);
+      for (double& v : far) v *= had / size;
+      near(far, along(0.3, 0.5, 0.9), "of the picture, on plan " + std::to_string(k));
+      const auto at = along(1.2, 0.6 - from[k], 8.3 - 10);
+      const double foot = k ? 3 : -3;
+      near(light(parts[k][1]), {2 * at[0], 2 * at[1] + foot, 2 * at[2]}, "the near one, on plan " + std::to_string(k));
+      EXPECT_GT(light(parts[k][1])[2], 0);
+    }
+  }
+}
+
 }  // namespace
 }  // namespace palladion::eval::test

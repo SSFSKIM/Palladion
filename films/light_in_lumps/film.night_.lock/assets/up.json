@@ -1,0 +1,51 @@
+{
+  "approval": {"at": "2026-12-26T05:36:31Z", "blob": "sha256:7acd692d56cd65403bca7f8fb58656098cb069c744ca2639340661ddd8889d33", "by": "policy:speech-auto"},
+  "blob": "sha256:7acd692d56cd65403bca7f8fb58656098cb069c744ca2639340661ddd8889d33",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 3702783000, "sample_rate": 24000, "samples": 125945},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-546492891508763a3cc244e3f2ae88aa",
+    "cost": {"amount": "33", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:36:30Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:f8f0597ed490c1f173c5954918eb79179b0aed4d613f4cf700af0d72beed3b67",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "dsiwOGYzCAPzMIhl4NDI", "request-id": "9EXEoogwZVGXB7vXelVW"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Up here is the price of an electron in zinc, or of damage in the skin: about four.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:f8f0597ed490c1f173c5954918eb79179b0aed4d613f4cf700af0d72beed3b67",
+  "size": 251934,
+  "speech": {
+    "alignment_blob": "sha256:8eff7f519c698a72530413ac7088962073259c8eb62d8341d4e58d4dc8f242ed",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 122774400, "w": "Up"},
+      {"c0": 3, "c1": 7, "t0": 163699200, "t1": 294940800, "w": "here"},
+      {"c0": 8, "c1": 10, "t0": 327398400, "t1": 385257600, "w": "is"},
+      {"c0": 11, "c1": 14, "t0": 417715200, "t1": 467107200, "w": "the"},
+      {"c0": 15, "c1": 20, "t0": 499564800, "t1": 704188800, "w": "price"},
+      {"c0": 21, "c1": 23, "t0": 728884800, "t1": 762048000, "w": "of"},
+      {"c0": 24, "c1": 26, "t0": 794505600, "t1": 835430400, "w": "an"},
+      {"c0": 27, "c1": 35, "t0": 868593600, "t1": 1195992000, "w": "electron"},
+      {"c0": 36, "c1": 38, "t0": 1236916800, "t1": 1294070400, "w": "in"},
+      {"c0": 39, "c1": 44, "t0": 1351929600, "t1": 1613707200, "w": "zinc,"},
+      {"c0": 45, "c1": 47, "t0": 1826798400, "t1": 1917115200, "w": "or"},
+      {"c0": 48, "c1": 50, "t0": 1958040000, "t1": 1998964800, "w": "of"},
+      {"c0": 51, "c1": 57, "t0": 2047651200, "t1": 2293905600, "w": "damage"},
+      {"c0": 58, "c1": 60, "t0": 2318601600, "t1": 2367288000, "w": "in"},
+      {"c0": 61, "c1": 64, "t0": 2391984000, "t1": 2441376000, "w": "the"},
+      {"c0": 65, "c1": 70, "t0": 2473833600, "t1": 2752545600, "w": "skin:"},
+      {"c0": 71, "c1": 76, "t0": 2957169600, "t1": 3161793600, "w": "about"},
+      {"c0": 77, "c1": 82, "t0": 3211185600, "t1": 3465201600, "w": "four."}
+    ]
+  },
+  "tier": "final"
+}

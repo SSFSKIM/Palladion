@@ -60,7 +60,7 @@ class SurroundingRectangle(RoundedRectangle):
         else:
             group = Group(*mobjects)
             with looking():
-                width, height, center = group.width, group.height, group
+                width, height, center = group.width, group._picture_height(), group
         super().__init__(color=color, width=width + 2 * buff_x, height=height + 2 * buff_y,
                          corner_radius=corner_radius, **kwargs)
         self.buff = buff

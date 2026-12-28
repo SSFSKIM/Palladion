@@ -272,7 +272,7 @@ bool same_form(const eval::EvaluatedPaint::Form* a, const eval::EvaluatedPaint::
         }))) return false;
     return (x.picture || bits(x.marks->points, y.marks->points)) && bits(x.place, y.place) && bits(std::array{x.rise, x.alpha}, std::array{y.rise, y.alpha});
   };
-  return a->pieces == b->pieces && bits(a->marks->points, b->marks->points) && bits(std::array{a->melt, a->stroke_reach, a->stroke_share, a->torn}, std::array{b->melt, b->stroke_reach, b->stroke_share, b->torn}) &&
+  return a->wide_gain == b->wide_gain && a->wide == b->wide && bits(a->standing, b->standing) && a->pieces == b->pieces && bits(a->marks->points, b->marks->points) && bits(std::array{a->melt, a->stroke_reach, a->stroke_share, a->torn}, std::array{b->melt, b->stroke_reach, b->stroke_share, b->torn}) &&
          bits(std::array{a->shade[0], a->shade[1], a->shade[2], a->shade_sheen}, std::array{b->shade[0], b->shade[1], b->shade[2], b->shade_sheen}) && a->base_at_rest == b->base_at_rest &&
          !a->base == !b->base && (!a->base || same_paint(*a->base, *b->base)) &&
          bits(std::array{a->shadow_reach, a->shadow_softness, a->shadow_lift, a->shadow_spread}, std::array{b->shadow_reach, b->shadow_softness, b->shadow_lift, b->shadow_spread}) && std::ranges::equal(a->casters, b->casters, shades) &&
@@ -301,7 +301,7 @@ bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optiona
   static_assert(sizeof(eval::EvaluatedPaint::Stop) == 5 * sizeof(double));
   return a->kind == b->kind && bits(a->color, b->color) && bits(a->stops, b->stops) && a->spread == b->spread &&
          a->interpolation == b->interpolation && a->premultiplied == b->premultiplied && bits(a->place, b->place) &&
-         bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && a->shades == b->shades && bits(a->sigma, b->sigma) &&
+         bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && a->shades == b->shades && bits(a->sigma, b->sigma) && bits(a->growth.by, b->growth.by) && bits(a->growth.horizon, b->growth.horizon) &&
          std::bit_cast<std::uint64_t>(a->alpha) == std::bit_cast<std::uint64_t>(b->alpha) &&
          std::bit_cast<std::uint64_t>(a->brightness) == std::bit_cast<std::uint64_t>(b->brightness) && bits(a->box, b->box) && a->tinted == b->tinted &&
          a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size && a->wrap_u == b->wrap_u &&
@@ -1371,8 +1371,14 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
         ok = ok && std::isfinite(a.amount) && std::ranges::all_of(a.color, [](float v) { return std::isfinite(v); }) && (!a.shader || a.shader->finite);
         for (const Pose& place : a.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
       }
+      const auto rows_ok = [](const auto& x) { return (!x.places || x.places->finite) && (!x.looks || x.looks->finite); };
+      for (const Scene3::Placed& p : d->scene3->runs)
+        if (p.run->copied)
+          for (const Draw3& x : p.run->draws) ok = ok && (!x.copied || rows_ok(*x.copied));
       for (const Lines& l : d->scene3->lines) {
-        ok = ok && std::isfinite(l.width) && std::ranges::all_of(l.color, [](float v) { return std::isfinite(v); });
+        ok = ok && rows_ok(l) && (!l.copied || rows_ok(*l.copied));
+        ok = ok && std::isfinite(l.width) && std::isfinite(l.glow_size) && std::isfinite(l.glow_strength);
+        ok = ok && std::ranges::all_of(l.color, [](float v) { return std::isfinite(v); }) && std::ranges::all_of(l.glow_color, [](float v) { return std::isfinite(v); });
         for (const Pose& place : l.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
         for (std::size_t k = 0; l.copied && k < l.copied->below.size(); ++k) ok = ok && finite(l.copied->below[k]);
       }

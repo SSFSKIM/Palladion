@@ -6,17 +6,8 @@
 import palladion.gpu.push;
 #include "trace.slang"
 #include "arrives.slang"
+#include "was.slang"
 
-// After the frame's values, so many bytes from them as their first point's pad0 says; frame.h's.
-struct Was {
-    float4 place[3];       // rows: from a point to its pixel and its depth in the first view, the pixel times the depth where
-    SurfaceCamera camera;  // it is in perspective
-    uint moves;            // whether some draw does: then three rows a draw follow, which take a point of its to where it
-    uint draws;            // was, and view3d::chunk_draws
-    uint pad0, pad1;
-    CopiedPlaces copies;   // `then`: the first view's
-};
-CopiedPlaces* placesOf(Was* w) { return (CopiedPlaces*)(uint64_t(w) + 128u); }  // Metal takes no field's address
 struct FromFirst {
     ShadowFrame* frame;
     uint* own;           // shared_rays.slang's
@@ -40,17 +31,12 @@ struct FromFirst {
 
 groupshared uint groupRest;
 
-float3 pointOf(SurfaceCamera c, float2 px, float depth) {
-    return c.origin + sight(c, px) * depth + (c.perspective == 0.0 ? c.across * px.x + c.down * px.y : 0.0);
-}
-
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     ShadowFrame* f = gFrom.frame;
-    Was* was = (Was*)(uint64_t(f) + uint64_t(asuint(f->point[0][0].pad0)));
-    float4* carry = (float4*)(was + 1);
-    uint* chunks = (uint*)(carry + 3u * was->draws);
+    Was* was = (Was*)(uint64_t(f) + uint64_t(asuint(f->point[0][0].pad0)));  // node.cpp's
+    uint* chunks = (uint*)((float4*)(was + 1) + 3u * was->draws);
     id.y += 8u * gFrom.firstRow;
     if (at == 0u) groupRest = 0u;
     GroupMemoryBarrierWithGroupSync();
@@ -72,21 +58,7 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                 Spot spot = spotOf(f, id.xy, s);
                 const Spot spotNow = spot;
                 float3 flat = s.flat;
-                if (was->moves != 0u) {
-                    const uint draw = surfaceDraw(chunks, s);
-                    float4 rows[3] = { float4(1, 0, 0, 0), float4(0, 1, 0, 0), float4(0, 0, 1, 0) };
-                    if (draw < was->draws) rows[0] = carry[3u * draw], rows[1] = carry[3u * draw + 1u], rows[2] = carry[3u * draw + 2u];
-                    else if (gFrom.copies != nullptr) {
-                        float4 back[3];
-                        CopiedPlaces* places = placesOf(was);
-                        if (copyCarried(gFrom.copies, places, copyOf(gFrom.copies, places, s.triangle), places->then[0], back)) rows = back;
-                    }
-                    spot.at = turned(rows, spot.at) + float3(rows[0].w, rows[1].w, rows[2].w);
-                    // Its plane by two ways along it, which any matrix takes with it.
-                    const float3 a = normalize(abs(flat.z) < .7 ? cross(flat, float3(0, 0, 1)) : cross(flat, float3(1, 0, 0))), b = cross(flat, a);
-                    const float3 n = cross(turned(rows, a), turned(rows, b));
-                    flat = dot(n, n) > 0.0 ? normalize(n) : flat;
-                }
+                if (was->moves != 0u) carriedBack(was, gFrom.copies, chunks, s, spot.at, flat);
                 const float4 v = float4(spot.at, 1.0);
                 const float3 there = float3(dot(was->place[0], v), dot(was->place[1], v), dot(was->place[2], v));
                 float3 light = 0.0;

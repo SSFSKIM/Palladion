@@ -62,6 +62,8 @@ class FieldColumn:
 
     def _leaf(self, place, component, moment, width=None) -> X.Expr:
         field, axes = self.field, len(self.field.axes)
+        if field.follows:
+            raise ValueError(f"{field.type_name} holds how values went over the film, and a shader alone reads that so far")
         if len(place) != axes:
             raise ValueError(f"a place in {field.type_name} is {axes} number{'s' * (axes > 1)}, one for each axis, not {len(place)}")
         if not 0 <= component < self.width:
@@ -87,6 +89,7 @@ class SampledField(tables.Table):
                 raise ValueError(f"{a!r}: one sample at least, and past the ends one of {', '.join(PAST)}")
         super().__init__(math.prod(a.count for a in axes), step=step, time=time, **kw)
         self.axes, self.flow = tuple(axes), flow
+        self.follows: tuple = ()
 
     @property
     def shape(self) -> tuple[int, ...]:
@@ -126,6 +129,18 @@ class SampledField(tables.Table):
         if len(low) != len(high) or not 1 <= len(low) <= 4 or not all(math.isfinite(a) and math.isfinite(b) and a <= b for a, b in zip(low, high, strict=True)):
             raise ValueError(f"column {name!r}: its least and greatest are finite numbers, as many of each as a place has, and the least comes first; not {least!r} and {greatest!r}")
         return self._with(tables.Column(name, kind, len(low), maker=maker, least=low, greatest=high))
+
+    @classmethod
+    def followed(cls, step: float, columns: Mapping[str, Sequence], **kw) -> SampledField:
+        """How values go over the film, for a shader that needs their past (package.fbs Followed): a field whose first axis is the
+        film's seconds, a place every `step` of them, and whose second goes from thing to thing. `columns`: by name, for each thing
+        the nodes that have the values (`Tracker`), one a component. The build works the numbers out, whatever moves them."""
+        things = len(next(iter(columns.values())))
+        field = cls(Axis(1, 0.0, float(step)), Axis(things, 0.0, 1.0), **kw)
+        for name, each in columns.items():
+            field.constant(name, np.zeros((things, 1, len(each[0])), np.float32))
+        field.follows = tuple(node for j in range(things) for each in columns.values() for node in each[j])
+        return field
 
     def formula(self, name, value, kind="number"):
         raise TypeError("a grid's columns are arrays; a formula reads the field, and is not in it")
@@ -174,7 +189,7 @@ class SampledField(tables.Table):
         together: an array of their shape by the column's width, step by step as cpp/eval/src/fields.cpp GridField has it. A
         place or a moment that is not a number gives none."""
         if self.columns[column].maker is not None:
-            raise ValueError(f"column {self.columns[column].name!r} is made by a shader in each frame, so no script and no label can read a number of it: work it out in Python too, or show it by a surface or a shader")
+            raise ValueError(f"column {self.columns[column].name!r} is made by a shader in each frame, so no script and no label can read a number of it: work it out in Python too, or show it by a surface, rows or a shader")
         c, columns = self.columns[column], {x.name: x for x in self.columns}
         *q, seconds = np.broadcast_arrays(*(np.asarray(p, float) for p in place), np.asarray(seconds, float))
         q = [(p - a.first) / a.step for p, a in zip(q, self.axes, strict=True)]
@@ -278,6 +293,15 @@ def write(emitter, n: SampledField) -> tuple[int, int]:
     names = [c.name for c in n.columns]
     if n.flow is not None and n.flow not in names:
         raise ValueError(f"the field has the flow {n.flow!r}, and no such column")
+    followed = None
+    if n.follows:
+        fb.FollowedStartOfVector(b, len(n.follows))
+        for t in reversed(n.follows):
+            b.PrependUint32(emitter.node_index[id(t)])
+        of = b.EndVector()
+        fb.FollowedStart(b)
+        fb.FollowedAddOf(b, of)
+        followed = fb.FollowedEnd(b)
     fb.SampledFieldStart(b)
     fb.SampledFieldAddAxes(b, axes)
     fb.SampledFieldAddColumns(b, columns)
@@ -285,4 +309,6 @@ def write(emitter, n: SampledField) -> tuple[int, int]:
     fb.SampledFieldAddSampleStep(b, n.step)
     if n.flow is not None:
         fb.SampledFieldAddFlow(b, names.index(n.flow))
+    if followed is not None:
+        fb.SampledFieldAddFollowed(b, followed)
     return n.KIND, fb.SampledFieldEnd(b)

@@ -7,7 +7,7 @@
 
 namespace palladion::eval {
 
-void surface_points(const Program& surface, const KernelInfo& k, double seconds, std::span<const double> reads,
+void surface_points(const Program& surface, const Program* bend, const KernelInfo& k, double seconds, std::span<const double> reads,
                     std::vector<double>& out) {
   out.clear();
   out.reserve(3 * std::size_t(k.u_samples) * k.v_samples);
@@ -17,6 +17,7 @@ void surface_points(const Program& surface, const KernelInfo& k, double seconds,
                                 k.domain[2] + (k.domain[3] - k.domain[2]) * j / (k.v_samples - 1)};
       double xyz[3];
       surface.evaluate(Point{seconds, params, reads}, std::span<double>(xyz, 3));
+      if (const double at[3] = {xyz[0], xyz[1], xyz[2]}; bend) bend->evaluate(Point{seconds, at, reads}, std::span<double>(xyz, 3));
       out.insert(out.end(), xyz, xyz + 3);
     }
 }
@@ -47,7 +48,7 @@ std::vector<double> SceneEvaluator::surface_points(std::uint32_t node, const Eva
   const NodePrep& p = impl_->nodes[node];
   if (!p.surface) return out;
   const auto [time, reads] = impl_->taken_by(node, scene);
-  eval::surface_points(*p.surface, p.kernel, FrameGrid::seconds(time), reads, out);
+  eval::surface_points(*p.surface, p.bend.get(), p.kernel, FrameGrid::seconds(time), reads, out);
   return out;
 }
 
