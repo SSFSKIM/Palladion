@@ -357,7 +357,7 @@ def _pushed(c: np.ndarray, ok: np.ndarray) -> np.ndarray:
         if (have > .5).all():
             break
     if (have < .5).any():
-        got[have < .5] = np.median(c[ok], 0) if ok.any() else (65, 12, 14)
+        got[have < .5] = np.median(c[ok], 0) if ok.any() else (65, 12, 14)  # of skin
     return got
 
 
@@ -632,7 +632,8 @@ def hemmed(s: Surface, rim: np.ndarray, neck: Neck, wide: float) -> Surface:
 
     way, high, far = neck.fan.of(s.points[ids])
     level = even(high, 30)
-    cloth = _pushed(neck.cloth[..., None], np.isfinite(neck.cloth))[..., 0]
+    known = np.isfinite(neck.cloth)
+    cloth = _pushed(neck.cloth[..., None], known)[..., 0] if known.any() else neck.far + .06 * wide
     rows, last = [s.points[ids]], far
     for down, thick in ((.008, .010), (.03, .022), (.08, .030), (.15, .034), (.24, .04)):
         v = high - down * wide + (level - high) * min(down / .05, 1)

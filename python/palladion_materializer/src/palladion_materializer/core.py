@@ -306,6 +306,7 @@ class Materializer:
         self.say_aside: Callable[[str], None] | None = None  # what is of no scene at work, where ``say`` names that; none: ``say``
         self.where_to_look: Callable[[str], str] = lambda project: ""  # the command that shows what waits for a choice in a project
         self.show_unfit: Callable[[LockDirectory, str, str | None, str | None], None] | None = None
+        self.show_taken: Callable[[LockDirectory, str], None] | None = None  # a picture that a program judged in a person's place
         self.command = "palladion-materializer"  # as it is typed again, with the state and the stores that it was told
         self.typed: Callable[[Path], str] = lambda lock_dir: f"{self.command} materialize"  # as it is typed for that lock directory
         self.chain: list[dict] = []  # the requests at hand, in order: what a step waits for is there
@@ -1131,6 +1132,8 @@ class Materializer:
             if request["kind"] == made.KIND:
                 o = self._fitted(o, request, order, lock, project, scene, report, regenerate=regenerate, renew=rid in renewed,
                                  may=lambda s: (kinds is None or s["kind"] in kinds) and (asked(s) or s["id"] in lent))
+                if o.called and o.outcome == "locked" and RECIPES[request["recipe"]["name"]].yields and self.show_taken:
+                    self.show_taken(lock, rid)
             if left_out:
                 o.message = f"{o.message + '; ' if o.message else ''}without {' and '.join(left_out)}, which it can do without: --renew {rid} gets it"
             report.add(o)
@@ -1299,25 +1302,36 @@ class Materializer:
         """What came of a thing whose recipe named an input that it can't use (``Failed.unfit``). Where that is a take of a bought step of its own that
         nobody chose, the step is asked for again as if that take weren't bound, and the recipe runs again: until it can, or the ledger permits no more.
         Everything that keeps a paid take or a person's word is the ordinary path's (``_prepare``, ``Ledger.reserve``), told which blobs are refused.
-        The ledger has which were, so a run that was cut short goes on where it was; a clone with a ledger of its own counts anew, up to the step's cap."""
+        The ledger has which were, so a run that was cut short goes on where it was; a clone with a ledger of its own counts anew, up to the step's cap.
+        A recipe that ``yields`` takes what there is in the end, and what is wrong with that is said."""
         from .looks import where  # it imports this module
 
         rid, steps, deps = request["id"], {r["id"]: r for r in order}, depends_on({"requests": order})
+        whose, yields = request.get("for", rid), RECIPES[request["recipe"]["name"]].yields
+
+        def all_the_same(its: str, why: str) -> Outcome:
+            self.say(f"{its} is used all the same: {why}. For another: {self.typed(lock.path)} --regenerate {its}, and then --renew {whose}")
+            recipe = request["recipe"]
+            return self._materialize_one({**request, "recipe": {**recipe, "parameters": {**recipe["parameters"], yields: True}}}, lock, project, scene,
+                                         regenerate=regenerate, renew=renew)
+
         while o.outcome == "failed" and (row := self.ledger.find("client_request_id = ?", (o.attempt,))[0]).extra and "unfit" in row.extra:
             why, role = o.message, row.extra["unfit"]
             source = next(i["source"] for i in request["inputs"] if i["role"] == role)
             step = steps.get(source.get("id")) if "scope" not in source else None
-            if (step is None or step.get("for") != rid or step["kind"] == made.KIND or "seed" in step["spec"] or step.get("approve") != "on-delivery"
+            if (step is None or step.get("for") != whose or step["kind"] == made.KIND or "seed" in step["spec"] or step.get("approve") != "on-delivery"
                     or (st := self.status(step, lock)).entry is None):
                 self.say(f"{rid}: failed, {why}")  # the author's own
                 return o
             its = step["id"]
             old = next((r for r in order if r["id"] in {its, *under(its, deps)} and self.status(r, lock).status == S_STALE), None)
+            if yields and old is None and (not self._replaceable(st) or not may(step)):
+                return all_the_same(its, why)
             if old is not None or not self._replaceable(st) or not may(step):
                 self.say(f"{rid}: failed, {why}")
                 if old is not None:  # what is stale waits for the author, and so does whatever would be bought from it
-                    whose = dict.fromkeys((old.get("for", old["id"]), rid))
-                    return replace(o, message=f"{why}. {old['id']} is stale: {self.typed(lock.path)} --renew {' '.join(whose)}")
+                    again = dict.fromkeys((old.get("for", old["id"]), whose))
+                    return replace(o, message=f"{why}. {old['id']} is stale: {self.typed(lock.path)} --renew {' '.join(again)}")
                 return replace(o, message=f"{why}. Another {its} may do: {self.typed(lock.path)} --regenerate {its} {rid}")
             refused = frozenset(i["blob"] for r in self.ledger.find("project = ? AND scene = ? AND asset = ? AND state = ? AND request_hash = ?",
                                                                     (project, scene, rid, L.FAILED, row.request_hash))
@@ -1326,6 +1340,8 @@ class Materializer:
                 take = st.entry["provenance"]["attempt"]
                 self.say(its + (f", take {take}," if take > 1 else "") + f" can't be used: {why}")
             got = self._take_one(step, lock, project, scene, regenerate=regenerate, renew=False, shows=(), bound_before={}, refused=refused)
+            if got.outcome == "unfit" and yields:
+                return all_the_same(its, f"{why}. {got.message}")
             if got.outcome == "unfit":
                 return self._none_fits(o, rid, step, deps, steps, lock, got.message)
             report.outcomes[:] = [x for x in report.outcomes if x.asset != its] + [got]

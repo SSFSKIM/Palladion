@@ -138,6 +138,15 @@ def _drawn(m: Materializer, blob: str, media: dict, at: Path, python: str, env: 
     return page, ""
 
 
+def show_taken(m: Materializer, out: Path, lock, rid: str) -> None:
+    """Where to see a picture that nobody was asked about, before what is made of it is there."""
+    entry = lock.read_asset(rid)
+    to = out / "taken" / f"{rid}.{entry['media']['container']}"
+    to.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(m.store.get(entry["blob"]), to)
+    m.say(f"{rid}: made from this picture: {shown(to)}")
+
+
 def show_unfit(m: Materializer, out: Path, python: str | None, env: Mapping[str, str], lock, rid: str,
                picture: str | None, mesh: str | None) -> None:
     """Show the locked inputs even on a clone with no ledger. Offer only other takes of the very same picture request."""

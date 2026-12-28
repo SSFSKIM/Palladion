@@ -129,7 +129,7 @@ def make(job: Job) -> dict:
     parts = {n: replace(s, points=by(s.points), shapes={m: d * k for m, d in s.shapes.items()}) for n, s in parts.items()}
     tree.places, its = by(tree.places), its.moved(by, its.back)
     inside.balls = [replace(b, middle=by(b.middle), size=b.size * k) for b in inside.balls]
-    g = _file(parts, {n: (faces, far * k) for n, (faces, far) in few.items()}, tree, job.form, origin, log)
+    g = _file(parts, {n: (faces, far * k) for n, (faces, far) in few.items()}, tree, h.under, job.form, origin, log)
     (job.out / "figure.glb").write_bytes(g.bytes())
     card = _card(inside, its, tree, parts["head"])
     (job.out / "card.toml").write_text(bodies.toml(card, "Measured on this person: a line in metres is where it is at rest, x to its left, y behind it, z up."))
@@ -316,7 +316,7 @@ def fitted(corners: list[np.ndarray], form) -> tuple[float, np.ndarray]:
 
 
 # -- the file ---------------------------------------------------------------------------------------------------------------
-def _file(parts: dict[str, Surface], few: dict[str, tuple[np.ndarray, float]], its: bones.Named, form, origin: np.ndarray, log) -> Glb:
+def _file(parts: dict[str, Surface], few: dict[str, tuple[np.ndarray, float]], its: bones.Named, under: np.ndarray, form, origin: np.ndarray, log) -> Glb:
     """The parts as one file, each laid flat anew over those of its triangles that are left (``few``), and painted from itself as it was."""
     size, count = form["limits"]["picture"], 0
     nodes = [{"name": n, "translation": [round(float(v), 6) + 0.0 for v in OURS.T @ (its.places[i] - (its.places[p] if p >= 0 else 0))]} for i, (n, p) in enumerate(zip(its.names, its.parents))]
@@ -328,7 +328,7 @@ def _file(parts: dict[str, Surface], few: dict[str, tuple[np.ndarray, float]], i
     back[:, :3, 3] = -its.places @ OURS
     g.doc["accessors"].append({"bufferView": g.hold(back.transpose(0, 2, 1).astype("<f4").tobytes()), "componentType": 5126, "count": len(nodes), "type": "MAT4"})
     g.doc["skins"] = [{"joints": list(range(len(nodes))), "inverseBindMatrices": 0}]
-    roots, before, facing = [i for i, p in enumerate(its.parents) if p < 0], sum(len(s.faces) for s in parts.values()), _facing(parts)
+    roots, before, facing = [i for i, p in enumerate(its.parents) if p < 0], sum(len(s.faces) for s in parts.values()), _facing(parts, under)
     for n, s in parts.items():
         first = _placed(g, n, s, facing[n])
         p = next(q for q in thin.pieces(g) if q.drawn.primitive is g.doc["meshes"][-1]["primitives"][0])
@@ -372,9 +372,12 @@ def thinned(s: Surface, many: int, still: bool, stays: np.ndarray | None = None)
     return got, strayed
 
 
-def _facing(parts: dict[str, Surface]) -> dict[str, np.ndarray]:
-    """Which way each point looks; where what stays of the head ends on another skin as that does there, or a lamp from aside draws the line between them."""
+def _facing(parts: dict[str, Surface], under: np.ndarray) -> dict[str, np.ndarray]:
+    """Which way each point looks; where what stays of the head ends on another skin as that does there, or a lamp from aside draws the line between them.
+    ``under``: which points of the face lie under the head. How it dips there isn't seen, nor is it on that line."""
     out = {n: normals(s.points, s.faces) for n, s in parts.items()}
+    if (s := parts.get("face")) is not None:
+        out["face"] = np.where(under[:, None], out["face"], normals(s.points, s.faces[~under[s.faces].any(1)]))
     if (s := parts.get("head")) is not None:
         rim = _rim(s)
         for n in ("neck", "face"):

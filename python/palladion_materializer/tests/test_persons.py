@@ -46,6 +46,16 @@ def other(size=1.4, turn=.1, shift=(.3, -.2, .1)):
     return s, marks.Marks(its, np.ones(478), float(np.ptp(its[plain.OVAL, 0])), view.pixels(its)[:, :2], view)
 
 
+def by_colour(picture, middle, side):
+    """What is what in a picture, in place of the net that tells it, which is fetched: clothes are blue, and hair is a dark brown."""
+    small, back = detect._cut(picture, middle, side, 0.0, 256, "nearest")
+    r, g, b = np.moveaxis(small, -1, 0)
+    cloth, hair = b > 1.15 * r, r > 2.2 * b
+    nothing = np.ptp(small, axis=-1) < .02
+    what = np.select([nothing, cloth, hair], [0, 4, 1], 3)
+    return np.eye(6)[what], back
+
+
 def white(surfaces, balls, middle, wide, **shapes):
     """How many points of a picture show the ball of an eye."""
     moved = [replace(s, points=s.points + sum((v * s.shapes[n] for n, v in shapes.items() if n in s.shapes), np.zeros_like(s.points))) for s in surfaces]
@@ -134,6 +144,7 @@ def test_a_person_has_a_face_that_acts_on_the_body_of_a_rigger(tmp_path, monkeyp
 
     monkeypatch.setattr(marks, "found", found)
     monkeypatch.setattr(detect, "face", lambda picture: None)
+    monkeypatch.setattr(detect, "stuffs", by_colour)
     y, x = np.mgrid[:200, :150]
     who = np.where(((x - 75) ** 2 + (y - 110) ** 2 < 55 ** 2)[..., None], np.where((x // 12 % 2)[..., None] == 1, (150, 95, 70), (60, 40, 90)), 215).astype("u1")
     for name, c in {"seen": who, "unlit": who // 2 + 40, "another": np.where(who == 215, 215, 128 + 60 * (y[..., None] // 9 % 2)).astype("u1")}.items():

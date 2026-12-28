@@ -13,9 +13,10 @@ whisker and loose hair that a picture shows, so the picture of an animal with fu
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 
-VERSION = 3
+VERSION = 4
 
 GROUND = ("Plain, empty, light grey studio background. Soft, even, shadowless light from all sides, no cast shadow, no rim light, "
           "no reflections. Sharp everywhere.")
@@ -31,7 +32,8 @@ FRAME = {
               "and a little from above."),
 }
 #: A face is too small a part of a whole figure to hold in a close shot: it is drawn once more from near, and that is what acts.
-NEAR = ("The same person as in the picture, with exactly the same face, hair and clothes, seen from very near: {said}. Portrait of the head and neck down to "
+NEAR = ("The same person as in the picture, with exactly the same face, hair and clothes, seen from very near: {said}. Head and shoulders alone: the lower edge of the picture cuts the "
+        "figure off at the chest, and nothing else is in the picture. Portrait of the head and neck down to "
         "the collar, seen exactly from the front at eye height, the head upright and turned neither way, the face from chin to hairline filling sixty percent "
         "of the height of the picture, centred, the whole head in the picture with a little space above it. Neutral, relaxed face, lips closed and clearly "
         "visible, both eyes wide open with the whole iris showing, looking straight into the camera, no hair over the eyes, both ears visible.")
@@ -109,6 +111,28 @@ def number(value) -> str:
     """A length or an angle in the one form that requests are compared in: 0.55, never .55 or 0.550."""
     text = format(Decimal(repr(round(float(value), 6))), "f")
     return (text.rstrip("0").rstrip(".") if "." in text else text).replace("-0", "0" if float(value) == 0 else "-0") or "0"
+
+
+#: What a picture of a head and shoulders doesn't show. A drawer that is told of trousers draws some, on the chest if need be.
+_BELOW = re.compile(r"\b(trousers|pants|jeans|shorts|breeches|leggings|tights|stockings?|socks?|skirts?|kilts?|shoes?|boots?|slippers?|sandals?|sneakers|trainers|clogs?|loafers"
+                    r"|barefoot|feet|foot|ankles?|legs?|knees?|thighs?|hips?|waist|belts?|buckles?|pockets?|hands?|fingers?|fists?|gloves?|mittens?|wrists?|watch|bracelets?|cuffs?"
+                    r"|sleeves?|elbows?|bags?|satchels?|briefcases?|suitcases?|sticks?|canes?|crutch(?:es)?|umbrellas?|baskets?|buckets?|brooms?"
+                    r"|hold(?:s|ing)|carr(?:ies|ying)|lean(?:s|ing)|stand(?:s|ing)|sit(?:s|ting)|walk(?:s|ing))\b", re.I)
+_JOINT = re.compile(r"(\s*[,;.]\s+(?:and\s+|with\s+|in\s+|wearing\s+)*|\s+(?:and|with|wearing|over|under|in|on)\s+)", re.I)
+
+
+def near(words: str) -> str:
+    """What was said of somebody, without what is below the chest: part by part, the first of which says who it is."""
+    parts = _JOINT.split(words.strip().rstrip("."))
+    out, joint = parts[0], ""
+    for how, what in zip(parts[1::2], parts[2::2]):
+        if _BELOW.search(what):
+            joint = joint or how
+            continue
+        plain_ = how.strip(" ,;.").lower() in ("", "and")
+        out += (joint if joint and plain_ and joint.strip(" ,;.").lower() not in ("", "and") else how) + what
+        joint = ""
+    return out
 
 
 def prompt(kind: str, words: str, *, body=None, wings=0, style=None, front=None, same=False) -> str:
@@ -190,10 +214,12 @@ def steps(kind: str, rid: str, *, words, body, wings, style, front, references, 
         if kind == "person":  # seen near first: where no face is in the picture that was picked, that is said before a mesh is made
             cut = step("head", {"kind": "made", "recipe": {"name": "near", "version": DEFAULT["near"].version, "parameters": {}},
                                 "inputs": [{"role": "picture", "source": picture}]}, approve="on-delivery")
-            said = words.strip().rstrip(".")
+            said = near(words)
             close = step("near", {"kind": "image", "spec": {"provider": "open", "model": "flux-2-klein-4b", "aspect": [1, 1],
                                                             "prompt": f"{style or STYLE[kind]} {NEAR.replace('{said}', said)} {GROUND}"},
                                   "conditioning": [{"role": "base", "source": cut}]}, approve="on-delivery")
+            close = step("portrait", {"kind": "made", "recipe": {"name": "portrait", "version": DEFAULT["portrait"].version, "parameters": {}},
+                                      "inputs": [{"role": "picture", "source": close}, {"role": "picked", "source": cut}]}, approve="on-delivery")
             head = solid("near-mesh", "near-posed", "near-unlit", shorn("near-shorn", close), True, fov=34)
             more = [{"role": "near", "source": head}, {"role": "picture", "source": picture}, {"role": "near_picture", "source": close}]
             if made_by is None:

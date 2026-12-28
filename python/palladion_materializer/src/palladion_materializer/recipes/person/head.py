@@ -44,6 +44,7 @@ class Head:
     at_rest: np.ndarray  # where the plain face's points lie, and how far each goes with each shape
     shapes: dict[str, np.ndarray]
     lids: np.ndarray  # which points of ``face`` lie on the edges of its lids, one of which shuts on the other
+    under: np.ndarray  # and which of them lie under ``rest``
 
 
 class Skin:
@@ -88,19 +89,20 @@ def headed(plain_face: plain.Face, h: Surface, marks: Marks, log=lambda *_: None
     skin = _lined(f, room, skin)
     left, rim = _left(f, room, skin, h, tone, marks, log)
     left.shapes = along(room, skin, left, marks)
-    # Ours ends where it dips under theirs.
-    by = np.append(f.edge, np.ones(len(skin.points) - len(f.edge))) * room.size / wide
-    skin = replace(skin, points=skin.points - DIP * wide * step((EDGE - by) / UNDER)[:, None] * normals(skin.points, skin.faces))
     lids = np.zeros(len(skin.points), bool)
     lids[np.concatenate([e.lip(f, np.linspace(.02, .98, 49), upper)[0].ravel() for e in f.eyes for upper in (True, False)])] = True
-    skin, level, lids = sliced(skin, by - (EDGE - UNDER), lids)
-    skin, lids = skin.only(level[skin.faces].max(1) > 1e-12, lids)
+    # Past the line where theirs ends, ours dips under it.
+    by = np.append(f.edge, np.ones(len(skin.points) - len(f.edge))) * room.size / wide
+    skin, over, lids = sliced(skin, by - EDGE, lids)
+    skin = replace(skin, points=skin.points - DIP * wide * step(-over / UNDER)[:, None] * normals(skin.points, skin.faces))
+    skin, level, over, lids = sliced(skin, over + UNDER, over, lids)
+    skin, over, lids = skin.only(level[skin.faces].max(1) > 1e-12, over, lids)
     left = met(left, rim, skin, wide)
     if REST in shapes:
         for s in (skin, left):
             s.points, s.shapes = _rested(s.points, s.shapes, much)
         at_rest, shapes = _rested(at_rest, shapes, much)
-    return Head(marks, room, skin, left, h, at_rest, shapes, lids)
+    return Head(marks, room, skin, left, h, at_rest, shapes, lids, over < 0)
 
 
 #: The two shapes of a smile, and what is a shape only until a face has been painted: from where it stood in its picture to where it stands at rest.

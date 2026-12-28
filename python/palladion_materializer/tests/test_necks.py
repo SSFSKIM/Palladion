@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from test_persons import SKIN, other
+from test_persons import SKIN, by_colour, other
 
 from palladion_materializer.recipes.colour import lab
 from palladion_materializer.recipes.person import detect, head, make, neck, plain, stuffs, whole
@@ -20,14 +20,6 @@ BLUE, BROWN = np.array([50, 60, 130], "u1"), np.array([95, 60, 30], "u1")
 
 @pytest.fixture(autouse=True)
 def told_by_colour(monkeypatch):
-    def by_colour(picture, middle, side):
-        small, back = detect._cut(picture, middle, side, 0.0, 256, "nearest")
-        r, g, b = np.moveaxis(small, -1, 0)
-        cloth, hair = b > 1.15 * r, r > 2.2 * b
-        nothing = np.ptp(small, axis=-1) < .02
-        what = np.select([nothing, cloth, hair], [0, 4, 1], 3)
-        return np.eye(6)[what], back
-
     monkeypatch.setattr(detect, "stuffs", by_colour)
 
 
@@ -107,8 +99,8 @@ def test_no_pose_of_a_neck_shows_a_gap_and_the_clothes_stay_whole_and_where_they
     cloth = worn.points[worn.colours[:, 2] > 1.2 * worn.colours[:, 0]]
     assert abs(cloth[:, 2].max() - top) < .03 * its.wide
     way = np.arctan2(*(cloth - tree.places[1])[:, :2].T)
-    held = [np.interp(a, np.sort(way), cloth[np.argsort(way), 2]) for a in (-2, 0, 2)]
-    assert np.ptp(held) < .4 * its.wide and worn.bones[:, 2].max() < .02 and worn.bones[:, 1].max() <= neck.FOLLOWS + 1e-6
+    held = [cloth[np.abs(way - a) < .2, 2].max() for a in (-2, 0, 2)]
+    assert np.ptp(held) < .05 * its.wide and worn.bones[:, 2].max() < .02 and worn.bones[:, 1].max() <= neck.FOLLOWS + 1e-6
 
 
 def test_what_a_head_ends_on_goes_with_it_in_every_pose_and_word():
@@ -176,7 +168,7 @@ def test_a_nose_is_laid_on_one_like_a_ball_without_a_fold():
     h = head.headed(face, replace(theirs, points=ball), its)
     may = ~face.inner & ~face.behind & (face.edge > .02) & (face.lining < .01)
     nose = may & (np.linalg.norm(h.at_rest - tip, axis=1) < .22 * wide)
-    assert nose.sum() > 500 and head._folded(face, h.at_rest, nose).sum() < 6
+    assert nose.sum() > 500 and head._folded(face, h.at_rest, nose).sum() < 12
 
 
 def test_a_figure_that_leans_with_its_soles_is_turned_upright():

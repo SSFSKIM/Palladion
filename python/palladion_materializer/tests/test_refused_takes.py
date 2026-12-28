@@ -6,6 +6,7 @@ import contextlib
 import json
 import shlex
 import shutil
+import subprocess
 
 import pytest
 from helpers import Env, image, manifest, outcomes, tree
@@ -210,6 +211,72 @@ def host(env, monkeypatch):
             monkeypatch.setenv(k, v)
     with contextlib.ExitStack() as several:
         yield lambda **more: several.enter_context(Materializer(home=env.home, store=BlobStore(env.home / "blobs"), **more))
+
+
+@pytest.fixture
+def judged(env, host, monkeypatch):
+    """A portrait drawn from a picked picture and judged before anything is made of it: ``said`` is what is wrong with each take in turn, None nothing.
+    Its recipe runs in this process, for the nets that see a face are fetched."""
+    from palladion_materializer import recipes
+    from palladion_materializer.recipes.person import portrait
+
+    left, other = [], subprocess.run
+    monkeypatch.setattr(portrait, "fault", lambda picture, picked: left.pop(0) if len(left) > 1 else left[0])
+    monkeypatch.setattr(subprocess, "run", lambda args, **more: recipes.run(args[-1]) if "palladion_materializer.recipes" in args else other(args, **more))
+    step = {"for": "nurse", "asked": {"way": "person", "version": 1, "words": words("a nurse")}}
+
+    def of(judge=True, prompt="from near"):
+        made = lambda rid, name, *inputs, **more: {"id": rid, "kind": "made", "recipe": {"name": name, "version": DEFAULT[name].version, "parameters": {}},  # noqa: E731
+                                                   "inputs": list(inputs), "asked": step["asked"], **more}
+        return manifest({**image("nurse/picture"), **step},
+                        {**image("nurse/near", prompt=prompt, conditioning=[asset("nurse/picture", "base")]), **step, "approve": "on-delivery"},
+                        *([made("nurse/portrait", "portrait", asset("nurse/near", "picture"), asset("nurse/picture", "picked"), approve="on-delivery", **{"for": "nurse"})] if judge else []),
+                        made("nurse", "shorn", asset("nurse/portrait" if judge else "nurse/near", "picture")))
+
+    def run(m, lock, *said, **more):
+        left[:] = said or [None]
+        heard, shows = [], []
+        at = host(say=heard.append)
+        at.show_taken = lambda lock, rid: shows.append(rid)
+        return {o.asset: o for o in at.materialize(m, lock, **more).outcomes}, " | ".join(heard), shows
+
+    lock = env.root / "a" / "riemann.lock"
+    lock.parent.mkdir()
+    (lock.parent / "palladion.toml").write_text('project = "demo"\n')
+    run(of(), lock)
+    approve(env, lock, "nurse/picture")
+    return of, run, lock
+
+
+def test_a_portrait_that_is_none_is_drawn_again_and_the_one_taken_is_shown(env, judged):
+    of, run, lock = judged
+    got, heard, shows = run(of(), lock, "no face is seen in it", None)
+    held = read_lock(lock).assets
+    assert "nurse/near can't be used" in heard and "no face is seen in it" in heard and "all the same" not in heard
+    assert got["nurse/portrait"].outcome == "locked" and got["nurse"].outcome == "candidate" and shows == ["nurse/portrait"]
+    assert held["nurse/portrait"]["blob"] == held["nurse/near"]["blob"] and held["nurse/near"]["provenance"]["attempt"] == 2  # the very file
+
+
+def test_where_every_portrait_has_a_fault_the_last_is_taken_and_it_is_said(env, judged):
+    of, run, lock = judged
+    got, heard, shows = run(of(), lock, "a small figure")
+    assert "is used all the same" in heard and "a small figure" in heard and "--regenerate nurse/near, and then --renew nurse" in heard
+    assert got["nurse"].outcome == "candidate" and shows == ["nurse/portrait"]
+    many = bought(env, "image")
+    approve(env, lock, "nurse")
+    got, heard, shows = run(of(), lock, "a small figure")
+    assert got["nurse"].outcome == "locked" and bought(env, "image") == many and not shows
+
+
+def test_somebody_who_was_made_before_portraits_were_judged_stands_and_is_renewed_from_the_one_there(env, judged):
+    of, run, lock = judged
+    run(of(judge=False), lock)
+    approve(env, lock, "nurse")
+    many = bought(env, "image")
+    got, heard, _ = run(of(prompt="from near, the head and shoulders alone"), lock, "a small figure")
+    assert got["nurse"].outcome == "locked" and not heard
+    got, heard, _ = run(of(prompt="from near, the head and shoulders alone"), lock, "a small figure", ids=["nurse"], renew=True)
+    assert got["nurse"].outcome in ("candidate", "locked") and "is used all the same" in heard and bought(env, "image") == many
 
 
 @pytest.mark.parametrize("when, paid", [("can't be used", 1), ("take 2 is asked for", 2)])

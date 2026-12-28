@@ -46,13 +46,25 @@ def cast(home, text):
 def test_a_person_is_a_chain_whose_steps_the_materializer_takes(scene):
     nurse = scene.person("people/nurse", "a night nurse of fifty with kind eyes", height=1.68, seed=3)
     kinds = [(r["id"], r["kind"]) for r in scene.requests]
-    assert kinds == [("people/nurse/picture", "image"), ("people/nurse/head", "made"), ("people/nurse/near", "image"), ("people/nurse/near-mesh", "mesh"),
+    assert kinds == [("people/nurse/picture", "image"), ("people/nurse/head", "made"), ("people/nurse/near", "image"), ("people/nurse/portrait", "made"), ("people/nurse/near-mesh", "mesh"),
                      ("people/nurse/unlit", "image"), ("people/nurse/near-unlit", "image"), ("people/nurse/mesh", "mesh"), ("people/nurse/skeleton", "skeleton"), ("people/nurse", "made")]
     validate_requests(scene.requests)
     first, last = scene.requests[0], scene.requests[-1]
     assert "A night nurse of fifty with kind eyes. Full-length" in first["spec"]["prompt"] and first["takes"] == 1  # a seed gives the same again
     assert last["form"]["extent"][2] == "1.68" and last["form"]["exact"] == "z" and last["form"]["card"] == "person"
     assert not nurse.bound and "not made yet" in str(nurse)
+
+
+@pytest.mark.parametrize("said, near", [
+    ("a stout tram driver of eighty with a big nose, thick eyebrows and a bald crown, wearing a yellow cardigan over a blue shirt, brown corduroy trousers and felt slippers",
+     "a stout tram driver of eighty with a big nose, thick eyebrows and a bald crown, wearing a yellow cardigan over a blue shirt"),
+    ("a girl of ten in red rubber boots and a yellow raincoat with the hood up.", "a girl of ten in a yellow raincoat with the hood up"),
+    ("a bald man in slippers and a cardigan, holding a lantern in his left hand, with a white moustache", "a bald man in a cardigan, with a white moustache"),
+    ("a one-legged pirate", "a one-legged pirate")])
+def test_a_portrait_is_asked_for_without_what_is_below_the_chest(scene, said, near):
+    scene.person("somebody", said, height=1.7)
+    full, close = (next(r for r in scene.requests if r["id"] == f"somebody/{n}")["spec"]["prompt"] for n in ("picture", "near"))
+    assert said.rstrip(".")[1:] in full and f"seen from very near: {near}. Head and shoulders alone" in close
 
 
 def test_as_many_pictures_are_asked_for_as_may_be_tried(scene):

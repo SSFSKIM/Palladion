@@ -71,9 +71,10 @@ def glasses(s: Surface, marks: Marks, skin: np.ndarray, log=lambda *_: None) -> 
     a, b = (r.at(np.array([way]))[0] for r, way in zip(rims, (np.pi, 0.0)))
     between = like & (x[:, 0] > b[0]) & (x[:, 0] < a[0]) & (np.abs(x[:, 2] - (a[2] + b[2]) / 2 - .03 * wide) < .10 * wide) & (x[:, 1] < max(a[1], b[1]) + .03 * wide)
     # Over the nose goes a bridge. Without one these are lashes, each eye with its own.
-    along = np.unique((6 * ((x[between | which & (x[:, 0] > b[0]) & (x[:, 0] < a[0]), 0] - b[0]) / (a[0] - b[0]))).astype(int))
-    if a[0] <= b[0] or not {2, 3} <= set(along.tolist()):
-        return None
+    if a[0] - b[0] > .1 * wide:  # rims that all but touch need none
+        along = np.unique((6 * ((x[between | which & (x[:, 0] > b[0]) & (x[:, 0] < a[0]), 0] - b[0]) / (a[0] - b[0]))).astype(int))
+        if not {2, 3} <= set(along.tolist()):
+            return None
     out |= between
     thick = min(r.thick for r in rims)
     parts.append(_bridge(x[between], rims, thick, wide))

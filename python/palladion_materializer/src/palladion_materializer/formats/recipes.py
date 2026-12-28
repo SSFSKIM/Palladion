@@ -27,6 +27,7 @@ class RecipeSpec:
     # its machine says; the others are free, and are simply run again.
     metered: bool = False
     form: bool = True  # whether it fits its result to what the author stated
+    yields: str | None = None  # its parameter that makes it take an input that it finds unfit, where no other is to be had
 
 
 _THING = {"turned": "decimal", "faced": "boolean", "level": "string", "faces": "boolean", "holes": "decimal", "shells": "boolean", "specks": "decimal",
@@ -75,4 +76,7 @@ DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
     "shorn": RecipeSpec(3, "picture", {"picture": ("picture", 1, 1)}, {"thin": "decimal"}, form=False),
     # The head with the shoulders cut out of a picture of a whole person, large, for a drawer that follows it. ``wide``: how many faces high the cut is.
     "near": RecipeSpec(1, "picture", {"picture": ("picture", 1, 1)}, {"wide": "decimal"}, form=False),
+    # Whether ``picture`` shows from near the head and shoulders of the one in ``picked`` (``near`` gave that), and nothing else (``recipes.person.portrait``):
+    # the very file where it does. ``as_it_is``: it is said what is wrong, and the picture goes on.
+    "portrait": RecipeSpec(1, "picture", {"picture": ("picture", 1, 1), "picked": ("picture", 1, 1)}, {"as_it_is": "boolean"}, form=False, yields="as_it_is"),
 })
