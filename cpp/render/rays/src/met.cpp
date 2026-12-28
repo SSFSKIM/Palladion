@@ -85,6 +85,7 @@ std::vector<U> things(const void* frame, const view3d::FrameData& view, const Ca
       // No raster place for a ray's chunk: use that word for the field's layout, counted from one.
       if (field != fields.which.end()) {
         chunk.place = layouts + field->second + 1;
+        own.first = fields.layouts[field->second]->row_numbers();
         own.rows = fields.layouts[field->second]->count;
       }
       put(chunk);

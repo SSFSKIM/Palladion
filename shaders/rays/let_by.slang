@@ -25,6 +25,8 @@ struct RayImage {
     float* sizes;     // of a field, across is triangles per copy and sizes its row's constant scale, if any
     uint width;
     float volume;     // how much the transform below those matrices scales a volume
+    uint* selected;   // of a field split by child: the rows of this one
+    uint64_t pad;
 };
 
 struct RayCuts {  // view3d/abi.h's
@@ -143,7 +145,8 @@ uint takenByImages(uint64_t base, uint word, uint triangle, float2 corner, float
                 if (each != 0u) {
                     larger *= h->volume;
                     if (h->width != 0u) {
-                        float* atSize = h->sizes + (triangle / each) * h->width;
+                        const uint row = triangle / each;
+                        float* atSize = h->sizes + (uint64_t(h->selected) == 0u ? row : h->selected[row]) * h->width;
                         larger *= abs(h->width == 1u ? atSize[0] * atSize[0] * atSize[0] : atSize[0] * atSize[1] * atSize[2]);
                     }
                 }

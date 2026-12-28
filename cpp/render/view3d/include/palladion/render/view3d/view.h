@@ -193,6 +193,7 @@ struct FrameData final {
     std::uint64_t sampler;
   };
   std::vector<Image> images_;
+  std::vector<bool> ray_fields_;  // of a frame that lets light through images on copies
 };
 
 // Optional bounds for restricted composition. Same draws, every shutter step.

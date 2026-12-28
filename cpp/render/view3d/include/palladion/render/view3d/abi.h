@@ -232,8 +232,9 @@ struct RayImage {
   std::uint64_t sizes;
   std::uint32_t width;
   float volume;
+  std::uint64_t selected, pad;  // original row numbers, if the rows are partitioned by child
 };
-static_assert(sizeof(RayImage) == 96);
+static_assert(sizeof(RayImage) == 112);
 // And the cutters that take part of a surface away: what lies in one of them takes nothing of a ray.
 struct RayCuts {
   std::uint32_t count, shape[4];

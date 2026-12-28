@@ -33,25 +33,28 @@ struct OwnLook {
     uint forms, table;  // where in the frame's table of forms its rows' begin; and which of the products that is
 };
 // A logical layer names the same copy whether the table's rows are instances or ranges of primitives.
-// Return the word (counted from one) of the field layout in MET_ROWS, or 0 on the ordinary path.
-uint unpackCopy(uint draw, inout uint instance, inout uint triangle) {
+// Return the address of its matrix in the field layout, or 0 on the ordinary path. For a partitioned
+// field, first is the word at which the original row numbers begin; every reader wants that identity.
+uint64_t unpackCopy(uint draw, inout uint instance, inout uint triangle) {
     uint* things = MET_WORDS + MET_THINGS;
     if (things[3u * draw] != 0u) return 0u;
     uint* of = things + things[3u * draw + 1u];
     Chunk* chunk = (Chunk*)of;
+    OwnLook* look = (OwnLook*)(of + 8u);
     if (chunk->place == 0u) {
-        OwnLook* look = (OwnLook*)(of + 8u);
         instance = (instance - look->first) % look->rows;
         return 0u;
     }
-    instance = triangle / chunk->triangles;
+    const uint64_t layout = MET_ROWS[chunk->place - 1u];
+    const uint row = triangle / chunk->triangles;
+    instance = look->first == 0u ? row : ((uint*)layout)[look->first + row];
     triangle %= chunk->triangles;
-    return chunk->place;
+    return layout + 48u * row;
 }
 void locateCopy(inout Hit h) {
-    const uint field = unpackCopy(h.draw, h.instance, h.triangle);
+    const uint64_t field = unpackCopy(h.draw, h.instance, h.triangle);
     if (field == 0u) return;
-    float4* m = (float4*)MET_ROWS[field - 1u] + 3u * h.instance;
+    float4* m = (float4*)field;
     const float3x4 space = h.placed;
     [ForceUnroll] for (uint r = 0; r < 3; ++r)
         h.placed[r] = space[r].x * m[0] + space[r].y * m[1] + space[r].z * m[2] + float4(0.0, 0.0, 0.0, space[r].w);

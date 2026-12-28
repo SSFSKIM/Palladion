@@ -174,10 +174,14 @@ struct Field {
   std::uint32_t count = 0, child = 0, vertices = 0, triangles = 0, forms = 0;  // forms: first word, if any
   bool rigid = false;
   Posed posed;
-  std::uint32_t row_steps = 1;  // for several, the matrices are followed by one visibility mask per row
+  // The matrices are followed by the original row numbers for a selection, then visibility masks for several steps.
+  std::uint32_t row_steps = 1, table_rows = 0;
+  ir::Hash selected{};
   std::uint32_t steps() const { return std::max(row_steps, posed.layout.steps); }
   bool changes() const { return !rigid || row_steps > 1; }
-  std::uint64_t indices() const { return (row_steps > 1 ? 52ull : 48ull) * count; }
+  std::uint32_t row_numbers() const { return table_rows == count ? 0u : 12u * count; }
+  std::uint32_t masks() const { return (row_numbers() ? 13u : 12u) * count; }
+  std::uint64_t indices() const { return (masks() + (row_steps > 1 ? count : 0u)) * 4ull; }
 };
 
 /// What casts in a frame, from its description alone.

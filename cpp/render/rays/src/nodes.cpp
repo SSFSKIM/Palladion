@@ -698,12 +698,13 @@ struct LayoutPush {
   U count, child;
   float below[12];
   U vertices, corners, first, end;
-  U steps, pad[3];
+  U steps, table_rows;
+  A selected;
 };
 struct Push {
   A layout, points, forms, to;
   U vertices, first, form_words, end;
-  U masks, bit;
+  U masks, bit, row_numbers, pad;
 };
 static_assert(layout::gLayout::size == sizeof(LayoutPush) && layout::gLayout::offset::below0 == offsetof(LayoutPush, below) &&
               layout::gLayout::offset::vertices == offsetof(LayoutPush, vertices));
@@ -746,10 +747,17 @@ void layout_record(RecordContext& c) {
   const auto* m = f.rigid ? &data.meshes(f.mesh).front() : nullptr;
   const gpu::Pin pin = data.residents->pin(c, m ? m->place : data.faces(f.mesh));
   if (!pin.ok()) return;
+  A selected = 0;
+  if (f.row_numbers()) {
+    const auto& rows = *regions::FrameContext::from(c.frame).producers.rows->residents;
+    const auto source = rows.set()->pin(c, rows.selected(f.selected));
+    if (!source.ok()) return;
+    selected = source.address;
+  }
   auto* e = c.open();
   if (!e) return;
   LayoutPush p{e->address(c.uses[0][0]), pin.address + (m ? m->index_offset : 0), e->address(c.uses[1][0]),
-               f.count, f.child, {}, f.vertices, f.triangles * 3, U(c.chunk.begin), U(c.chunk.end), f.row_steps, {}};
+               f.count, f.child, {}, f.vertices, f.triangles * 3, U(c.chunk.begin), U(c.chunk.end), f.row_steps, f.table_rows, selected};
   std::ranges::copy(f.below, p.below);
   launch(*e, c.pipelines[0], p, p.end - p.first);
   e->end();
@@ -827,7 +835,7 @@ void record(RecordContext& c) {
         const bool masked = w.refit && f.row_steps > 1;
         const Push p{e->address(at(0)), points + f.posed.layout.vertices_at(step), forms, e->address(at(1)) + k * w.positions,
                      f.vertices, U(c.chunk.begin), formed ? U(f.posed.layout.bytes() / 4) : 0, U(c.chunk.end),
-                     masked ? 12 * f.count : 0, masked ? 1u << w.steps[k] : 0};
+                     masked ? f.masks() : 0, masked ? 1u << w.steps[k] : 0, f.row_numbers(), 0};
         launch(*e, c.pipelines[0], p, p.end - p.first);
       }
   } else {

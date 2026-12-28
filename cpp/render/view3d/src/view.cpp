@@ -19,6 +19,7 @@
 #include "palladion/graph/preset.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/shapes/faces.h"
+#include "palladion/render/shapes/field.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/pictures/map.h"
 #include "palladion/render/pictures/pictures.h"
@@ -386,6 +387,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
   const scene::Scene3& scene = *source->scene3;
   for (const auto& on : view3d.images) {
     const scene::Draw3& draw = scene.draw(on.draw);
+    if (draw.copied && ray_fields_.empty()) ray_fields_ = shapes::fields(scene);
     abi::ImageHead head{};
     std::uint32_t skin_at = Residence::kNowhere;
     if (draw.kind == scene::Draw3::Kind::Mesh) {

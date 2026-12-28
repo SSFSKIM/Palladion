@@ -185,21 +185,21 @@ void FrameData::put_ray_images(U draw, std::byte* to) const {
       const std::uint32_t place = residence->faces.at(d.shape->mesh);
       last.mesh = residents()->address(place), last.uv = shapes::faces_of(residents()->layout(place)).uv;
       last.down = std::max(std::bit_cast<U>(d.shape->uv_area), U(1));  // no places there
-      if (shapes::field(d)) {
+      if (d.copied && ray_fields_.at(draw)) {
         last.across = d.shape->triangles;
         const auto& b = d.copied->below.front();
         last.volume = std::abs(b[0] * (b[5] * b[10] - b[6] * b[9]) + b[1] * (b[6] * b[8] - b[4] * b[10]) + b[2] * (b[4] * b[9] - b[5] * b[8]));
         const auto& w = *d.copied->places;
         if (const U size = w.ask->placing->size; size != eval::kNone) {
           const auto& v = w.ask->plan.values.at(size);
-          const auto key = w.tables->table(v.table)->part_key(v.column, 0);
+          const auto address = [&](const ir::Hash& key) {
+            for (U i = 0; i < residents()->size(); ++i)
+              if (const auto& of = residents()->key(i); of.layout == rows::kWordsLayout && of.content == key) return residents()->address(i);
+            throw std::logic_error("view3d: no resident row column for a field's image");
+          };
           last.width = v.width;
-          for (U i = 0; i < residents()->size(); ++i)
-            if (const auto& of = residents()->key(i); of.layout == rows::kWordsLayout && of.content == key) {
-              last.sizes = residents()->address(i);
-              break;
-            }
-          if (!last.sizes) throw std::logic_error("view3d: no resident size column for a field's image");
+          last.sizes = address(w.tables->table(v.table)->part_key(v.column, 0));
+          if (const auto* selected = shapes::selection(*d.copied)) last.selected = address(selected->hash);
         }
       }
     } else {

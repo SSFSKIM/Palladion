@@ -245,6 +245,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
     for (const std::uint32_t i : l.stands_in) apart.at(i) = 1;
   const Alike same = alike(draws, streams, choice.bytes, [&](std::uint32_t i) { return takes(i) && !apart[i]; });
   const std::vector<shapes::FormWords> table = shapes::forms_table(*d->scene3);
+  const auto fields = shapes::fields(*d->scene3);
   std::size_t moving = 0;
   for (const scene::Draw3* draw : draws) moving += asked(*draw) && draw->model.size() > 1;
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));
@@ -259,7 +260,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
     if (!takes(i) || draw.model.empty() || same.follows[i]) continue;
     const bool mesh = draw.kind == scene::Draw3::Kind::Mesh, opaque = solid(draw);
     if (!mesh && !has_triangles(draw)) continue;
-    const bool field = shapes::field(draw);
+    const bool field = fields[i];
     const std::uint32_t of_leaves = std::max(field ? draw.copied->places->steps : 1u, shape_steps(draw));
     std::vector<std::uint32_t> at;  // a surface's steps, in the order of its structures
     std::uint32_t first = ~0u;      // its first structure, named once an instance is
@@ -302,13 +303,14 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         auto f = std::make_shared<Field>();
         f->mesh = mesh ? draw.mesh : draw.shape->mesh;
         f->rigid = mesh, f->rows = c.places->hash, f->row_steps = c.places->steps;
-        f->count = rows::layout_of(*c.places).rows, f->child = c.child;
+        f->count = f->table_rows = rows::layout_of(*c.places).rows, f->child = c.child;
+        if (const auto* selected = shapes::selection(c)) f->count = std::uint32_t(selected->rows.size()), f->selected = selected->hash;
         f->vertices = mesh ? c.vertices : draw.shape->vertices, f->triangles = mesh ? c.triangles : draw.shape->triangles;
         rows_of(c.below.front(), f->below);
         if (!mesh) f->posed = part.posed.front();
         if (const auto* forms = shapes::words_of(table, i)) f->forms = std::uint32_t(forms->first);
         f->layout = scene::Encoder("palladion.rays.field.layout.v1").hash(f->mesh).u32(mesh).u32(f->row_steps).u32(f->count).u32(f->child)
-                        .u32(f->vertices).u32(f->triangles).raw(f->below, sizeof f->below).done();
+                        .u32(f->vertices).u32(f->triangles).raw(f->below, sizeof f->below).u32(f->table_rows).hash(f->selected).done();
         f->hash = scene::Encoder("palladion.rays.field.v1").hash(f->layout).hash(part.meshes).u32(f->forms).done();
         part.field = std::move(f);
         first = std::uint32_t(out->structures.size());
