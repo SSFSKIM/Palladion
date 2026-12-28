@@ -651,7 +651,7 @@ void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       const float d0 = apart(m), dn = apart(m-0.5f*w+0.25f*b), dp = apart(m+0.5f*w+0.25f*b), d1 = dp-dn, d2 = 2.0f*(dp+dn)-4.0f*d0;
       most = max(most,abs(dp-d0)+abs(d0-dn));
       const float half = 0.5f*(abs(d.x)+abs(d.y))/size;
-      if (abs(dn) < half) ++inside;
+      if (abs(dn) < half+0.004f) ++inside;  // one that is just coming in may have no time of its own: one too many costs a look, one too few an edge
       // Where its line comes into the pixel or leaves it: `when` has the time and, in its last eight bits, 128 more than how many edges come.
       [ForceUnroll] for (uint root=0u; root<4u; ++root) {
         const float side = (root&1u) != 0u ? 1.0f : -1.0f, to = side*half-d0, under = d1*d1+4.0f*d2*to;
