@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Sequence
+from typing import Callable, Sequence
 
 import numpy as np
 
@@ -22,10 +22,12 @@ from .parts import Looks, Met, Part, even
 
 #: Laid on each other no worse than this, two outlines go along each other as they lie; else they are walked along together by how they are bent, as a limb that has turned is.
 STIFF, STEPS = .16, 128
-#: So much worse than the best another way to lay a part on its partner may be to be looked at too; and how much a joint that slips, and a part that turns on what it is painted on, count against that.
-DOUBT, SLIPS, TWISTS = .3, 1.0, .6
+#: So much worse than the best another way to lay a part on its partner may be to be looked at too; and how much a joint that slips, a part that turns against another, and one that turns at all, count against that.
+DOUBT, SLIPS, TWISTS, ALL = .3, 1.0, .6, .25
 #: How much a joint counts against the parts it joins; how thick a line is for that, of its length; and how near the ends of the way it is told.
 HOLDS, THIN = 1e3, .03
+#: Two parts are held together all along where they touch if they slide against one another there by no more than so much of the whole.
+SEWN = .012
 
 
 @dataclass(eq=False)
@@ -97,11 +99,12 @@ def _turned_to(a: np.ndarray, b: np.ndarray, closed: bool, angle: float) -> tupl
     return complex(c[k] / max(much, 1e-30)), float(off[k]), k / n
 
 
-def _same_places(a: np.ndarray, b: np.ndarray, closed: bool, fit: tuple[complex, float, float], slack: float, alike: bool, marks: Sequence[tuple]) -> tuple[np.ndarray, np.ndarray, complex]:
+def _same_places(a: np.ndarray, b: np.ndarray, closed: bool, fit: tuple[complex, float, float], slack: float, alike: bool, marks: Sequence[tuple],
+                 laid: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, complex]:
     """Places of the two lines that go together, a row each, and how the one is turned and grown to lie on the other, about as `fit` says (`ways_of`). `alike`: whether they are told by as many
-    places in the same way."""
+    places in the same way. `laid`: where the first one's places come to lie by what the line lies on, which says it better than one turn of all of it."""
     turn, off, begins = fit
-    if alike and len(a) == len(b):  # the same line, bent by whoever drew it?
+    if alike and len(a) == len(b) and laid is None:  # the same line, bent by whoever drew it?
         q = b[::-1] if begins and not closed else b
         d, e = (np.abs(np.diff(_z(np.vstack([x, x[:1]]) if closed else x))) for x in (a, q))
         long = np.log((e + 1e-9 * e.sum()) / (d + 1e-9 * d.sum()) * d.sum() / max(e.sum(), 1e-30))
@@ -116,13 +119,19 @@ def _same_places(a: np.ndarray, b: np.ndarray, closed: bool, fit: tuple[complex,
         return (*(_at(x, s, at) for x, s in zip((a, q), u)), turn)
     size = math.sqrt(max(abs(area(a)), 1e-30))
     if area(a) < 0:  # both the other way round
-        a, b = a[::-1], b[::-1]
+        a, b, laid = a[::-1], b[::-1], None if laid is None else laid[::-1]
         begins = _turned_to(a, b, True, float(np.angle(turn)))[2]
     # both told in the first one's place and size
     lay = lambda y: _xy((_z(y) - even(b, True, 256).mean()) / turn + even(a, True, 256).mean())  # noqa: E731
     marks = [(np.asarray(x) / size, lay(y) / size) for x, y in marks]
     one, two = _Round(a / size, SMALL), _Round(lay(b) / size, SMALL)
-    if off < STIFF:
+    if laid is not None:
+        there = lay(laid) / size
+        q = two(np.arange(256) / 256)
+        far = np.abs(_z(there)[:, None] - _z(q)[None])  # how far on the second's beginning lies: as most of the places have it
+        on = np.exp(2j * np.pi * (far.argmin(1) / 256 - one.s[:-1]))
+        steps = _walked(lambda u: _at(np.vstack([there, there[:1]]), one.s, np.mod(u, 1)), two, float(np.angle(on.sum()) / (2 * np.pi)))
+    elif off < STIFF:
         steps = _walked(one, two, begins)
     else:
         steps = _together(one, two, marks, (1.0, .15, .7, 20.0, 0.0, .006, .02), 0.0, STEPS)
@@ -154,7 +163,7 @@ def _at(line, s, u) -> np.ndarray:
     return np.stack([np.interp(u, s, line[:, c]) for c in (0, 1)], 1)
 
 
-def _walked(a: _Round, b: _Round, begins: float, n: int = 96, wide: int = 10) -> np.ndarray:
+def _walked(a: Callable, b: Callable, begins: float, n: int = 96, wide: int = 10) -> np.ndarray:
     """Two closed lines that lie on each other along together: how far along each, a row a step, by the least sum of how far their places lie apart and how unlike the lines go there."""
     u = np.arange(n) / n
     p, q = _z(a(u)), _z(b(u + begins))
@@ -389,6 +398,9 @@ class Moved:
                 if fit[1] < its[k].ways[taken[k]][1] + .15:
                     its[k].ways.append(fit)
                     take(k, len(its[k].ways) - 1)
+            if its[k].closed and self._lies_on(k, by) > .3 and (laid := self._laid(its[k], k, by)) is not None:
+                self.limbs[k] = its[k].limb(taken[k], slack, near[k], laid)
+                self._place(k)
             # the way round that is nearest to what it is joined to, and not far round by itself
             own = self._turn_at(k, here)
             more = min((2 * math.pi * x for x in range(-3, 4)), key=lambda x: abs(own + x - there) + .4 * abs(own + x))
@@ -417,6 +429,27 @@ class Moved:
                 if frozenset((a, b)) not in held and self._touch(a, b, 0) > 0 and self._touch(a, b, 1) > 0:
                     self._join(a, b, False)
         self.told = self._solved()
+
+    def _laid(self, pair: "_Pair", k: int, by: int) -> np.ndarray | None:
+        """Where the places of a limb's outline come to lie if they go as the limb that it lies on; None where that isn't as near to its partner as the limb itself has it."""
+        from scipy.spatial import cKDTree
+
+        a, b = pair.lines
+        on = self.on[by][0]
+        f, w, turn, _ = on(a)
+        first, second = ((e[f] * w[..., None]).sum(1) for e in on.ends)
+        to = second + self.grows * _xy(_z(a - first) * np.exp(1j * turn))
+        tree = cKDTree(_xy(even(b, True, 512)))
+        size = math.sqrt(max(abs(area(b)), 1e-30))
+        off = tree.query(to)[0]
+        return to if off.mean() < .12 * size and off.mean() < .7 * self.slides(k, by) * self.grows else None
+
+    def slides(self, k: int, by: int) -> float:
+        """How far, on the mean, the outline of a limb comes to lie from where another has its places go."""
+        p, q = self.limbs[k].strands[0].ends
+        f, w, turn, _ = self.on[by][0](p)
+        first, second = ((e[f] * w[..., None]).sum(1) for e in self.on[by][0].ends)
+        return float(np.abs(_z(second - q) + self.grows * _z(p - first) * np.exp(1j * turn)).mean()) / self.grows
 
     def _settled(self, its: list, taken: list, take) -> None:
         """Of the ways in which a part lies on its partner, a leg either end up, takes those by which what touches it stays where it is."""
@@ -461,7 +494,8 @@ class Moved:
                 take(m, was)
                 hang[m] = best[1]
                 cost[1] += v * best[0]
-            return its[k].ways[way][1] + cost[0] / sums[0] + .5 * cost[1] / sums[1], hang
+            z, off, _ = its[k].ways[way]
+            return off + ALL * abs(np.angle(z)) / math.pi + cost[0] / sums[0] + .5 * cost[1] / sums[1], hang
 
         for _ in range(3):
             changed = False
@@ -534,17 +568,18 @@ class Moved:
         if look.touch[i] > 0:
             y, x = np.nonzero(look.masks[i[0]] & look.masks[i[1]])
             if len(x):
-                few = np.linspace(0, len(x) - 1, min(len(x), 24)).astype(int)
+                few = np.linspace(0, len(x) - 1, min(len(x), 16)).astype(int)
                 places += list(look.low + (np.stack([x, y], 1)[few] + .5) * look.cell)
             else:  # they only touch
                 ends = np.concatenate([s.ends[0] for s in self.limbs[a].strands])
                 *_, off = self.on[b][0](ends)
-                places += [x for x, d in zip(ends, off) if d < off.min() + 2 * look.cell][:24]
+                places += [x for x, d in zip(ends, off) if d < off.min() + 2 * look.cell][:16]
         x = np.array(places)
         one, two = self.on[a][0](x), self.on[b][0](x)
         first, second = ([(self.on[k][of].ends[of][f] * w[..., None]).sum(1) for (f, w, _, _), k in ((one, a), (two, b))] for of in (0, 1))
         d, e = _z(first[0] - first[1]), _z(second[0] - second[1])
         slid = np.abs(e - self.grows * np.exp(1j * two[2]) * d)
+        self._sewn = slid / self.grows, np.abs(d)
         k = int((slid / self.grows + .15 * np.linalg.norm(x - x[0], axis=1) + np.abs(d)).argmin())
         return k, one, two, d, e, float(slid[k] / self.grows)
 
@@ -584,8 +619,14 @@ class Moved:
         size = self._size(a, b)
         if not needed and off > .06 * size + .004 * self.looks[0].size:
             return
-        # what lies in the other goes with its turn; else it goes with the mean of both
-        self.joints.append((a, b, self.on[a][0].at[one[0][k]], one[1][k], self.on[b][0].at[two[0][k]], two[1][k], d[k], e[k], float(two[2][k]), size * size, 1.0 if needed else .2))
+        its = [(k, 1.0 if needed else .2)]
+        # and at all places along which they touch that stay together: the shade on an arm, two sides of one edge
+        slid, far = self._sewn
+        most = SEWN * self.looks[0].size
+        more = [m for m in np.flatnonzero((slid < 2 * most) & (far < 2 * self.looks[0].cell)) if m != k]
+        its += [(m, .5 / len(more) * math.exp(-(slid[m] / most) ** 2)) for m in more]
+        for m, much in its:
+            self.joints.append((a, b, self.on[a][0].at[one[0][m]], one[1][m], self.on[b][0].at[two[0][m]], two[1][m], d[m], e[m], float(two[2][m]), size * size, much))
 
     def _solved(self) -> np.ndarray:
         """All places at each of the shares."""
@@ -730,11 +771,11 @@ class _Pair:
         self.lines = p, q[::-1] if self.turned else q
         self.ways = ways_of(*self.lines, self.closed, self.alike)
 
-    def limb(self, way: int, slack: float, marks: Sequence[tuple]) -> Limb:
+    def limb(self, way: int, slack: float, marks: Sequence[tuple], laid: np.ndarray | None = None) -> Limb:
         (a, b), (one, two) = self.parts, self.outlines
         here = [m for m in marks if self.closed and _in(one[0][0], m[0], .02) and _in(two[0][0], m[1], .02)]
         strands, alike = [], self.alike and not self.turned
-        p, q, whole = _same_places(*self.lines, self.closed, self.ways[way], slack, alike, here)
+        p, q, whole = _same_places(*self.lines, self.closed, self.ways[way], slack, alike, here, laid)
         middles = p.mean(0), q.mean(0)
         strands.append(_strand(p, q, self.closed, whole, a.wide))
         others = list(range(1, len(two)))

@@ -711,13 +711,15 @@ class One(Shape):
 
 
 def _names(h) -> dict:
-    """What an author called the parts of a drawing, by the ids of their nodes."""
+    """What an author called the parts of a drawing, by the ids of their nodes. A word and a number (`path12`, `brown-3`) is a program's, and says nothing."""
+    import re
+
     from palladion.mobject.names import element
 
     out: dict = {}
     for m in h.get_family():
         e = element(m)
-        if e is not None and m.node is not None and (its := tuple(x for x in (e.id, e.label) if x)):
+        if e is not None and m.node is not None and (its := tuple(x for x in (e.id, e.label) if x and not re.fullmatch(r"[A-Za-z]*[-_ ]?\d[\d-]*", x))):
             out[id(m.node)] = its
     return out
 

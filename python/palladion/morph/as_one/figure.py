@@ -22,12 +22,15 @@ from palladion.ir import schema_fb as fb
 from palladion.morph.laid.outline import area
 from palladion.rig.net import net
 
-from .drawn import Drawn, copied, cover
+from .contour import _within
+from .drawn import Drawn, copied
 from .limbs import Moved, _z
 from .parts import Looks, Part, _SHARES, even, looked, met, tops_of
 
 #: So much of what is seen of both drawings must be parts that both have, of the one that has less of it; and one part alone is no figure.
 ENOUGH, LEAST = .5, 2
+#: And what is painted on a part may slide on it no further than this, of the size of all.
+SLIDES = .07
 #: From where to where of the way what only the first has draws back; what only the second has grows as long before the end. The paint goes over; and how long one comes before another, half of it.
 BACK, OVER, PASSES = (.04, .5), (.2, .8), .07
 
@@ -53,8 +56,25 @@ class Figure:
             self.grows = 1.0
         self.cell = self.looks[0].size / 488
         self.moved = Moved(*self.looks, self.got, self.middles, self.grows, .1 * self.cell, marks)
+        if self.slips() > SLIDES:
+            self.good = False
+            return
         self.riders = [*self._riders(0), *self._riders(1)]
+        self._seen: dict = {}
         self.order = self._ordered()
+
+    def slips(self) -> float:
+        """How far what is painted on a part slides on it, on the mean, of the size of all. On a coat a button stays, or nearly. The shapes of a traced picture are no parts: a finger of it is a patch of light,
+        one of shade and one of line, a patch goes with another as large that lies elsewhere, and all of it would fall apart."""
+        m, parts = self.moved, [x.parts for x in self.looks]
+        much = far = 0.0
+        for k, (i, j) in enumerate(self.got.pairs):
+            on = [h for h in np.flatnonzero(m.on_other[k] >= .8) if h != k and h not in self.got.behind]
+            if k in self.got.behind or not on:
+                continue
+            seen = min(parts[0][i].seen, parts[1][j].seen / self.grows ** 2)
+            much, far = much + seen, far + seen * min(m.slides(k, h) for h in on)
+        return far / max(much, .005 * sum(p.seen for p in parts[0])) / self.looks[0].size
 
     # -- what only one of the two has --------------------------------------------------------------------------------
     def _riders(self, of: int) -> list:
@@ -131,7 +151,7 @@ class Figure:
             elif not over[0]:
                 key[k] = [(two, None)]
             else:
-                when = self._apart(k, between)
+                when = self._apart(k, [m for m in between if any(self.looks[of].touch[numbers[k][of], numbers[m][of]] > 0 for of in (0, 1))])
                 key[k] = [(one, (-1, when, -1) if a > b else (0, when, 1)), (two, (1, when, 1) if b > a else (0, when, -1))]
         # movers that lie together go at one time
         for k in key:
@@ -150,23 +170,25 @@ class Figure:
 
     def _apart(self, k: int, between: Sequence[int]) -> float:
         """When on its way a limb lies least over some others."""
-        n, told = 96, self.moved.told
-        low, high = told.reshape(-1, 2).min(0), told.reshape(-1, 2).max(0)
-        cell = float((high - low).max()) / (n - 4)
-        from .stage import shares
-
-        def there(m, r):
-            out = np.zeros((n, n), bool)
-            for s in self.moved.limbs[m].strands[:1]:
-                p = np.einsum("nkd,k->nd", told[s.at:s.at + len(s.ends[0])], np.array(shares(r, self.moved.shares), float))
-                p = p if s.closed else np.vstack([p + (0, s.wide / 2), (p - (0, s.wide / 2))[::-1]])
-                out |= cover(ring_verbs([len(p)]), p, low, cell, (n, n)) > .3
-            return out
-
-        from .stage import ring_verbs
-
-        its = [(sum(int((there(k, r) & there(m, r)).sum()) for m in between) + 40 * abs(r - .5), r) for r in np.linspace(.2, .8, 9)]
+        its = [(sum(int((self._there(k, r) & self._there(m, r)).sum()) for m in between) + 40 * abs(r - .5), r) for r in np.linspace(.2, .8, 7)]
         return float(min(its)[1])
+
+    def _there(self, k: int, r: float, n: int = 80) -> np.ndarray:
+        """The squares that a limb covers at a share of the way."""
+        if (k, r) not in self._seen:
+            from .stage import shares
+
+            told, s = self.moved.told, self.moved.limbs[k].strands[0]
+            low, high = told.min((0, 1)), told.max((0, 1))
+            cell = float((high - low).max()) / n
+            p = (np.einsum("nkd,k->nd", told[s.at:s.at + len(s.ends[0])], np.array(shares(r, self.moved.shares), float)) - low) / cell - .5
+            p = p if s.closed else np.vstack([p + (0, .5 * max(1.0, s.wide / cell)), (p - (0, .5 * max(1.0, s.wide / cell)))[::-1]])
+            out = np.zeros((n, n), bool)
+            a, b = np.clip(np.floor(p.min(0)).astype(int), 0, n), np.clip(np.ceil(p.max(0)).astype(int) + 1, 0, n)
+            y, x = np.mgrid[a[1]:b[1], a[0]:b[0]]
+            out[a[1]:b[1], a[0]:b[0]] = _within(p, np.stack([x.ravel(), y.ravel()], 1).astype(float)).reshape(x.shape)
+            self._seen[k, r] = out
+        return self._seen[k, r]
 
     # -- drawing ----------------------------------------------------------------------------------------------------------
     def stage(self, r, at=None) -> N.Group:
