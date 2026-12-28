@@ -1451,12 +1451,12 @@ TEST_F(PackageTest, TwoViewsOfAirWithNothingInIt) {
     EXPECT_EQ(std::ranges::any_of(nodes, [](const auto& n) { return n.kind->id == "engine.shutter.lookup"; }), moves);
     for (const auto& n : nodes)
       if (n.kind->id == "engine.composite") EXPECT_EQ(n.inputs[0].size(), 1u);
-    // A device whose views have no air asks for every step.
+    // A device whose views have no air asks for every step; a glow's own light is one within the shutter.
     Describer by(scene);
     for (const bool lit : {false, true}) {
       const auto d = by.describe(30, Blur{.shutter = {8, 180}, .size = {320, 180}, .lit = lit}, diag);
       ASSERT_TRUE(d) << eval::test::messages(diag);
-      EXPECT_EQ(scene::scene3_steps(*d), moves && lit ? 2u : 8u);
+      EXPECT_EQ(scene::scene3_steps(*d), !moves ? 1u : lit ? 2u : 8u);
     }
   }
 }
@@ -2154,7 +2154,7 @@ TEST_F(PackageTest, EveryNumberOfAFinishIsInTheKey) {
   using eval::test::constant;
   using P = schema::PropertyId;
   const std::pair<P, std::vector<double>> said[] = {
-      {P::Bloom, {.25}}, {P::Bloom, {.5}}, {P::BloomFrom, {.5}}, {P::Halation, {.25}}, {P::Glare, {.25}}, {P::Vignette, {.5}}, {P::Contrast, {2}}, {P::ContrastAround, {.5}}, {P::Saturation, {.5}}, {P::Exposure, {-1}},
+      {P::Bloom, {.25}}, {P::Bloom, {.5}}, {P::BloomFrom, {.5}}, {P::Halation, {.25}}, {P::Glare, {.25}}, {P::Vignette, {.5}}, {P::Contrast, {2}}, {P::ContrastAround, {.5}}, {P::Saturation, {.5}}, {P::ContrastColor, {.5}}, {P::Exposure, {-1}},
       {P::TintDarks, {0, 0, .125}}, {P::TintDarks, {0, .125, 0}}, {P::TintLights, {0, 0, .125}}, {P::TintLights, {.125, 0, 0}}, {P::FilmGrain, {.125}}};
   for (const bool mesh : {false, true}) {
     std::map<std::uint64_t, std::string> keys;

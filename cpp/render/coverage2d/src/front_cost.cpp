@@ -114,8 +114,9 @@ Cost price(Kernel k, gpu::DeviceClass device_class, std::optional<U> parts) {
     c.unit = Cost::Fs::fs(unit_ps * 1'000);
     for (const auto& [name, ps] : counts) c.counts.push_back({name, Cost::Fs::fs(ps * 1'000)});
     if (listed(k)) c.dispatches = parts.value_or(apple ? kMostParts : 1);
-    if (k == Edged) c.dispatches *= V_ARGS + 1;
-    if (k == MakeForm) c.dispatches *= MADE_CLASSES;
+    if (k == Edged) c.dispatches *= V_ARGS + 10;
+    if (k == MakeForm) c.dispatches = c.dispatches * MADE_CLASSES + 1;
+    if (k == JoinTiles) c.dispatches *= 2;
     return c;
   };
   if (apple) {
@@ -145,6 +146,7 @@ Cost price(Kernel k, gpu::DeviceClass device_class, std::optional<U> parts) {
     case PackLayer: return cost(8'000, 0, {{kFrontTiles, 10'000}});
     case LayTiles: return cost(8'000, 0, {{kFrontTiles, 10'000}});
     case MakeForm:
+    case JoinTiles:
     case Edged: return cost(16'000, 0, {{kFrontTiles, 60'000}});
     default: break;
   }

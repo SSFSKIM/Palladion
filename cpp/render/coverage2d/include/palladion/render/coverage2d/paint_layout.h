@@ -76,6 +76,24 @@
 #define MADE_CLASSES 4
 #define MADE_ENTRY 0x20000000u  // in a record's entry, the lower bits the number of what was made; its row lies there (bin_layout.h, V_JOBS)
 #define MADE_WORDS 512          // 256 pixels of sixteen bits a channel
+// What is even in lean tiles, laid before them (coverage2d_join.slang). First the indirect dispatches: of the tiles whose even
+// layers are joined, of the others, of the first ones' complex pixels by 32, of the others' (whose tiles are the second list
+// again), and of the first list's as it is and its complex pixels', where the programs had no room for all; then how much they
+// take: rough sets, programs by four words, and groups of complex pixels; and how many tiles are done. At J_LISTS the first two lists,
+// two words a tile; where in the programs each tile of the first has its own; and the third list, a tile's place in the first |
+// which 32 << 24: J_LISTED words a tile in all. Then the programs: a head of the ops, the sets | those that the group holds << 16,
+// by op which are images, and which sets are rough | the first of those << 16; the ops, eight words each; the sets, 25 values each.
+// Last the rough sets, a value for each pixel of the tile.
+#define J_LEAN 1u  // the lists of tiles that are joined (bin_layout.h, V_LISTS): lean ones, and V_MADE
+#define J_LEAN_MADE 4u
+#define J_LISTS 24
+#define J_ROUGH 18
+#define J_TAKEN 19
+#define J_PARTS 20
+#define J_DONE 21
+#define J_LISTED 16  // 13, and what keeps the programs in fours
+#define J_PROGRAMS(tiles) (640u * (tiles) + 4096u)
+#define J_MOST_ROUGH(tiles) ((tiles) < 8192u ? (tiles) : 8192u)
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
 // A gradient whose light isn't what its colours say, or whose ways between them are broken up in grain: its place then has
 // PLACE_LIGHT and PLACE_STOPS, a linear one's too. What else can have a light has room for it in its row, where the factor
@@ -128,6 +146,7 @@
 #define COMPOSE_ABOVE 0x40000000u  // of the compose kernels' `base`
 #define COMPOSE_EXACT 0x20000000u  // the same
 #define COMPOSE_CELLS 0x10000000u  // the same: C_CELLS (bin_layout.h)
+#define COMPOSE_NAMES 0x08000000u  // the same: only whose the pixels are
 #define BLEND_ABOVE(mode) ((mode) == BLEND_SCREEN || (mode) == BLEND_MULTIPLY || (mode) == BLEND_OVERLAY || (mode) == BLEND_SOFT_LIGHT || ((mode) > BLEND_ATOP && (mode) != BLEND_DIFFERENCE) ? (mode) + 32u : (mode))
 #define BLEND_IS_ABOVE(mode) ((mode) >= 32u)
 // Is the mean of blends the blend of the means, where one side varies? Under any other a tile's pixels are complex from one

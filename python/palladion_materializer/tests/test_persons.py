@@ -4,7 +4,7 @@ plain head itself, larger, turned and coloured, is what a generator is taken to 
 from __future__ import annotations
 
 import json
-import tomllib
+import sys
 from dataclasses import replace
 
 import numpy as np
@@ -20,6 +20,11 @@ from palladion_materializer.recipes.glb import Glb
 from palladion_materializer.recipes.measure import measure
 from palladion_materializer.recipes.person import detect, fit, gaze, head, make, marks, paint, plain, wears, within
 from palladion_materializer.recipes.person import surface as S
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # the materializer's Python 3.10 hosts
+    import tomli as tomllib
 
 SKIN = np.array([198, 150, 128], "u1")
 

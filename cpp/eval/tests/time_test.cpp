@@ -3,7 +3,9 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
+#include <set>
 
 #include "palladion/eval/time.h"
 
@@ -76,6 +78,28 @@ TEST(FrameGrid, ARateWithAFractionalFrameKeepsFramesConsistent) {
 TEST(FrameGrid, Seconds) {
   EXPECT_EQ(FrameGrid::seconds(kFlicksPerSecond), 1.0);
   EXPECT_EQ(FrameGrid::seconds(kFlicksPerSecond / 2), 0.5);
+}
+
+TEST(KeyTime, IsTheNearestOfOneEverySecondWithinTheScene) {
+  constexpr std::int64_t s = kFlicksPerSecond, all = 10 * s + s / 3;
+  EXPECT_EQ(key_time(0, all), 0);
+  EXPECT_EQ(key_time(s / 2 - 1, all), 0);
+  EXPECT_EQ(key_time(s / 2, all), s);
+  EXPECT_EQ(key_time(all, all), 10 * s);
+  EXPECT_EQ(key_time(-3 * s, all), 0);
+  EXPECT_EQ(key_time(20 * s, all), all);
+  EXPECT_EQ(key_time(5 * s, 0), 0);
+  std::set<std::int64_t> starts;
+  for (std::uint32_t by = 1; by < 60; ++by) {
+    std::int64_t last = -1, changes = 0;
+    for (std::int64_t t = 2 * s; t < 5 * s; t += s / 60) {
+      const std::int64_t k = key_time(t, all, by);
+      EXPECT_LE(std::abs(k - t), s / 2);
+      if (k != last) ++changes, last = k;
+      if (changes == 2) starts.insert(t), ++changes;
+    }
+  }
+  EXPECT_GT(starts.size(), 40u) << "a crowd's fall into one frame";
 }
 
 }  // namespace

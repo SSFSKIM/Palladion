@@ -1436,7 +1436,7 @@ std::vector<std::uint8_t> finished(const SceneEvaluator::Impl& e, const FrameLay
   if (s->tier1->draws.empty() && s->tier1->cards.empty() && e.draws_3d()) v.beside_3d();
   f.above_white = e.above_white, f.overlay_above = e.shines;
   f.bloom = v.bloom, f.bloom_from = v.bloom_from, f.halation = v.halation, f.glare = v.glare, f.vignette = v.vignette;
-  f.contrast = v.contrast, f.contrast_around = v.contrast_around, f.saturation = v.saturation;
+  f.contrast = v.contrast, f.contrast_around = v.contrast_around, f.saturation = v.saturation, f.contrast_color = v.contrast_color;
   f.tint_darks = std::make_unique<S::Vec3f>(v.tint_darks[0], v.tint_darks[1], v.tint_darks[2]);
   f.tint_lights = std::make_unique<S::Vec3f>(v.tint_lights[0], v.tint_lights[1], v.tint_lights[2]);
   f.grain = v.grain, f.exposure = v.exposure, f.time = v.time;

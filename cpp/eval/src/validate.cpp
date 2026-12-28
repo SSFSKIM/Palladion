@@ -557,6 +557,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::FilmGrain:
     case schema::PropertyId::Exposure:
     case schema::PropertyId::Glare:
+    case schema::PropertyId::ContrastColor:
     case schema::PropertyId::Vignette: return kind != schema::NodeKind::FrameFinish;
     case schema::PropertyId::CutColor: {
       const schema::Surface* s = n.kind_as_Surface();
@@ -673,7 +674,7 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              "");
       continue;
     }
-    if ((id >= P::Bloom && id <= P::Exposure) || id == P::Glare || id == P::Vignette) {
+    if ((id >= P::Bloom && id <= P::Exposure) || id == P::Glare || id == P::Vignette || id == P::ContrastColor) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), " is a FrameFinish's", "");
       continue;
     }

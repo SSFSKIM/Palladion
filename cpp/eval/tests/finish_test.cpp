@@ -76,7 +76,7 @@ TEST(PackageFinish, ItsNumbersAreHeldToWhereTheyCount) {
   const auto at = [](P p, double v) {
     return finish_at([&](P id, std::size_t k) { return id == p ? v : property_info(id)->unset[k]; }, 7);
   };
-  for (const auto& [p, v] : {std::pair{P::Bloom, 0.0}, {P::Bloom, -1.0}, {P::BloomFrom, 0.5}, {P::ContrastAround, 0.5}, {P::Exposure, 0.0}, {P::FilmGrain, -0.0}})
+  for (const auto& [p, v] : {std::pair{P::Bloom, 0.0}, {P::Bloom, -1.0}, {P::BloomFrom, 0.5}, {P::ContrastAround, 0.5}, {P::ContrastColor, 0.5}, {P::Exposure, 0.0}, {P::FilmGrain, -0.0}})
     EXPECT_FALSE(at(p, v)) << int(p) << " " << v << " changes nothing";
   EXPECT_EQ(at(P::Bloom, 3)->bloom, 1);
   EXPECT_EQ(at(P::Exposure, -2)->exposure, 0.25f);
