@@ -98,7 +98,9 @@ class Stage {
 
   explicit Stage(std::uint32_t instants = 128) {
     std::string why;
-    device = gpu::testkit::open(gpu::testkit::options(), &why);
+    auto options = gpu::testkit::options();
+    options.timestampsPerList = 4096;
+    device = gpu::testkit::open(options, &why);
     if (!device) throw std::runtime_error("no device: " + why);
     store->draw_on(device->deviceClass());
     registry = make({.alone = std::getenv("PLD_WORLD_ALONE") != nullptr}), exact = make({.exact = instants});

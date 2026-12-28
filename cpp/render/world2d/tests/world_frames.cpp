@@ -221,9 +221,8 @@ int times(int laps, int H, const std::string& name, int f) {
         b = std::min(b, us);
       }
     }
-    if (!keep) std::printf(", \"made and timed\": %zu", timed);
-    for (const auto& [pass, us] : best)
-      if (keep || pass.starts_with("lens2d")) std::printf(", \"%s\": %.0f", pass.c_str(), us);
+    if (!keep) std::printf(", \"gathers timed as all is made\": %zu", timed);
+    for (const auto& [pass, us] : best) std::printf(", \"%s\": %.0f", pass.c_str(), us);
     if (world->copies.empty()) break;
   }
   std::printf("}\n");

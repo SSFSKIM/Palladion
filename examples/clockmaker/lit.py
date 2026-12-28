@@ -23,31 +23,31 @@ def room(strength=1.0, directed=False, day=False, shadows=True):
     scene = P.Scene(fps=24, background="#05060c", fill_light=1)
     camera = scene.camera
     camera.set(fov=48 * P.DEGREES)
-    parts = D.parts()
-    floor = parts["floor"][0].lay_flat(below=EYE)
-    bench = parts["bench"][0].lay_flat(below=EYE - BENCH["top"])
-    out = {"floor": floor, "bench": bench, "ceiling": parts["ceiling"][0].lay_flat(above=S.TOP - EYE)}
+    parts, ground = D.parts(), P.Ground(below=EYE)
+    floor = parts["floor"][0].lay_on(ground)
+    bench = parts["bench"][0].lay_on(ground.level(BENCH["top"]))
+    out = {"floor": floor, "bench": bench, "ceiling": parts["ceiling"][0].lay_on(ground.level(S.TOP))}
     for name, (thing, plane, (l, r, b, t), _) in parts.items():
         if plane[0] == "side":
             m = ((l + r) / 2, (b + t) / 2, 0)
-            thing = P.Layer(thing, clip=S.box(l, r, b, t)).stand_on(floor, at=(plane[1], m[0]), foot=m, above=m[1]).rotate(90 * P.DEGREES, axis=P.UP)
+            thing = P.Layer(thing, clip=S.box(l, r, b, t)).stand_on(ground, at=(plane[1], m[0]), foot=m, above=m[1]).rotate(90 * P.DEGREES, axis=P.UP)
         elif plane[0] == "card":
-            thing = thing.stand_on(floor, at=(plane[1], plane[3]), foot=P.ORIGIN, above=plane[2])
+            thing = thing.stand_on(ground, at=(plane[1], plane[3]), foot=P.ORIGIN, above=plane[2])
         else:
             continue
         out[name] = thing
     for name in ("left", "right", "back", "window", "bench front", "post"):
         out[name].set(form=P.Flat())
-    town = S.town(floor)
+    town = S.town(ground)
     foot, flame, chimney = S.oil_lamp()
     here = dict(at=(LAMP[0], LAMP[2]), foot=P.ORIGIN, above=BENCH["top"])
     stops = [((255, 154 - 42 * r, 64 - 32 * r), .36 * np.exp(-(1.75 * r) ** 1.5) * (1 - r * r) ** 1.5) for r in np.arange(11) / 10]
     halo = P.Circle(1.35, fill_color=P.RadialGradient(*(("#%02x%02x%02x" % tuple(round(c) for c in rgb), round(float(a), 4)) for rgb, a in stops)), blend="plus", **FLAT)
-    halo.stand_on(floor, at=(LAMP[0], LAMP[2] + .02), foot=P.ORIGIN, above=LAMP[1])
+    halo.stand_on(ground, at=(LAMP[0], LAMP[2] + .02), foot=P.ORIGIN, above=LAMP[1])
     for part in (foot, flame, chimney):
-        part.stand_on(floor, **here)
+        part.stand_on(ground, **here)
     turn = 2.6 * X.time() + .8 * X.sin(1.7 * X.time())
-    moth = D.moth().set_brightness(1.6).stand_on(floor, at=(LAMP[0] + .3 * X.cos(turn), LAMP[2] + .2 * X.sin(turn)), foot=P.ORIGIN, above=LAMP[1] + .16 + .1 * X.sin(1.3 * turn))
+    moth = D.moth().set_brightness(1.6).stand_on(ground, at=(LAMP[0] + .3 * X.cos(turn), LAMP[2] + .2 * X.sin(turn)), foot=P.ORIGIN, above=LAMP[1] + .16 + .1 * X.sin(1.3 * turn))
     for shines in (*town, halo, foot, flame, chimney, moth):
         shines.set(unlit=True)
     scene.add(floor, out["ceiling"], out["left"], out["right"], *town)
@@ -60,7 +60,7 @@ def room(strength=1.0, directed=False, day=False, shadows=True):
         if directed:
             cat, front, back, left, window = (out[n] for n in ("cat", "bench front", "back", "left", "window"))
             scene.add(P.Lamp(flame, reach=1.7, exclude=cat, casts_shadows=shadows, **said), moon, P.Lamp(flame, reach=1.7, only=[cat, front], casts_shadows=False, **said),
-                      P.Lamp((0, 0), reach=.95, only=[back, left, window], casts_shadows=False, **said).stand_on(floor, at=(-1.5, 5.9), above=1.35),
+                      P.Lamp((0, 0), reach=.95, only=[back, left, window], casts_shadows=False, **said).stand_on(ground, at=(-1.5, 5.9), above=1.35),
                       P.Lamp(direction=(.3, .2, 1), color=WARM, strength=.045, only=front, casts_shadows=False),
                       P.Lamp(direction=(-.35, 1, -1.5), color="#89bcff", strength=1.9, only=cat, casts_shadows=False))
         else:
