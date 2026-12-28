@@ -1448,5 +1448,32 @@ TEST(SentLight, ASheetSendsOnWhatFallsOnItsOtherSide) {
   }
 }
 
+// What arrives at the side of a sheet that the camera doesn't see shows through it: it is measured there, and not taken for what arrives at
+// the side that is seen.
+TEST(SentLight, TheOtherSideOfASheetIsMeasuredToo) {
+  Package s;
+  s.base(s.camera(), P::Translation, constant({0, 0, 4}));
+  const auto plate = [&](double z, double color) {
+    const auto n = s.mesh(0);
+    s.resources.back() = mesh_data({-60, -60, z, 60, -60, z, 60, 60, z, -60, 60, z}, {0, 1, 2, 0, 2, 3});
+    s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+    s.base(n, P::BaseColor, constant({color, color, color}));
+    return n;
+  };
+  plate(0, 1);
+  s.base(plate(2, 1), P::Translucency, constant({.5}));
+  s.base(s.light(0, K::Directional), P::Illuminance, constant({1}));  // straight down
+  s.t().root = s.frames(1);
+  const auto b = build(s);
+  ir::Diagnostics d;
+  const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+  const auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1}) : std::nullopt;
+  ASSERT_TRUE(out && !out->numbers.empty()) << messages(d);
+  const auto& one = out->numbers[0][1];
+  const double through = .5 * .96, back = .5 * .96 + .04;  // of what falls on it; the floor sends on all
+  EXPECT_NEAR(one[0] - one[3], through / std::numbers::pi / (1 - back), .02);
+  EXPECT_NEAR(one[0] + one[3], 0, .02);
+}
+
 }  // namespace
 }  // namespace palladion::eval::test

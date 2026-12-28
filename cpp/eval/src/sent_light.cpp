@@ -1871,6 +1871,7 @@ bool Gatherer::shader_shines(Instant& in, std::uint32_t turn) {
 /// Points that the camera sees, and what comes to them.
 struct Seen {
   std::vector<V3> x, n, matte, mirror;
+  std::vector<V3> own;  // what it sends back of light: `matte`, but for a sheet's other side, of which that is what goes through
   std::vector<float> open, exposure, scale;  // `scale`: how large a thing there has to be to look so large
   std::vector<V3> sent;     // by point, then light
   std::vector<float> free;  // by point, then ray: how far it went before it met something
@@ -1879,7 +1880,7 @@ struct Seen {
   std::size_t size() const { return x.size(); }
   void add(const Seen& s) {
     const auto put = [](auto& to, const auto& from) { to.insert(to.end(), from.begin(), from.end()); };
-    put(x, s.x), put(n, s.n), put(matte, s.matte), put(mirror, s.mirror), put(open, s.open), put(exposure, s.exposure), put(scale, s.scale), put(sent, s.sent), put(free, s.free), put(ways, s.ways), put(toward, s.toward);
+    put(x, s.x), put(n, s.n), put(matte, s.matte), put(own, s.own), put(mirror, s.mirror), put(open, s.open), put(exposure, s.exposure), put(scale, s.scale), put(sent, s.sent), put(free, s.free), put(ways, s.ways), put(toward, s.toward);
   }
   /// How open each is where what stands nearer than `near` darkens (shaders/sky/around.slang leaves).
   void open_by(float near) {
@@ -1898,7 +1899,7 @@ struct Seen {
     if (step < 2) return;
     Seen out;
     for (std::size_t i = 0; i < size(); i += step) {
-      out.x.push_back(x[i]), out.n.push_back(n[i]), out.matte.push_back(matte[i]), out.mirror.push_back(mirror[i]), out.open.push_back(open[i]), out.toward.push_back(toward[i]), out.exposure.push_back(exposure[i]), out.scale.push_back(scale[i]);
+      out.x.push_back(x[i]), out.n.push_back(n[i]), out.matte.push_back(matte[i]), out.own.push_back(own[i]), out.mirror.push_back(mirror[i]), out.open.push_back(open[i]), out.toward.push_back(toward[i]), out.exposure.push_back(exposure[i]), out.scale.push_back(scale[i]);
       out.free.insert(out.free.end(), free.begin() + std::ptrdiff_t(i * rays), free.begin() + std::ptrdiff_t((i + 1) * rays));
       out.ways.insert(out.ways.end(), ways.begin() + std::ptrdiff_t(i * rays), ways.begin() + std::ptrdiff_t((i + 1) * rays));
       out.sent.insert(out.sent.end(), sent.begin() + std::ptrdiff_t(i * lights), sent.begin() + std::ptrdiff_t((i + 1) * lights));
@@ -1915,6 +1916,7 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
     bool any = false;
     V3 x, n;
     Matter is;
+    V3 own;
   };
   std::vector<One> got(points);
   std::vector<float> free(std::size_t(points) * rays);
@@ -1930,7 +1932,10 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
       const Hit seen = tracer.meet(from, way, Extent::kFar, Tracer::Of::Seen, r);
       if (!seen.any() || tracer.unlit(seen)) continue;
       One& p = got[i];
-      p = {true, from + way * seen.t, tracer.normal(seen, way), tracer.matter(seen, way, from + way * seen.t)};
+      p = {true, from + way * seen.t, tracer.normal(seen, way), tracer.matter(seen, way, from + way * seen.t), {}};
+      p.own = p.is.matte;
+      // A thin sheet shows what arrives at its other side too, which may be quite another light: some of its points are of that one.
+      if (const float past = luminance(p.is.past); past > 0 && r() * (past + luminance(p.is.matte)) < past) p.n = p.n * -1.f, p.is.matte = p.is.past, p.is.mirror = {};
       V3* e = &sent[std::size_t(i) * lights];
       const auto off = [](V3 at) { return 2e-5f + 5e-6f * std::max({std::fabs(at.x), std::fabs(at.y), std::fabs(at.z)}); };
       const auto evenly_about = [](V3 n, float u, float v) {  // by the cosine
@@ -2062,7 +2067,7 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
   Seen out;
   for (std::uint32_t i = 0; i < points; ++i) {
     if (!got[i].any) continue;
-    out.x.push_back(got[i].x), out.n.push_back(got[i].n), out.matte.push_back(got[i].is.matte), out.mirror.push_back(got[i].is.mirror), out.open.push_back(1), out.toward.push_back(got[i].n), out.exposure.push_back(eye.exposure);
+    out.x.push_back(got[i].x), out.n.push_back(got[i].n), out.matte.push_back(got[i].is.matte), out.own.push_back(got[i].own), out.mirror.push_back(got[i].is.mirror), out.open.push_back(1), out.toward.push_back(got[i].n), out.exposure.push_back(eye.exposure);
     const V3 off = got[i].x - eye.from;
     out.scale.push_back(eye.lens ? std::sqrt(dot(off, off) * dot(eye.down, eye.down)) : std::sqrt(dot(eye.down, eye.down)));
     out.free.insert(out.free.end(), free.begin() + std::ptrdiff_t(i * rays), free.begin() + std::ptrdiff_t((i + 1) * rays));
@@ -2290,7 +2295,7 @@ class Fit {
       std::vector<std::size_t> there;  // the places that count at a point: most are too far off
       const float eye = float(ir::kLightWeights[c]);
       for (std::size_t i = part; i < seen.size(); i += kParts) {
-        const auto one = counts(seen.toward[i], seen.open[i], seen.matte[i][int(c)]);
+        const auto one = counts(seen.toward[i], seen.open[i], seen.own[i][int(c)]);
         places.weigh(seen.x[i], w);
         there.clear();
         for (std::size_t k = 0; k < K_; ++k) {
@@ -2427,7 +2432,7 @@ class Fit {
       double all = 0;
       for (std::size_t i = 0; i < seen.size(); ++i) {
         const V3 m = seen.n[i];
-        const double g = lifted(seen.open[i], seen.matte[i][int(c)]), row[4] = {g, g * m.x, g * m.y, g * m.z};
+        const double g = lifted(seen.open[i], seen.own[i][int(c)]), row[4] = {g, g * m.x, g * m.y, g * m.z};
         all += g * g;
         for (std::size_t x = 0; x < 4; ++x) {
           for (std::size_t y = 0; y <= x; ++y) a[4 * x + y] += row[x] * row[y];
@@ -2477,9 +2482,9 @@ double lacks(const Places& places, const Numbers& numbers, const Seen& seen, con
             for (std::size_t x = 0; x < kNumbers; ++x) all[x] += much[l][c] * w[k] * numbers[l * K + k][std::size_t(c)][x];
         }
         // As the surface reads them (shaders/view3d/lamps_of.slang sentBack): no more than with nothing near it, and no less than nothing.
-        const auto one = counts(toward, seen.open[i], seen.matte[i][c]);
+        const auto one = counts(toward, seen.open[i], seen.own[i][c]);
         const auto of = [&](V3 way) { return all[1] * way.x + all[2] * way.y + all[3] * way.z; };
-        const float by = one[0] * lifted(seen.open[i], seen.matte[i][c]) / std::max(seen.open[i], 1e-4f), said = std::min(one[0] * all[0] + by * of(toward) + one[4] * all[4], by * std::max(all[0] + of(n), 0.f));
+        const float by = one[0] * lifted(seen.open[i], seen.own[i][c]) / std::max(seen.open[i], 1e-4f), said = std::min(one[0] * all[0] + by * of(toward) + one[4] * all[4], by * std::max(all[0] + of(n), 0.f));
         const float part = float(ir::kLightWeights[std::size_t(c)]);
         const float shade = part * (seen.matte[i][c] + seen.mirror[i][c]);
         light[0] += shade * is, light[1] += shade * std::max(said, 0.f);
