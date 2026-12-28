@@ -39,6 +39,7 @@ C++ code holding a built package opens it once and asks any worker thread for an
 - [x] (2026-12-25) A curve that moves is cut once for eight frames (`D25`): for the fifty-first.
 - [x] (2026-12-26) A formula's arithmetic in binary32, the same to the bit on the processor and in a kernel (`D26`): for the fifty-second. The first step of moving curves by a kernel.
 - [ ] Curves of one formula evaluated and outlined by a kernel ("Next: moving curves by a kernel", below). First its arithmetic, by itself.
+  - [ ] Strokes' smooth sides cut by the front passes (`D27`): #1104, for the fifty-fourth or the fifty-fifth.
 
 ## Decisions
 
@@ -374,6 +375,45 @@ A curve of 100 points whose formula has four sines and a quotient is 3 ns on an 
 
 **Compared word for word** (`pld_formula_gpu_test`, the job `formula-words`): every function at every float on the M2 Pro, one float in 251 on an L4 and on Mesa's software driver, and on all three the functions of two, every step and the read of a table at two million random operands.
 
+### D27: the smooth sides of a stroke are cut by the front passes
+
+Outlining was 8.3 of the 10.3 ms that laying out 256 moving curves cost a thread. An outline now says of each smooth side which cubic it lies beside, half the width and in how many equal steps to cut it (`curve::Stroker::sides`); the kernels make the chords, and the CPU executor makes the same ones from the same text (`coverage2d/stroke_sides.h`). The rule itself is in the 2D function's spec, *Strokes*.
+
+- **No pass of its own and no outline in GPU memory.** The front passes cut curves into chords already, so a side is one more kind of verb there. A formula's kernel then has cubics to write, and nothing of strokes.
+- **The inner ends are made after the draw's last map.** Made before it, they are rounded where the zoom magnifies them: an edge is off by 0.06 px at a zoom of 300 and 0.2 px at 1,000, for a tolerance of 0.025. Made after it, from the curve's points and what rounding those left out, they lie within 0.007 px of the path's own curve at zooms up to 10,000. The words have those rests only far from the origin or far into a zoom, and a piece longer than 2^19 tolerances is halved, so that a bit of a very large curve is as exact as a small one. Taking the parts of a whole cubic after the map was tried in their place: exact for small curves, off by tenths of a px on large ones.
+- **What the ends were rounded by is in every bound.** The first and the last end of a side are finished points of the outline, so a zoom moves them off the side by more than the tolerance.
+- **The number of steps is found on the host,** in the outline's own space, and holds at any map the outline is kept for. So the kernels take no root for it, and the bounds know it exactly.
+- **What has no smooth side stays with the stroker:** joins, caps, cusps, bends about as tight as half the width, and strokes whose width varies.
+- **The oracle has its own copy of the formula** (`tests/stroke_lists.h`), so that one mistake in the shared text shows.
+- **On Metal** the front passes draw too (the 54th), so the kernels' bytes are compared there with the CPU executor's before this lands.
+
+One thread of a Linux build host, 1080p, ms a frame:
+
+| | laying out, before | now | the CPU executor's whole frame, before | now |
+|---|---:|---:|---:|---:|
+| 16 moving curves | 1.05 | 0.28 | 17.7 | 13.0 |
+| 256 moving curves | 11.5 | 2.4 | 153 | 106 |
+| `fourier` | 0.19 | 0.15 | 1.6 | 1.3 |
+| `illustration` | 0.69 | 0.70 | 32.3 | 32.2 |
+
+Where the walk leaves out what is hidden (`seen.h`), it makes the chords too, so it gains less: 26.1 to 17.7 ms at 256 curves, and `illustration` went from 4.1 to 4.5.
+
+### D28: a thing's place and its paint change apart
+
+A shader takes its numbers at each instant of the shutter, so a frame in which nothing goes anywhere can still look different at every step. `Run3::steps` counts what is different at all; `Run3::places` counts places and shapes alone, and `placing_steps` is that of the whole frame, the camera with it. What is found of a surface goes by the second: records kept on the card, and in plain steps the surfaces of a view, which every step then shares. What light arrives at them is shared too where the light holds. Each step still shades with its own numbers, so an overlay meets each instant's colour and never their mean. Neither number is in a hash.
+
+A relief of 980,000 triangles and 60 rocks under one sun with shadows, all of it in one material whose number follows time (GPU ms a frame, median of four runs on an L4 that had other work beside it in part; the pictures are the same bytes):
+
+| | before | after |
+|---|---:|---:|
+| 8 plain steps, 1080p | 47.4 | 16.8 |
+| the same with light from all round | 95.2 | 57.2 |
+| 8 plain steps, 4K | 135 | 58.6 |
+| the number held | 8.8 | 8.5 |
+| a film's two views | 14.4 | 14.5 |
+
+A frame's memory at 4K goes from 3.6 to 2.4 GB. With light from all round most of the rest is what surfaces mirror, which reads what the shaders made.
+
 ## Contracts (`NX1`, `NX2`, `NX9`)
 
 Read by `N3`, `N4`, `N5`, `C2`, `C4` and `C5`. A change to one is an epoch change and goes through the composite's writer.
@@ -541,10 +581,19 @@ A hundred to three hundred curves of one formula is an ordinary picture: a flow,
 - **The plan of a curve stands for a run of 8 frames (`D25`):** the parameters of its pieces, where runs start, how each piece is reached, and for each eight pieces their box, the bound on the second difference with its sum, most and sum of roots, and the largest and least control difference along each axis, as `PathWords::Groups` has them. All come from the intervals that make the cuts. A frame brings the formula's inputs, the map and the paint.
 - **A pass before the 2D passes writes the paths** into a slot of their own, in the words that those passes read; a bit in `Draw::path` says which slot. Strokes, morphs and text along a curve can share this way in. Numbers of verbs and points are known before any dispatch, so there is no counting on the GPU.
 - **The bounds are promises,** and one found above its promise is a defect: they must hold for the kernel's rounded numbers. The curve's whole box costs the most when it is loose, since every tile in it takes 24 bytes and an entry whether or not the curve touches it. A tile takes 512 entries before the step is refused, so 300 curves over one plot fit and 600 do not, whoever makes them.
-- **A stroke is written as contours of lines** by the rules of `curve/stroke.h`: a point and a slope at each chord's own parameter, half the width to either side. A corner needs a join, and where the radius falls below half the width a plain outline can leave a hole: those curves stay with the processor at first.
+- **A stroke is written as its cubics,** which the front passes cut on both sides (`D27`). A corner needs a join, and a bend about as tight as half the width needs the stroker: those curves stay with the processor at first.
 - **A path made so is named by its key,** the plan's hash and its inputs' bits, with its number of points beside it, as a kind of its own in `GeometryRef`. A curve at rest keeps its key across runs (`D25` has that).
 
 `D25` keeps this possible: the cuts are flat arrays that no instant changes, points and slopes are asked at each parameter apart from the others, and everything the intervals say is said when the cuts are made. The arrays are private to `cpp/eval/`, so the groups' bounds are added when the kernel needs them.
+
+### Candidate for the 55th: a film's still frame whose paint changes
+
+A film looks its shutter up in two views. Where only shaders' numbers change (`D28`) the second view finds the same surfaces again: of 15.0 ms on an L4 (1080p, the scene of `D28`), about 4.2 are second surfaces, the layer under them, motion and later shadows (`visual-quality-advisor`, 2026-12-27). Two ways:
+
+- **Two shadings of one view** and no lookup: up to those 4.2 ms, at the film's present quality.
+- **All eight shadings of one view:** 16.8 ms under the sun alone, about what two views cost, and it shows every instant, where two views miss what pulses between theirs. With light from all round it is dearer (57 against about 35 ms) until mirrors are shared where the numbers leave gloss and brightness alone.
+
+The same holds for the still tiles of a frame in which something else moves, which is the common case: of 59 films and examples that were built for it (66,392 frames, 2026-12-27; 14 more did not build there) none has a frame that is still but for its paint, and only `open_sea` moves paint at all under a still camera. So the next step is to share what is found by tile, with what incremental animation shares between steps, and not a path for still frames alone.
 
 ### Candidate: describing scenes whose groups move
 
