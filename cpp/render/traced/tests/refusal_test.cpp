@@ -103,10 +103,10 @@ TEST(AllLight, SaysOfEveryPartOfAFrame) {
 
 TEST(AllLight, SaysOfEveryPartOfTheScene) {
   Scene3 none;
-  auto& [lamps, sky, fill, sent, picture, origin, runs, draw_count, cards, cutters, cut_steps, draw_lamps, lamps_of, densities, lines, air_look, air_exposure, middle, hash] = none;
+  auto& [lamps, sky, fill, sent, sends, picture, origin, runs, draw_count, cards, cutters, cut_steps, draw_lamps, lamps_of, densities, lines, air_look, air_exposure, middle, hash] = none;
   (void)lamps, (void)sky, (void)fill, (void)picture, (void)runs, (void)cards, (void)cutters, (void)densities, (void)lines;
   // Which lamps are whose goes to the shader; what surfaces send on it finds itself; the air's look and the middle are of what is refused.
-  (void)sent, (void)origin, (void)draw_count, (void)cut_steps, (void)draw_lamps, (void)lamps_of, (void)air_look, (void)air_exposure, (void)middle, (void)hash;
+  (void)sent, (void)sends, (void)origin, (void)draw_count, (void)cut_steps, (void)draw_lamps, (void)lamps_of, (void)air_look, (void)air_exposure, (void)middle, (void)hash;
   drawn("a thing", [](Frame&) {});
   drawn("lamps", [](Frame& f) { with_lamps(f, 3); });
   refused("a lamp that stands in a thing beside more than 64 lamps", [](Frame& f) { with_lamps(f, 65), f.scene.lamps[0].stands_in = {0}; });
@@ -141,7 +141,7 @@ TEST(AllLight, SaysOfEveryPartOfAThing) {
   refused("a see-through surface with a colour at each corner", [](Frame& f) { f.draw.vertex_colors = f.draw.translucent = true; });
   drawn("a colour by its number", [](Frame& f) { f.draw.color_by.emplace().stops = scene::make_stop_list({{0, {0, 0, 0, 1}}, {1, {1, 1, 1, 1}}}, schema::Interpolation::Encoded, false); });
   drawn("a glow", [](Frame& f) { f.draw.material.emission = {1, 1, 1}; });
-  refused("a glow that lights other things more or less than it shines", [](Frame& f) { f.draw.material.emission = {1, 1, 1}, f.draw.material.throws = 0; });
+  drawn("a glow that lights other things more or less than it shines", [](Frame& f) { f.draw.material.emission = {1, 1, 1}, f.draw.material.throws = 0; });
   for (int k = 0; k <= int(schema::SurfaceMapKind::Specular); ++k)
     drawn("an image", [&](Frame& f) { f.draw.maps.emplace_back().kind = schema::SurfaceMapKind(k); });
   refused("a coat, a sheen or a gloss", [](Frame& f) { f.draw.layers = std::make_shared<const scene::SurfaceLayers>(); });  // of which the later images are
@@ -156,7 +156,7 @@ TEST(AllLight, SaysOfEveryPartOfAThing) {
 
   const auto formula = [](Frame& f, std::vector<float> leaves) { f.draw.kind = Draw3::Kind::Kernel, f.draw.kernel = {named(9), {1, 2, 3}, 1, std::move(leaves), 5, 4, {0, 1, 0, 1}, 0, {}}; };
   drawn("a formula's surface", [&](Frame& f) { formula(f, {1}); });
-  refused("a surface that changes its shape while the shutter is open", [&](Frame& f) { formula(f, {1, 2}); });
+  drawn("a formula's surface that changes its shape while the shutter is open", [&](Frame& f) { formula(f, {1, 2}); });
   refused("something painted onto a surface", [](Frame& f) { f.draw.marks.push_back({std::make_shared<const scene::Mark>(), {{}}, false}); });
   refused("lines on a surface", [&](Frame& f) { formula(f, {1}), f.draw.lines.emplace(); });
   const auto posed = [](Frame& f, std::size_t steps) {
@@ -165,7 +165,7 @@ TEST(AllLight, SaysOfEveryPartOfAThing) {
     f.draw.kind = Draw3::Kind::Shape, f.draw.shape = s;
   };
   drawn("a mesh whose points are data over time", [&](Frame& f) { posed(f, 1); });
-  refused("a surface that changes its shape while the shutter is open", [&](Frame& f) { posed(f, 2); });
+  drawn("one that changes its shape while the shutter is open", [&](Frame& f) { posed(f, 2); });
 }
 
 TEST(AllLight, SaysOfEveryPartOfACopy) {
