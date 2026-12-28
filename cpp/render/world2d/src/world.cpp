@@ -313,10 +313,11 @@ void Maker::lay(const Source& of, CopyName name, std::size_t which, double share
                          y1 = std::min(tiles[3], (y + 1) * COPY_PART);
       LayerPlace p;
       p.x = std::int32_t(x0), p.y = std::int32_t(y0), p.across = p.drawn_across = std::uint32_t(x1 - x0), p.down = p.drawn_down = std::uint32_t(y1 - y0);
-      name.x = std::int32_t(x), name.y = std::int32_t(y), name.size = {p.across * COPY_TILE + 2, p.down * COPY_TILE + 2};
+      name.x = std::int32_t(x), name.y = std::int32_t(y), name.size = {p.across * COPY_TILE + 2, p.down * COPY_TILE + 2 + COPY_WORD_ROWS(p.across, p.down)};
       const std::uint32_t product = copy(name, of, p);
-      write_part(parts, at + LAYER_PART_WORDS * std::uint32_t((y - all[1]) * across + (x - all[0])), p, x0 - all[0] * COPY_PART, y0 - all[1] * COPY_PART,
-                 product);
+      const std::uint32_t record = at + LAYER_PART_WORDS * std::uint32_t((y - all[1]) * across + (x - all[0]));
+      write_part(parts, record, p, x0 - all[0] * COPY_PART, y0 - all[1] * COPY_PART, product);
+      parts[record + COPY_HIGH] = bits(1. / name.size[1]);
     }
   auto& r = records.back();
   for (std::size_t i = 0; i < 4; ++i) r[word + COPY_TURN + i] = bits(to_copy[i]);

@@ -96,7 +96,6 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc) {
     f.slots.push_back({"products", gpu::SlotKind::Bytes, gpu::Memory::Stream});
     p.uses.push_back({SlotRef::own(*p.table), Read, gpu::kStageCompute});
     for (std::size_t e = 0; e < s.inputs[kLayers].size(); ++e) p.uses.push_back({SlotRef::input(kLayers, std::int32_t(e)), Read, gpu::kStageCompute});
-    // All of each: a use that names a component is checked against every copy there is, and there are hundreds.
     for (std::size_t e = 0; e < s.inputs[kCopies].size(); ++e) p.uses.push_back({SlotRef::input(kCopies, std::int32_t(e)), Read, gpu::kStageCompute});
     if (!s.inputs[kDrawn].empty())
       for (const U part : {regions::OverlayPixels, regions::OverlayTiles}) p.uses.push_back({SlotRef::input(kDrawn, 0, part), Read, gpu::kStageCompute});
@@ -117,7 +116,7 @@ Sizes sizes(const SizeContext& c, const Options& o) {
       s.error = "world2d: the node reads other pictures than its layers'";
     if (!s.error.empty()) return s;
     const std::uint64_t tiles = regions::overlay_tiles(c.width, c.height), planes = w.planes.pictures.size(), looks = tiles * (words_each(w.layers) + planes);
-    const std::uint64_t products = std::max<std::uint64_t>(8, 8 * (w.read.size() + 2 * w.copies.size() + 2 + w.planes.products()));
+    const std::uint64_t products = std::max<std::uint64_t>(8, 8 * (w.read.size() + w.copies.size() + 2 + w.planes.products()));
     s.slots = {4 * w.table.size(), std::max<std::uint64_t>(4, 4 * looks)};
     if (in.size() > kPlanes) {
       const Asked words = asked_of(room_of(w, o), true);
@@ -147,8 +146,8 @@ void record(RecordContext& c, const Options& o) {
   p.table = e->address(c.uses[0][0]), p.seen = e->address(c.uses[1][0]);
   const U asking = lay || looks ? 3 : 2, asked = asking + 1;  // of the uses past those that all have
   if (planes) p.asking = e->address(c.uses[asking][0]), p.asked = e->address(c.uses[asked][0]), p.room = room_of(w, o), p.part = U(asked_of(p.room, parted(c.device.deviceClass())).part);
-  const std::size_t first = asking + 2 * std::size_t(planes) + 1, addresses = c.uses.size() - first;
-  p.products = write_products(c, *e, first, {w.read.size(), w.copies.size()}), p.cells = p.products + 8 * addresses, p.smooth = c.device.samplerHandle({});
+  const std::size_t first = asking + 2 * std::size_t(planes) + 1;
+  p.products = write_products(c, *e, first, {w.read.size(), w.copies.size()}), p.cells = p.products + 8 * w.read.size(), p.smooth = c.device.samplerHandle({});
   if (lay || looks) p.picture = e->handle(c.uses[2][0]);
   p.width = c.width, p.height = c.height, p.layers = w.layers, p.reads = U(w.read.size()), p.copies = U(w.copies.size());
   p.begin = U(c.chunk.begin), p.count = ask || looks ? (o.quick ? 16 : 64) : U(c.chunk.end - c.chunk.begin);
@@ -245,7 +244,7 @@ NodeKind world_kind(bool planes) {
   NodeKind k;
   k.id = planes ? kWorld2dPlanes : kWorld2d, k.stage = Stage::Frame, k.conversion = Conversion::Composite;
   for (const char* name : {"layers", "copies", "drawn"}) k.inputs.push_back(port(name, Domain::Data, Structure::Records, graph::Coverage::None, true));
-  k.inputs[kCopies].structure = Structure::PerPixel;  // cells, and their tiles' words
+  k.inputs[kCopies].structure = Structure::PerPixel;  // their cells
   if (planes) k.inputs.push_back(port("planes", Domain::Data, Structure::Records, graph::Coverage::None, true));
   k.params = {param("layers", ParamType::Hash), param("background", ParamType::F32, 3), param("frame_size", ParamType::F32, 2)};
   k.output = fixed(ProductType{Domain::DisplayLinear, Structure::PerPixel, graph::Coverage::None, Raster{}});
@@ -288,12 +287,10 @@ const FrameWorld& parts::world_of(const void* frame) {
 }
 std::uint64_t parts::write_products(const RecordContext& c, const gpu::PassEncoder& e, std::size_t first, Copies copies) {
   const TableRow row = c.table(e);
-  const auto write = [&](std::size_t k, std::uint64_t at) {
-    if (8 * k + 8 <= row.bytes.size()) std::memcpy(row.bytes.data() + 8 * k, &at, 8);
-  };
-  const std::size_t all = c.uses.size() - first;
-  for (std::size_t k = 0; k < all; ++k) write(k, e.address(c.uses[first + k][kCopyWords]));
-  for (std::size_t k = 0; k < copies.count; ++k) write(all + k, e.handle(c.uses[first + copies.from + k][kCopyCells]));
+  for (std::size_t k = 0; first + k < c.uses.size() && 8 * k + 8 <= row.bytes.size(); ++k) {
+    const std::uint64_t at = k - copies.from < copies.count ? e.handle(c.uses[first + k][0]) : e.address(c.uses[first + k][0]);
+    std::memcpy(row.bytes.data() + 8 * k, &at, 8);
+  }
   return row.address;
 }
 
@@ -365,11 +362,9 @@ void register_world2d(Registry& r, const Options& options) {
   };
   coverage2d::ensure_layer_form(r);
   regions::add_package_picture(r);
-  Component words;
-  words.name = "words", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 4;
-  Component cells;
+  Component cells;  // alone: a second one, for the tiles' words, costs each of a frame's hundreds of copies a slot and a use more
   cells.name = "cells", cells.format = gpu::Format::RGBA16Float, cells.usage = gpu::kTexStorage | gpu::kTexSampled;
-  graph::Form form{kCopyForm, {words, cells}, ""};
+  graph::Form form{kCopyForm, {cells}, ""};
   form.together = true;  // a blurred frame makes hundreds, each in less time than a unit of its own takes
   require(r.add_form(std::move(form), &error));
 

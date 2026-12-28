@@ -800,6 +800,8 @@ private:
     bool makeTexture(const TextureDesc&, VkDeviceMemory mem, uint64_t offset, VkTex& t, bool shares = false);
     bool takeShare(const VkMemoryRequirements&, uint32_t type, VkTex& t);
     void giveShare(VkTex& t);  // its image is destroyed
+    std::mutex footprintsM;    // no other lock is taken under it
+    std::map<std::array<uint32_t, 7>, TextureFootprint> footprints;
     std::mutex blocksM;        // no other lock is taken under it
     std::list<TexBlock> blocks;
     // A texture makeTexture made and then refused (its view, or the table full): undone at once, or, when the caller
@@ -2129,8 +2131,12 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
     if (mem) {
         t.bound = mem;
     } else {
-        VkMemoryRequirements req;
-        vkGetImageMemoryRequirements(dev, t.image, &req);
+        VkMemoryDedicatedRequirements alone{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+        VkMemoryRequirements2 req2{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &alone};
+        const VkImageMemoryRequirementsInfo2 which{VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2, nullptr, t.image};
+        vkGetImageMemoryRequirements2(dev, &which, &req2);
+        const VkMemoryRequirements& req = req2.memoryRequirements;
+        shares = shares && !alone.requiresDedicatedAllocation && !alone.prefersDedicatedAllocation;
         VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         mai.allocationSize = req.size;
         mai.memoryTypeIndex = memoryType(req.memoryTypeBits, {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0});
@@ -2265,12 +2271,18 @@ TextureFootprint VkBackend::footprint(const TextureDesc& d) {
     // A multisampled description the facts deny never reaches the driver (it is invalid usage there): its plain bytes,
     // and the recording that binds it is refused by name (msaaRefusal).
     if (!msaaRefusal(facts_, d).empty()) return {textureBytes(d), 1};
+    // Asked once of each description: the core asks for every texture of every frame, which with a hundred of them took the
+    // driver milliseconds.
+    HeldMessages held(*this);  // raised after footprintsM is let go
+    std::lock_guard<std::mutex> l(footprintsM);
+    const auto [known, isNew] = footprints.try_emplace({uint32_t(d.format), d.width, d.height, d.layers, d.levels, d.samples, d.usage});
+    if (!isNew) return known->second;
     const VkImageCreateInfo ci = imageInfo(placedDesc(d));
     VkDeviceImageMemoryRequirements q{VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS};
     q.pCreateInfo = &ci;
     VkMemoryRequirements2 r{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
     vkGetDeviceImageMemoryRequirements(dev, &q, &r);
-    return {r.memoryRequirements.size, r.memoryRequirements.alignment};
+    return known->second = {r.memoryRequirements.size, r.memoryRequirements.alignment};
 }
 
 // A frame's or a product's texture as its image is made: under DeviceOptions::fillLives it takes clears too.

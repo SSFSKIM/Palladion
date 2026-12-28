@@ -15,7 +15,7 @@ struct World {
     uint height;
     uint layers;
     uint reads;       // products: the kept parts, then
-    uint copies;      // the lens copies, then those drawn for the frame
+    uint copies;      // the handles of the lens copies' textures, then those drawn for the frame
     uint begin;       // the first tile
     uint count;       // and how many; to world2d.ask and world2d.looks, how many looks a pixel has where more than itself spreads its things
     uint columns;     // groups in a row of the dispatch
@@ -26,7 +26,7 @@ struct World {
     uint part;        // so many of the pixels that ask are one dispatch's: a multiple of 64
     uint* asking;     // which pixels ask, as means don't tell what their planes show; and
     uint* asked;      // what
-    uint64_t cells;     // the handles of the lens copies' textures; Metal has no pointer to them in a pushed block
+    uint64_t cells;     // where those handles begin; Metal has no pointer to them in a pushed block
     DescriptorHandle<RWTexture2D<float4>> picture;
     DescriptorHandle<SamplerState> smooth;
 };
@@ -60,7 +60,7 @@ struct Look {
     bool shows, fine, hides;
 };
 // The tiles of a picture under a box of its cells. `side`: of a part, tiles.
-void lookAt(inout Look look, uint partsAt, uint2 parts, uint first, uint side, float2 low, float2 high) {
+void lookAt(inout Look look, uint partsAt, uint2 parts, uint side, float2 low, float2 high) {
     const int2 a = int2(floor(low * (1.0f / 16.0f))), b = int2(floor(high * (1.0f / 16.0f)));
     // Past its parts there is nothing.
     const int2 from = max(a, int2(0)), to = min(b, int2(parts * side) - 1), many = to - from + 1;
@@ -72,10 +72,13 @@ void lookAt(inout Look look, uint partsAt, uint2 parts, uint first, uint side, f
     }
     for (int y = from.y; y <= to.y; ++y)
         for (int x = from.x; x <= to.x; ++x) {
-            uint* at = tileWord(partsAt, parts, first, int2(x, y), side);
-            const uint word = at == nullptr ? 0u : *at;
+            const PartTile at = PartTile(partsAt, parts, int2(x, y), side);
             // A kept picture's kinds are numbers, a copy's word is as this shader's own.
-            const bool kept = side == uint(LAYER_PART), shows = kept ? (word & 7u) != LAYER_EMPTY : (word & SEEN_SHOWS) != 0u;
+            const bool kept = side == uint(LAYER_PART);
+            uint word = 0u;
+            if (at.there && kept) word = ((uint*)g.products[at.product])[at.own.y * at.tiles.x + at.own.x];
+            else if (at.there) word = uint(nonuniform(((DescriptorHandle<Texture2D<float4>>*)g.cells)[at.product]).Load(int3(int2(copyWordAt(at.tiles, at.own)), 0)).x);
+            const bool shows = kept ? (word & 7u) != LAYER_EMPTY : (word & SEEN_SHOWS) != 0u;
             look.shows = look.shows || shows;
             look.fine = look.fine || (kept ? layerFine(word) : (word & SEEN_FINE) != 0u);
             look.hides = look.hides && shows && (word & 8u) != 0u;
@@ -128,7 +131,7 @@ uint found(uint k, uint2 tile) {
         else {
             const float4 turn = asfloat(L[0]);
             const float2 from = asfloat(L[LAYER_FROM / 4]).xy, x0 = turn.xy * low.x, x1 = turn.xy * high.x, y0 = turn.zw * low.y, y1 = turn.zw * high.y;
-            lookAt(look, head.y, L[LAYER_ACROSS / 4].xy, 0u, uint(LAYER_PART), min(x0, x1) + min(y0, y1) + from, max(x0, x1) + max(y0, y1) + from);
+            lookAt(look, head.y, L[LAYER_ACROSS / 4].xy, uint(LAYER_PART), min(x0, x1) + min(y0, y1) + from, max(x0, x1) + max(y0, y1) + from);
         }
     }
     for (uint c = 0u; c < 2u; ++c) {
@@ -136,7 +139,7 @@ uint found(uint k, uint2 tile) {
         uint4* C = L + (WORLD_COPY + COPY_WORDS * c) / 4;
         const float4 turn = asfloat(C[0]);
         const float2 from = asfloat(C[1].xy), x0 = turn.xy * low.x, x1 = turn.xy * high.x, y0 = turn.zw * low.y, y1 = turn.zw * high.y;
-        lookAt(look, C[2].x, C[1].zw, g.reads, uint(COPY_PART), min(x0, x1) + min(y0, y1) + from, max(x0, x1) + max(y0, y1) + from);
+        lookAt(look, C[2].x, C[1].zw, uint(COPY_PART), min(x0, x1) + min(y0, y1) + from, max(x0, x1) + max(y0, y1) + from);
     }
     if (!look.shows) return 0u;
     const bool over = (flags & (WORLD_IS_PLUS | WORLD_IS_MULTIPLY)) == 0u && asfloat(head.z) == 1.0f;

@@ -3,7 +3,7 @@
 //   lensLight   the picture as light, averaged over the copy's cells, as far around the part as the disc reaches;
 //   lensGather  each cell's disc, row by row: as wide as the disc's share of that row, its ends within cells by their part.
 //               A group of 16 x 16 cells loads what all of them reach once, and sums it along the rows;
-//   lensTiles   what each tile of the copy is.
+//   lensTiles   what each tile of the copy is, behind its cells.
 #define WORLD_READ_PICTURES_ALONE 1
 #include "world_read.slang"
 
@@ -11,7 +11,6 @@ struct Lens {
     uint* table;         // Copy::table: the picture's parts, then the disc
     uint64_t* products;  // the picture's parts
     uint2* light;        // halves
-    uint* copy;          // its tiles' words
     float2 from;         // where `light` begins, in the picture's cells from the first part's corner
     float2 step;         // and a cell of it, in those
     uint2 parts;         // of the picture
@@ -26,8 +25,7 @@ struct Lens {
     uint width;
     uint height;
     uint pad;
-    DescriptorHandle<RWTexture2D<float4>> cells;  // of the copy: lensGather writes them,
-    DescriptorHandle<Texture2D<float4>> written;  // lensTiles reads them
+    DescriptorHandle<RWTexture2D<float4>> cells;  // of the copy: lensGather writes them, lensTiles looks at them
 };
 [[vk::push_constant]] ConstantBuffer<Lens> g;
 
@@ -47,7 +45,7 @@ struct Source {
             if (kind() == LAYER_ONE) first = same.xy;
             return;
         }
-        uint* w = tileWord(0u, g.parts, 0u, tile, uint(LAYER_PART));
+        uint* w = tileWord(0u, g.parts, tile);
         word = w == nullptr ? LAYER_EMPTY : *w;
         at = nullptr;
         if (kind() == LAYER_EMPTY) return;
@@ -187,7 +185,7 @@ void lensTiles(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     static const uint side = COPY_TILE + 2;
     float4 least = float4(1e30f), most = float4(0.0f);
     for (uint i = lane; i < side * side; i += 64u) {
-        const float4 v = g.written.Load(int3(int2(COPY_TILE * group.xy + uint2(i % side, i / side)), 0));
+        const float4 v = g.cells[COPY_TILE * group.xy + uint2(i % side, i / side)];
         least = min(least, v), most = max(most, v);
     }
     // Of numbers from 0 on, the order is their words'.
@@ -197,5 +195,6 @@ void lensTiles(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const float4 low = float4(asfloat(sLeast[0]), asfloat(sLeast[1]), asfloat(sLeast[2]), asfloat(sLeast[3]));
     const float4 high = float4(asfloat(sMost[0]), asfloat(sMost[1]), asfloat(sMost[2]), asfloat(sMost[3]));
     const bool shows = any(high > 0.0f), fine = any(high - low > 0.02f * high);
-    g.copy[group.y * across + group.x] = (shows ? SEEN_SHOWS : 0u) | (shows && fine ? SEEN_FINE : 0u) | (low.w == 1.0f ? SEEN_HIDES : 0u);
+    const uint word = (shows ? SEEN_SHOWS : 0u) | (shows && fine ? SEEN_FINE : 0u) | (low.w == 1.0f ? SEEN_HIDES : 0u);
+    g.cells[copyWordAt(uint2(across, down), group.xy)] = float4(float(word), 0.0f, 0.0f, 0.0f);
 }

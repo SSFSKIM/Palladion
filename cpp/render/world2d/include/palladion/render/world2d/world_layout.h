@@ -89,9 +89,13 @@
 #define SEEN_FAR 4
 #define SEEN_HIDES 8
 
-// A lens copy (engine.lens2d): a word for each of its tiles, as above; and its cells, a texture of halves, premultiplied
-// light, with one more on every side.
+// A lens copy (engine.lens2d): its cells, a texture of halves, premultiplied light, with one more on every side; and behind
+// the last row of them a number for each of its tiles, as above, side by side in rows as wide as the cells'. (Told by bits in
+// the tiles' own cells, `find` took 6 ms for a frame at 2160p in place of .2; a buffer beside the texture cost a film 5 % of
+// its processor time.)
 #define COPY_TILE 16
+#define COPY_WORD_ROWS(across, down) (((across) * (down) + COPY_TILE * (across) + 1) / (COPY_TILE * (across) + 2))
+#define COPY_HIGH 5       // of its part's record: one over the texture's height (binary32)
 #define COPY_PART 64      // tiles each way of a part at most
 #define COPY_REACH 10     // the most cells that a disc reaches from its middle
 // The disc: one over its area in cells; then for each row of cells from -reach to reach along y, a box in its place: how many
