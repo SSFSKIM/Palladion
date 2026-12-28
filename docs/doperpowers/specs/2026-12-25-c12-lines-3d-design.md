@@ -1,6 +1,6 @@
 # Lines in space and points of light
 
-> **Parent:** `C12`'s [3D picture](2026-12-24-c12-3d-picture-design.md), section 3. Measured beforehand in [the study of the form](../ledgers/2026-12-25-3d-picture-study-lines.md), which says how a line is drawn and why. Owner: `C12-lines-3d`. The record is settled with the schema's owner and with `C3` (2026-12-25); what an exact picture of it is, [C9's definition](2026-12-24-3d-light-definition.md) says ("Lines and points in space"). Status: built, reviewed, in the 52nd; lines by tiles in the 54th; a line's own glow and `P.Sparks` offered for the 55th; on Metal under way (`c12/lines-metal`).
+> **Parent:** `C12`'s [3D picture](2026-12-24-c12-3d-picture-design.md), section 3. Measured beforehand in [the study of the form](../ledgers/2026-12-25-3d-picture-study-lines.md), which says how a line is drawn and why. Owner: `C12-lines-3d`. The record is settled with the schema's owner and with `C3` (2026-12-25); what an exact picture of it is, [C9's definition](2026-12-24-3d-light-definition.md) says ("Lines and points in space"). Status: built, reviewed, in the 52nd; lines by tiles in the 54th; a line's own glow and `P.Sparks` offered for the 55th; on Metal drawn step by step from the 55th on (`c12/lines-metal-55`).
 
 ## What it is for
 
@@ -155,7 +155,7 @@ Known there, each rare or a pixel wide:
 - Mist and shafts of light don't dim a glow in a moving frame drawn from two views, nor do they dim the lines there.
 - Without a finish the picture's 8 bits show as steps in a faint wide glow; the finish dithers them.
 - A tube takes no glow and says so, by the two ways above; nor does a glow with `mix="linear"`.
-- Metal has the halo's kernels and no picture of them yet.
+- A Mac draws every step of a shutter by itself, lines and their glow as in a still picture; from two views it draws none yet.
 
 ### What solid stands at a pixel, for whoever is in no view
 

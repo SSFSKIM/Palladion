@@ -27,11 +27,11 @@ class LinesGlow : public ::testing::Test {
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
   void SetUp() override {
     if (!device) GTEST_SKIP() << "no device";
-    if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";
   }
   enum class How { Steps, Views };
   static Picture picture(const Shot& s, const std::string& name, How how = How::Steps, double* exposure = nullptr) {
     std::vector<std::uint8_t> bytes;
+    if (device->deviceClass() != gpu::DeviceClass::VulkanCore) how = How::Steps;  // a Mac draws a shutter step by step so far
     drawn(s, device, bytes, {.views = how == How::Views, .exposure = exposure});
     const std::size_t pixels = std::size_t(s.shape.width) * s.shape.height, channels = bytes.size() / pixels;
     Picture out;
