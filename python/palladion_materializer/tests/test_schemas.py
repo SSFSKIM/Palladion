@@ -2,6 +2,7 @@
 
 import json
 import runpy
+from dataclasses import replace
 
 import jsonschema
 import pytest
@@ -88,6 +89,19 @@ def test_manifest_parity(manifest, edit):
     assert not validator("requests").is_valid(manifest)
     with pytest.raises(MaterializerError):
         validate_manifest(manifest)
+
+
+def test_a_film_needs_words_whatever_its_model_takes(manifest):
+    from palladion_materializer.formats import capabilities as caps
+
+    r = manifest["requests"][1]
+    known = dict(caps.DEFAULT)
+    at = r["spec"]["provider"], r["spec"]["model"]
+    known[at] = replace(known[at], spec_fields={k: v for k, v in known[at].spec_fields.items() if k != "prompt"} if known[at].spec_fields else {k: "string" for k in r["spec"] if k != "prompt"})
+    r["spec"].pop("prompt")
+    assert not validator("requests").is_valid(manifest)
+    with pytest.raises(MaterializerError, match="prompt"):
+        validate_manifest(manifest, known)
 
 
 ASSET_BAD = [

@@ -715,7 +715,7 @@ def _reads_live(exprs) -> bool:
     stack, seen = list(exprs), set()
     while stack:
         e = stack.pop()
-        if id(e) in seen:
+        if id(e) in seen or not e.has_time:
             continue
         seen.add(id(e))
         if _is_live(e):

@@ -109,8 +109,12 @@ struct TodayRoots {
   };
   std::function<Placed(GraphBuilder&, std::uint32_t step, bool whole)> placed{};
   /// Of the light that `around` said it of, what a surface mirrors, by rays along its lobe (cpp/render/sky/mirror.h), for the
-  /// opaque surfaces of a view alone. `formulas`: the scene's surfaces given as a formula; `shares`: what `shares` gave; `light`: the step whose light it is.
-  std::function<std::optional<NodeRef>(GraphBuilder&, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, std::uint32_t step, std::uint32_t light, bool whole)> mirrored{};
+  /// opaque surfaces of a view alone. `formulas`: the scene's surfaces given as a formula; `shares`: what `shares` gave; `light`: the step whose light it is, and `sent` what
+  /// `sent` below made of that.
+  std::function<std::optional<NodeRef>(GraphBuilder&, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& sent, const std::vector<Input>& materials, std::uint32_t step, std::uint32_t light, bool whole)> mirrored{};
+  /// Of a scene that says what its surfaces send on: adds what those that light its surfaces read that by, of the light of a step or, past
+  /// them, of their mean (view3d::kSentGrid). It is the last of every port `around` of theirs, whatever else is in that.
+  std::function<NodeRef(GraphBuilder&, std::uint32_t light)> sent{};
   /// Where either is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
   /// of those that fade and one of those of glass, where the step has them.
   /// The edges of a sharp frame's 3D, which is one view, are cleaned: by the kinds of cpp/render/view3d that have .clean at
