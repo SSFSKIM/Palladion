@@ -20,6 +20,8 @@ from .formats.speech import FLICKS_PER_SECOND, samples_to_flicks
 # pixels: read so, all twelve ends of six clips are nearer to the frames they were given, by 0.04 to 1.2 dB (C7, 2026-12-22).
 UNTAGGED_COLOUR = {"matrix": "bt601", "range": "limited", "transfer": "srgb", "primaries": "bt709",
                    "chroma_location": "center"}
+# What editing programs write, in HD or larger: they and their players read it as BT.709 where the file doesn't say.
+_EDITED = ("prores", "dnxhd", "cfhd", "v210", "v410")
 _MATRIX = {"gbr": "rgb", "bt470bg": "bt601", "smpte170m": "bt601", "bt709": "bt709", "bt2020nc": "bt2020"}
 _RANGE = {"tv": "limited", "pc": "full"}
 
@@ -41,6 +43,8 @@ def probe_video(path: str | Path, *, decode: bool = True) -> dict:
     colour = dict(UNTAGGED_COLOUR)
     if tagged:  # else ffprobe says "left" of an H.264 file that states nothing
         colour["chroma_location"] = video.get("chroma_location", "left").replace("unspecified", "left")
+    if video["codec_name"] in _EDITED and video["height"] >= 720:
+        colour |= {"matrix": "bt709", "chroma_location": video.get("chroma_location", "left").replace("unspecified", "left")}
     # Each tag for itself: a file may state its transfer and leave its matrix out.
     for name, tag, names in (("matrix", "color_space", _MATRIX), ("range", "color_range", _RANGE),
                              ("transfer", "color_transfer", {}), ("primaries", "color_primaries", {})):
