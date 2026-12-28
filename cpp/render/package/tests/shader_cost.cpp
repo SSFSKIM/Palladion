@@ -2,7 +2,7 @@
 // the numbers behind cost() in ../src/node.cpp and Work in palladion/shaderc/spirv.h. By hand, in no gate:
 //   shader-cost write <file>   compiles the shaders below, where the compiler is
 //   shader-cost time <file>    times them, on a quiet GPU under tools/measure (--hold-clocks on NVIDIA)
-//   shader-cost make <spv> ... how long the driver takes to make a pipeline of each kernel, medians of 5; with PALLADION_GPU_FIGURES=1
+//   shader-cost make <spv> ... how long the driver takes to make a pipeline of each kernel, and then of the same again (it knows it by then); with PALLADION_GPU_FIGURES=1
 //                              the registers and the instructions of what it made too (docs/gpu-figures.md), and __GL_SHADER_DISK_CACHE=0
 #include <algorithm>
 #include <array>
@@ -222,8 +222,9 @@ int make(int count, char** paths) {
       took.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
       if (!made) return std::printf("no pipeline of %s\n", paths[k]), 1;
     }
+    const double first = took[0];
     std::sort(took.begin(), took.end());
-    std::printf("%-60s %8zu bytes %9.1f ms\n", paths[k], bytes.size(), took[2]);
+    std::printf("%-60s %8zu bytes %9.1f ms, and %.1f again\n", paths[k], bytes.size(), first, took[2]);
     std::fflush(stdout);
   }
   return 0;
