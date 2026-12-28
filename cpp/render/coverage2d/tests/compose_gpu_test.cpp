@@ -646,12 +646,12 @@ TEST(CoverageCompose, TheBlurredPicturesDrawnHereAreTheCpus) {
 }
 
 // Many pictures of many sizes by one node, each as the CPU draws it alone: by the front passes, where they take all of the
-// pictures, and by the CPU's records.
+// pictures, and by the CPU's records. And the same where the blurred pictures in them are drawn by nodes that it reads.
 TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
-  std::vector<Input> all = made();
-  std::erase_if(all, [](const Input& in) { return in.steps != 1 || in.frame->overlay.size() != 1 || !in.frame->overlay[0] || in.size.width > 1920; });
+  std::vector<Input> every = made();
+  std::erase_if(every, [](const Input& in) { return in.steps != 1 || in.frame->overlay.size() != 1 || !in.frame->overlay[0] || in.size.width > 1920; });
   // Lit ones have draws of every brightness up to 40 times white, and of every blend.
   const auto lit = [](const Input& in) {
     const scene::OverlayStep& s = *in.frame->overlay[0];
@@ -669,10 +669,16 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
     if (s.base) step = scene::with_base(std::move(step), *s.base);
     return s.groups.empty() ? step : scene::with_groups(std::move(step), s.groups);
   };
-  for (const auto [front, bright] : {std::pair{true, false}, {false, false}, {true, true}, {false, true}}) {
+  std::vector<Input> blurred = every;
+  std::erase_if(blurred, [](const Input& in) { return std::ranges::none_of(in.frame->overlay[0]->draws, [](const auto& x) { return scene::needs_pictures(*x); }); });
+  view3d::TestStore resident(*d);
+  // `soft`: the blurred pictures that they show are drawn by nodes that theirs reads.
+  for (const auto [front, bright, soft] : {std::tuple{true, false, false}, {false, false, false}, {true, true, false}, {false, true, false}, {true, false, true}, {false, false, true}}) {
+    if (soft && d->deviceClass() != gpu::DeviceClass::VulkanCore) continue;  // no front passes there
     test::PicturesWorld world(*d, front ? fronted() : records());
+    const std::vector<Input>& all = soft ? blurred : every;
     std::map<std::string, size_t> by;
-    size_t pictures = 0, parts = 0, wrong = 0;
+    size_t pictures = 0, parts = 0, wrong = 0, drawn_soft = 0;
     std::string first;
     for (size_t at = 0; at < all.size(); at += 7) {
       const std::span<const Input> some = std::span(all).subspan(at, std::min<size_t>(7, all.size() - at));
@@ -689,9 +695,9 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
       const auto store = std::make_shared<LayerStore>();
       const auto drawn = DrawnLayers::make(list, any, store->cells());
       if (bright) EXPECT_TRUE(drawn->above());
-      const auto got = test::run_pictures(world, drawn, any, store);
+      const auto got = test::run_pictures(world, drawn, any, store, true, 0, false, true, soft ? &resident : nullptr);
       ASSERT_EQ(got.error, "") << some[0].name;
-      ++by[got.member], parts += drawn->names().size();
+      ++by[got.member], parts += drawn->names().size(), drawn_soft += got.soft;
       for (size_t i = 0; i < list.size(); ++i, ++pictures) {
         const auto have = got.picture(drawn->pictures()[i]);
         ASSERT_EQ(have.size(), got.want[i].size());
@@ -709,10 +715,14 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
         wrong += off;
       }
     }
-    std::printf("{\"arm\": \"layers2d %s%s\", \"pictures\": %zu, \"layer_parts\": %zu, \"words\": %zu", front ? "front" : "records", bright ? " lit" : "", pictures, parts, wrong);
+    std::printf("{\"arm\": \"layers2d %s%s%s\", \"pictures\": %zu, \"layer_parts\": %zu, \"blurred\": %zu, \"words\": %zu", front ? "front" : "records", bright ? " lit" : "", soft ? " soft" : "", pictures, parts, drawn_soft, wrong);
     for (const auto& [name, n] : by) std::printf(", \"%s\": %zu", name.c_str(), n);
     std::printf("}\n");
     EXPECT_EQ(wrong, 0u) << first;
+    if (soft) {
+      EXPECT_GT(drawn_soft, 20u);
+      continue;
+    }
     EXPECT_GT(pictures, 60u);
     EXPECT_GT(parts, 0u);
     if (!front) EXPECT_GT(by["coverage2d.layers.records"], 0u);
