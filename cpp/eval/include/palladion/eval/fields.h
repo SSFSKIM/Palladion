@@ -38,6 +38,8 @@ class GridField {
   schema::ColumnKind kind(std::uint32_t column) const { return columns_[column].kind; }
   bool curved(std::uint32_t column) const { return columns_[column].between == schema::SamplesBetween::Curve; }
   std::uint32_t width(std::uint32_t column) const { return columns_[column].width; }
+  /// A kernel uses one texture for ordinary samples, one or two per component for a curve.
+  std::uint32_t textures(std::uint32_t column) const { return curved(column) ? width(column) * (axes() == 3 ? 2 : 1) : 1; }
   std::uint32_t rate(std::uint32_t column) const { return columns_[column].rate; }  // kNone for none
   std::uint32_t flow() const { return flow_; }                                      // kNone for none
   /// Whether a shader makes it as a frame is drawn: no processor knows its numbers, but that they lie in its bounds.

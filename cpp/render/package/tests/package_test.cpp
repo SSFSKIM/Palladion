@@ -864,6 +864,43 @@ struct Relief : IFrameEffect {
   EXPECT_TRUE(tk::noErrors(*device));
 }
 
+TEST(PackageGpu, TheMapsSeamHasTheSameSlopesAsARepeatingGrid) {
+  const Film f(kFrameHeight, [&](et::Package& s) {
+    const U e = s.shader(At::FrameEffect, "Seam", R"(import palladion.shader;
+struct Seam : IFrameEffect {
+    struct Params { Field2<float> map, ring; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const float2 q = float2(at.pixel) * 0.125 - 2.0;
+        const float3 a = p.map.reading(q, 7), b = p.ring.reading(q, 0);
+        return float4(a - b, b.x);
+    }
+};
+)");
+    const std::vector<float> row = Grids::noise(28, 97);
+    for (const bool map : {false, true}) {
+      std::vector<float> values;
+      for (U j = 0; j < 4; ++j) {
+        values.insert(values.end(), row.begin() + 7 * j, row.begin() + 7 * j + 7);
+        if (map) values.push_back(11);  // should not enter even a mixed slope at the seam
+      }
+      const U g = s.grid({et::axis(map ? 8 : 7, 0, 1, map ? S::Spread::Pad : S::Spread::Repeat), et::axis(4)});
+      s.grid_column(g, "land", 1, et::column_data(values)).between = S::SamplesBetween::Curve;
+      s.shader_grid(e, map ? "map" : "ring", g, 0);
+    }
+    s.pkg->composition->effects = {e};
+  });
+  ASSERT_TRUE(f.package) << f.error;
+  PLD_GPU_OPEN(device, tk::options());
+  Drawer drawer(*device, f.package);
+  Drawer::Drawn got;
+  ASSERT_NO_FATAL_FAILURE(drawer.draw(1, got, 0, f));
+  ASSERT_EQ(got.picture.size(), kWide * kHigh);
+  EXPECT_NE(got.picture.front()[3], got.picture.back()[3]);
+  for (const auto& p : got.picture)
+    for (U k = 0; k < 3; ++k) ASSERT_NEAR(p[k], 0, 2e-6);
+  EXPECT_TRUE(tk::noErrors(*device));
+}
+
 TEST(PackageGpu, NumbersOnAGridAreWhatTheirDefinitionSays) {
   Grids g;
   ASSERT_TRUE(g.film->package) << g.film->error;

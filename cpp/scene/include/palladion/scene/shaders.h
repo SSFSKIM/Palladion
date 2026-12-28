@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "palladion/eval/scene.h"
+#include "palladion/eval/fields.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/scene/description.h"
 
@@ -56,6 +57,21 @@ class MaterialCalls {
 
 /// How far a filter may read in a frame of `height` pixels, in pixels: its reach there, a part of one counted whole.
 std::uint32_t reach_pixels(const ShaderCall& call, std::uint32_t height, double frame_height);
+
+/// The four numbers at one place of a curve texture, in row order. Hold the planes for one upload or read.
+struct CurveTexels {
+  explicit CurveTexels(const FieldSample& s)
+      : data(s.curve->curve(s.column, s.moment)), width(s.curve->width(s.column)), masks(1u << s.curve->axes()), pair(s.plane == FieldSample::kPair),
+        first(pair ? 0 : (s.plane * 4) % masks), component(pair ? 0 : (s.plane * 4) / masks) {}
+  std::array<double, 4> operator()(std::size_t row) const {
+    const auto at = pair ? row : row * width + component;
+    return {data->at(first, at), data->at(first + 1, at), masks > 2 ? data->at(first + 2, at) : 0, masks > 2 ? data->at(first + 3, at) : 0};
+  }
+  std::shared_ptr<const eval::GridField::Curve> data;
+  std::uint32_t width, masks;
+  bool pair;
+  std::uint32_t first, component;
+};
 
 /// The least and the greatest value of each component of a field's sample; `resource` gives a resource's bytes by its hash.
 std::vector<std::array<double, 2>> bounds(const FieldSample& sample, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource);
