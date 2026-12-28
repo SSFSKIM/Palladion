@@ -7,6 +7,7 @@ import math
 import struct
 import subprocess
 
+import numpy as np
 import pytest
 
 import palladion as P
@@ -87,3 +88,140 @@ def test_a_look_goes_as_far_as_it_is_at_its_line(monkeypatch) -> None:
     said = len(ways)
     s.to_wire()
     assert len(ways) == said >= 3
+
+
+# -- the side that the camera has come to -------------------------------------------------------
+D = P.DEGREES
+SEEN = "right eye", "mouth", "chin"
+
+
+def all_round(**kw) -> P.Head:
+    return P.Head(*(lined(y) for y in (0, .8)), *(view(y) for y in (1.57, 2.35, 3.14)), **kw).set(turn=0)
+
+
+def followed(h) -> P.VGroup:
+    """It with dots on places of its face, one picture."""
+    return P.VGroup(h, *(P.Dot(key=n).move_to(h[n].live) for n in SEEN))
+
+
+def seen(s: P.Scene, tmp, pld_ir) -> np.ndarray:  # noqa: F811
+    """Where they are in the picture's own coordinates: frames x places x 2."""
+    return np.array([[place(f, n) for n in SEEN] for f in values(s, tmp, pld_ir)])
+
+
+def still(tmp, pld_ir, make=all_round, **pose) -> np.ndarray:  # noqa: F811
+    s = P.Scene(fps=10)
+    s.add(followed(make().set(**pose)))
+    s.wait(.1)
+    return seen(s, tmp, pld_ir)[0]
+
+
+@pytest.mark.parametrize("by", [.5, 1.3, -2.4, 3.0, 5.5])
+def test_a_camera_that_goes_round_sees_the_side_it_comes_to(by, pld_ir, tmp_path) -> None:  # noqa: F811
+    """As if the head had turned as far the other way before one that stands still."""
+    s = P.Scene(fps=10)
+    s.add(followed(all_round()).at_distance(20))
+    s.play(s.camera.animate(run_time=.5).orbit(by))
+    out = seen(s, tmp_path, pld_ir)
+    assert np.allclose(out[0], still(tmp_path, pld_ir), atol=1e-9)
+    assert np.allclose(out[-1], still(tmp_path, pld_ir, turn=-by), atol=1e-6)
+
+
+def test_it_goes_on_turning_and_acting_by_itself(pld_ir, tmp_path) -> None:  # noqa: F811
+    h, s = all_round(), P.Scene(fps=10)
+    s.add(followed(h).at_distance(20))
+    s.play(s.camera.animate(run_time=.5).orbit(.9), h.animate(run_time=.5).set("happy", turn=.6, nod=.1))
+    assert np.allclose(seen(s, tmp_path, pld_ir)[-1], still(tmp_path, pld_ir, expression="happy", turn=-.3, nod=.1), atol=1e-6)
+
+
+MOVES = {"turns where it stands": lambda c: c.animate(run_time=.4).set(look_at=(6, 0, 0)), "goes in by its frame": lambda c: c.frame.animate(run_time=.4).scale(.5).shift((2, 0, 0))}
+
+
+@pytest.mark.parametrize("how", MOVES)
+def test_a_camera_that_stays_where_it_is_sees_no_other_side(how, pld_ir, tmp_path) -> None:  # noqa: F811
+    s = P.Scene(fps=10, camera=P.Camera(at=(0, -20, 0), look_at=(0, 0, 0)))
+    s.add(followed(all_round()).at_distance(20))
+    s.play(MOVES[how](s.camera))
+    assert np.allclose(seen(s, tmp_path, pld_ir), still(tmp_path, pld_ir), atol=1e-9)
+
+
+def test_from_above_it_is_as_if_it_nodded_and_no_farther_than_it_is_drawn(pld_ir, tmp_path) -> None:  # noqa: F811
+    s = P.Scene(fps=10)
+    s.add(followed(all_round()).at_distance(20))
+    s.play(s.camera.animate(run_time=.3).orbit(0, .1))
+    s.play(s.camera.animate(run_time=.3).orbit(0, 1.1))
+    out, down = seen(s, tmp_path, pld_ir), lambda a: still(tmp_path, pld_ir, nod=-a)  # noqa: E731
+    assert np.allclose(out[3], down(.35 * math.tanh(.1 / .35)), atol=1e-6)
+    assert np.allclose(out[-1], down(.35 * math.tanh(1.2 / .35)), atol=1e-6)
+
+
+def test_it_is_laid_out_at_a_line_and_made_flat_and_laid_out_again(pld_ir, tmp_path) -> None:  # noqa: F811
+    """From each line on the camera counts from where it is there, and what the head has shown it goes on showing."""
+    s, h = P.Scene(fps=10), all_round()
+    whole = followed(h)
+    s.play(s.camera.animate(run_time=.3).orbit(.7))
+    s.add(whole.at_distance(20))
+    s.play(s.camera.animate(run_time=.3).orbit(1.0))  # to frame 6
+    whole.at_distance(None)
+    s.play(s.camera.animate(run_time=.3).orbit(-.5))  # to frame 9
+    whole.at_distance(20)
+    s.play(s.camera.animate(run_time=.3).orbit(-.6))
+    s.wait(.1)
+    out = seen(s, tmp_path, pld_ir)
+    for k, turn in ((3, 0), (6, -1.0), (9, -1.0), (-1, -.4)):
+        assert np.allclose(out[k], still(tmp_path, pld_ir, turn=turn), atol=1e-6), k
+
+
+def test_it_goes_no_farther_than_it_is_drawn_and_on_to_the_other_side_behind(pld_ir, tmp_path) -> None:  # noqa: F811
+    """Drawn from before alone: there is no picture of the back of it, and no jump as the camera passes there."""
+    few, s = lambda: P.Head(lined(0), lined(.8)).set(turn=0), P.Scene(fps=30)
+    s.add(followed(few()).at_distance(20))
+    s.play(s.camera.animate(run_time=2, rate_func=P.linear).orbit(2 * math.pi))
+    out, (least, most) = seen(s, tmp_path, pld_ir), few()._round_by[0]
+    assert -1.3 < least < -.8 and .8 < most < 1.3
+    assert np.allclose(out[20], still(tmp_path, pld_ir, few, turn=least), atol=1e-6) and np.allclose(out[40], still(tmp_path, pld_ir, few, turn=most), atol=1e-6)
+    assert np.abs(np.diff(out[:, 1], axis=0)).max() < .25 and np.allclose(out[-1], out[0], atol=1e-6)
+
+
+def test_a_head_on_a_figure_stays_as_that_is_drawn(pld_ir, tmp_path) -> None:  # noqa: F811
+    g, s = figure()[:1], P.Scene(fps=10)
+    s.add(g[0].at_distance(20))
+    s.play(s.camera.animate(run_time=.3).orbit(1.0))
+    s.to_wire()
+    assert all(h._seen_from is None for h in g[0].get_family() if isinstance(h, P.Head))
+
+
+def lamps(s: P.Scene, tmp, pld_ir) -> list[np.ndarray]:  # noqa: F811
+    """The lamps as each drawing of a head has them that is turned out of its plane: of each, where it is at each frame."""
+    s.to_wire()
+    _, frames = film(s, tmp, pld_ir)
+    nodes = json.loads(subprocess.run([pld_ir, "dump", str(tmp / "s.pldn")], capture_output=True, text=True, check=True).stdout)["composition"]["nodes"]
+    its = [str(n["id"]) for n in nodes if n["type_name"] == "FormLamp"]
+    return [np.array([[float.fromhex(v) for v in f[i]["properties"]["translation"]] for f in frames]) for i in its]
+
+
+def test_the_light_stays_in_the_world(pld_ir, tmp_path) -> None:  # noqa: F811
+    """The camera goes round and the same side of the face is lit; on the body, which is one drawing, the light goes round."""
+    body = P.Polygon((-1, -2.6, 0), (1, -2.6, 0), (.3, -1, 0), (-.3, -1, 0), fill_color="#205060", fill_opacity=1, stroke_width=0)
+    h, s = all_round(body=body, collar=(0, -1.6)), P.Scene(fps=10)
+    h.set_light(P.Lamp(direction=(-.8, 0, .6)))
+    s.add(h.at_distance(20))
+    s.play(s.camera.animate(run_time=.4).orbit(-90 * D))
+    got = [g for g in lamps(s, tmp_path, pld_ir) if len(g) and abs(g[0]).max() > 0]
+    there = [g for g in got if np.ptp(g, axis=0).max() < 1e-6]
+    (goes,) = [g for g in got if np.ptp(g, axis=0).max() >= 1e-6]
+    assert len(there) >= len(h.views) and np.allclose(goes[0], (-.8, 0, .6), atol=1e-6) and np.allclose(goes[-1], (.6, 0, .8), atol=1e-6)
+
+
+# -- a body from behind ---------------------------------------------------------------------------
+def test_the_views_from_behind_stand_on_the_body_from_behind(pld_ir, tmp_path) -> None:  # noqa: F811
+    coat = lambda c: P.Polygon((-1, -2.6, 0), (1, -2.6, 0), (.3, -1, 0), (-.3, -1, 0), fill_color=c, fill_opacity=1, stroke_width=0)  # noqa: E731
+    h = all_round(body=coat("#205060"), back=coat("#103040"), collar=(0, -1.6))
+    sides = {s.at: [p._bent.how[1] for p in s.view.get_family() if getattr(p, "_bent", None) is not None and p._bent.how[0] == "body"] for s in h._sides}
+    assert all(set(them) == ({"back"} if abs(at) > 2 else {None}) for at, them in sides.items())
+    s = P.Scene(fps=10)
+    s.add(h.at_distance(20))
+    s.play(s.camera.animate(run_time=.3).orbit(2.6))
+    s.to_wire()
+    with pytest.raises(ValueError, match="drawn from behind"):
+        all_round(back=coat("#103040"))

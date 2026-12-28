@@ -260,6 +260,28 @@ class Drawings(Posed):
             self._unpair()
         return self.apart is None
 
+    def _across(self, more: Mapping[str, str], middles: Mapping[str, float]) -> None:
+        """Has more drawings, which a figure calls so, each the mirror picture of one of its own about a middle."""
+        from palladion.mobject.plain_reads import deepcopy_at_line
+
+        c, first = self._controls, self.names[0]
+        over = lambda curves, x: np.stack([2 * x - curves[..., 0], curves[..., 1]], -1)  # noqa: E731
+        self.names = (*self.names, *more)
+        c.drawings[ALONE] = self.names
+        for n, of in more.items():
+            v = self._said[ALONE, ("drawing", n)] = self._own(ValueTracker(0.0))
+            self._weights[n] = v
+            if self.apart is None:
+                for (_, curves, closed, *_), its in zip(self._curves, self._raw):
+                    curves[n] = [_turned_to(f, over(of_, middles[n])) if shut else over(of_, middles[n]) for f, of_, shut in zip(curves[first], curves[of], closed)]
+                    its[1][n] = curves[n]
+                continue
+            # A copy that is nobody's: of what the figure has it would be another.
+            self._given[n] = d = deepcopy_at_line(self._given[of], {}, own=True).flip(about_point=(middles[n], 0.0, 0.0))
+            self._ones[n] = One(d)
+            self.add(self._ones[n])
+        self._unsettled = True
+
     def _unpair(self) -> None:
         """Makes drawings that blend, whose outlines only were cut to be as many, drawings by themselves again."""
         first = self._given[self.names[0]]

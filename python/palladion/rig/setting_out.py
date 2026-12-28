@@ -67,7 +67,7 @@ def takes(of: Skeleton, keys: Mapping[float, Mapping], start: Mapping, at_rest: 
 
     def long(c, t: float) -> float:
         name = c[0]
-        if name not in chain:
+        if name not in chain or c[1] == "view":  # all that turns to another side takes one time, so that a foot that is turned back by as much as the figure turns stands
             return OTHER
         if name in carries or of.parent[name] is None:
             return WHOLE if of.parent[name] is None else BODY

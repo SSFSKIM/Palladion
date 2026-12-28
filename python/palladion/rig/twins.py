@@ -20,25 +20,44 @@ from .sheet import _picture as picture_of
 CORNER, STEPS = .6, 12
 
 
+#: How unlike two parts may be that are one in two views (`pairs`): how far apart they are, in `near`, squared, and to that how far their colours are, in a tenth of all there is, squared, and no
+#: more than `COLOUR`. What is of the very same colour may be farther off than what is not, and of two that are as near the one of the same colour is it.
+UNLIKE, COLOUR = 3.0, 2.0
+
+
 def pairs(mine: Sequence, theirs: Sequence, near: float) -> dict[int, tuple]:
-    """The parts that two views both draw by themselves: about as large, in about one colour, and no farther from each other than `near` where the views change. Of
+    """The parts that two views both draw by themselves: about as large, in about one colour, and about `near` to each other where the views change (`UNLIKE`). Of
     several that are alike all are as near to theirs together as they can be, so that the petals of a flower keep their order. `mine`, `theirs`: the paths of the two
-    that go together, each its `Lies`, the path and its shape. For the nth of mine the two as they lie."""
+    that go together, each its `Lies`, the path and its shape. For the nth of mine the two as they lie, and which of theirs that is."""
     from scipy.optimize import linear_sum_assignment
 
     a, b = ({k: Part.of(*them[k]) for k in small(them)} for them in (mine, theirs))
-    alike = lambda p, q: (p.looks[3] == q.looks[3] and p.closed == q.closed and np.abs(np.subtract(p.looks, q.looks)).max() < .3  # noqa: E731
-                          and .3 < q.size / max(p.size, 1e-9) < 3.4)
-    far = np.array([[min(float(((p.middle - q.middle) ** 2).sum()), near ** 2) if alike(p, q) else near ** 2 for q in b.values()] for p in a.values()]).reshape(len(a), len(b))
+
+    def unlike(p: Part, q: Part) -> float:
+        colour = np.abs(np.subtract(p.looks, q.looks)).max()
+        if p.looks[3] != q.looks[3] or p.closed != q.closed or colour >= .3 or not .3 < q.size / max(p.size, 1e-9) < 3.4:
+            return UNLIKE
+        return min(float(((p.middle - q.middle) ** 2).sum()) / near ** 2 + min((colour / .1) ** 2, COLOUR), UNLIKE)
+
+    far = np.array([[unlike(p, q) for q in b.values()] for p in a.values()]).reshape(len(a), len(b))
     i, j = list(a), list(b)
-    return {i[k]: (a[i[k]], b[j[m]]) for k, m in zip(*linear_sum_assignment(far)) if far[k, m] < near ** 2}
+    return {i[k]: (a[i[k]], b[j[m]], j[m]) for k, m in zip(*linear_sum_assignment(far)) if far[k, m] < UNLIKE}
 
 
-def _walked(curves: np.ndarray) -> np.ndarray:
-    """Places along cubics, `STEPS` on each."""
-    t = np.linspace(0, 1, STEPS, endpoint=False)[:, None]
+def _walked(curves: np.ndarray, steps: int = STEPS) -> np.ndarray:
+    """Places along cubics, `steps` on each."""
+    t = np.linspace(0, 1, steps, endpoint=False)[:, None]
     a, b, c, d = (curves[:, k, None] for k in range(4))
     return np.r_[((1 - t) ** 3 * a + 3 * t * (1 - t) ** 2 * b + 3 * t * t * (1 - t) * c + t ** 3 * d).reshape(-1, 2), curves[-1:, 3]]
+
+
+def through(p: np.ndarray, u: np.ndarray, v: np.ndarray, q: np.ndarray) -> np.ndarray:
+    """Cubics from `p` to `q` that go through `u` and `v` at .32 and .68 of their way: cubics x 4 x how many numbers a place has."""
+    s, t = .32, .68
+    m = np.array([[3 * s * (1 - s) ** 2, 3 * s * s * (1 - s)], [3 * t * (1 - t) ** 2, 3 * t * t * (1 - t)]])
+    left = np.stack([w - (1 - x) ** 3 * p - x ** 3 * q for w, x in ((u, s), (v, t))], 1)
+    inner = np.einsum("ij,njd->nid", np.linalg.inv(m), left)
+    return np.concatenate([p[:, None], inner, q[:, None]], 1)
 
 
 class Part(NamedTuple):
@@ -85,9 +104,9 @@ class Part(NamedTuple):
         turned = np.sort((self.far[self.corners] - self.far[start]) % long) if self.closed else np.array([0.0])
         return (long - far[::-1], line[::-1], np.sort((long - turned) % long)) if back else (far, line, turned)
 
-    def onto(self, other: "Part") -> tuple[np.ndarray, np.ndarray]:
-        """Where its points are when it has the other's outline, and where that is in the other's drawing: as far along between the same corners, the way round and
-        from where on the two are nearest."""
+    def _goes(self, other: "Part") -> tuple:
+        """Where it is when it has the other's outline, and where that is in the other's drawing: as far along between the same corners, the way round and from where on the two are nearest. Told by
+        how far along it is from the place at which it begins, which is the second."""
         area = lambda q: float(q[:, 0] @ np.roll(q[:, 1], -1) - q[:, 1] @ np.roll(q[:, 0], -1))  # noqa: E731
         if self.closed:
             backs = (area(self.line) * area(other.line) < 0,)
@@ -108,6 +127,17 @@ class Part(NamedTuple):
                 if best is None or off < best[0]:
                     best = off, a, b, its_far, its
         _, a, b, its_far, its = best
+        return lambda s: np.stack([np.interp(np.interp(s, a, b), its_far, v) for v in its.T], 1), start
+
+    def along(self, other: "Part") -> tuple[np.ndarray, np.ndarray]:
+        """As `onto`, of the places along its line."""
+        put, start = self._goes(other)
+        goes = put((self.far - self.far[start]) % self.far[-1] if self.closed else self.far)
+        return goes[:, :2], goes[:, 2:]
+
+    def onto(self, other: "Part") -> tuple[np.ndarray, np.ndarray]:
+        """Where its points are when it has the other's outline, and where that is in the other's drawing."""
+        put, start = self._goes(other)
         on = self.far[np.arange(0, len(self.line), STEPS)]  # its points that are on the outline
         if self.closed:
             begin = (on - self.far[start]) % self.far[-1]
@@ -115,16 +145,34 @@ class Part(NamedTuple):
             begin, ends = begin[:-1], np.where(ends[:len(on) - 1] < begin[:-1], self.far[-1], ends[:len(on) - 1])
         else:
             begin, ends = on[:-1], on[1:]
-        put = lambda s: np.stack([np.interp(np.interp(s, a, b), its_far, v) for v in its.T], 1)  # noqa: E731
         p, q = put(begin), put(ends)
         u, v = put(begin + .32 * (ends - begin)), put(begin + .68 * (ends - begin))
-        # The cubic that goes through these two as well.
-        s, t = .32, .68
-        m = np.array([[3 * s * (1 - s) ** 2, 3 * s * s * (1 - s)], [3 * t * (1 - t) ** 2, 3 * t * t * (1 - t)]])
-        left = np.stack([w - (1 - x) ** 3 * p - x ** 3 * q for w, x in ((u, s), (v, t))], 1)
-        inner = np.einsum("ij,njd->nid", np.linalg.inv(m), left)
-        out = np.r_[p[:1], np.concatenate([inner, q[:, None]], 1).reshape(-1, 4)][:len(self.points)]
+        out = through(p, u, v, q)
+        out = np.r_[out[:1, 0], out[:, 1:].reshape(-1, 4)][:len(self.points)]
         return out[:, :2], out[:, 2:]
+
+
+class Along:
+    """What is known at places of a line, `told`, a row for each: anywhere else what it is at the nearest place of the line."""
+
+    def __init__(self, line: np.ndarray, told: np.ndarray):
+        self.line, self.told = np.asarray(line, float), np.asarray(told, float)
+        self.cell = max(float(np.ptp(self.line, axis=0).max()), 1e-9) / 20
+
+    def __call__(self, points) -> np.ndarray:
+        p = np.asarray(points, float).reshape(-1, 2)
+        a, way = self.line[:-1], np.diff(self.line, axis=0)
+        u = np.clip(np.einsum("nkd,kd->nk", p[:, None] - a, way) / np.maximum((way * way).sum(1), 1e-18), 0, 1)
+        k = np.square(p[:, None] - a - u[..., None] * way).sum(2).argmin(1)
+        u = u[np.arange(len(p)), k, None]
+        return (1 - u) * self.told[k] + u * self.told[k + 1]
+
+
+def beside(own: Part, its: Part, lies: Lies, other: Lies) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """A part that goes into its like in another drawing, for a `Toward` of its own: places along it as it is drawn, how far from each the same place of the other drawing is, and how far that is,
+    where the two change, from where this one has it."""
+    to, same = own.along(its)
+    return own.drawn, same - own.drawn, (to - other.there(same)) @ np.linalg.inv(lies.M).T
 
 
 def large(them: Sequence) -> int:
