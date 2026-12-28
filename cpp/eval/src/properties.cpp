@@ -1,5 +1,7 @@
 #include "palladion/eval/properties.h"
 
+#include "palladion/eval/trig.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -144,13 +146,10 @@ const PropertyInfo* property_info(schema::PropertyId id) {
 
 std::span<const PropertyInfo> properties() { return kRows; }
 
-namespace {
-// Separate calls, so that the two are never fused into a sincos (expr_ops.cpp's lsin, lcos).
-[[gnu::noinline]] double turn_sin(double x) { return std::sin(x); }
-[[gnu::noinline]] double turn_cos(double x) { return std::cos(x); }
-}  // namespace
-
-Turn turn_of(double angle) { return {turn_cos(angle), turn_sin(angle)}; }
+Turn turn_of(double angle) {
+  const auto [s, c] = trig::of(angle);
+  return {c, s};
+}
 
 Linear linear_part(const std::array<double, 4>& rotation, double angle, const std::array<double, 4>& skew,
                    const std::array<double, 4>& scale) {

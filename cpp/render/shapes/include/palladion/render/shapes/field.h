@@ -17,7 +17,7 @@ inline bool travels(const eval::RowWork& w) {
   std::vector<bool> moves;
   for (const auto& v : plan.values) {
     using Of = eval::RowPlan::Value::Of;
-    moves.push_back(!v.leaves.empty() || (v.of == Of::Stored && w.tables->table(v.table)->sampled(v.column)) ||
+    moves.push_back(v.fields || !v.leaves.empty() || (v.of == Of::Stored && w.tables->table(v.table)->sampled(v.column)) ||
                     std::ranges::any_of(v.uses, [&](const auto& u) { return moves[u.value]; }));
   }
   const auto& p = *w.ask->placing;
@@ -48,8 +48,12 @@ inline std::vector<bool> fields(const scene::Scene3& scene) {
       const auto& w = *c.places;
       if (w.steps > 32 || c.below.size() != 1 || !d.cut_by.empty() || !d.marks.empty()) continue;
       const bool mesh = d.kind == scene::Draw3::Kind::Mesh;
+      // Different rungs have different topology. Keep them on the per-row instance path, as well as
+      // two moving poses of a rigid field: those can interpolate the whole product of the transforms.
+      if (scene::coarsens(d)) continue;
       if (!mesh && (!posed(d) || !rests(*d.shape))) continue;
       const auto steps = mesh ? 1u : steps_of(*d.shape);
+      if (steps == 1 && d.model.size() == 2) continue;
       if (w.steps > 1 && steps > 1 && w.steps != steps) continue;
       const auto& table = *w.tables->table(w.ask->table);
       const auto* selected = selection(c);

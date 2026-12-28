@@ -19,6 +19,7 @@
 #include <stdexcept>
 
 #include "frames.h"
+#include "palladion/media/pictures.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/pictures.h"
 

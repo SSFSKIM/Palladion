@@ -26,6 +26,8 @@ struct ShapePush {
     uint bits;
     float scale;
     uint under;
+    float ahead;   // as below
+    uint none;
     DescriptorHandle<Texture2D<float2>> nearest;
     DescriptorHandle<Texture2D<uint2>> given;
 };
@@ -69,6 +71,7 @@ float4 ended(float3 p, float4 rows[4]) {
     const float4 q = float4(p, 1.0);
     return float4(dot(rows[0], q), dot(rows[1], q), dot(rows[2], q), dot(rows[3], q));
 }
+bool has(float3 p) { return abs(p.x) + abs(p.y) + abs(p.z) < 1e30; }
 #ifdef SHAPE_COPIES
 // Where a place puts a point, from the origin; false where the copy is not there at that step.
 bool placed(Place* places, uint place, float3 p, inout float3 to) {
@@ -82,11 +85,6 @@ bool placed(Place* places, uint place, float3 p, inout float3 to) {
     return true;
 }
 float3 pointIn(uint* points, uint i) { return float3(asfloat(points[i]), asfloat(points[i + 1u]), asfloat(points[i + 2u])); }
-// A corner that has no place at that end stays where the view has it.
-float3 there(uint* points, uint i, float3 now) {
-    const float3 p = pointIn(points, i);
-    return abs(p.x) + abs(p.y) + abs(p.z) < 1e30 ? p : now;
-}
 [shader("vertex")]
 Corner vsShape(uint v : SV_VertexID) {
     Corner o;
@@ -102,7 +100,14 @@ Corner vsShape(uint v : SV_VertexID) {
     o.pos = g.ends->clip[0] * now.x + g.ends->clip[1] * now.y + g.ends->clip[2] * now.z + g.ends->clip[3];
     o.here = here(o.pos);
     float3 from = now, to = now;  // one that is not there at an end stays where the view has it
-    placed(g.from, chunk.place, there(mesh.from, i, p), from), placed(g.to, chunk.place, there(mesh.to, i, p), to);
+    // Without its place at an end a corner goes as the copy does.
+    const float3 a = pointIn(mesh.from, i), b = pointIn(mesh.to, i);
+    const bool both = g.ahead == 0.0 || (has(a) && has(b));
+    const bool first = placed(g.from, chunk.place, both && has(a) ? a : p, from), last = placed(g.to, chunk.place, both && has(b) ? b : p, to);
+    if (g.ahead != 0.0) {
+        const float3 way = first && last ? g.ahead * (to - from) : float3(0.0);
+        from = now - way, to = now + way;
+    }
     o.from = ended(from, g.ends->from), o.to = ended(to, g.ends->to);
     const bool mirrored = (g.now[chunk.place].word & 1u) != g.ends->mirrored;
     o.faces = chunk.draw << 2 | ((chunk.places & kFlagDoubleSided) != 0u ? 0u : mirrored ? 1u : 2u);
@@ -114,7 +119,6 @@ float codeOf(Corner i) { return drawCode(i.faces >> 2, false); }
 uint thingIn(Corner i, float code) { return i.thing; }
 #else
 float3 at(float* points, uint i) { return float3(points[6u * i], points[6u * i + 1u], points[6u * i + 2u]); }
-bool has(float3 p) { return abs(p.x) + abs(p.y) + abs(p.z) < 1e30; }
 // A corner that the surface doesn't have at that end stays where the view has it.
 float4 there(float* points, uint i, float3 now, float side, float4 rows[4]) {
     float3 p = at(points, i);

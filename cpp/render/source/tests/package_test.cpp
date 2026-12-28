@@ -31,6 +31,7 @@
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/sky/mirror.h"
 #include "palladion/render/sky/sky.h"
@@ -44,6 +45,7 @@
 #include "palladion/scene/bridge.h"
 #include "scene_build.h"
 #include "shape_build.h"
+#include "table_build.h"
 
 namespace palladion::render::source::test {
 namespace {
@@ -1334,6 +1336,59 @@ TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
     const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
     ASSERT_TRUE(d) << eval::test::messages(diag);
     EXPECT_EQ(scene::shape_steps(*d->scene3->draw(0).shape), side == 64 ? 8u : 2u) << side;
+  }
+}
+
+// Things that are copied leave a dense surface beside them at its two moments, whether their rows stand still or move.
+TEST_F(PackageTest, CopiesAskForNoMoreMoments) {
+  for (const auto& [go, bends] : {std::pair(false, false), std::pair(true, false), std::pair(true, true)}) {
+    eval::test::Rows p;
+    p.t().root = p.frames(10);
+    p.camera();
+    p.light(0, schema::LightKind::Directional);
+    const auto u = p.b.param(0), v = p.b.param(1), none = p.b.constant(0);
+    p.surface(0, u, v, u * v * p.b.time(), 400);
+    const auto rows = p.table(2);
+    if (go) p.formula(rows, "at", {p.b.time(), none, none}, eval::test::Kind::Place);
+    else p.constants(rows, "at", eval::test::Kind::Place, 3, {0, 0, 0, 1, 0, 0});
+    p.constants(rows, "turn", eval::test::Kind::Turn, 4, {0, 0, 0, 1, 0, 0, 0, 1});
+    p.constants(rows, "size", eval::test::Kind::Number, 1, {1, 1});
+    schema::CopiesT c;
+    c.table = rows, c.place = 0, c.turn = 1, c.size = 2;
+    schema::NodeKindUnion kind;
+    kind.Set(std::move(c));
+    const auto copies = p.add(std::move(kind), 0, "Copies");
+    if (!bends) {
+      p.mesh(copies);
+    } else {
+      const auto thing = eval::test::sheet(p, copies, 1);
+      p.base(thing, schema::PropertyId::SampleTime, eval::test::constant({0}));
+      p.pkg->composition->nodes[thing]->domain = schema::RadiometricDomain::SceneReferred;
+      auto& bend = p.pkg->composition->nodes[thing]->kind.AsSurface()->bend = std::make_unique<schema::ExprRefT>();
+      bend->outputs = {u.id, v.id, (p.b.param(2) + u * p.b.time()).id};
+    }
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
+    ASSERT_TRUE(d) << eval::test::messages(diag);
+    ASSERT_TRUE(std::ranges::any_of(d->scene3->runs, [](const auto& placed) { return placed.run->copied; }));
+    EXPECT_EQ(scene::scene3_steps(*d), 2u) << (go ? "moving" : "still");
+    // Rays meet a copy on its way between the two, but one that bends too in the shape and at the place of the nearer: the light on it
+    // is asked for there.
+    const auto casters = rays::Casters::of(d, 2, rays::kMoments, {.between = true});
+    ASSERT_TRUE(casters);
+    ASSERT_EQ(casters->copies.size(), !go ? 1u : bends ? 2u : 8u);
+    EXPECT_EQ(std::ranges::count(casters->copies, 1u, &rays::CopiesOf::alone), std::ptrdiff_t(!go ? 1 : bends ? 2 : 0));
+    if (bends) {
+      const rays::CopiesOf &first = casters->copies[0], &last = casters->copies[1];
+      EXPECT_EQ(first.index >> 24, 0x0Fu);
+      EXPECT_EQ(last.index >> 24, 0xF0u);
+      EXPECT_NE(first.what, last.what);  // a shape each
+      EXPECT_NE(first.matrices, last.matrices);
+    }
   }
 }
 

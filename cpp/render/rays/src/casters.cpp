@@ -244,7 +244,9 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   for (const scene::Lamp& l : d->scene3->lamps)
     for (const std::uint32_t i : l.stands_in) apart.at(i) = 1;
   const Alike same = alike(draws, streams, choice.bytes, [&](std::uint32_t i) { return takes(i) && !apart[i]; });
-  const std::vector<shapes::FormWords> table = shapes::forms_table(*d->scene3);
+  const std::vector<shapes::FormWords> table = shapes::copy_words(*d);
+  const bool coarser = scene::has_coarser(*d);
+  std::unordered_map<ir::Hash, std::uint32_t, HashOfHash> rungs;  // of a mesh, the structure of its first coarser list
   const auto fields = shapes::fields(*d->scene3);
   std::size_t moving = 0;
   for (const scene::Draw3* draw : draws) moving += asked(*draw) && draw->model.size() > 1;
@@ -302,7 +304,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         const auto& c = *draw.copied;
         auto f = std::make_shared<Field>();
         f->mesh = mesh ? draw.mesh : draw.shape->mesh;
-        f->rigid = mesh, f->rows = c.places->hash, f->row_steps = c.places->steps;
+        f->rigid = mesh, f->rows = c.places, f->row_steps = c.places->steps;
         f->count = f->table_rows = rows::layout_of(*c.places).rows, f->child = c.child;
         if (const auto* selected = shapes::selection(c)) f->count = std::uint32_t(selected->rows.size()), f->selected = selected->hash;
         f->vertices = mesh ? c.vertices : draw.shape->vertices, f->triangles = mesh ? c.triangles : draw.shape->triangles;
@@ -336,21 +338,51 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       name();
       const shapes::FormWords* const forms = shapes::words_of(table, i);
       out->formed = out->formed || forms;
+      std::uint32_t first_rung = 0;
+      if (coarser && scene::coarsens(draw)) {
+        const auto [it, fresh] = rungs.emplace(draw.mesh, std::uint32_t(out->structures.size()));
+        first_rung = it->second;
+        for (std::uint32_t k = 1; fresh && k <= shapes::kRungs; ++k) {
+          scene::Encoder e("palladion.rays.rung.v1");
+          e.hash(draw.mesh).u32(k);
+          out->structures.push_back({std::uint32_t(out->parts.size()), 0});
+          out->parts.push_back({.draw = i, .meshes = e.done(), .mesh = true, .opaque = true, .rung = std::uint8_t(k)});
+        }
+      }
       const std::uint32_t work = std::uint32_t(std::ranges::find(out->works, c.places->hash, [](const auto& w) { return w->hash; }) - out->works.begin());
       if (work == out->works.size()) out->works.push_back(c.places);
       const auto step = [&](std::uint32_t m, std::size_t of) { return std::min<std::uint32_t>(of > 1 ? moment_step(m, steps, moments) : 0, std::uint32_t(of) - 1); };
-      const auto shows = [&](std::uint32_t m) { return std::array{step(m, l.steps), step(m, draw.model.size()), step(m, c.below.size()), moment_step(m, of_leaves, moments)}; };
+      // Of a frame of two moments, where a copy is follows from where it is at both: with all that it stands in, as that of a thing alone.
+      // What changes its shape stands at the nearer one, in the shape that it has there (Places), where the light on it is asked for.
+      const bool between = choice.between && of_leaves < 2 && std::max({std::size_t(l.steps), draw.model.size(), c.below.size()}) == 2;
+      const auto part = [&](std::uint32_t m) { return m * moments / kMoments; };
+      const auto shows = [&](std::uint32_t m) {
+        return between ? std::array{part(m), 0u, 0u, 0u} : std::array{step(m, l.steps), step(m, draw.model.size()), step(m, c.below.size()), moment_step(m, of_leaves, moments)};
+      };
       for (std::uint32_t m = 0; m < kMoments;) {
         const auto now = shows(m);
         std::uint32_t mask = 0;
         for (; m < kMoments && shows(m) == now; ++m) mask |= 1u << m;
         CopiesOf p{};
-        rows_of(seen_from(draw.model.at(now[1]), origin), p.space);
-        rows_of(c.below.at(now[2]), p.below);
-        if (l.matrices_of(now[0]) + l.rows * rows::kMatrixWords > ~0u || l.which_of(now[0]) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
-        p.matrices = std::uint32_t(l.matrices_of(now[0])), p.which = std::uint32_t(l.which_of(now[0]));
+        if (l.matrices_of(l.steps - 1) + l.rows * rows::kMatrixWords > ~0u || l.which_of(l.steps - 1) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
+        const auto put = [&](const std::array<std::uint32_t, 3>& at, float (&space)[12], std::uint32_t& matrices, std::uint32_t& which, float (&below)[12]) {
+          rows_of(seen_from(draw.model.at(at[1]), origin), space), rows_of(c.below.at(at[2]), below);
+          matrices = std::uint32_t(l.matrices_of(at[0])), which = std::uint32_t(l.which_of(at[0]));
+        };
+        p.alone = !between;
+        if (between) {
+          const auto all = [&](std::uint32_t step) {
+            return std::array{std::min<std::uint32_t>(step, l.steps - 1), std::min<std::uint32_t>(step, std::uint32_t(draw.model.size()) - 1), std::min<std::uint32_t>(step, std::uint32_t(c.below.size()) - 1)};
+          };
+          const double at = (2 * now[0] + 1) * 8. / moments;  // sixteenths of the shutter, of which the two steps are the 4th and the 12th
+          const std::uint32_t nearer = at >= 8;
+          put(all(nearer), p.space, p.matrices, p.which, p.below), put(all(1 - nearer), p.other_space, p.other, p.other_which, p.other_below);
+          p.gone = float((at - 4) / 8);
+        } else {
+          put({now[0], now[1], now[2]}, p.space, p.matrices, p.which, p.below);
+        }
         p.rows = l.rows, p.child = c.child, p.work = work;
-        p.index = i | mask << 24, p.forms = forms ? std::uint32_t(forms->first) : 0, p.apart = forms ? std::uint32_t(at.size()) : 0;
+        p.index = i | mask << 24, p.forms = forms ? std::uint32_t(forms->first) : 0, p.apart = forms && forms->forms ? std::uint32_t(at.size()) : 0, p.coarser = first_rung;
         p.what = (first + (mesh ? 0 : std::uint32_t(std::ranges::find(at, now[3]) - at.begin()))) | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
         out->copies.push_back(p);
       }
@@ -526,7 +558,7 @@ void register_kinds(Registry& r) {
 }
 
 NodeRef add_layout(GraphBuilder& b, const Field& f) {
-  return b.add(kFieldLayout, {Value::of(f.layout)}, {{Input::of(b.add(rows::kKind, {Value::of(f.rows)}))}});
+  return b.add(kFieldLayout, {Value::of(f.layout)}, {{Input::of(rows::add(b, *f.rows))}});
 }
 
 NodeRef add_scene(GraphBuilder& b, const Casters& c) {
@@ -546,7 +578,7 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
       if (!f->rigid) {
         points.push_back(Input::of(b.add(shapes::kKind, {Value::of(p.rests.front())})));
         now.push_back(evaluated.at(p.evaluated));
-        if (f->posed.forms > 1) forms = forms_table(b, *c.description->scene3);
+        if (f->posed.forms > 1) forms = copy_words(b, *c.description);
       }
       const Input rest = build(f->layout, 1, std::move(points), {}, {});
       parts.push_back(f->changes() ? build(f->hash, c.moments, std::move(now), std::move(forms), {rest}) : rest);
@@ -575,8 +607,8 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
     }
   }
   std::vector<Input> rows;
-  for (const auto& w : c.works) rows.push_back(Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
-  return b.add(kSceneRays, {Value::of(c.key), Value::u32(c.instances)}, {std::move(parts), std::move(rows), c.formed ? forms_table(b, *c.description->scene3) : std::vector<Input>{}});
+  for (const auto& w : c.works) rows.push_back(Input::of(rows::add(b, *w)));
+  return b.add(kSceneRays, {Value::of(c.key), Value::u32(c.instances)}, {std::move(parts), std::move(rows), c.formed ? copy_words(b, *c.description) : std::vector<Input>{}});
 }
 
 Scenes Scenes::of(const std::shared_ptr<const scene::FrameDescription>& d, std::uint32_t steps, Casters::Choice choice) {
@@ -613,6 +645,11 @@ FrameData::FrameData(std::vector<std::shared_ptr<const Casters>> s, std::shared_
       if (!p.mesh) continue;
       auto& of = meshes_[p.meshes];
       for (std::uint32_t k = std::uint32_t(of.size()); k <= p.more.size(); ++k) of.push_back(mesh(p.draw_of(k)));
+      if (p.rung) {
+        const shapes::Rung& r = of[0].rungs[p.rung - 1u];
+        if (r.count) of[0].first = r.first, of[0].index_count = r.count;
+        else of[0].index_count = 3;  // no copy is drawn so, but it has a place among the structures
+      }
     }
   }
   for (std::uint32_t p = 0; !posed_.empty() && residents && p < residents->size(); ++p)

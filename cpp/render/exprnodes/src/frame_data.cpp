@@ -13,7 +13,7 @@ std::array<std::uint32_t, expr::abi::kJobWords> job_record(const scene::Kernel& 
   const auto at = [&](std::uint64_t region) { return std::uint32_t((offset + region) / 4); };
   std::array<std::uint32_t, abi::kJobWords> job{};
   job[abi::kJobCount] = l.count;
-  job[abi::kJobMode] = abi::kModeGrid;
+  job[abi::kJobMode] = abi::kModeGrid | (l.shares_indices() ? l.steps << abi::kModeSteps : 0);
   job[abi::kJobGridU] = k.u_samples;
   job[abi::kJobGridV] = k.v_samples;
   job[abi::kJobU0] = std::bit_cast<std::uint32_t>(k.domain[0]);

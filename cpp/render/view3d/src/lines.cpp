@@ -369,7 +369,7 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
 
 NodeRef add_lines(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, U margin, bool whole) {
   std::vector<graph::Input> rows;
-  for (const auto& w : ViewLines::of(d, width, height, margin, whole)->works) rows.push_back(graph::Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
+  for (const auto& w : ViewLines::of(d, width, height, margin, whole)->works) rows.push_back(graph::Input::of(rows::add(b, *w)));
   return b.add(kLines, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(width), Value::u32(height), Value::u32(margin), Value::u32(whole)}, {rows});
 }
 

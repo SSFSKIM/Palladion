@@ -84,7 +84,12 @@ class Copy:
             if copies.rows.lies_on:  # its rows say where in the scene
                 return point(at)
         world = [[node.read_world(4 * k + j, captured=copies._vs.captured) for k in range(4)] for j in range(3)]
-        return point(mapped(world, [*at, 0.0][:3]))
+        at = mapped(world, [*at, 0.0][:3])
+        if (how := copies.__dict__.get("_rides")) is not None:
+            from palladion.water.riding import carried
+
+            at = carried(copies._real, how, list(at), world, copies.rows[self._number].size if "size" in copies.rows.columns() else None)
+        return point(at)
 
     def __iter__(self):  # taken where a point is: `label.next_to(field[17])`
         return iter(self.get_center())
@@ -148,17 +153,24 @@ _THIN_FROM = 256  # rows: of fewer each is somebody's
 _COVERS = 0.5
 
 
-def _thick(things: list, rows: Rows) -> bool:
-    """Whether the copies stand so close that together they cover what they are on, as fur, grass, leaves and crowds do: then far ones
-    may be drawn fewer and larger (package.fbs Copies.thins). Of stars, birds and what else stands apart each stays itself."""
+def _sides(things: list, rows: Rows) -> list | None:
+    """How long each of `things` is along its three axes, the shortest first; None where they are few, drawings, or follow a value."""
     if len(rows) < _THIN_FROM or any(not m._stands_in_space() for m in things):
+        return None
+    try:
+        return [sorted(float(m.length_over_dim(k)) for k in range(3)) for m in things]
+    except (TypeError, ValueError):  # it follows a value
+        return None
+
+
+def stand_close(sides: list | None, rows: Rows) -> bool:
+    """Whether the copies stand so close that together they cover what they are on, as fur, grass, leaves and crowds do: then far ones
+    may be drawn fewer and larger (package.fbs Copies.thins). Of stars, birds and what else stands apart each stays itself.
+    `sides`: `_sides` of what is copied."""
+    if sides is None:
         return False
     names = [c.name for c in rows.table.columns]
     sized = "size on it" if "size on it" in names else "size" if "size" in names and not rows.lies_on else None
-    try:
-        sides = [sorted(float(m.length_over_dim(k)) for k in range(3)) for m in things]
-    except (TypeError, ValueError):  # it follows a value
-        return False
     size = rows_as_it_starts(rows.table, [sized])[0] if sized is not None else np.ones((1, 1))
     place = rows.stood if rows.lies_on else rows.table.columns[names.index("place")].values if "place" in names else None
     if place is None and "place" in names:
@@ -271,7 +283,8 @@ class Copies(Owner):
         if rows.lies_on:  # they go by the thing, whatever is done to them (`strewn.stand`)
             node.by |= {w: rows._by_name(w) for w in ("place", "turn", "size")}
             node.lies_on = rows.lies_on
-        node.thins = _thick(things, rows)
+        node.sides = _sides(things, rows)
+        node.thins = self._stands and stand_close(node.sides, rows)
         super().__init__(node, *(m if m.node is not None and not isinstance(m, Collection) else _One(Group(type_name="Thing"), m) for m in things))
 
     def _each(self, thing, made, things: list) -> list:
@@ -320,6 +333,18 @@ class Copies(Owner):
 
     _FOLLOWS = ("rows",)
     _spread = _of_points = False
+    _stands = True  # whether where they stand is known as they are made (flow/settle.py says so of what flows)
+    _inside = None  # by what is copied, the points that a call of `_across` has met
+
+    def _across(self) -> float:
+        """How wide what is copied is, along x or y, in the space where the rows stand."""
+        self._inside = []
+        try:
+            super()._drawn_groups(False, True)
+            ends = [[a[:, k] for a, off in groups if len(a) and a.dtype != object and off[k] is None] for groups in self._inside for k in (0, 1)]
+            return max((float(max(a.max() for a in e) - min(a.min() for a in e)) for e in ends if e), default=0.0)
+        finally:
+            self._inside = None
 
     def _drawn_groups(self, anchors: bool, placed: bool = False) -> list:
         """What all copies reach: each thing's box, once for every row that has it."""
@@ -332,6 +357,9 @@ class Copies(Owner):
             self._spread = False
 
     def _member_groups(self, member, groups: list) -> list:
+        if self._inside is not None:
+            self._inside.append(groups)
+            return []
         return super()._member_groups(member, self._everywhere(member, groups) if self._spread else groups)
 
     def _everywhere(self, member, groups: list) -> list:

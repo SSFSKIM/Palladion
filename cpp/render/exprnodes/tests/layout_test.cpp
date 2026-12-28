@@ -21,20 +21,21 @@ TEST(ExprLayout, EveryRegionBeginsWhereTheOneBeforeItEndsAndHoldsItsRecords) {
           region(&StreamsLayout::draw_offset, std::uint64_t(u) * v * 24);
           if (d) region(&StreamsLayout::derivative_offset, std::uint64_t(u) * v * 24);
           region(&StreamsLayout::flags_offset, std::uint64_t(u) * v * 4);
-          region(&StreamsLayout::index_offset, std::uint64_t(u - 1) * (v - 1) * 24);
+          for (std::uint32_t s = 0; s < steps; ++s) EXPECT_EQ(l.index_offset(s), at) << "one for every step";
+          at += std::uint64_t(u - 1) * (v - 1) * 24;
           region(&StreamsLayout::seam_offset, (u + v + 63) / 64 * 4);
           EXPECT_EQ(l.bytes(), at);
         }
 }
 
-// Production's form has no derivative stream: A for every step, then F, I and S, each for every step.
+// Production's form has no derivative stream: A for every step, then F, I and S, each for every step but the triangles, which are there once.
 TEST(ExprLayout, ProductionRegionsAreAThenFThenIThenS) {
   const StreamsLayout l = streams_layout(10, 7, 3);
   EXPECT_FALSE(l.derivatives);
   EXPECT_EQ(l.draw_offset(0), 0u);
   EXPECT_EQ(l.flags_offset(0), 3u * 70 * 24);
   EXPECT_EQ(l.index_offset(0), l.flags_offset(0) + 3u * 70 * 4);
-  EXPECT_EQ(l.seam_offset(0), l.index_offset(0) + 3u * 54 * 24);
+  EXPECT_EQ(l.seam_offset(0), l.index_offset(0) + 54u * 24);
   EXPECT_EQ(l.bytes(), l.seam_offset(0) + 3u * 1 * 4);
 }
 
@@ -78,7 +79,8 @@ TEST(ExprLayout, TheSidesOfAFoldLieBehindTheSurfacesOwnCorners) {
     EXPECT_LE(l.draw_offset(2) + 24ull * l.reach(), l.draw_bytes());
     EXPECT_EQ(l.flags_offset(0), (1 + sides) * 3ull * 70 * 24);
     EXPECT_EQ(l.index_offset(0), (1 + sides) * 3ull * 70 * 28);
-    EXPECT_EQ(l.bytes(), plain.bytes() + sides * 3ull * 70 * 28);
+    EXPECT_EQ(l.index_offset(2), l.index_offset(0) + (folds ? 2ull * 54 * 24 : 0));  // each step has its own folds
+    EXPECT_EQ(l.bytes(), plain.bytes() + sides * 3ull * 70 * 28 + (folds ? 2ull * 54 * 24 : 0));
   }
 }
 

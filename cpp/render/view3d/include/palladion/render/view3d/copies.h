@@ -49,7 +49,7 @@ struct Copies {
   }
 
   /// What copied.slang reads the places by: those of a view at step `now`, and at up to eight others.
-  abi::CopiedPlaces seen_at(std::uint32_t now, std::span<const std::uint32_t> then) const;
+  abi::CopiedPlaces seen_at(std::uint32_t now, std::span<const std::uint32_t> then, bool between = false) const;
 
   std::shared_ptr<const FrameData> view;
   std::uint32_t margin = 0, steps = 1;
@@ -59,7 +59,8 @@ struct Copies {
     std::uint32_t work;   // whose rows
     std::uint32_t values = UINT32_MAX;  // of which work the parts of its look are that each copy has its own of
     std::uint32_t boxes = UINT32_MAX, box = 0;  // of what is posed for the frame: which of the inputs has its forms' boxes, and which box there is the first one's
-    std::uint64_t forms_from = 0;               // where it has several forms, the first of its words in the frame's table of them
+    std::uint64_t forms_from = 0;               // where its copies have words of their own (shapes/form.h), the first of them
+    bool worded = false;
   };
   std::vector<Draw> draws;  // by kind and then as in the scene
   abi::CopyHead head;

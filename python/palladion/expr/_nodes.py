@@ -287,6 +287,37 @@ def packed(rows: list, width: int):
     return bytearray(array.array("q" if ints else "d", values).tobytes()), ints, in_rows
 
 
+def trig(x: float, cosine: bool, library) -> float:
+    """cpp/eval's trig.h, operation for operation. Changing this file also invalidates
+    a compiled node module built with an earlier value rule."""
+    x = float(x)
+    if not abs(x) <= 2.0**20:
+        return library(x)
+    far = 1.5 * 2.0**52
+    q = (x * 6.36619772367581382433e-01 + far) - far
+    r0 = x - q * 1.57079632673412561417e+00
+    w0 = q * 6.07710050630396597660e-11
+    r = r0 - w0
+    w = q * 2.02226624879595063154e-21 - ((r0 - r) - w0)
+    y = r - w
+    tail = (r - y) - w
+    z = y * y
+    quarter = (int(q) + cosine) % 4
+    if quarter % 2:
+        zz = z * z
+        e = (z * (4.16666666666666019037e-02 + z * (-1.38888888888741095749e-03 + z * 2.48015872894767294178e-05)) +
+             zz * zz * (-2.75573143513906633035e-07 + z * (2.08757232129817482790e-09 + z * -1.13596475577881948265e-11)))
+        half = 0.5 * z
+        near = 1.0 - half
+        value = near + (((1.0 - near) - half) + (z * e - y * tail))
+    else:
+        v = z * y
+        p = (8.33333333332248946124e-03 + z * (-1.98412698298579493134e-04 +
+             z * (2.75573137070700676789e-06 + z * (-2.50507602534068634195e-08 + z * 1.58969099521155010221e-10))))
+        value = y - ((z * (0.5 * tail - v * p) - tail) - v * -1.66666666666666324348e-01)
+    return -value if quarter >= 2 else value
+
+
 def evaluated(values: list, other) -> list | None:
     """Each of `values` as a float: a number as itself, an expression that reads nothing by its operations' rules
     (`palladion.expr._EVAL`), `other(e)` giving the value of one this module does not work out. None where one is an

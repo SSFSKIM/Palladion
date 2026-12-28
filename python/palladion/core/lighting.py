@@ -814,6 +814,10 @@ def rows_as_it_starts(table, names, most: int = 1024) -> list[np.ndarray | None]
         if table.columns[at].values is not None:
             out.append(np.asarray(table.columns[at].values)[some[there]].astype(float))
             continue
+        known = [table.begins.of(at, k) for k in range(table.columns[at].width)] if table.begins is not None else [None]
+        if all(k is not None for k in known):
+            out.append(np.stack(known, 1)[some[there]])
+            continue
         try:
             for k in range(table.columns[at].width if table.columns[at].formula is not None else 0):
                 many.tell(at, k)

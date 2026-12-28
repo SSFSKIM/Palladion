@@ -91,7 +91,7 @@ inline constexpr char kSheetRays[] = "engine.sheet_rays";
 inline constexpr char kPosedRays[] = "engine.posed_rays";
 inline constexpr char kRestRays[] = "engine.rest_rays";
 inline constexpr char kFieldLayout[] = "engine.field_layout";
-inline constexpr char kFieldForm[] = "rays.field.v1";  // matrices, optional visibility masks, indices (Field)
+inline constexpr char kFieldForm[] = "rays.field.v1";  // matrices, optional row numbers and visibility masks, indices (Field)
 inline constexpr char kFieldRays[] = "engine.field_rays";
 inline constexpr char kSceneRays[] = "engine.scene_rays";
 inline constexpr char kPartForm[] = "rays.parts.v1";    // bottom-level structures, one after another
@@ -139,8 +139,17 @@ struct CopiesOf {
   std::uint32_t work;             // of Casters::works
   std::uint32_t forms;            // of a mesh with several forms, where in the frame's table (shapes/form.h) its rows' begin
   std::uint32_t apart;            // the structures from one form's to the next one's; 0: it has one
+  std::uint32_t coarser;          // where its words may say that a copy is coarser than its mesh, the structure of the first such one; else 0
+  // Of a frame of two moments (Choice::between), those are of the nearer step, and these of the other one; with how much of the way
+  // from the first to the last has gone by, under 0 before that and over 1 after it. A row that both show is there as scene::Between
+  // has it, and one that the nearer one alone shows stays (view3d/between.slang).
+  std::uint32_t alone;            // 1: nothing of it is in between
+  std::uint32_t other, other_which;
+  float gone;
+  std::uint32_t pad;
+  float other_space[12], other_below[12];
 };
-static_assert(sizeof(CopiesOf) == 136);
+static_assert(sizeof(CopiesOf) == 256);
 
 /// A formula surface's points in the product that has them.
 struct Sheet {
@@ -169,7 +178,8 @@ struct Posed {
 /// (including the draw's own transform inside the copied group). A hidden row has zero axes.
 struct Field {
   ir::Hash layout{}, hash{};  // what makes the layout, and what else the refits ask for
-  ir::Hash mesh{}, rows{};
+  ir::Hash mesh{};
+  std::shared_ptr<const eval::RowWork> rows;
   float below[12]{};
   std::uint32_t count = 0, child = 0, vertices = 0, triangles = 0, forms = 0;  // forms: first word, if any
   bool rigid = false;
@@ -197,6 +207,7 @@ struct Casters {
     bool mesh = true;             // else one of those two, by which list is not empty
     bool opaque = true;
     std::shared_ptr<const Field> field{};
+    std::uint8_t rung = 0;        // of a mesh: all of it, or which of its coarser lists (shapes/coarser.h), from 1 on
     std::uint32_t structures = 1;  // of a mesh with several forms, form after form
     std::uint32_t node = 0, before = 0;  // which of `nodes` builds them, and how many of others lie in its product first
     std::uint32_t draw_of(std::uint32_t geometry) const { return geometry ? more.at(geometry - 1) : draw; }
@@ -277,6 +288,7 @@ struct Scenes {
 struct FrameData final {
   struct Mesh : view3d::PackedMesh {
     std::uint32_t place = 0;  // in `residents`
+    std::uint32_t first = 0;  // of its indices, where a coarser list of them begins
   };
   /// `mesh` gives a mesh draw's by the draw's index (view3d::FrameData::mesh).
   FrameData(std::vector<std::shared_ptr<const Casters>>, std::shared_ptr<const loop::ResidentSet> residents,

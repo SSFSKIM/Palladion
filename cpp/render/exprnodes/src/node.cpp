@@ -271,26 +271,9 @@ void record(RecordContext& c, const Impl& im) {
     throw std::logic_error("engine.expr_surface: a chunk [" + std::to_string(begin) + ", " + std::to_string(end) +
                            ") outside its pass's extent " + std::to_string(whole));
   const bool textured = pass == Pass::Evaluate && !g->textures.empty();
-  std::span<const std::uint64_t> held;  // the handles of the samples that the package holds
-  const package::FrameData* const shaders = textured ? regions::FrameContext::from(c.frame).producers.shaders.get() : nullptr;
-  if (textured && !shaders) throw std::logic_error("engine.expr_surface: surfaces that read fields, in a frame without them (package::FrameData)");
-  if (textured && std::ranges::any_of(g->textures, [](const auto& t) { return t.sample != nullptr; })) {
-    held = shaders->residents()->pin(c);
-    if (held.size() != shaders->residents()->size()) return;  // refused
-  }
-  gpu::PassEncoder* e = c.open();
-  if (!e) return;
   std::uint64_t textures = 0;
-  if (textured) {
-    const TableRow row = c.table(*e);
-    if (row.bytes.empty()) return;  // the recording has stopped
-    textures = row.address;
-    for (std::size_t k = 0; k < g->textures.size(); ++k) {
-      const scene::FrameTexture& t = g->textures[k];
-      const std::uint64_t handle = t.sample ? held[shaders->place(*t.sample)] : e->handle(c.uses[3 + std::size_t(std::ranges::find(g->made, t.field->hash) - g->made.begin())].at(0));
-      std::memcpy(row.bytes.data() + 8 * k, &handle, 8);
-    }
-  }
+  gpu::PassEncoder* e = textured ? open_fields(c, g->textures, g->made, textures) : c.open();
+  if (!e) return;
   // What the evaluators take `uv` from: the places of a surface that is cut by the picture, the points of a mesh that bends.
   const std::uint64_t in = e->address(c.uses[0][0]), out = e->address(c.uses[product][0]), uv = im.patches && axis == 0 ? e->address(c.uses[2][0]) : im.bends ? e->address(c.uses[1][0]) : in;
   const std::uint64_t rows = im.forms ? e->address(c.uses[2][0]) : in;
@@ -365,6 +348,27 @@ Implementation make(const Impl& im, const char* id, const char* group, const std
 }
 
 }  // namespace
+
+gpu::PassEncoder* open_fields(graph::RecordContext& c, std::span<const scene::FrameTexture> all, std::span<const ir::Hash> made, std::uint64_t& address) {
+  std::span<const std::uint64_t> held;  // the handles of the samples that the package holds
+  const package::FrameData* const shaders = regions::FrameContext::from(c.frame).producers.shaders.get();
+  if (!shaders) throw std::logic_error("expressions that read fields, in a frame without them (package::FrameData)");
+  if (std::ranges::any_of(all, [](const auto& t) { return t.sample != nullptr; })) {
+    held = shaders->residents()->pin(c);
+    if (held.size() != shaders->residents()->size()) return nullptr;  // refused
+  }
+  gpu::PassEncoder* e = c.open();
+  if (!e) return nullptr;
+  const TableRow row = c.table(*e);
+  if (row.bytes.empty()) return nullptr;  // the recording has stopped
+  address = row.address;
+  for (std::size_t k = 0; k < all.size(); ++k) {
+    const scene::FrameTexture& t = all[k];
+    const std::uint64_t handle = t.sample ? held[shaders->place(*t.sample)] : e->handle(c.uses[3 + std::size_t(std::ranges::find(made, t.field->hash) - made.begin())].at(0));
+    std::memcpy(row.bytes.data() + 8 * k, &handle, 8);
+  }
+  return e;
+}
 
 void register_tape(Registry& r, const Options& o) {
   ensure_streams_form(r), shapes::ensure_form(r);

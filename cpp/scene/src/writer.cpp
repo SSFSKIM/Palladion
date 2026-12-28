@@ -452,7 +452,11 @@ eval::Mat4 Writer::below(const Scene& sc, std::uint32_t i, std::uint32_t above) 
   return m;
 }
 
-void Writer::step(eval::RowWorking& rows, const Scene& sc, std::uint32_t i) const { rows.step(rows_at(sc, i)); }
+void Writer::step(WorkingRows& rows, const Scene& sc, std::uint32_t i) const {
+  if (!rows.reads_fields()) return rows.step(rows_at(sc, i));
+  rows.take(rows_at(sc, i), *o_.shaders, [&](std::uint32_t n, S::PropertyId id, std::uint32_t x) { return sc.node(n)[id][x]; },
+            [&](std::uint32_t f) { return view_of(f); });
+}
 
 eval::RowTables::Instant Writer::rows_at(const Scene& sc, std::uint32_t user) const {
   const Scene its = e_.seen_by(sc, user);
@@ -463,8 +467,8 @@ Writer::Rows3 Writer::rows3(const Scene& sc, std::uint32_t copies) const {
   const eval::NodePrep::CopiesPrep& c = *prep(copies).copies;
   Rows3 out{copies, {e_.rows, c.places}, nullptr};
   if (c.looks) {
-    eval::RowWorking looks(e_.rows, c.looks);
-    looks.step(rows_at(sc, copies));
+    WorkingRows looks(e_.rows, c.looks);
+    step(looks, sc, copies);
     out.looks = std::make_shared<const eval::RowWork>(looks.done());
   }
   return out;
@@ -474,7 +478,8 @@ std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const
   const eval::NodePrep::CopiesPrep& c = *prep(rows.node).copies;
   auto out = std::make_shared<Copied>();
   out->child = prep(i).child, out->thins = c.thins;
-  if (const auto* m = prep(i).mesh; m && m->indices()) {
+  if (const auto& p = prep(i); p.geometry.kind == eval::NodeGeometry::Kind::Mesh && p.mesh && p.mesh->indices()) {
+    const auto* m = p.mesh;
     out->triangles = m->indices()->size() / 3;
     out->vertices = m->normals() && m->normals()->size() ? m->positions()->size() / 3 : m->indices()->size();
   }
@@ -670,7 +675,7 @@ void Writer::kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& 
   const eval::KernelInfo& kernel = prep(i).shape ? prep(i).bend_kernel : prep(i).kernel;
   for (double v : eval::leaf_values(kernel, its.time, its.reads, &tables)) params.push_back(f32(v));
   if (!kernel.fields.empty())
-    surface_fields_at(*o_.shaders, i, kernel, tables, [&](std::uint32_t n, S::PropertyId id, std::uint32_t x) { return sc.node(n)[id][x]; }, textures, [&](std::uint32_t f) { return view_of(f); });
+    surface_fields_at(*o_.shaders, kernel, tables, [&](std::uint32_t n, S::PropertyId id, std::uint32_t x) { return sc.node(n)[id][x]; }, textures, [&](std::uint32_t f) { return view_of(f); });
 }
 
 /// One step's leaves where they are the same at every one.
@@ -771,7 +776,7 @@ void Writer::sections_at(const Scene& sc, std::size_t moment) {
     if (prep(s.node).bend) kernel_slice(sc, s.node, s.bend, none);
     if (s.told) s.told->step(rows_at(sc, std::uint32_t(prep(s.node).copied)));
   }
-  for (Rows3& r : rows3_) r.places.step(rows_at(sc, r.node));
+  for (Rows3& r : rows3_) step(r.places, sc, r.node);
   for (Marks3& m : marks3_) lay_marks(sc, m);
   for (Copied3& c : copied3_) c.below.push_back(mat4f(below(sc, c.node, rows3_[c.rows].node)));
   for (Placed& p : cards3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
@@ -4018,7 +4023,7 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
         auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
         if (at == rows.end()) {
           at = rows.insert(at, {rows3(sc, std::uint32_t(over)), nullptr});
-          at->first.places.step(rows_at(sc, std::uint32_t(over)));
+          step(at->first.places, sc, std::uint32_t(over));
           at->second = std::make_shared<const eval::RowWork>(at->first.places.done());
         }
         auto c = copied(i, at->first);
@@ -4142,6 +4147,7 @@ void Writer::tier1_opening(const Scene& s0) {
   }
   if (!light_) light_.emplace(e_, o_.lights, ctx_.all_light);
   light_->open([&](std::uint32_t i) -> const EvaluatedNode& { return node(s0, i); });
+  light_->within(times_.front(), times_.back());
 }
 
 std::uint32_t Writer::rows_over(const Scene& s0, std::uint32_t i) {
@@ -4315,7 +4321,10 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     Kernel& to = runs3_[kd.run].draws[kd.draw].kernel;
     const std::size_t reads = to.texture_count;
     for (std::size_t s = 1; s < m && held; ++s)
-      for (std::size_t t = 0; t < reads && held; ++t) held = texture_hash(kd.textures[s * reads + t]) == texture_hash(kd.textures[t]);
+      for (std::size_t t = 0; t < reads && held; ++t) {
+        const FrameTexture& next = kd.textures[s * reads + t];
+        held = (!next.maker() || next.maker()->finite) && texture_hash(next) == texture_hash(kd.textures[t]);
+      }
     if (held) params.resize(leaves), kd.textures.resize(reads);
     to.params = std::move(params), to.textures = std::move(kd.textures);
   }
@@ -4671,7 +4680,7 @@ std::optional<Lines> Writer::lines(const Scene& s0, std::uint32_t i) {
   l.most_smear = said.most_smear, l.blur = f32(clamp01(n[P::MotionBlur][0]));
   l.entity = p.entity;
   if (said.looks) {
-    eval::RowWorking looks(e_.rows, said.looks);
+    WorkingRows looks(e_.rows, said.looks);
     step(looks, s0, i);
     l.looks = std::make_shared<const eval::RowWork>(looks.done());
   }

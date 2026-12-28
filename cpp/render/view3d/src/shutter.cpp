@@ -54,6 +54,8 @@ struct ShapeCopiesPush {
   U first, bits;
   float scale;
   U under;
+  float ahead;  // ShapePush's
+  U none = 0;
   Address nearest = 0, given = 0;
 };
 static_assert(sizeof(ShapeCopiesPush) == shaders::push::view_shape_copies::g::size);
@@ -1354,7 +1356,7 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, gpu::Pipeline* cop
     const Address at = e->address(product);
     ShapeCopiesPush push{e->address(c.uses[2][0]) + s.motions[view].size() * sizeof(DrawMotion) + Address(moving - s.changing.begin()) * sizeof(DrawEnds),
                          at + 4 * Address(all.head.chunks_at), row.address, at + all.places_of(p.step), at + all.places_of(p.from), at + all.places_of(p.to),
-                         0, all.head.bits, p.scale, under, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
+                         0, all.head.bits, p.scale, under, steps == 2 ? .5f : 0.f, 0, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
     using Kind = DrawList::Copied::Kind;
     for (const Kind kind : {Kind::Opaque, Kind::Holes, Kind::Fading, Kind::Glass}) {
       if ((kind >= Kind::Fading) != translucent || all.head.first_unit[U(kind)] == all.head.first_unit[U(kind) + 1]) continue;

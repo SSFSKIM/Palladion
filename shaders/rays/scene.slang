@@ -10,6 +10,7 @@
 //              refitted from in every frame.
 import palladion.gpu.rays;
 import palladion.gpu.push;
+#include "../view3d/between.slang"
 
 struct PlacePush {
     uint* placed;          // 14 words each: rows of the transform; index and mask; structure and flags
@@ -37,6 +38,12 @@ struct CopiesOf {
     uint index, what;            // a placed one's last two words
     uint work;
     uint forms, apart;           // where in the push's its rows' begin; and the structures from form to form, 0: there is one
+    uint coarser;                // the structure of the mesh's first coarser list, 0: every copy has all of its triangles
+    uint alone;                  // 1: it is at the one step
+    uint other, otherWhich;      // the same words of the other of two steps
+    float gone;                  // how much of the way from the first of the two to the last has gone by
+    uint pad;
+    float otherSpace[12], otherBelow[12];
 };
 struct CopiesPush {
     CopiesOf* of;
@@ -81,6 +88,23 @@ bool thick(inout Matrix m) {
     return true;
 }
 
+Stand standOf(Matrix m) {
+    Stand o;
+    o.x = float3(m[0], m[4], m[8]), o.y = float3(m[1], m[5], m[9]), o.z = float3(m[2], m[6], m[10]), o.at = float3(m[3], m[7], m[11]);
+    return o;
+}
+Matrix rowsOf(Stand p) {
+    Matrix o;
+    for (uint r = 0; r < 3; ++r) o[4 * r] = p.x[r], o[4 * r + 1] = p.y[r], o[4 * r + 2] = p.z[r], o[4 * r + 3] = p.at[r];
+    return o;
+}
+// Where a row of a table puts a mesh, by the words of its matrix.
+Matrix placeOf(float space[12], uint words, float below[12]) {
+    Matrix m;
+    for (uint k = 0; k < 12; ++k) m[k] = asfloat(gCopies.rows[words + k]);
+    return through(through(space, m), below);
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csCopies(uint3 id: SV_DispatchThreadID) {
@@ -90,12 +114,18 @@ void csCopies(uint3 id: SV_DispatchThreadID) {
     uint at = 0;
     while (at + 1 < gCopies.count && gCopies.of[at].child != shown) ++at;
     const CopiesOf of = gCopies.of[at];
-    const uint form = of.apart == 0u ? 0u : gCopies.forms[of.forms + row] & 0x0FFFFFFFu;
-    const uint64_t structure = gCopies.structures[(of.what & 0xFFFFFFu) + form * of.apart];
+    const uint said = (of.apart | of.coarser) == 0u ? 0u : gCopies.forms[of.forms + row];
+    const uint64_t structure = gCopies.structures[said >> 28 != 0u && of.coarser != 0u ? of.coarser + (said >> 28) - 1u : (of.what & 0xFFFFFFu) + (said & 0x0FFFFFFFu) * of.apart];
     if (shown == of.child) {
-        Matrix m;
-        for (uint k = 0; k < 12; ++k) m[k] = asfloat(gCopies.rows[of.matrices + 12 * row + k]);
-        m = through(through(of.space, m), of.below);
+        Matrix m = placeOf(of.space, of.matrices + 12 * row, of.below);
+        if (of.alone == 0u && gCopies.rows[of.otherWhich + row] == shown)
+        {
+            const Stand near = standOf(m), far = standOf(placeOf(of.otherSpace, of.other + 12 * row, of.otherBelow));
+            Stand now;
+            if (of.gone < .5) now = standBetween(near, far, of.gone);
+            else now = standBetween(far, near, of.gone);
+            m = rowsOf(now);
+        }
         if (thick(m)) {
             uint words[12];
             for (uint k = 0; k < 12; ++k) words[k] = asuint(m[k]);

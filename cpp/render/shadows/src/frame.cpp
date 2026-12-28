@@ -239,7 +239,7 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
   if (m.copies) {
     std::uint32_t then[kMoments];
     for (std::uint32_t k = 0; k < kMoments; ++k) then[k] = rays::moment_step(k, steps);
-    const auto places = copies->seen_at(step, then);
+    const auto places = copies->seen_at(step, then, steps == 2);
     std::memcpy(to, &places, sizeof places);
   }
   return after_bytes(taken, m, chunks.size());

@@ -384,30 +384,19 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
             }
     }
   if (!check.ok()) return false;
-  // What the GPU works out for every row has no form for a field yet, however far back it is read. What is
-  // copied in 2D is worked out on the processor, which has.
+  // A bend that reads a field by the row has none for it yet, however far back it is read.
   for (std::uint32_t i = 0; i < count; ++i) {
-    std::uint32_t table = kNone;
-    std::vector<std::vector<std::uint32_t>> roots;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> columns;
     if (const S::Copies* c = nodes->Get(i)->kind_as_Copies()) {
-      table = c->table();
+      const std::uint32_t table = c->table();
       const std::uint32_t most = flat[i] ? kMostFlatCopies : marks[i] ? kMostMarks : kMostCopies;
       if (nodes->Get(table)->kind_as_Table()->rows() > most)
         refuse(ir::code("NOT_DRAWN_YET"), i, "copies something for " + std::to_string(nodes->Get(table)->kind_as_Table()->rows()) +
                                                  " rows, and at most " + std::to_string(most) + " are drawn yet" + (flat[i] ? " in 2D" : marks[i] ? " of what is painted onto things" : ""));
-      if (flat[i]) continue;
-      for (std::uint32_t x : {c->place(), c->turn(), c->size(), c->shown(), c->which()})
-        if (x != kNone) columns.push_back({table, x});
     }
-    for (const auto& [node, property] : own)
-      if (node == i && !flat[std::size_t(over[i])])
-        for (const S::Property* p : *nodes->Get(i)->properties())
-          if (const S::ExprRef* e = p->value_as_ExprRef(); p->id() == property && e && e->outputs()) roots.emplace_back(e->outputs()->begin(), e->outputs()->end());
-    if (check.sampled(std::move(columns), std::move(roots)))
-      refuse(ir::code("NOT_DRAWN_YET"), i, "is of copies that a formula with a sampled field places or colours, or a bend that reads one; "
-                                               "a function of one number (X.SampledTable) is drawn, and so are values worked out in the "
-                                               "script, as a column of constants or samples");
+    const S::Surface* f = over[i] < 0 ? nullptr : nodes->Get(i)->kind_as_Surface();
+    if (std::vector<std::uint32_t> values = f ? form_values(graph, *f) : std::vector<std::uint32_t>(); !values.empty() && check.reads_field(std::move(values)))
+      refuse(ir::code("NOT_DRAWN_YET"), i, "bends each copy by numbers of its row that a field says, which only the places and the looks of copies can read yet; "
+                                               "work them out in the script, as a column of constants or samples");
   }
   for (std::uint32_t k = 0; k < size_of(comp->tracks()); ++k) {
     const S::Track& t = *comp->tracks()->Get(k);
@@ -436,6 +425,11 @@ Mat4 below(const auto& nodes, std::uint32_t node, const EvaluatedScene& scene) {
 std::optional<std::uint32_t> SceneEvaluator::copied_by(std::uint32_t node) const {
   const std::int32_t over = impl_->nodes[node].copied;
   return over < 0 ? std::nullopt : std::optional(std::uint32_t(over));
+}
+
+bool SceneEvaluator::places_on_card(std::uint32_t copies) const {
+  const auto& c = impl_->nodes[copies].copies;
+  return c && c->places && c->places->plan.made;
 }
 
 std::vector<SceneEvaluator::Copy> SceneEvaluator::copies_of(std::uint32_t node, const EvaluatedScene& scene) const {

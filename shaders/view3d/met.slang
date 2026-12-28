@@ -31,6 +31,7 @@ struct OwnLook {
     uint own[4];        // of the first row, words in it: colour, metalness, roughness, glow; ~0: it is the draw's
     uint formWords;     // from one form of its mesh to the next, in words; 0: there is one
     uint forms, table;  // where in the frame's table of forms its rows' begin; and which of the products that is
+    uint lists[3];      // of its mesh's coarser lists, by a word's upper four bits, from 1 on: where among its indices; 0: there are none
 };
 // A logical layer names the same copy whether the table's rows are instances or ranges of primitives.
 // Return the address of its matrix in the field layout, or 0 on the ordinary path. For a partitioned
@@ -121,6 +122,7 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
     return o;
 }
 
+
 #ifdef MET_ROWS
 bool numbers(float3 v) { return all((asuint(v) & 0x7F800000u) != 0x7F800000u); }
 // As copies.slang makes a copy's look for the raster, and lookOf takes it.
@@ -162,7 +164,11 @@ Chunk chunkOfHit(Hit h) {
     Chunk chunk = *(Chunk*)(things + things[3u * h.draw + 1u]);
 #ifdef MET_ROWS
     const OwnLook own = *(OwnLook*)(things + things[3u * h.draw + 1u] + 8u);
-    if (own.formWords != 0u) chunk.points = own.formWords * (((uint*)MET_ROWS[own.table])[own.forms + h.instance] & 0x0FFFFFFFu);
+    if ((own.formWords | own.lists[0]) != 0u) {
+        const uint said = ((uint*)MET_ROWS[own.table])[own.forms + h.instance];
+        chunk.points = own.formWords * (said & 0x0FFFFFFFu);
+        if (said >> 28 != 0u) chunk.indices = own.lists[(said >> 28) - 1u];
+    }
 #endif
     return chunk;
 }

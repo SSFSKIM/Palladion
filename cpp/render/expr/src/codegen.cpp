@@ -466,6 +466,7 @@ void walk_rows(const Lowered& L, Walker& w, Target& T) {
   T.return_if(T.un(Un::Not, T.bin(Bin::ULt, w.row, job(kRowsCount))));
   w.u = w.v = T.un(Un::UToF, w.row);
   w.leaf_base = mul(w.step, job(kRowsLeafStride));
+  if (L.textures) w.texture_base = mul(w.step, job(abi::kJobTextureStride));
   w.scope(0);
   const std::uint32_t width = std::uint32_t(L.outputs.size());
   std::vector<V> out(width);

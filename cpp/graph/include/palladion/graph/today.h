@@ -182,6 +182,9 @@ NodeRef posed_node(GraphBuilder& b, const scene::Scene3& s, const render::shapes
 NodeRef boxes_node(GraphBuilder& b, const scene::Scene3& s, const render::shapes::Group&);
 /// And the one node that says which form each copy of the frame's has (engine.copy_forms); none where no thing has several.
 std::vector<Input> forms_table(GraphBuilder& b, const scene::Scene3& s);
+/// The one node that gives the words of all of the frame's copies that have some (render/shapes groups.h, copy_words): that one, or
+/// engine.copy_rungs, where some may be drawn coarser than their mesh.
+std::vector<Input> copy_words(GraphBuilder& b, const scene::FrameDescription& d);
 
 /// The kinds of a package's shaders (cpp/render/package registers and runs them): what one does to the whole picture from
 /// each pixel alone and from those round it, the pixels it paints a shape with, and the texture one makes, a kind for each form it
@@ -217,6 +220,10 @@ bool package_values_in_memory(const scene::ShaderCall& call, bool repeats);
 /// A call's parameters, in its kind's order: its hash, then what follows from it and the output (derived): whether its
 /// values are in memory, its passes, and whether those have sizes; and a texture's extent.
 Params package_params(const scene::ShaderCall& call, const ShaderPasses& passes);
+/// A texture the frame makes, including a field's smaller copies.
+Input made_texture(GraphBuilder& b, const scene::FrameTexture& t);
+/// The values of a table's rows (engine.rows), after whatever makes the fields that they read, each once, in the order of their first use.
+NodeRef rows_node(GraphBuilder& b, const eval::RowWork& work);
 /// The textures of a call that others make for it, in the order of its fields, one of a made field.
 std::vector<Input> made_textures(GraphBuilder& b, const scene::ShaderCall& call);
 

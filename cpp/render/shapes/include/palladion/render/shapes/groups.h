@@ -303,6 +303,34 @@ inline const FormWords* words_of(std::span<const FormWords> table, std::uint32_t
   return at != table.end() && at->draw == draw ? &*at : nullptr;
 }
 
+/// The frame's words of its copies (form.h): of each draw whose copies have several forms, or may be drawn coarser than its mesh
+/// (scene::coarsens), one for each row. Where none may (scene::has_coarser), forms_table. `forms` is null where there is one form.
+inline std::vector<FormWords> copy_words(const scene::FrameDescription& d) {
+  std::vector<FormWords> out;
+  if (!d.scene3) return out;
+  out = forms_table(*d.scene3);
+  if (!scene::has_coarser(d)) return out;
+  for (const auto& [run, first] : d.scene3->runs)
+    for (std::uint32_t k = 0; run->copied && k < run->draws.size(); ++k)
+      if (const scene::Draw3& w = run->draws[k]; scene::coarsens(w)) {
+        const auto& t = *w.copied->places;
+        out.push_back({first + k, t.tables->table(t.ask->table)->rows(), 0, nullptr});
+      }
+  std::ranges::sort(out, {}, &FormWords::draw);
+  std::uint64_t words = 0;
+  for (FormWords& f : out) f.first = words, words += f.rows;
+  return out;
+}
+/// Whose rows say where the ones stand that may be coarser: each once, in the order of their draws.
+inline std::vector<std::shared_ptr<const eval::RowWork>> coarser_works(const scene::Scene3& s) {
+  std::vector<std::shared_ptr<const eval::RowWork>> out;
+  for (const auto& placed : s.runs)
+    for (std::size_t k = 0; placed.run->copied && k < placed.run->draws.size(); ++k)
+      if (const scene::Draw3& w = placed.run->draws[k]; scene::coarsens(w) && std::ranges::none_of(out, [&](const auto& x) { return x->hash == w.copied->places->hash; }))
+        out.push_back(w.copied->places);
+  return out;
+}
+
 /// The shape at rest that rays' structure of one is refitted from: its record's first sample, or as its rig has it when it
 /// is told nothing. False where it says none.
 inline bool rests(const scene::Shape& s) { return s.skinned() ? s.bent_rest != nullptr : s.rest != ir::Hash{}; }

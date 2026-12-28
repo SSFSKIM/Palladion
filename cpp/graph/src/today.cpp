@@ -147,7 +147,7 @@ Params package_params(const scene::ShaderCall& c, const ShaderPasses& passes) {
 }
 
 /// What the frame makes for a texture that no resource holds.
-static Input made_texture(GraphBuilder& b, const scene::FrameTexture& t) {
+Input made_texture(GraphBuilder& b, const scene::FrameTexture& t) {
   const scene::ShaderCall& maker = *t.maker();
   NodeRef n = b.add(package_texel_kind(maker.format), package_params(maker, b.passes ? b.passes(maker) : ShaderPasses{}), {made_textures(b, maker)});
   if (t.field)
@@ -167,13 +167,21 @@ std::vector<Input> made_textures(GraphBuilder& b, const scene::ShaderCall& c) {
   return all;
 }
 
+NodeRef rows_node(GraphBuilder& b, const eval::RowWork& w) {
+  std::vector<ir::Hash> made;
+  std::vector<Input> fields;
+  for (std::size_t k = 0; w.textures && k < w.textures->size(); ++k)
+    if (const scene::FrameTexture& t = (*w.textures)[k]; t.field && std::ranges::find(made, t.field->hash) == made.end()) made.push_back(t.field->hash), fields.push_back(made_texture(b, t));
+  return b.add("engine.rows", {Value::of(w.hash), Value::boolean(bool(w.textures))}, {std::move(fields)});
+}
+
 NodeRef posed_node(GraphBuilder& b, const scene::Scene3& s, const render::shapes::Group& g) {
   using namespace render;
   const Value of = Value::of(shapes::group_hash(s, g));
   if (!g.bent()) return b.add(shapes::kKind, {of});
   const Input rest = Input::of(b.add(shapes::kKind, {Value::of(shapes::rest_hash(s, g))}));
   if (!g.formed) return b.add(kExprBend, {of}, {{rest}});
-  const NodeRef rows = b.add("engine.rows", {Value::of(s.draw(g.members[0].draw).shape->told->hash)});
+  const NodeRef rows = rows_node(b, *s.draw(g.members[0].draw).shape->told);
   return b.add(kExprForms, {of}, {{rest}, {Input::of(rows)}});
 }
 
@@ -187,6 +195,14 @@ std::vector<Input> forms_table(GraphBuilder& b, const scene::Scene3& s) {
   const auto table = render::shapes::forms_table(s);
   if (table.empty()) return {};
   return {Input::of(b.add(render::shapes::kTableKind, {Value::of(render::shapes::table_hash(table))}))};
+}
+
+std::vector<Input> copy_words(GraphBuilder& b, const scene::FrameDescription& d) {
+  std::vector<Input> forms = forms_table(b, *d.scene3);
+  if (!scene::has_coarser(d)) return forms;
+  std::vector<Input> rows;
+  for (const auto& w : render::shapes::coarser_works(*d.scene3)) rows.push_back(Input::of(rows_node(b, *w)));
+  return {Input::of(b.add(render::shapes::kRungKind, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(d.picture_height)}, {std::move(rows), std::move(forms)}))};
 }
 
 std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s) {

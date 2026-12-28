@@ -192,6 +192,9 @@ inline constexpr std::uint32_t kSeamExtentV = 8;
 
 inline constexpr std::uint32_t kModePoints = 0;
 inline constexpr std::uint32_t kModeGrid = 1;
+// Above the mode, how many steps share one index stream, which then lies at kJobOutI alone: it leaves out a triangle that has a
+// position-flagged corner at any of them. 0: each step has its own. Only the fix-up pass looks here.
+inline constexpr std::uint32_t kModeSteps = 8;
 // Of a kernel of three parameters, the points of a mesh at one step, where each goes. `uv` has a place and a normal a point, as
 // the draw stream, and `out` takes the same at kJobOutA: the place, or the one it had where the kernel gives none that is
 // finite, and the normal turned by the kernel's slope, or as it was where that turns it nowhere. There are no flags, no index

@@ -70,10 +70,33 @@ struct CopyDraw {
   std::uint32_t params, param_count;  // among the CopyParams after the steps
   std::uint32_t form_words;  // from the points of a form to the next one's; 0: there is one
   std::uint32_t bends;       // kBends, where a form changes its shape in the shutter
+  std::uint32_t rungs[3][2];  // of its mesh's coarser lists, by a word's upper four bits: where among its indices, and how many triangles
   Look look;             // which every copy has but for these
   std::uint32_t thins, pad;  // far copies may be fewer and larger
 };
-static_assert(sizeof(CopyDraw) == 216);
+static_assert(sizeof(CopyDraw) == 240);
+// copy_rungs.slang: a draw whose copies may be coarser than its mesh, or one whose words are only handed on (`which` null).
+struct RungDraw {
+  std::uint64_t which, matrices, forms;  // of the shutter's middle; `forms` null where its copies have one
+  std::uint32_t rows, child, first_unit, first;  // `first`: of its words
+  float space[9];     // from where its rows' matrices lead to the camera, by rows
+  float at[3];        // and there that place's origin
+  float below[9];     // from the mesh to where they begin, by rows
+  float middle[3];    // of the mesh's box there
+  float reach;        // from there to any corner of it, before the row's matrix
+  float far[3];       // of each list (shapes/coarser.h), in the mesh's units
+  float half[3];      // of the mesh's box where the rows begin, half its sides, of copies that thin; or 0
+  std::uint32_t pad;
+};
+static_assert(sizeof(RungDraw) == 168);
+struct RungPush {
+  std::uint64_t draws, out;
+  float per_metre, flat;  // how many pixels a metre is at the distance of one, at most; and at any, where the view is no perspective
+  float most;             // of a pixel that a copy may be off
+  std::uint32_t count, base, end;
+  float focal;            // as per_metre, at least
+  std::uint32_t pad;
+};
 struct CopyStep {
   float clip[4][4];  // by columns
   float box[3][4];
@@ -106,7 +129,7 @@ inline constexpr std::uint32_t kCopiesFacing = 20, kCopiesAsking = 36, kCopiesCh
 struct CopiedPlaces {
   std::uint32_t first, bits, chunks, now, then[8];
   float origin_high[3], origin_low[3];
-  std::uint32_t pad[2];
+  std::uint32_t between, pad;
 };
 static_assert(sizeof(CopiedPlaces) == 80);
 struct CopiesPush {
