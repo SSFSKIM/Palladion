@@ -343,7 +343,6 @@ TEST(ShapesFrames, ADenseOneIsShownAtTwoMoments) {
 // Water: each sample has other points and other faces, and goes on by its own speed until the next is nearer.
 TEST(ShapesFrames, FacesOfTheirOwn) { same_film(0, false, true); }
 TEST(ShapesFrames, ADenseOneWithFacesOfItsOwn) {
-  if (!kLit) GTEST_SKIP() << "a blurred frame from two views is Vulkan's alone";
   same_film(0, true, true);
 }
 
@@ -360,7 +359,7 @@ std::shared_ptr<const scene::OpenedScene> bent(Film& f, Bent how) {
   const auto eye = f.camera();
   f.base(eye, P::Translation, constant({0, 0, 9})), f.base(eye, P::ExposureEv100, constant({0}));
   f.base(f.light(), P::Illuminance, constant({2}));
-  if (kLit) {
+  {
     const auto lamp = f.light(0, S::LightKind::Rectangle);
     auto& l = *f.pkg->composition->nodes[lamp]->kind.AsLight();
     l.width = 1, l.height = 1;
@@ -423,7 +422,6 @@ TEST(BendsFrames, TheSamePictureHoweverItIsSaid) {
     bool film;
   };
   for (const auto [steps, film] : {How{1, false}, How{8, false}, How{8, true}}) {
-    if (film && !kLit) continue;
     std::vector<std::vector<std::vector<std::uint8_t>>> pictures;
     for (const Bent how : {Bent::Written, Bent::Formula, Bent::Mesh}) {
       Film scene;
