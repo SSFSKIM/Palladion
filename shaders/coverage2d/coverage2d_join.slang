@@ -33,6 +33,7 @@ struct Joined {
     uint run, lone, form;  // even layers since the last op; the entry, where it is one alone; P_SOFT, P_LINE or P_BENT
     float4 a, b;
     float3 u;
+    float4 single;            // that entry's colour; and that of the one rough thing of a group
 
     float4 at(uint j) {
         const uint what = sWhat[j];
@@ -52,11 +53,11 @@ struct Joined {
         if (k == 0u && ops < kOps) sProgram[2u * ops] = uint4(what, by, asuint(keep), 0u), sProgram[2u * ops + 1u] = own;
         ++ops;
     }
-    // An entry as it is.
-    [mutating] void drawn(uint j, uint what, uint by) {
+    // An entry as it is, of the colour `c` where it has points.
+    [mutating] void drawn(uint j, uint what, uint by, float4 c) {
         const uint kind = what & 15u, ref = sRef[j];
         if (kind == P_SOFT) {
-            const uint set = put(at(j));
+            const uint set = put(c);
             op(what | set << 16, by, 0.0f, uint4(0u));
         } else if (kind == P_IMAGE) {
             if (ops < 32u) images |= 1u << ops;
@@ -70,7 +71,7 @@ struct Joined {
     }
     [mutating] void end() {
         if (run == 0u) return;
-        if (run == 1u && lone < kMostJoined) drawn(lone, sWhat[lone], 0u);
+        if (run == 1u && lone < kMostJoined) drawn(lone, sWhat[lone], 0u, single);
         else {
             const uint set = put(a);
             if (form != P_SOFT) put(form == P_BENT ? 0.5f * b : b);
@@ -85,6 +86,7 @@ struct Joined {
         if (mode == BLEND_OVERLAY) end();
         if (run == 0u) a = float4(0.0f), b = float4(1.0f), u = float3(0.0f), form = P_SOFT;
         lone = run == 0u ? j : kMostJoined;
+        single = c;
         ++run;
         const float under = 1.0f - c.w;
         if (mode == BLEND_OVERLAY) {
@@ -99,10 +101,11 @@ struct Joined {
         } else a = c + a * under, b *= under, u *= under;
     }
     // A group that a run can take whole, or that holds one rough thing under a mask that is even: the pixels then go into no level.
-    // Its end; or 0.
-    [mutating] uint whole(uint j, uint count) {
-        uint things = 0u, thing = 0u, last = 0u;
+    // Its end, or 0; and that thing, or 0.
+    uint whole(uint j, uint count, out uint thing) {
+        uint things = 0u, last = 0u;
         bool beside = false, masked = false;
+        thing = 0u;
         [loop] for (uint i = j + 1u; i < count; ++i) {
             const uint kind = sWhat[i] & 15u;
             if (kind == P_CLOSE) last = i;
@@ -111,47 +114,57 @@ struct Joined {
             else if (!isEven(i)) things += masked ? 2u : 1u, thing = i;
             else if (!masked) beside = true;
         }
-        if (last == 0u || things > 1u || (things == 1u && (beside || ((sWhat[thing] >> 4) & 15u) != BLEND_NORMAL))) return 0u;
-        const End e = endBy(((uint4*)(g.paints + g.ends))[sRef[last]]);
-        if (things == 0u && !takes(e.blend)) return 0u;
-        float4 on = float4(0.0f), child = on;
-        [loop] for (uint i = j + 1u; i < last; ++i) {
-            if (i == thing) continue;
-            if ((sWhat[i] & 15u) == P_MASK) child = on, on = float4(0.0f);
-            else on = blendUnits((sWhat[i] >> 4) & 15u, on, at(i));
-        }
-        const float seen = !masked ? 1.0f : e.luminance ? (on.x * (13933.0f / 65536.0f) + on.y * (46871.0f / 65536.0f)) + on.z * (4732.0f / 65536.0f) : on.w;
-        if (things == 0u) {
-            lay(e.blend, (masked ? child : on) * (seen * e.opacity), kMostJoined);
-            return last;
-        }
-        end();
-        const uint by = put(float4(seen * e.opacity));
-        drawn(thing, (sWhat[thing] & ~0xF0u) | e.blend << 4, by + 1u);
-        if (e.blend == BLEND_SCALE) opaque &= ~1u;
-        return last;
+        if (last == 0u || things > 1u) return 0u;
+        if (things == 1u) return beside || ((sWhat[thing] >> 4) & 15u) != BLEND_NORMAL ? 0u : last;
+        return takes(endOfEntry(last).blend) ? last : 0u;
     }
+    End endOfEntry(uint j) { return endBy(((uint4*)(g.paints + g.ends))[sRef[j]]); }
+    // `at` stands here once: it is most of the kernel's code.
     [mutating] void go(uint count) {
         ops = sets = room = images = run = masks = 0u;
         opaque = uint(based());
-        [loop] for (uint j = 0u; j < count; ++j) {
+        uint last = 0u, thing = 0u;  // of the group that is taken whole
+        bool masked = false;
+        float4 on = float4(0.0f), child = on;
+        [loop] for (uint i = 0u; i < count; ++i) {
+            const uint j = min(i, count - 1u);  // for lavapipe, as in paintsOf
             const uint what = sWhat[j], kind = what & 15u, mode = (what >> 4) & 15u;
+            float4 c = float4(0.0f);
+            if (kind <= P_SOFT) c = at(j);
+            if (last != 0u) {
+                if (kind == P_MASK) child = on, on = float4(0.0f), masked = true;
+                else if (j == thing) single = c;
+                else if (j != last) on = blendUnits(mode, on, c);
+                else {
+                    const End e = endOfEntry(last);
+                    const float seen = (!masked ? 1.0f : e.luminance ? (on.x * (13933.0f / 65536.0f) + on.y * (46871.0f / 65536.0f)) + on.z * (4732.0f / 65536.0f) : on.w) * e.opacity;
+                    if (thing == 0u) lay(e.blend, (masked ? child : on) * seen, kMostJoined);
+                    else {
+                        const uint by = put(float4(seen));
+                        drawn(thing, (sWhat[thing] & ~0xF0u) | e.blend << 4, by + 1u, single);
+                        if (e.blend == BLEND_SCALE) opaque &= ~1u;
+                    }
+                    last = 0u;
+                }
+                continue;
+            }
             if (kind == P_OPEN) {
-                const uint last = whole(j, count);
+                last = whole(j, count, thing);
                 if (last != 0u) {
-                    j = last;
+                    if (thing != 0u) end();
+                    on = child = float4(0.0f), masked = false;
                     continue;
                 }
             }
-            if (kind <= P_SOFT && isEven(j) && takes(mode)) lay(mode, at(j), j);
+            if (kind <= P_SOFT && isEven(j) && takes(mode)) lay(mode, c, j);
             else {
                 end();
-                drawn(j, what, 0u);
+                drawn(j, what, 0u, c);
                 if (kind == P_OPEN || kind == P_MASK) opaque <<= 1u, masks = masks << 1u | uint(kind == P_MASK);
                 else if (kind == P_CLOSE) {
                     const uint levels = 1u + (masks & 1u);
                     opaque >>= levels, masks >>= levels;
-                    if (endBy(((uint4*)(g.paints + g.ends))[sRef[j]]).blend == BLEND_SCALE) opaque &= ~1u;
+                    if (endOfEntry(j).blend == BLEND_SCALE) opaque &= ~1u;
                 } else if (mode == BLEND_SCALE) opaque &= ~1u;
             }
             if ((kind < P_OPEN || kind == P_MADE) && (what & (256u | 512u | 0xF0u)) == 256u) opaque |= 1u;
