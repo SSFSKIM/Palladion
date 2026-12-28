@@ -116,6 +116,22 @@ The measure for speed, at 1080p on an L4: twelve sheets that rest, each with a h
 - *What is left out.* A lamp's strength and colour are those of the middle of the shutter, as for surfaces in such a frame. A sheet hidden by a nearer thing is asked too. Frames with a light or mist in the air draw lit cards by their paths, sharp and blurred alike; frames with lines read them as pictures.
 - *Tests* (`SheetsThatMove`): a blurred frame against the mean of 48 sharp ones: a column's shadow over a resting sheet, a sheet that goes through it, comes nearer or turns, a camera that moves, a narrow figure, and a see-through sheet. Besides: several cards drawn for the frame, one of ink among them; the same frame again and again; a lamp that swings; the ends of a fast card's trail; the net over a large picture; and a veil.
 
+## Step 3b, cards in the air (designed 28 December, being built on `c12/lit-in-air`)
+
+*What is wrong without it.* In a frame that moves with a light or mist in its air no card is read as a picture: one whose paints only a picture has makes the frame take eight whole steps, all others are drawn from their paths, and a lit one has no shadows. A sharp frame reads unlit cards as pictures through its air, and draws lit ones from their paths. Most films by authors have something in the air, so this comes before finer bounds for what moves.
+
+*The rule.* A card at some nearness shows light c with cover a, both already multiplied. Seen through the air in front of it that is T c + a L, where T is what the air leaves from there and L what it sends up to there, and the cover stays a. Laid over one another so, front to back, cards, surfaces and the background come out as if the air between two of them were laid between them: each hides the air behind itself by its own cover. The formula is `airOverSum` (`shaders/view3d/air_knots.slang`), the one that surfaces use, for a card and a solid at one place must agree; so also for mist that is shown as it is (`plain`, `hides`), and where light of both kinds meets.
+
+*Where the light goes.* The air's own light is scene light even before an unlit card, so in a frame with air every card can give both sums, light and what is shown as it is: the kernels are those of `LIT_CARDS`, whether a card is lit or not. The one place that changes is where a card's picture has been read at a moment (`CardReader::shows` in `moment_cards.slang`, which the cards' own kernels, the lines' and the glow's all ask).
+
+*Who asks the air.* No reader does: `airSum` brings the bodies and their pictures with it, and the kernels among cards are large as they are. A node beside `engine.air.over` makes knots for each tile of 16 px and card that its tile lists, for the card's own nearness there, in as many parts of the shutter as the tile's word says. By what the air does in the tile a card has 5 places (corners and middle), 41 (as `csAirOver` lays them) or all 256; `nodesOff` is the test that tells. A card that leans has its nearness at each place, and one that comes nearer at each part. At most a hundred cards over a whole picture of 1920 x 1080 are then 65 MB, in smooth air.
+
+*What of the surfaces.* In a tile that has cards each read of a view takes its air before the cards are laid over it (`AIR_EACH`), since a sum over the shutter no longer says how much of it the cards let through.
+
+*Sharp frames.* `engine.lit3d` asks the air in its resolve; its cards' pass does so for unlit cards already, and is to do it for sheets.
+
+*Judged by* `air_shutter_gpu_test` (64 whole steps), with a card that goes through a cone of light, one in shown mist with a lamp behind it, two see-through cards with a halo between them, and a lit one with a shadow on it in a haze; and the time of a film with twelve cards in a haze beside the same without it.
+
 ## Order
 
 1. *Done, 26 December:* [the trial of rule 3](../ledgers/2026-12-26-c12-sheet-light-on-cells.md), with light known exactly at each place. Left for step 2: grain through the kernel's filter in wide soft edges and under the sky while a lamp moves, real casters, the look `film`, a sheet turned in its plane and seen at a slant.
