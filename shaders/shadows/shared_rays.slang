@@ -13,7 +13,8 @@
 //   csRest    the other rays there, and how wide the edges are, by 4 x 4
 //   csEdges   the tiles near an edge; and a second list one step taller, for the pass across that feeds the pass down; and the
 //             knots about them that want an outline
-//   csFit, csLess   the outlines of what stands before the lamps, fitted to these rays, and what the rays say otherwise (outline.slang)
+//   csTold, csFit, csLess   what each ray by an edge tells; the outlines of what stands before the lamps, fitted to that; and what the
+//             rays say otherwise (outline.slang)
 //   csAlone   the surfaces that too few neighbours lie on, or whose edge is too narrow to share. It only lists: writing
 //             here would make the answer hang on which thread came first
 //   csOwn     their own rays
@@ -37,7 +38,7 @@ struct Push<Lights, Edges> {
                    // another. Of a second view the words alone
     uint* own;     // in the outlines' passes, and csNeed and csEdges, the outlines; else the surfaces that ask for themselves: kOwnHead words, then two words a surface, from the front those that
                    // ask what is opaque alone and from the back those that ask what is translucent too
-    [MayBeNullIn("csFit csLess")]  // engine.copies, of things that move and have none
+    [MayBeNullIn("csTold csFit")]  // engine.copies, of things that move and have none
     uint* rest;    // of a pixel's other surfaces, by Surface::index: the light
     [MayBeNullIn("csOwn csDownLess")]  // of a second view; engine.copies
     uint* spare;   // of the same: the light between the two passes of the filter, and what `width` is of a first; two words each.

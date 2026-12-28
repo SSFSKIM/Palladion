@@ -54,7 +54,7 @@ constexpr U kList = 1000;
 A Push::* copies_in(const Step& s) {
   if (std::ranges::any_of(s.uses, [](const Used& u) { return u.what == Of::Scene; })) return &Push::between;
   const std::string_view entry = s.entry;
-  return entry == "csFit" || entry == "csLess" ? &Push::rest : entry == "csDownLess" ? &Push::spare : nullptr;
+  return entry == "csTold" || entry == "csFit" ? &Push::rest : entry == "csDownLess" ? &Push::spare : nullptr;
 }
 using rays::parts::Over;
 Over over_of(const Step& s) { return s.over >= kList ? Over::List : s.over == 8 ? Over::Rows : Over::Whole; }
@@ -73,8 +73,9 @@ const std::vector<Step>& steps() {
         {"rest", "csRest", kList, rest, false, false, Seen},
         {"rest_through", "csRest", kList + 12, rest, true, true, Seen},
         {"edges", "csEdges", 64, {{Values, Read}, {Edge, Read}, {K, Read}, {Tiles, ReadWrite}, {Outlines, ReadWrite}}},
+        {"told", "csTold", kList + 8, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Light, Read}, {Outlines, ReadWrite}}), false, false, Seen},
         {"outline", "csFit", kList + 20, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Light, Read}, {Outlines, ReadWrite}}), false, false, Seen},
-        {"less", "csLess", kList + 8, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, ReadWrite}, {Width, Read}, {Light, Read}, {Outlines, Read}, {Less, Write}}), false, false, Seen},
+        {"less", "csLess", kList + 8, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, Write}, {Outlines, Read}, {Less, Write}}), false, false, Seen},
         {"alone", "csAlone", kList + 4, with(keys, {{S, Read}, {Tiles, Read, true}, {Seen, Read}, {Spare, Read}, {Own, ReadWrite}, {Light, Read}, {Rest, Read}})},
         {"own", "csOwn", kList, own, false, false, Seen},
         {"own_through", "csOwn", kList + kOwnThrough, own, true, true, Seen},
@@ -227,11 +228,12 @@ Sizes sizes(const SizeContext& c, const Rays& rays) {
   const A tiles = A((c.width + 7) / 8) * ((c.height + 7) / 8), own = own_room(c), rest = rest_room(c);
   // After what it holds of the pixels' other surfaces, of every surface what glass lets by (shared_rays.slang, letsAt).
   const A lets = behind(*c.nodes[0], c.frame) ? 4 * (A(c.width) * c.height + rest) : 0;
-  s.slots = {values_room(*c.nodes[0], c.frame), kTileHead + 7 * 4 * tiles, kOwnHead + 8 * own, 8 * rest + 4 * A(c.width) * c.height + lets, 0, 0, 0, 0, tiles * kNodeLamps * kOutline, 0, 0, kOwnHead};
+  s.slots = {values_room(*c.nodes[0], c.frame), kTileHead + 7 * 4 * tiles, kOwnHead + 8 * own, 8 * rest + 4 * A(c.width) * c.height + lets, 0, 0, 0, 0, 0, 0, 0, kOwnHead};
   s.extents.resize(s.slots.size());
   {
     using namespace rays::parts;
     const A across = (c.width + 7) / 8, down = (c.height + 7) / 8, lamps = asked_of(*regions::FrameContext::from(c.frame).description->scene3, *c.nodes[0]).lamps.size();
+    s.slots[U(Of::Outlines)] = tiles * (kNodeLamps * kOutline + 64 * 4 * lamps * rays.shared);  // after them what each ray tells
     const A ray = lamps * kRay * (some_glass(*c.nodes[0]) ? 2 : 1);
     const auto say = [&](const char* pass, A many, A each) { count(s, std::string("shadows.") + pass, many, each); };
     say("first", down, across * 64 * (kPixel + ray));
@@ -240,7 +242,7 @@ Sizes sizes(const SizeContext& c, const Rays& rays) {
     for (const char* pass : {"own", "own_through"}) say(pass, own / 64, 64 * (kPixel + rays.own * ray));
     say("through", tiles, 64 * (kPixel + ray));
     say("alone", tiles, 64 * kFiltered), say("across", tiles, 64 * kFiltered), say("down", tiles, 64 * kFiltered);
-    say("outline", tiles, 64 * 40 * kFiltered), say("less", tiles, 64 * 2 * kFiltered), say("less_across", tiles, 64 * kFiltered), say("less_down", tiles, 64 * 4 * kFiltered);
+    say("told", tiles, 64 * 2 * kFiltered), say("outline", tiles, 64 * 12 * kFiltered), say("less", tiles, 64 * kFiltered), say("less_across", tiles, 64 * kFiltered), say("less_down", tiles, 64 * 4 * kFiltered);
   }
   for (const Of quarter : {Of::Seen, Of::Edge}) s.extents[U(quarter)] = {(c.width + 3) / 4, (c.height + 3) / 4};
   if (c.dispatch_limit && tiles > c.dispatch_limit)

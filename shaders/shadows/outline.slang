@@ -112,6 +112,66 @@ uint toldBy(uint2 p, uint lamp, uint turn, uint marks, float light, bool again, 
     return kTold;
 }
 
+// What each ray of the tiles near edges tells, found once for all that read it: a word a ray, after the outlines. From the low bits up two for
+// one of the four, one whether it arrived, three for its moment, eleven each for where on the lamp it goes, and four for its weight
+// as a part of the greatest of the pixel's.
+static const uint kAway = 3u;  // the lamp can't light the surface, or isn't for it
+uint toldAt(uint2 p, uint lamp, uint turn) {
+    const uint2 tile = p / 8u, in = p & 7u;
+    return kOutlineWords * kNodeLamps * tilesOf().x * tilesOf().y + (((tile.y * tilesOf().x + tile.x) * 64u + in.y * 8u + in.x) * g.frame->lamps + lamp) * g.frame->rays + turn;
+}
+static const float kLampStep = 1.0 / 1000.0;
+uint packTold(uint told, Told o, float most) {
+    const uint2 on = uint2(clamp(o.on / kLampStep, -1023.0, 1023.0) + 1024.5);
+    return told | (o.lit ? 4u : 0u) | uint((o.moment + .5) * float(kMoments)) << 3 | on.x << 6 | on.y << 17 | max(uint(o.weight / max(most, 1e-30) * 15.0 + .5), 1u) << 28;
+}
+// `at`: from the pixel's own corner on, to its whole pixel's points.
+uint unpackTold(uint v, uint2 p, uint lamp, uint turn, out Told o) {
+    ShadowFrame* f = g.frame;
+    const uint share = shareOf(p);
+    o.at = float2(p) + .5 + f->point[pointsFor(f->lamp[lamp])][pointOf(share, turn ^ firstOf(share, f->rays))].pixel;
+    o.on = (float2(v >> 6 & 2047u, v >> 17 & 2047u) - 1024.0) * kLampStep;
+    o.weight = float(v >> 28), o.moment = (float(v >> 3 & 7u) + .5) / float(kMoments) - .5, o.lit = (v & 4u) != 0u;
+    return v & 3u;
+}
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csTold(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
+#ifdef MOVES
+    sCopies = g.rest;
+#endif
+    if (!inList(group.x, kNear, g.seen)) return;
+    const uint2 id = tileAt(kNear, group.x) * 8u + lane.xy;
+    if (any(id >= size())) return;
+    const int2 p = int2(id);
+    ShadowFrame* f = g.frame;
+    const uint2 key = g.k.Load(int3(p, 0));
+    const bool some = key.y >> 28 != 0u;
+    Surface s = {};
+    if (some) s = unpackSurface(key, g.s.Load(int3(p, 0)), kFirstSurface);
+    const uint lamps = some && s.lit ? lightsOf(f, s.triangle) : 0u;
+    Spot spot = {};
+    if (lamps != 0u) spot = spotOf(f, id, s);
+    const bool again = (read(width, p) & kWeighs) != 0u;
+    const uint marks = again ? g.spare[marksAt(id)] : 0u;
+    const float3 light = lightOf(read(light, p));
+    for (uint j = 0; j < f->lamps; ++j) {
+        const bool here = (lamps >> j & 1u) != 0u && everFaces(f, j, spot);
+        Told rays[kEach];
+        uint is[kEach];
+        float most = 0.0;
+        for (uint t = 0; t < f->rays; ++t) {
+            is[t] = kAway;
+            if (!here) continue;
+            // Of a pixel that was asked no more than its first, that is each of them.
+            if (again || t == 0u) is[t] = toldBy(id, j, t, marks, light[j], again, spot, s.place, rays[t]);
+            else is[t] = is[0], rays[t] = rays[0];
+            if (is[t] == kTold) most = max(most, rays[t].weight);
+        }
+        for (uint t = 0; t < f->rays; ++t) g.own[toldAt(id, j, t)] = is[t] == kTold ? packTold(kTold, rays[t], most) : is[t];
+    }
+}
+
 // ---- The fit --------------------------------------------------------------------------------------------------------
 
 // A lane's own samples, which it alone reads and writes: x and y by the window's half size, then L, each as a sixteenth of a
@@ -206,13 +266,19 @@ uint rayAt(Window v, Plane m, uint lamp, uint set, uint n, out Ray o) {
     if (any(q < 0) || any(q >= int2(size()))) return kUntold;
     const uint2 of = g.k.Load(int3(q, 0));
     if (!onPlane(m, q, of)) return kUntold;
+    Told t;
+    if (g.tiles[nearAt(uint2(q) / 8u)] >= kIsNear) {
+        const uint told = unpackTold(g.own[toldAt(uint2(q), lamp, turn)], uint2(q), lamp, turn, t);
+        if (told != kTold) return told == kVeiled ? kVeiled : kUntold;
+        o.at = float4((t.at - (float2(v.p) + .5)) / v.reach, t.on), o.moment = t.moment, o.given = true, o.lit = t.lit;
+        return kTold;
+    }
     const Surface s = unpackSurface(of, g.s.Load(int3(q, 0)), kFirstSurface);
     if (!s.lit || (lightsOf(f, s.triangle) >> lamp & 1u) == 0u) return kUntold;
     const Spot spot = spotOf(f, uint2(q), s);
     if (!everFaces(f, lamp, spot)) return kUntold;
     const bool again = (read(width, q) & kWeighs) != 0u;
     const uint marks = again ? g.spare[marksAt(uint2(q))] : 0u;
-    Told t;
     const uint told = toldBy(uint2(q), lamp, again ? turn : 0u, marks, lightOf(read(light, q))[lamp], again, spot, s.place, t);
     if (told != kTold) return told;
     o.at = float4((t.at - (float2(v.p) + .5)) / v.reach, t.on), o.moment = t.moment, o.given = true, o.lit = t.lit;
@@ -518,9 +584,6 @@ bool drawnIn(uint2 tile, uint apart) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
-#ifdef MOVES
-    sCopies = g.rest;
-#endif
     if (!inList(group.x, kNear, g.seen)) return;
     uint of;
     const uint2 id = tileAt(kNear, group.x, of) * 8u + lane.xy;
@@ -534,25 +597,23 @@ void csLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     if (key.y >> 28 != 0u && drawnIn(id / 8u, of)) {
         const Surface s = unpackSurface(key, g.s.Load(int3(p, 0)), kFirstSurface);
         if (s.lit) {
-            const Spot spot = spotOf(f, id, s);
             float2 side;
             float3 part[2];
             const About about = aboutPixel(p, planeOf(id, key, side, part), of);
-            const bool again = (read(width, p) & kWeighs) != 0u;
-            const uint marks = again ? g.spare[marksAt(id)] : 0u;
-            const float3 light = lightOf(read(light, p));
+            const Within inside = within(s);
             const float2 at = float2(p) + s.place;
-            kept = marks | kDrawnBy;
+            kept = kDrawnBy;
             for (uint j = 0; j < f->lamps; ++j) {
-                if (!everFaces(f, j, spot)) continue;
+                const uint first = g.own[toldAt(id, j, 0u)];
+                if ((first & 3u) == kAway) continue;
                 const Seen o = seenFrom(about, j, at);
-                if (o.trust < .999) kept &= ~kDrawnBy;
+                if (o.trust < .999) kept = 0u;
                 if (!(o.trust > 0.0)) continue;
                 float sent = 0.0, off = 0.0;
                 for (uint t = 0; t < f->rays; ++t) {
                     Told told;
-                    if (toldBy(id, j, t, marks, light[j], again, spot, s.place, told) != kTold) continue;
-                    off += told.weight * ((told.lit ? 1.0 : 0.0) - (o.at(told.at - at, told.on) + o.passes * told.moment > 0.0 ? 1.0 : 0.0)), sent += told.weight;
+                    if (unpackTold(t == 0u ? first : g.own[toldAt(id, j, t)], id, j, t, told) != kTold) continue;
+                    off += told.weight * ((told.lit ? 1.0 : 0.0) - (o.at(inside.at(told.at - float2(p) - .5), told.on) + o.passes * told.moment > 0.0 ? 1.0 : 0.0)), sent += told.weight;
                 }
                 if (sent > 0.0) less[j] = off / sent, known[j] = true;
             }
