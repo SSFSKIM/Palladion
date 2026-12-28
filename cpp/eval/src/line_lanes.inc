@@ -210,43 +210,15 @@ static void compose(double* out, Operand a, const double* g, std::size_t n) {
 
 // ---------------------------------------------------------------- sine and cosine
 
-/// Both of x, |x| at most kFar: x less the nearest whole number of quarter turns, in two doubles (the first quarter in
-/// three parts, of 33 bits, 33 and 53, so that each product with that number is exact but the last), and the minimax
-/// polynomials of fdlibm (Sun, 1993) over an eighth of a turn. `turned` holds the quarter's number, modulo 4.
-constexpr double kFar = 0x1p20;
-PLD_INLINE void sine_cosine(D& s, D& c, const D& x) {
-  const D far = (D)0x1.8p52;
-  const D shifted = x * 6.36619772367581382433e-01 + far, q = shifted - far;
-  const D r0 = x - q * 1.57079632673412561417e+00;
-  const D w0 = q * 6.07710050630396597660e-11, r = r0 - w0;
-  const D w = q * 2.02226624879595063154e-21 - ((r0 - r) - w0);
-  const D y = r - w, tail = (r - y) - w;
-  const D z = y * y, v = z * y;
-  const D p = 8.33333333332248946124e-03 +
-              z * (-1.98412698298579493134e-04 +
-                   z * (2.75573137070700676789e-06 + z * (-2.50507602534068634195e-08 + z * 1.58969099521155010221e-10)));
-  const D sine = y - ((z * (0.5 * tail - v * p) - tail) - v * -1.66666666666666324348e-01);
-  const D zz = z * z;
-  const D e = z * (4.16666666666666019037e-02 + z * (-1.38888888888741095749e-03 + z * 2.48015872894767294178e-05)) +
-              zz * zz * (-2.75573143513906633035e-07 + z * (2.08757232129817482790e-09 + z * -1.13596475577881948265e-11));
-  const D half = 0.5 * z, near = (D)1.0 - half;
-  const D cosine = near + ((((D)1.0 - near) - half) + (z * e - y * tail));
-  const I quarter = (I)shifted, one = (I)1L, two = (I)2L;
-  const I odd = (quarter & one) == one;
-  D a, b;
-  pick(a, odd, cosine, sine), pick(b, odd, sine, cosine);
-  // The sine turns its sign in the third and the fourth quarter, the cosine in the second and the third.
-  s = (D)((I)a ^ ((quarter & two) << 62)), c = (D)((I)b ^ (((quarter + one) & two) << 62));
-}
 /// Of the lanes from i on, which are finite; those too far by the library.
 PLD_INLINE void sine_cosine(D& s, D& c, const D& x, const D& size) {
-  sine_cosine(s, c, x);
-  const I far = ~(size <= (D)kFar);
+  trig::reduced(s, c, x);
+  const I far = ~(size <= (D)trig::kFar);
   long any = 0;
   for (int l = 0; l < 8; ++l) any |= far[l];
   if (__builtin_expect(any != 0, 0))
     for (int l = 0; l < 8; ++l)
-      if (far[l]) s[l] = library_sine(true, x[l]), c[l] = library_sine(false, x[l]);
+      if (far[l]) s[l] = trig::library(true, x[l]), c[l] = trig::library(false, x[l]);
 }
 PLD_INLINE void size_of(D& out, const D& x) { out = (D)((I)x & (I)std::numeric_limits<long>::max()); }
 

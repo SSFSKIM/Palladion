@@ -56,8 +56,18 @@ class ClothPartner : public Partner {
   virtual double straight() const = 0;        // metres that a body may leave its straight way in a period
   virtual void waits(bool on) = 0;            // whether the stiff bodies only stand there
 };
+/// A stiff body at a moment, by its middle, in the run's space.
+struct StiffNow {
+  std::array<double, 3> at{}, v{}, w{};      // where its middle is, how fast that goes, how fast it turns
+  std::array<double, 4> turn{1, 0, 0, 0};    // how its shape's own space is turned, w x y z
+  std::array<double, 9> whirl{};             // what a twist does to its spin, by rows; 0: nothing does
+  double light = 0;                          // one by its mass; 0: nothing moves it
+  std::array<double, 3> middle{};            // in its shape's own space, as large as it is
+};
 class StiffPartner : public Partner {
  public:
+  virtual void lasts(double seconds) = 0;       // the steps that come are so long
+  virtual std::vector<StiffNow> now() = 0;
   virtual void halved() = 0;                                    // small steps from now on
   virtual void stand(std::span<const std::uint8_t> given) = 0;  // where each is as such a step begins, for a cloth that comes to lie among them
 };
@@ -70,6 +80,9 @@ double cloth_straight(const Plan& plan);
 /// cloth_plan of a cloth whose pins and bodies may be stiff bodies: of a run that has them.
 std::unique_ptr<Plan> cloth_beside(Cloth cloth, std::function<ClothGiven(std::uint32_t)> given, std::function<ClothPoints(std::uint32_t, const ir::Hash&)> points);
 
+/// What a step of stiff bodies is given, as bytes and back.
+Bytes stiff_bytes(const StiffGiven& given);
+StiffGiven stiff_told(std::span<const std::uint8_t> bytes);
 /// What a step is given in which all stand as the story begins with them, those too that are on their way then.
 Bytes stiff_standing(const Plan& plan);
 /// Places of a stiff body's own space as its solver has them: from its middle, along its main axes, as large as it is.

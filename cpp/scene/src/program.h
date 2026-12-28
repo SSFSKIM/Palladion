@@ -79,6 +79,17 @@ struct Carry {
 };
 Carry carry_of(const EvalImpl& e, const OpenOptions& options);
 
+/// The nearest node above or at both, or eval::kNone; and where `node` is in its space, by
+/// the nodes' own transforms, which `local(node)` tells.
+inline std::uint32_t holds_both(const EvalImpl& e, std::uint32_t a, std::uint32_t b) {
+  return std::uint32_t(eval::common_above(a, b, [&](std::uint32_t m) { return e.nodes[m].parent; }));
+}
+inline eval::Mat4 among(const EvalImpl& e, const auto& local, std::uint32_t node, std::uint32_t above) {
+  eval::Mat4 m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  for (std::uint32_t j = node; j != above; j = std::uint32_t(e.nodes[j].parent)) m = eval::multiply(local(j), m);
+  return m;
+}
+
 /// The plan's D21: how the package's 3D objects go together in a frame's runs (Run3). Every frame has the same borders,
 /// which is what lets frames share a run; no hash of a frame tells them. A run holds what shows of its objects, and one of
 /// which nothing shows is not in the frame.
@@ -661,6 +672,15 @@ struct OpenedScene::Impl {
   std::shared_ptr<const std::vector<detail::StillTimes>> card_times;  // when what each shows changes, in its own space
   std::vector<std::uint32_t> lights;
   std::vector<std::uint32_t> cutters;
+  /// Where a surface lay when a mark that sticks to it was laid (eval's Impl::marks), by the mark's place there and the surface: from its
+  /// own space to that of what holds both, or, of one that lies on what is copied, from the Copies'.
+  /// One entry for each time that what holds of it changes, by when it does; one that lies `still` has the way to the mark's own space.
+  struct Lain {
+    std::int64_t since;
+    bool still;
+    eval::Mat4 way;
+  };
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<Lain>> laid;
   std::vector<std::uint32_t> joints;  // the first of each body that several Surfaces bound, ascending
   std::vector<std::uint32_t> densities;
   std::vector<std::shared_ptr<const Facing>> shining;  // by node, of a solid that shines, else null (Writer::small_lamps)

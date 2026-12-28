@@ -31,11 +31,12 @@ float3 skyBy(SkyPicture p, float3 overhead, float3 horizon, float3 ground, float
     p.color.rgb = float3(p.turn[0].w, p.turn[1].w, p.turn[2].w);
     return pictureAlong(p, of);
 }
+// fill.w: 1 where what matte surfaces get of the fill is in `sent`, and `fill` is what a way in the open shows of it.
 struct GlintLight { float4 overhead, horizon, ground, fill, sent, along[3]; SkyPicture picture; };
 
 // All of it at a surface of normal n with nothing in its way, as ir::OpenLight has it for the renderers that darken nothing.
 [ForceInline]  // tile_draw.slang inlines everything, or a call with a struct in it breaks Slang off for Metal
 float3 openAround(GlintLight c, float3 n) {
     const float3 above = c.overhead.rgb * (2.0 / 3.0) + c.horizon.rgb * (1.0 / 3.0), below = c.ground.rgb;
-    return max((above + below) * 0.5 + (above - below) * (0.5 * n.z) + c.fill.rgb + c.sent.rgb + c.along[0].rgb * n.x + c.along[1].rgb * n.y + c.along[2].rgb * n.z, 0.0);
+    return max((above + below) * 0.5 + (above - below) * (0.5 * n.z) + c.fill.rgb * (1.0 - c.fill.w) + c.sent.rgb + c.along[0].rgb * n.x + c.along[1].rgb * n.y + c.along[2].rgb * n.z, 0.0);
 }

@@ -253,12 +253,10 @@ void trunk_sample_baked(const schema::BakedTrackData& data, std::int64_t local, 
   }
 }
 
-/// The spring fixtures of this file, each built as its test builds it. `libm`: a target
-/// calls the math library (sin, cos), whose results may differ between platforms' libraries.
+/// The spring fixtures of this file, each built as its test builds it.
 struct SpringFixture {
   std::string name;
   std::function<Scene()> scene;
-  bool libm = false;
 };
 
 std::vector<SpringFixture> spring_fixtures() {
@@ -297,7 +295,7 @@ std::vector<SpringFixture> spring_fixtures() {
                    s.spring(n, P::Opacity, c, constant({0}), 80, 6);
                    return s;
                  }});
-  out.push_back({"many_springs", [] { return many_springs(); }, true});
+  out.push_back({"many_springs", [] { return many_springs(); }});
   for (std::int64_t lead : {3, 8})
     out.push_back({"AWholeFrameShiftKeepsAConstantTargetsBake/" + std::to_string(lead), [lead] {
                      Scene s(25);
@@ -330,6 +328,8 @@ std::vector<SpringFixture> spring_fixtures() {
 /// recorded from trunk f3fb6207 on palladion-cpu (Linux x86-64, glibc 2.35), and again where BakedTrackData gained `first`
 /// and `jumps`, which every bake states, with the same samples (SpringSamplingUnchanged). The two stiff
 /// fixtures start at rest at their target (an unset Opacity is 1), so their bytes agree.
+/// many_springs was re-recorded for the shared sine and cosine rule. Its arguments are all
+/// within the polynomial range: these bytes no longer depend on the host math library.
 const std::map<std::string, std::vector<std::string>>& trunk_bake_hashes() {
   static const std::map<std::string, std::vector<std::string>> hashes = {
       {"ACriticallyDampedSpringFollowsItsSolution",
@@ -342,54 +342,54 @@ const std::map<std::string, std::vector<std::string>>& trunk_bake_hashes() {
        {"64e9648030e0897fd76a512d5ef985fd4b5a11688760494451acdba1dfc53676",
         "0545e8197bd13766e34110620c1568b5a61a5454f77687181d64b833f374f700"}},
       {"many_springs",
-       {"d344248ef22c35a0422dcdfe30ef91f91923bb2a637c9038fd8f04d7b2e2fe2c",
+       {"a9b8cc1fc760e80dae0bb3ce83f3f8bf30eb1ce42735536b5df61eaff849e8a6",
         "fc4f92c8918c8372f1e08d736a7ffc6bd2b24b7f63153d5936fa3d4ed58c6e5f",
         "27501e85d33efb769e88db6aef23c9389d960ecec2ca6fa3835cdf2bdcea7789",
-        "2916c24996a73c2891681d8e76db7ec0dfc1335ea8036678b520cd0776547eb1",
+        "5400780947e63881ba8a675d64686b710ebd527c44e2273472f7f842fb1fb258",
         "27c1e6d3fd4dae3a78705c4dede62426b8bf950a5e5c08ed44762899063cd991",
         "3efe4842b6edd8a50748a0f12d716895d25845a57bc13fde1908c8aa5267bd78",
         "ff59879cc776c4271cf432fabf4677425ac41be8767bb3c6563cec8c26304ea5",
-        "c1e8fa5b7a6b48506597748f37aa7637aaa71da91d0459391a38a03527a84940",
+        "fe72019d17c78894ce52e04caff0af477a8c38499b197d6478d2306ac56e2695",
         "36d0c4f5caa5ce447ccbf0cf62cc8ae6f23c5d800fa0e4c32f716b4210ec0184",
         "1fdc1f73901633ae785289c6ed6b34e63492a9568eb973ad45591d145fbfafb0",
         "72178ae07805b4077e7904a69bfac5ca364a5f4379997d36a8d9e3c5f2be7fd9",
-        "c84459c4f1f7f9af8979372e8d1edb34235c3c0ab040fdf9bbddf47326c94fc1",
+        "9debb487f7bacda288d918b61a8db411498dbeb9e87a95bd1a4eacf43163c384",
         "09cbdcf5d9f89fc480c754672e07882908ccef44cc3d632b5d031ac821f1db13",
         "fc4f92c8918c8372f1e08d736a7ffc6bd2b24b7f63153d5936fa3d4ed58c6e5f",
         "19b8c797853e356dc26484f84b04666e05fe6ee9595de02b02a15b4020bff8dc",
-        "2916c24996a73c2891681d8e76db7ec0dfc1335ea8036678b520cd0776547eb1",
+        "5400780947e63881ba8a675d64686b710ebd527c44e2273472f7f842fb1fb258",
         "6277f0dc6742623ce4855378c10a29aba26dd68fc2e13fdf7e414685009123cd",
         "3efe4842b6edd8a50748a0f12d716895d25845a57bc13fde1908c8aa5267bd78",
         "5181df22763b65314016126154054d8accfad56af5cd7ed58af1dc5042a203d7",
-        "c1e8fa5b7a6b48506597748f37aa7637aaa71da91d0459391a38a03527a84940",
+        "fe72019d17c78894ce52e04caff0af477a8c38499b197d6478d2306ac56e2695",
         "f65d19cdd4f6b62ad6d24d47680e9cddb159c9ff3daf2d0b83a9834996f04fa7",
         "1fdc1f73901633ae785289c6ed6b34e63492a9568eb973ad45591d145fbfafb0",
         "99e576bdadc2dd7b5769c0b428986f281e12addbc5a4651c3817f689d928d2dd",
-        "c84459c4f1f7f9af8979372e8d1edb34235c3c0ab040fdf9bbddf47326c94fc1",
+        "9debb487f7bacda288d918b61a8db411498dbeb9e87a95bd1a4eacf43163c384",
         "cb4ff6dc8f299c4391d6124531a29e8c8a805b27745c35fd86ba88124771c79f",
         "fc4f92c8918c8372f1e08d736a7ffc6bd2b24b7f63153d5936fa3d4ed58c6e5f",
         "0cf413fdb21164defb98ef3ba82201a6ab45407d7980fb15f4cfcc1937368518",
-        "2916c24996a73c2891681d8e76db7ec0dfc1335ea8036678b520cd0776547eb1",
+        "5400780947e63881ba8a675d64686b710ebd527c44e2273472f7f842fb1fb258",
         "1ebd43b0535f4448511a1e4a9e4eedfdb1a5463eacadfa784a632c0428794a90",
         "3efe4842b6edd8a50748a0f12d716895d25845a57bc13fde1908c8aa5267bd78",
         "2a4fde4c13fe6cbaa44a48f7b489e2166d74ad88e5762e1a3e811ce3ac6c921b",
-        "c1e8fa5b7a6b48506597748f37aa7637aaa71da91d0459391a38a03527a84940",
+        "fe72019d17c78894ce52e04caff0af477a8c38499b197d6478d2306ac56e2695",
         "0f1ba6ef75e8101671843716f2bfb7f6210ecbec57ea37c50ed77a4356dca567",
         "1fdc1f73901633ae785289c6ed6b34e63492a9568eb973ad45591d145fbfafb0",
         "2c2772841a54fb88610675c654aa6a95b55272bd94384f416e613c0d9fd71de6",
-        "c84459c4f1f7f9af8979372e8d1edb34235c3c0ab040fdf9bbddf47326c94fc1",
+        "9debb487f7bacda288d918b61a8db411498dbeb9e87a95bd1a4eacf43163c384",
         "89ee4462e7b3c4cd903a33aacf1d01ebe687ac7e34c6fec80cb343454e2e21ce",
         "fc4f92c8918c8372f1e08d736a7ffc6bd2b24b7f63153d5936fa3d4ed58c6e5f",
         "4a57987b246922a8e87d7398dd32db797ecb0302ca5be8bd8c7681080eec3909",
-        "2916c24996a73c2891681d8e76db7ec0dfc1335ea8036678b520cd0776547eb1",
+        "5400780947e63881ba8a675d64686b710ebd527c44e2273472f7f842fb1fb258",
         "ce6794fcc1cef8ba8451e864e13a636e367c5f92624bae9eb27586aae66a4b01",
         "3efe4842b6edd8a50748a0f12d716895d25845a57bc13fde1908c8aa5267bd78",
         "33f17d548ee871497d2bfd3f2f491abdcc402c24be719d7210b354eb02a3f0c6",
-        "c1e8fa5b7a6b48506597748f37aa7637aaa71da91d0459391a38a03527a84940",
+        "fe72019d17c78894ce52e04caff0af477a8c38499b197d6478d2306ac56e2695",
         "7e4da6145d953496abdbeaaeefe393fdf5adc5788580d610d2b2ec2ac1d2bf6a",
         "1fdc1f73901633ae785289c6ed6b34e63492a9568eb973ad45591d145fbfafb0",
         "379bffe2079ae0b64132c6f184c239e36b78dfcaae7c27699812324ae67384c6",
-        "c84459c4f1f7f9af8979372e8d1edb34235c3c0ab040fdf9bbddf47326c94fc1"}},
+        "9debb487f7bacda288d918b61a8db411498dbeb9e87a95bd1a4eacf43163c384"}},
       {"AWholeFrameShiftKeepsAConstantTargetsBake/3",
        {"05a5c2982c81dad34627cda43057efb225c0dcd690a15f642c9ef40051a349e7"}},
       {"AWholeFrameShiftKeepsAConstantTargetsBake/8",
@@ -420,9 +420,6 @@ TEST(Bake, SpringBakesKeepTheirTrunkBytes) {
     all.emplace_back(&f, std::move(got));
   }
   for (const auto& [f, got] : all) {
-#if !(defined(__linux__) && defined(__x86_64__))
-    if (f->libm) continue;  // recorded with glibc's sin and cos; another platform's may differ in an ulp
-#endif
     const auto it = trunk_bake_hashes().find(f->name);
     ASSERT_NE(it, trunk_bake_hashes().end()) << "no trunk record for " << f->name << "; this build gives:\n"
                                              << record;

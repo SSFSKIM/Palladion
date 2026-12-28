@@ -12,6 +12,7 @@
 #include "palladion/render/rays/met.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/shapes/form.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/sent_grid.h"
@@ -295,7 +296,7 @@ NodeRef Solids::add(GraphBuilder& b, const scene::FrameDescription& d, const std
                     const std::vector<Input>& mirrored, const std::vector<Input>& thrown, U step, U light, bool whole) const {
   if (!seen) throw std::logic_error("clear solids: a view with one shows none");
   return b.add(kClear, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(step), Value::u32(light), Value::boolean(whole), Value::of(seen->key), Value::boolean(dull)},
-               {formulas, {Input::of(front)}, {Input::of(drawn)}, shares, around, mirrored, thrown, {Input::of(rays::add_scene(b, *seen))}, rays::met::add_looks(b, *d.scene3)});
+               {formulas, {Input::of(front)}, {Input::of(drawn)}, shares, around, mirrored, thrown, {Input::of(rays::add_scene(b, *seen))}, rays::met::add_looks(b, d)});
 }
 
 void register_clear(Registry& r, bool quick) {
@@ -338,7 +339,7 @@ Implementation clear_implementation(const ClearQuality& quality, const ExactKern
   i.group = i.id = passes ? "exact." + std::to_string(passes * quality.faces) : clear_group(quality);
   i.classes = {gpu::DeviceClass::VulkanCore};
   i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-  i.forms = {view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm}, {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm, view3d::kManySharesForm}, {view3d::kAroundForm, view3d::kKnottedForm, view3d::kSentGridForm}, {view3d::kMirrorForm}, {view3d::kMirrorForm}, {rays::kSceneForm}, {rows::kForm}}};
+  i.forms = {view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm}, {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm, view3d::kManySharesForm}, {view3d::kAroundForm, view3d::kKnottedForm, view3d::kSentGridForm}, {view3d::kMirrorForm}, {view3d::kMirrorForm}, {rays::kSceneForm}, {rows::kForm, shapes::kTableForm}}};
   auto& x = i.exec;
   x.modules = {addresses.module, passes ? exact.plain : shaders::clear(), passes ? exact.dull : shaders::clear_dull()};
   x.pipelines = {addresses};

@@ -14,6 +14,7 @@ Numbered numbered(uint id) {
     return n;
 }
 bool hasSides(Chunk c) { return c.mesh != kCardChunk; }
+#include "edges_patches.slang"
 // The three across its sides, by the frame's numbers, from its first corner to its second, on to the third, and back; its own where there
 // is none.
 uint3 beside(uint id, Numbered n) {
@@ -26,6 +27,7 @@ uint3 beside(uint id, Numbered n) {
     // Both triangles of a cell begin at its lower left corner (expr_interp.slang). The first has the lower and the right side, the second
     // the upper and the left one, and between them is the way to the upper right corner: a triangle's first side where the domain runs
     // that way round, and else its last. (Not by the corners' numbers: beside a fold a cell has other ones, abi.h.)
+    if (ring.across == 0u) return besideInPatches(n, (EdgePatches*)((uint*)g.frame + ring.cells));
     const uint cell = n.own >> 1u, x = cell % ring.across, cells = ring.cells >> 1u;
     const bool first = (n.own & 1u) == 0u, slanting = first == ((ring.cells & 1u) != 0u);
     const uint across = first ? id + 1u : id - 1u;
@@ -49,7 +51,7 @@ float3 aboutPixel(float4 q, int2 p) {
 void positionsOf(Numbered n, out float3 p[3]) {
     const Mesh mesh = ((Mesh*)(g.shaded + 1))[n.chunk.mesh];
     uint* at = mesh.indices + 3u * n.own;
-    [ForceUnroll] for (uint k = 0; k < 3; ++k) p[k] = words3(mesh.vertices + 6u * at[k]);
+    [ForceUnroll] for (uint k = 0; k < 3; ++k) p[k] = words3(mesh.vertices + n.chunk.points + 6u * at[k]);
 }
 // Whether a triangle's corners wind as a front face's do.
 bool frontOf(uint id, int2 corner) {

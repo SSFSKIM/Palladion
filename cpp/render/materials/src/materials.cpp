@@ -96,7 +96,7 @@ bool of_copies(const NodeShape& n) { return !n.inputs[Formulas].empty() && n.inp
 struct Code {
   U reads, shift, runs, slabs;
 };
-// The points' pool gives blocks of 32 words; and of 64 where painted surfaces' have up to 51, so that the most that one group asks
+// The points' pool gives blocks of 32 words; and of 64 where painted surfaces' have up to 61, so that the most that one group asks
 // for, 256 points, stays within what a guarded pool may be asked for (gpu.h, kBumpInFlight).
 constexpr U block_words(bool lit) { return lit ? 64 : 32; }
 constexpr Bytes most_blocks(U words, bool lit) { return 4 * kRunPoints * words / block_words(lit); }  // of one request

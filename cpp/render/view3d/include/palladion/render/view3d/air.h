@@ -4,6 +4,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -18,6 +20,16 @@ struct AirHead {
   float scale[2], first[2];
   float depth[2], half[2];
   std::uint32_t perspective, own, look, bodies;
+  std::uint32_t table, bare;
+  float kr, focus;
+  std::uint32_t glows, halos, pad[2];
+};
+// Of a shutter (air.slang): a frame's air at `moments` instants.
+struct AirShutter {
+  std::uint32_t moments, stride, layers, needs, overlays, pad[3];
+};
+struct AirNeed {
+  float way, soft;
 };
 struct AirLayer {
   float colour[3];
@@ -27,8 +39,9 @@ struct AirLayer {
 struct AirRow {
   float p[3], at, px[3], inv, py[3], pad0, d[3], pad1;
 };
-static_assert(sizeof(AirHead) == 64 && sizeof(AirLayer) == 32 && sizeof(AirRow) == 64);
+static_assert(sizeof(AirHead) == 96 && sizeof(AirShutter) == 32 && sizeof(AirLayer) == 32 && sizeof(AirRow) == 64);
 inline constexpr std::uint32_t kAirTile = 16;  // px
+inline constexpr std::uint32_t kBareView = 1;   // AirHead::bare
 }  // namespace abi
 
 /// A picture that shows the frame: its size in pixels, and how many of them lie beyond the frame on each side.
@@ -42,16 +55,26 @@ struct AirPicture {
 std::uint32_t air_look(const scene::FrameDescription&, const schema::PresetSettingsT&);
 /// Whether a view of the frame asks what lies before a thing: light and mist, or lines (lines.h).
 inline bool asks_air(const scene::FrameDescription& d) { return d.scene3 && !(d.scene3->densities.empty() && d.scene3->lines.empty()); }
+/// The light round its lines that glow (lines_halo.h), which a view that draws them has in its air: a bit where some of those glow that are light, and one where
+/// some do that are shown as they are.
+inline std::uint32_t halos_of(const scene::FrameDescription& d) {
+  std::uint32_t out = 0;
+  if (d.scene3)
+    for (const scene::Lines& l : d.scene3->lines) out |= l.glow == schema::LineGlow::None ? 0 : l.domain == schema::RadiometricDomain::DisplayReferred ? 2 : 1;
+  return out;
+}
 inline constexpr std::uint32_t kBodySide = 8;  // texels of a tile
 inline constexpr std::uint64_t kBodyTileBytes = kBodySide * kBodySide * 32;
 /// Where in the picture of a view a body may show, and between which distances: the same for whoever walks through it and for
 /// whoever reads what that left.
-inline constexpr std::uint32_t kBodyClouds = 32;  // that one walk tells apart: a bit each
 struct BodyArea {
   schema::RadiometricDomain domain = schema::RadiometricDomain::SceneReferred;
   bool covers = true;
-  const scene::Density* shader = nullptr;  // what a shader draws; null: clouds
-  std::vector<const scene::Density*> clouds;  // these, at most kBodyClouds
+  static constexpr std::uint32_t kNone = ~0u;
+  std::uint32_t shader = kNone;               // which of the scene's densities, that a shader draws; kNone: clouds
+  bool drawn() const { return shader != kNone; }
+  std::vector<std::uint32_t> clouds;          // these of the scene's densities, the nearest first
+  std::vector<std::uint32_t> of_tile, met;    // of the clouds, which may show in each tile of `list`: met[of_tile[k] .. of_tile[k + 1]]
   std::uint32_t divide = 1;            // pixels a texel, along a side
   float shown = 1;                     // of clouds, how much of their picture there is to see
   std::uint32_t width = 0, height = 0; // texels
@@ -69,6 +92,7 @@ struct BodyArea {
   double wide = 1, middle = 0, way[3][4] = {}, from = 0, to = 0;
   std::uint32_t slabs = 1;
   bool shared = false;                 // more than one step reads it
+  std::uint32_t reads() const;         // these two, which the other steps have a say in, as a part of its key
   std::uint64_t places() const { return (std::uint64_t(tiles) + 7) / 8 * 32; }  // bytes, before the first record
   std::uint64_t bytes() const { return places() + walked * kBodyTileBytes + (std::uint64_t(tiles) + 7) / 8 * 32; }  // in all, with where in each tile it lies
   float octaves() const;               // of each of the 65535 steps from near to far
@@ -78,7 +102,11 @@ struct BodyArea {
 std::uint32_t body_count(const scene::Scene3&);
 /// Of a body, by its place among them: the step whose walk this one reads.
 std::uint32_t walk_of(const scene::FrameDescription&, std::uint32_t body, std::uint32_t step);
-std::vector<BodyArea> body_areas(const scene::FrameDescription&, const AirPicture&, std::uint32_t step);
+/// Whether one walk of each serves all steps: of what is lit, by light that is the mean of theirs.
+bool one_walk(const scene::FrameDescription&);
+/// Null in a frame without a 3D scene. It is asked for many times a frame, and a sky takes a while to go through: what the last few
+/// frames got is kept, by their view's and their scene's hashes.
+std::shared_ptr<const std::vector<BodyArea>> body_areas(const scene::FrameDescription&, const AirPicture&, std::uint32_t step);
 
 /// The lines of sight of a step's camera, in the view's own world: at the distance s along the view and the place q of the
 /// picture, -1 to 1 and up, at eye + s (ahead + q.x across + q.y up) in perspective, and eye + s ahead + q.x across + q.y up else.
@@ -99,6 +127,29 @@ std::uint64_t air_bytes(const scene::FrameDescription&, const AirPicture&);
 /// The air at a step of the shutter. `own`, `look`: PreparedView's air_draw and air_look. `bodies`: from which word of the
 /// view's table its bodies' products follow, two words each.
 void put_air(const scene::FrameDescription&, const AirPicture&, std::uint32_t step, std::uint32_t own, std::uint32_t look, std::uint32_t bodies, std::span<std::byte> to);
+/// By how many px of the picture a layer spreads that lies between these distances along the view, through a lens.
+using AirSpread = std::function<double(double near, double far)>;
+/// The air of a frame whose shutter is open, for whoever asks at any moment of it and up to any distance (air.slang, AirShutter): one block of as many
+/// instants, 8 to 64, as nothing of it but its bodies goes farther between two of them than it is soft. The k-th is at (k + 1/2) / moments() of the
+/// shutter. Between the description's steps the camera and what moves are mixed, so that it is the same block for a frame of two steps, three or eight.
+/// A body keeps the walk of the step in whose part of the shutter an instant lies. All instants share one table of the picture's tiles, which holds what
+/// any of them has there. Empty where nothing is in the air: a frame's lines aren't in it.
+class AirShutter {
+ public:
+  static constexpr std::uint32_t kLeastMoments = 8, kMostMoments = 64;
+  AirShutter(const scene::FrameDescription&, const AirPicture&);
+  std::uint32_t moments() const { return moments_; }
+  std::uint64_t bytes() const;  // a multiple of 16
+  /// As put_air; of the bodies' products it takes those of all steps, one step's after another's. `spread`: how much wider than itself the tiles take each layer, through a lens; none: as it is.
+  void put(std::uint32_t own, std::uint32_t look, std::uint32_t bodies, std::span<std::byte> to, const AirSpread& spread = {}) const;
+
+ private:
+  std::uint64_t stride() const;
+  const scene::FrameDescription* frame_;
+  AirPicture picture_;
+  std::uint32_t layers_ = 0, moments_ = kLeastMoments;
+  std::vector<abi::AirNeed> needs_;  // of each layer
+};
 /// The picture's tiles of 8 px, by their place in its rows, in order: those whose air may hold a body at this step (a walked
 /// cloud), those where it may hold something else, and the others. `among`: these alone, unless there are none.
 struct AirTiles {

@@ -133,6 +133,17 @@ void each_point_root(const schema::Node& n, F&& visit) {
     for (const auto* a : *alternates) each_point_root(*a, visit);
 }
 
+/// And for every one that the points of a surface, and the number that its colour follows at them, are computed from.
+template <class F>
+void each_surface_root(const schema::Surface& s, F&& visit) {
+  if (const auto* f = s.source_as_ParametricSurface()) {
+    visit(f->x()), visit(f->y()), visit(f->z());
+    if (const auto* c = s.color_by(); c && c->value() == schema::SurfaceValue::Formula) visit(c->formula());
+  }
+  if (s.bend() && s.bend()->outputs())
+    for (const std::uint32_t o : *s.bend()->outputs()) visit(o);
+}
+
 /// Read.frame's default: the world (no frame).
 inline constexpr std::uint32_t kWorldFrame = 0xFFFFFFFFu;
 /// Read.drawing's default: what the node and its descendants draw.
@@ -347,13 +358,15 @@ void outline_targets(const schema::Composition& comp, std::uint32_t node, const 
 inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::GradientFrom, schema::PropertyId::GradientTo, schema::PropertyId::Grain};
 /// An ImagePaint's and a SoftPicture's, which move it before a use's place.
 inline constexpr schema::PropertyId kImageProps[] = {schema::PropertyId::Translation, schema::PropertyId::Angle, schema::PropertyId::Scale};
+/// The same of a SoftPicture alone: its blur.
+inline constexpr schema::PropertyId kBlurProps[] = {schema::PropertyId::BlurSigma, schema::PropertyId::BlurGrowth, schema::PropertyId::BlurHorizon};
 inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffset, schema::PropertyId::FillColor,
                                                     schema::PropertyId::Opacity};
 /// The same of a FieldPaint, and of each FieldSet under it.
 inline constexpr schema::PropertyId kFieldProps[] = {schema::PropertyId::FieldOffset, schema::PropertyId::FieldSoftness};
 inline constexpr schema::PropertyId kSetProps[] = {schema::PropertyId::FieldWeight};
 /// The same of a FormPaint, of its Form (whose marks are its geometry step's), of each FormLight under it, and of a FormLamp.
-inline constexpr schema::PropertyId kFormPaintProps[] = {schema::PropertyId::FillColor, schema::PropertyId::Opacity, schema::PropertyId::Shade};
+inline constexpr schema::PropertyId kFormPaintProps[] = {schema::PropertyId::FillColor, schema::PropertyId::Opacity, schema::PropertyId::Shade, schema::PropertyId::LightGain};
 inline constexpr schema::PropertyId kFormProps[] = {schema::PropertyId::FormMelt};
 inline constexpr schema::PropertyId kLightProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LightAt, schema::PropertyId::LightSoftness, schema::PropertyId::LightShadowed};
 inline constexpr schema::PropertyId kLampProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LampReach, schema::PropertyId::FillColor};
@@ -383,7 +396,7 @@ inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
          k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint ||
           k == schema::NodeKind::FieldPaint || k == schema::NodeKind::FieldSet || k == schema::NodeKind::Table || k == schema::NodeKind::Rig || k == schema::NodeKind::RestMesh || k == schema::NodeKind::Edge || k == schema::NodeKind::EdgePlace ||
-         k == schema::NodeKind::Footage || k == schema::NodeKind::ColorScale || is_shader(k) || is_form(k) || is_bake(k);
+         k == schema::NodeKind::Footage || k == schema::NodeKind::ColorScale || k == schema::NodeKind::WideLight || is_shader(k) || is_form(k) || is_bake(k);
 }
 /// Whether a node stands before the camera in ways of its own (package.fbs Node.world): a layer.
 inline bool has_layers(const schema::Node& n) { return n.world() && n.world()->size() > 0; }
@@ -486,6 +499,12 @@ void each_drawing(const schema::Path2D& path, F&& visit) {
   if (s && s->alternates())
     for (const schema::PathAlternate* a : *s->alternates()) visit(*a);
 }
+/// The images on a surface, or on what is painted onto surfaces; null for none.
+inline const flatbuffers::Vector<flatbuffers::Offset<schema::SurfaceMap>>* maps_of(const schema::Node& n) {
+  if (const schema::SurfaceMark* m = n.kind_as_SurfaceMark()) return m->maps();
+  const schema::Surface* s = n.kind_as_Surface();
+  return s ? s->maps() : nullptr;
+}
 /// The uses of definitions a node paints with (package.fbs PaintUse).
 inline std::vector<const schema::PaintUse*> paint_uses(const schema::Node& n) {
   std::vector<const schema::PaintUse*> out;
@@ -494,8 +513,8 @@ inline std::vector<const schema::PaintUse*> paint_uses(const schema::Node& n) {
       for (const schema::PaintUse* use : {drawing.fill_paint(), drawing.stroke_paint()})
         if (use) out.push_back(use);
     });
-  if (const schema::Surface* s = n.kind_as_Surface(); s && s->maps())
-    for (const schema::SurfaceMap* m : *s->maps())
+  if (const auto* maps = maps_of(n))
+    for (const schema::SurfaceMap* m : *maps)
       if (m->paint()) out.push_back(m->paint());
   return out;
 }

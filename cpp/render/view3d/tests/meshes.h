@@ -23,6 +23,7 @@ using U = std::uint32_t;
 struct Meshes {
   std::map<ir::Hash, std::vector<std::uint8_t>> bytes;
   ir::Hash cube, fan, hills;
+  ir::Hash dunes;  // as many triangles as the hills, and gentler: they have every coarser list
   ir::Hash fence;  // two rows of upright bars that run away from who stands between them: at 7.9 and -7.9, from .34 to 63 deep
   // Beside them, a ring given as a formula of u, v and one leaf: its graph, its x, y and z.
   ir::Hash ring;
@@ -80,6 +81,8 @@ struct Meshes {
           for (U q : {i, i + 1, i + side + 1, i, i + side + 1, i + side}) at.push_back(q);
       }
     hills = add(p, {}, at);
+    for (std::size_t i = 0; i < p.size(); i += 3) p[i + 2] = .07 * (std::sin(7 * p[i]) + std::cos(5 * p[i + 1] + 2 * p[i]));
+    dunes = add(p, {}, at);
     for (const bool sampled : {false, true}) {
       eval::Builder b;
       auto along = b.param(0);

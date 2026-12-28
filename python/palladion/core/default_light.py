@@ -123,8 +123,6 @@ def lamps(order: list[tuple[N.Node, int]], what: Set, frames=None, around: bool 
         lamp = N.Light(kind="fill", key=KEY + "round")
         lamp.illuminance, lamp.color = what.least
         out.append(lamp)
-    if what.sent and around:
-        out.append(N.Light(kind="fill", key=KEY + "sent"))
     for lamp in out:
         lamp.site = lit.site  # a report on one names the surface it is there for
     return out

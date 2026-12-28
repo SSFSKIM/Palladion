@@ -66,6 +66,8 @@ class Recorded(ManimAnimation):
                                       "(its methods here are the container's own key pose): write the pose as "
                                       "`container.animate.<method>(...)` on the timeline")
         chain.rate_func = self._shape
+        if "_goes_with" in vars(self):
+            chain._goes_with = self._goes_with
         return chain.changes()
 
     def _check(self, compiler) -> None:

@@ -1,6 +1,7 @@
 // The lamps of a view that engine.lit3d draws, for whatever shades a surface of it: an opaque one from its pixels'
 // surfaces (lit.slang), a transparent one or a card where it is drawn (lit_through.slang), which gets all of their light.
 #pragma once
+#include "palladion/light_colour.slang"
 #include "surfaces.slang"
 #ifdef VIEW_LAYERS
 #include "light/layers.slang"
@@ -38,6 +39,16 @@ struct LitMirror {
     uint room, pad0, pad1, pad2;
 };
 
+// The sheets of a view's cards that stand in light (sheet.slang), by their records, and the places at which their light was asked:
+// of each node of lamps the shares there. Without any all of the light arrives.
+struct SheetShares { uint* cells; uint* pixels; };
+struct LitSheets {
+    uint64_t sheets;  // Sheet*
+    uint64_t pixels;  // LightPlaces*
+    SheetShares shares[8];
+    uint room, pad;   // places of `pixels` that all of those have
+};
+
 // Lies before the view's Shaded, and is written with it (addresses.slang; lit_step::head).
 struct Lit {
     SurfaceCamera* camera;  // the lamps follow it, then the AroundLight if there is light from all round, then the lobes'
@@ -58,6 +69,7 @@ struct Lit {
     uint* throughHeads;     // and those of the see-through fragments that wear one (through.slang): the pixels' heads, the lists'
     ThroughEntry* throughEntries;  // entries and
     uint4* throughLooks;    // a record for each
+    LitSheets sheets;
     SentGrid sent;          // what the scene's surfaces send on, where AroundLight says that there is some
 };
 #ifdef VIEW_ALL_ROUND
@@ -273,7 +285,7 @@ float3 allRound(AroundLight* c, SentGrid sent, bool apart, GlintLight* glints, S
     }
     const float3 keeps = openByBounces(part.w, s.diffuse);
     const float3 stated = apart ? glints->fill.rgb : c->fill.rgb;
-    float3 fill = c->fill.rgb * keeps, glossy = stated * glossily;
+    float3 fill = c->fill.rgb * keeps, glossy = apart ? stated * glossily * (1.0 - glints->fill.w) : stated * glossily;
     if (c->overhead.w > 0.0) {
         float3 facing, from;
         sentBack(c, sent, s.position, s.normal, close.toward, s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, part.w, keeps, facing, from);
@@ -296,7 +308,7 @@ float3 allRoundLayers(AroundLight* c, SentGrid sent, bool apart, GlintLight* gli
         const float open = saturate((part.x + part.y + part.z) / max(whole.x + whole.y + whole.z, 1e-4));
         light += skyMirrored(c, apart, glints, s, over.fibres, true) * open;
         float3 fill = filled(c, sent, round, s.position, s.normal, s.diffuse);  // as the matte surface under them gets it
-        if (apart) fill += (glints->fill.rgb - c->fill.rgb) * round.part.w;
+        if (apart) fill += (glints->fill.rgb * (1.0 - glints->fill.w) - c->fill.rgb) * round.part.w;
         light += over.fibres.reflected * fill;
     }
     return light;

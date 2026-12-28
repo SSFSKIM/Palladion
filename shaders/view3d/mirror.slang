@@ -515,7 +515,7 @@ float lampOpen(Lamp l, uint lamp, uint part, Met m, Scattering s, float matte, i
         q.TraceRayInline(nonuniform(table()->veils[part]), RAY_FLAG_NONE, moment, rayOf(m.from, way, end));
         while (q.Proceed())
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && !standsIn(lamp, q.CandidateInstanceID() + q.CandidateGeometryIndex()))
-                took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), .01), kTakesAll);
+                took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), 0.0, q.CandidateObjectToWorld3x4(), .01), kTakesAll);
         if (took >= kTakesAll) return 0.0;
     }
 #endif
@@ -605,7 +605,7 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u) {
     Hit met = hitOf(m.from, to, moment, .3);
     float3 facing, unused;
     sentOn(m.s.position, m.s.normal, to, facing, unused);
-    facing += c.fill.rgb;
+    facing += c.fill.rgb;  // none where it is among what was measured; the fourth of it is how far off things take from it
     // What stands near is lit by what comes in past it, on another of its ways: out of a gap by one or two, out of a drawer
     // by many, each time less and more of the things' own colour.
     float past = met.fill * min(met.far / g.frame->reach, 1.0);
@@ -753,7 +753,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
             const Hit next = hitOf(o.m.from, to, moment, o.m.s.width);
             const float3 left = o.round * share * next.before;
             const float on = step < g.frame->steps && next.far < 1e6 ? o.shines * saturate(first * float(forks) * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) : 0.0;
-            light += o.round * share * (skyAlong(seen, to, o.m.s.width, float(forks)) * next.through + seen.fill.rgb * lerp(next.fill, next.through, on));
+            light += o.round * share * (skyAlong(seen, to, o.m.s.width, float(forks)) * next.through + seen.fill.rgb * lerp(next.fill, next.through, max(on, seen.fill.w)));
             if (on < 1.0 && next.far < 1e6) {  // what it meets is lit as things there are, and less the nearer it is
                 float3 unused, comes;
                 sentOn(o.m.s.position, o.m.s.normal, to, unused, comes);

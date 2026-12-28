@@ -914,7 +914,7 @@ class Job {
   bool without_place(const Module& m, const Given& with) {
     const std::vector<bool> used = pushed_leaves_read(m, with);
     if (used[kRayNear] || used[kRayFar]) return false;
-    say("looks at neither `ray.near` nor `ray.far`, so all of its light lies before every solid, and motion blur works it out anew at each step of the shutter: what is met at a "
+    say("looks at neither `ray.near` nor `ray.far`, so all of its light lies before every solid, and motion blur works it out up to eight times a frame where the camera moves in its box or near it: what is met at a "
         "distance `s` counts where `s >= ray.near && s < ray.far`",
         {}, 0, false);
     return true;
@@ -955,6 +955,12 @@ class Job {
     if (out_->reads >= 32) return say("has a `reads` of " + std::to_string(out_->reads) + "; it is made of kReadsUv, kReadsUv2, kReadsColor, kReadsValue and kAskedOnce, or 0");
     const std::vector<bool> used = pushed_leaves_read(m, with);
     if (!without(used)) return false;
+    // Of the points that an own pass writes, whose words the kernels that read them have to agree on: `place` is one of them.
+    static const std::regex ways("\\bown[XY]\\b");
+    // One that is asked at several places of a pixel is told `own` at each by those ways.
+    if ((block.painted && !(out_->reads & kAskedOnce) && std::any_of(used.begin() + kPointOwn, used.begin() + kPointOwnX, [](bool b) { return b; })) || std::any_of(used.begin() + kPointOwnX, used.begin() + kPointNormal, [](bool b) { return b; }) ||
+        (placed_ && std::any_of(q_.files.begin(), q_.files.end(), [](const auto& f) { return std::regex_search(code_of(f->text), ways); })))
+      out_->reads |= kReadsOwnWays;
     if (used[kPointOne]) out_->reads |= kLetsThrough;
     if (std::any_of(used.begin() + kPointBase, used.begin() + kPointFrame, [](bool b) { return b; })) out_->reads |= kUsesBase;
     if (placed_) out_->reads |= kStatesPlace;

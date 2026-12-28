@@ -97,7 +97,7 @@ std::shared_ptr<const Solids> Solids::of(const std::shared_ptr<const scene::Fram
                                          const std::function<std::size_t(const ir::Hash&)>& bytes) {
   if (!d->scene3 || std::ranges::none_of(d->scene3->runs, [](const auto& p) { return p.run->clear; })) return nullptr;
   auto out = std::make_shared<Solids>();
-  std::vector<double> size;
+  std::vector<std::pair<bool, double>> gives;  // one with other faces at each moment flows: it gives way to all that holds it or lies in it; then the larger to the smaller
   const auto eye = view3d::surface_camera(d->view->steps.at(0), 16, 16);
   const std::array<double, 3> from{eye.origin[0], eye.origin[1], eye.origin[2]};
   std::vector<rays::Casters::Drawn> drawn(d->scene3->draw_count);
@@ -125,9 +125,14 @@ std::shared_ptr<const Solids> Solids::of(const std::shared_ptr<const scene::Fram
         one.depth = float(area > 0 && volume > 0 ? 4 * volume / area : 0);
       }
     }
+    if (w.kind == scene::Draw3::Kind::Shape && !w.shape->slides) {
+      const auto &lo = w.shape->low, &hi = w.shape->high;
+      one.drawn = drawn_in(w, {lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}, d->scene3->origin, from);
+    }
     drawn[i] = one.drawn;
+    if (w.kind == scene::Draw3::Kind::Shape) box = double(w.shape->high[0] - w.shape->low[0]) * (w.shape->high[1] - w.shape->low[1]) * (w.shape->high[2] - w.shape->low[2]);
     if (!(one.depth > 0)) one.depth = 1;
-    size.push_back(box * det);
+    gives.emplace_back(w.kind == scene::Draw3::Kind::Shape && w.shape->slides, box * det);
     out->throws = out->throws || w.casts_shadows, out->whole = out->whole && w.material.base_color[3] >= 1;
     out->dull = out->dull || w.material.roughness * w.material.roughness > .00201f;
     out->all.push_back(one);
@@ -136,7 +141,7 @@ std::shared_ptr<const Solids> Solids::of(const std::shared_ptr<const scene::Fram
   if (out->all.size() > kMost) throw std::invalid_argument("CLEAR_UNSUPPORTED: " + std::to_string(out->all.size()) + " clear solids in one frame, and " + std::to_string(kMost) + " are the most");
   std::vector<U> order(out->all.size());
   for (U k = 0; k < order.size(); ++k) order[k] = k;
-  std::ranges::stable_sort(order, [&](U x, U y) { return size[x] > size[y]; });
+  std::ranges::stable_sort(order, [&](U x, U y) { return gives[x] > gives[y]; });
   for (U k = 0; k < order.size(); ++k) out->all[order[k]].rank = k;
   rays::Casters::Choice choice;  // not `between`: a way begins at what a view's own step shows
   choice.seen = true, choice.bytes = bytes, choice.drawn = drawn;

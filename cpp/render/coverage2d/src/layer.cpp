@@ -52,7 +52,7 @@ std::vector<graph::LayeredStep> layered_steps(const FrameLayers& all, const Fram
       continue;
     }
     to.layers = params(s.laid);
-    for (uint32_t r = s.first; r < s.first + s.runs; ++r) to.runs.push_back({all.drawn->overlay[r]->hash, params(all.read[r]), {}, graph::shows_views(*all.drawn->overlay[r])});
+    for (uint32_t r = s.first; r < s.first + s.runs; ++r) to.runs.push_back({all.drawn->overlay[r]->hash, params(all.read[r]), {}, graph::shows_views(*all.drawn->overlay[r]), {}});
   }
   return out;
 }
@@ -265,7 +265,7 @@ LayerInput LayerData::lay_out(const LayerName& name, const std::shared_ptr<const
       upload = bin::build(*frame, 0, int(job.width), int(job.height), resources, tier0::kFlattenTolerance, paths, true, soft, nullptr,
                           nullptr, false, drawn);
     }
-    facts->packed = packed || !upload || upload.paints.places.size() > parts::kMostPlaces || (device == gpu::DeviceClass::AppleTile && parts::too_long(upload));
+    facts->packed = packed || !upload || upload.paints.place_count() > parts::kMostPlaces || (device == gpu::DeviceClass::AppleTile && parts::too_long(upload));
     if (facts->packed) {
       if (known && known->packed) facts->refusal = known->refusal, facts->draws = known->draws;
       else facts->refusal = !upload ? upload.refusal : "pictures";
@@ -337,7 +337,7 @@ graph::Params layers2d_params(const DrawnLayers& all) {
 
 std::vector<graph::BlurredNode> soft2d_nodes(const DrawnSoft& all) {
   std::vector<graph::BlurredNode> out;
-  for (const DrawnSoft::Maker& m : all.makers()) out.push_back({{graph::Value::of(m.hash), graph::Value::u32(uint32_t(std::bit_ceil(m.pictures.size())))}, m.reads});
+  for (const DrawnSoft::Maker& m : all.makers()) out.push_back({{graph::Value::of(m.hash), graph::Value::u32(uint32_t(std::bit_ceil(m.made)))}, m.reads});
   return out;
 }
 

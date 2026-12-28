@@ -158,8 +158,9 @@ class Scene:
         "soft"; not given, its film's, else "film". `fill_light` multiplies the light
         that things throw back at one another, after all its bounces, and the light from all round that the scene adds by itself:
         1 is what the lamps really give, more a painter's choice, 0 none. It leaves alone the lamps, what glows, a sky or
-        surroundings of your own, and what a mirror shows, where each thing is seen as it is lit itself. Beside lamps of your own that
-        light is there where you say it, or where they are all `P.Lamp`s. `camera` is a `Camera` to see it by; without one it has its own.
+        surroundings of your own, and what a mirror shows, where each thing is seen as it is lit itself. Beside lights of your own that
+        light is there too, but not beside a `Light(kind="fill")`, which says itself what comes from all round, nor in
+        clean mathematics, nor where a surface states a colour above white: its author works the light out alone. `camera` is a `Camera` to see it by; without one it has its own.
         `gravity` pulls at cloth, smoke and what is loose: metres a second squared downward, or a direction with that length, `(1, 0, -9.7)`.
         `sky` is what lights the scene from all round and stands behind it: "clear" or "sunset" (`ClearSky`, whose words say
         more), a `SkyPicture`, the name of its file, or a colour, which gives light alone: `scene.sky`, there throughout and no part of `scene.mobjects`.
@@ -1239,10 +1240,12 @@ class Scene:
         whole.begin(self)
         layers = wanted(self)
         if layers:
+            from palladion.light import lamps_by
             from palladion.mobject.planes import grounds
 
             there = set(map(id, reachable(list(self._handles))))  # a move that names one has not put it there
-            self._handles[:0] = [g for g in grounds(reachable([*self._handles, *self._timeline_handles()]), self) if id(g) not in there]
+            every = reachable([*self._handles, *self._timeline_handles()])
+            self._handles[:0] = [g for g in grounds([*every, *lamps_by(every)], self) if id(g) not in there]
         camera = self.camera if layers else self.__dict__.get("_camera_handle")
         if camera is not None:
             camera._begin(layers)

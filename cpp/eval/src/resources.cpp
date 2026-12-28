@@ -135,7 +135,8 @@ std::string shape_mesh_problem(std::span<const std::uint8_t> bytes) {
   if (size(mesh->numbers()) && size(mesh->numbers()) != points) return "has numbers for other points than there are";
   if ((size(mesh->uvs()) && size(mesh->uvs()) != 2 * vertices) || (size(mesh->colors()) && size(mesh->colors()) != 3 * vertices && size(mesh->colors()) != 4 * vertices))
     return "has coordinates or colours for other vertices than there are";
-  for (const auto* v : {mesh->uvs(), mesh->colors()})
+  if (size(mesh->owns()) && size(mesh->owns()) != 3 * vertices) return "has a pattern's places for other vertices than there are";
+  for (const auto* v : {mesh->uvs(), mesh->colors(), mesh->owns()})
     if (v && !std::ranges::all_of(*v, [](float x) { return std::isfinite(x); })) return "has a coordinate or a colour that is not finite";
   return {};
 }
@@ -313,7 +314,7 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       }
     } else if (const S::Surface* s = n.kind_as_Surface()) {
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
-      if (const auto* m = s->source_as_SampledMesh()) check(m->mesh(), "mesh", shape_mesh_problem);
+      if (const auto* m = s->source_as_SampledMesh(); m && m->mesh()) check(m->mesh(), "mesh", shape_mesh_problem);
       if (const auto* m = s->source_as_SkinnedMesh()) (m->mesh() ? check(m->mesh(), "mesh", shape_mesh_problem) : void()), check(m->skin(), "skin", skin_data_problem);
     } else if (const S::Rig* rig = n.kind_as_Rig()) {
       check(rig->program(), "program", rig_program_problem);

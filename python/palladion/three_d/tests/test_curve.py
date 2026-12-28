@@ -8,6 +8,7 @@ import pytest
 import palladion as P
 from palladion import expr as X
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.values import is_expr
 from palladion.three_d import tubes
 from palladion.three_d.coloring import grid_points
 
@@ -188,6 +189,24 @@ def test_drawing_on():
     assert len(points._stretches) == 3 and [round(b, 6) for _, b, _ in points._stretches] == [0.333333, 0.666667, 1]
 
 
+def test_a_tube_has_what_lies_over_a_solid_and_has_it_as_it_is_drawn_on():
+    scarf = P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 0)], color=P.RED, sheen=.8, sheen_roughness=.4)  # no word of a tube needed
+    assert scarf.sheen_roughness == .4 and np.allclose(scarf.node.base("sheen"), .8)
+    plain = P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 0)], thickness=.1)
+    scene = P.Scene(fps=10)
+    scene.play(P.Create(scarf), P.Create(plain))
+    scene.play(plain.animate.set(coat=1, sheen="#ff0000"))
+    scene.to_wire()
+    parts = [m[-1] for m in scarf._stretches] + [scarf._rest]
+    assert parts and all(is_expr(p.base("sheen")[0]) and is_expr(p.base("sheen_roughness")) for p in parts)
+    for part in [plain._rest, *(p for _, _, p in plain._stretches)]:
+        for name in ("coat", "sheen"):
+            value = part.base(name) if name == "coat" else part.base(name)[0]
+            assert is_expr(value) and value.owner.node is plain.node and value.owner.property == plain.node.read(name).owner.property
+    with pytest.raises(TypeError, match="'shine'"):
+        P.Curve3D([(0, 0, 0), (1, 0, 0)], shine=1)
+
+
 def test_a_closed_solid_is_not_drawn_on():
     scene = P.Scene()
     scene.play(P.Create(P.Sphere()))
@@ -202,3 +221,57 @@ def test_a_closed_solid_is_not_drawn_on():
 def test_what_it_cannot_be_is_named(make, says):
     with pytest.raises(DiagnosticError, match=says):
         make()
+
+
+def test_a_tube_says_how_far_along_and_how_far_round_each_point_lies():
+    line = np.array([(0, 0, 0), (1, 0, 0), (1, 3, 0)], float)
+    tube = tubes.tube(line, 0.1, 24)
+    p, uv = np.asarray(tube[0]), tube.uvs.reshape(-1, 2)
+    assert (uv.min(), uv.max()) == (0, 1)
+    whole = 4.2  # with its two round ends
+    second = (p[:, 1] > .2) & (p[:, 1] < 3)
+    assert np.allclose(uv[second, 0], (0.1 + 1 + p[second, 1]) / whole)
+    a, b, c = (p[tube[1][:, k]] for k in range(3))
+    ua, ub, uc = (uv[tube[1][:, k]] for k in range(3))
+    # Seen from outside u and v lie as x and y do.
+    (x, y), (z, w) = (ub - ua).T, (uc - ua).T
+    side = x * w - y * z
+    area = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    assert (side[area > 1e-6] >= -1e-15).all() and (side > 0).mean() > .6  # those of a corner turn on the spot
+    # Drawn on in pieces, each says where it lies on the whole.
+    start, rest, pieces = tubes.stretches(line, 0.1, 24)
+    assert start.uvs.reshape(-1, 2)[:, 0].max() == rest.uvs.reshape(-1, 2)[:, 0].min() == 0.1 / whole
+    assert np.isclose(pieces[-1].shape.uvs.reshape(-1, 2)[:, 0].min(), 1.1 / whole)
+
+
+def test_v_comes_round_on_a_closed_tube_that_turns():
+    t = np.linspace(0, 2 * np.pi, 200, endpoint=False)
+    knot = np.stack([np.sin(t) + 2 * np.sin(2 * t), np.cos(t) - 2 * np.cos(2 * t), -np.sin(3 * t)], -1)
+    tube = tubes.tube(knot, 0.1, 24, True)
+    p, uv = np.asarray(tube[0]).reshape(-1, 25, 3), tube.uvs.reshape(-1, 25, 2)
+    assert uv[0, 0, 0] == 0 and uv[-1, 0, 0] == 1
+    for j in range(24):
+        k = int(np.argmin(np.linalg.norm(p[0, :24] - p[-1, j], axis=1)))
+        assert np.isclose((uv[-1, j, 1] - uv[0, k, 1] + .5) % 1, .5)
+
+
+def test_a_curve_wears_an_image_and_is_drawn_on_in_it():
+    red = P.ImagePaint(np.full((4, 4, 3), (200, 30, 30), np.uint8))
+    through = P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 0)], color=red)
+    with pytest.raises(Exception, match="thickness=.1"):
+        P.Curve3D([(0, 0, 0), (1, 0, 0)], .2)
+    for curve in (through, P.Curve3D(lambda t: (t, t * t, 0), color=red, roughness=.2), P.Line3D(color=red)):
+        assert [m.kind for m in curve.node.maps] == ["color"]
+    through._in_stretches()
+    assert all(part.maps == through.node.maps and part.uvs is not None for part in through.node.children if part.KIND == through.node.KIND)
+
+
+def test_drawing_on_a_shader_tube_does_not_add_an_incompatible_layer():
+    from palladion.shader.tests.test_materials import marble
+
+    wire = P.Curve3D([(0, 0, 0), (1, 0, 0)], thickness=.1, material=marble())
+    scene = P.Scene()
+    scene.play(P.Create(wire))
+    scene.to_wire()
+    for part in [wire._rest, *(p for _, _, p in wire._stretches)]:
+        assert part.shader is not None and not {"coat", "coat_roughness", "sheen", "sheen_roughness"}.intersection(part.stated_properties())

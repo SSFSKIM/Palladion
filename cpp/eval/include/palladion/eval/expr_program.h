@@ -109,6 +109,8 @@ class Program {
 
   /// `out` has output_count() entries. Bool outputs are 0 or 1.
   void evaluate(const Point& p, std::span<double> out) const;
+  /// A trial for checking shaders, not a value of the scene: made fields sampled at `share` of their declared range.
+  void trial(const Point& p, double share, std::span<double> out) const;
   /// Values with their derivatives with respect to Param 0..kTangents-1.
   void evaluate(const Point& p, std::span<Dual> out, Decisions* decisions = nullptr) const;
   void evaluate(const Box& b, std::span<Interval> out) const;
@@ -139,6 +141,7 @@ class Program {
   friend class LineProgram;  // cpp/eval/src/expr_line.h
   friend class FormulaProgram;  // cpp/eval/src/formula_program.h
   friend class Formulas;  // cpp/eval/src/formulas.h
+  friend class MissReader;  // cpp/eval/src/misses.cpp
 
   /// Drops the nodes not in `kept`, which holds what every node in it reads.
   void keep(std::span<const char> kept);

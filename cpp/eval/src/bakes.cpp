@@ -67,6 +67,7 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       if (v->form() > S::VentForm::MAX) wrong("has no form that there is");
       if (!number(s) || !(s->x() > 0) || (v->form() != S::VentForm::Ball && !(s->y() > 0)) || (v->form() == S::VentForm::Box && !(s->z() > 0))) wrong("has no size");
       if (!not_below(v->unrest())) wrong("has an unrest that is not a finite number of at least 0");
+      if (!not_below(v->patches()) || v->patches() > 1) wrong("has patches that are not a number from 0 to 1");
     }
     const S::Bake* b = n.kind_as_Bake();
     if (!b) continue;
@@ -81,7 +82,7 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
 
     if (b->with() != kNone) {
       const S::Bake* w = b->with() < count ? nodes->Get(b->with())->kind_as_Bake() : nullptr;
-      if (!b->solver_as_ClothSolver() || !w || !w->solver_as_StiffSolver()) wrong("is worked out with " + called(b->with()) + ", and only a cloth is, with stiff bodies");
+      if ((!b->solver_as_ClothSolver() && !b->solver_as_LiquidSolver()) || !w || !w->solver_as_StiffSolver()) wrong("is worked out with " + called(b->with()) + ", and only a cloth or a liquid is, with stiff bodies");
       else if (w->step() != b->step() || w->steps() != b->steps() || w->begin() != b->begin() || w->moments() != b->moments() || w->metres() != b->metres())
         wrong("is worked out with " + called(b->with()) + ", which goes in other steps");
     }
@@ -128,6 +129,20 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         alike(t->sample_step(), there);
         continue;
       }
+      if (const S::LiquidSolver* liquid = b->solver_as_LiquidSolver(); liquid && liquid->sea() && k == 1) {  // how high a part of a sea stands
+        const S::SampledField* t = to < count ? nodes->Get(to)->kind_as_SampledField() : nullptr;
+        std::uint32_t there = 0, sampled = 0;
+        bool three = true;
+        for (std::uint32_t j = 0; t && t->samples() && j < t->samples()->size(); ++j) there += t->samples()->Get(j)->count();
+        for (std::uint32_t j = 0; t && t->columns() && j < t->columns()->size(); ++j)
+          if (const S::Column& c = *t->columns()->Get(j); c.source() == S::ColumnSource::Sampled) ++sampled, three = three && c.kind() == S::ColumnKind::Number && c.width() == 3;
+        if (!t || to != liquid->sea()->top() || !t->axes() || t->axes()->size() != 2 || sampled != 1 || !three) {
+          wrong("gives " + called(to) + " how high its water stands, which is no field of two axes with one Sampled column of three numbers");
+          continue;
+        }
+        alike(t->sample_step(), there);
+        continue;
+      }
       const S::Surface* f = to < count ? nodes->Get(to)->kind_as_Surface() : nullptr;
       const S::SampledMesh* s = f ? f->source_as_SampledMesh() : nullptr;
       if (!s) {
@@ -135,6 +150,11 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         continue;
       }
       alike(s->sample_step(), s->samples() ? s->samples()->size() : 0);
+      if (b->solver_as_LiquidSolver()) {
+        if (s->mesh()) wrong("gives " + called(to) + " its samples, and those of a liquid have faces of their own");
+        continue;
+      }
+      if (!s->mesh()) wrong("gives " + called(to) + " its samples, which has no mesh");
       if (s->between() != S::ShapeBetween::Carried) wrong("gives " + called(to) + " its samples, whose points must be carried from one to the next");
     }
 
@@ -161,6 +181,34 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
           !not_below(gas->viscosity()) || gas->bricks() < 1000)
         wrong("is of no smoke there is: its cells, how dark and rough it is and the air's warmth are above 0, what it keeps of its heat is over 0 and up to 1, and the rest not below 0");
       if (!b->reads() || std::ranges::none_of(*b->reads(), [](const S::BakeRead* r) { return r->what_as_BakeVent() != nullptr; })) wrong("is of a smoke that comes out of nothing");
+    } else if (const S::LiquidSolver* liquid = b->solver_as_LiquidSolver()) {
+      if (b->space() != kNone) wrong("is of a liquid in the space of " + called(b->space()) + ", and a liquid lies in the scene");
+      const S::LiquidSea* sea = liquid->sea();
+      if (gives != (sea ? 3u : 1u)) wrong(sea ? "is of a part of a sea, and gives not three things, its surface, how high it stands, and what of it is thin" : "is of one liquid, and gives " + std::to_string(gives) + " things");
+      if (!over(liquid->cell()) || !over(liquid->weight()) || !not_below(liquid->tension()) || !not_below(liquid->thick()) || !(std::abs(liquid->wets()) <= 1)) wrong("is of no liquid there is: its cells and its weight are above 0, its tension and its thickness not below 0, and what it wets lies between -1 and 1");
+      if (const S::HeapStuff* h = liquid->heap()) {
+        for (const double v : {h->friction(), h->cohesion(), h->pull(), h->cap(), h->hard(), h->brittle(), h->lump(), h->rough(), h->clings()})
+          if (!not_below(v)) wrong("is of no heap there is: its strengths are not below 0");
+        if (sea) wrong("is a part of a sea, and of what keeps its shape");
+      }
+      if (sea) {
+        std::uint32_t lots = sea->lots() ? sea->lots()->size() : 0;
+        if (!std::isfinite(sea->level()) || !over(sea->depth()) || !not_below(sea->high()) || !number(sea->wide()) || !(sea->wide()->x() > 0 && sea->wide()->y() > 0 && sea->wide()->z() > 0)) wrong("is a part of no sea there is: its depth and its box are above 0");
+        if (liquid->fills() && liquid->fills()->size()) wrong("is a part of a sea, and fills something");
+        if (lots > 12) wrong("is a part of a sea of " + std::to_string(lots) + " lots of waves, and there are 12 at most");
+        if (lots && !sea->waves()) wrong("is a part of a sea whose waves it doesn't say");
+        if (!sea->of() || sea->of()->size() != 4 + 2 * lots) wrong("is a part of a sea, and says not how it goes by a Tracker for each number");
+        for (std::uint32_t j = 0; sea->of() && j < sea->of()->size(); ++j)
+          if (const std::uint32_t of = sea->of()->Get(j); of >= count || !nodes->Get(of)->kind_as_Tracker()) wrong("goes in a sea by the value of " + called(of) + ", which has none");
+      }
+      if (!sea && (!liquid->fills() || !liquid->fills()->size()) && (!b->reads() || std::ranges::none_of(*b->reads(), [](const S::BakeRead* r) { return r->what_as_BakeVent() != nullptr; }))) wrong("is of a liquid that is nowhere as it begins");
+      for (std::uint32_t k = 0; liquid->fills() && k < liquid->fills()->size(); ++k) {
+        const S::LiquidFill& f = *liquid->fills()->Get(k);
+        if (!f.of() || !f.of()->size()) wrong("fills nothing");
+        for (std::uint32_t i = 0; f.of() && i < f.of()->size(); ++i)
+          if (const std::uint32_t of = f.of()->Get(i); of >= count || !nodes->Get(of)->kind_as_Surface() || own.contains(of)) wrong("fills " + called(of) + ", which is no surface that holds something");
+        if (!not_below(f.litres()) || !(f.level() >= 0 && f.level() <= 1)) wrong("fills something with no amount there is: litres not below 0, or a level from 0 to 1");
+      }
     } else if (const S::StiffSolver* stiff = b->solver_as_StiffSolver()) {
       std::vector<std::vector<char>> had(gives);
       for (std::uint32_t k = 0; k < gives; ++k)
@@ -226,7 +274,7 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       } else if (const S::BakeVent* v = r.what_as_BakeVent()) {
         if (v->node() >= count || !nodes->Get(v->node())->kind_as_Vent()) wrong(which + called(v->node()) + " as a vent");
         if (!not_below(v->ahead())) wrong(which + "a vent that begins no such time ahead as it says");
-        if (!b->solver_as_GasSolver()) wrong(which + "a vent, out of which only smoke comes");
+        if (!b->solver_as_GasSolver() && !b->solver_as_LiquidSolver()) wrong(which + "a vent, out of which only smoke comes, or a liquid");
         for (std::uint32_t j = 0; v->of() && j < v->of()->size(); ++j)
           if (v->of()->Get(j) >= count || !nodes->Get(v->of()->Get(j))->kind_as_Surface()) wrong(which + called(v->of()->Get(j)) + " as what smoke comes out of, which is no surface");
       } else if (const S::BakePin* p = r.what_as_BakePin()) {
@@ -280,7 +328,8 @@ struct RunReach::Impl {
       const S::Bake* b = nodes.Get(i)->kind_as_Bake();
       if (!b) continue;
       const S::StiffSolver* stiff = b->solver_as_StiffSolver();
-      for (const std::uint32_t g : *b->gives()) (stiff ? tables : given)[g] = i;
+      const S::LiquidSolver* liquid = b->solver_as_LiquidSolver();
+      for (const std::uint32_t g : *b->gives()) (stiff || (liquid && liquid->sea() && g == liquid->sea()->top()) ? tables : given)[g] = i;
       if (!stiff) continue;
       for (const S::StiffThing* t : *stiff->things()) {
         given[t->within()] = i;
@@ -295,7 +344,7 @@ struct RunReach::Impl {
       of_rows.assign(graph.nodes.size(), 0);  // operands precede their users
       for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
         const ExprNode& n = graph.nodes[i];
-        if (n.op == ExprOp::Column && n.index < comp.column_reads()->size())
+        if ((n.op == ExprOp::Column || n.op == ExprOp::Field) && n.index < comp.column_reads()->size())
           if (const auto t = tables.find(comp.column_reads()->Get(n.index)->table()); t != tables.end()) of_rows[i] = 1 + t->second;
         if (n.op == ExprOp::Read && n.index < told_rows.size()) of_rows[i] = told_rows[n.index];
         for (const std::uint32_t o : n.operands()) of_rows[i] = std::max(of_rows[i], of_rows[o]);
@@ -554,6 +603,12 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
         for (std::uint32_t j = 0; v->of() && j < v->of()->size(); ++j) surface(v->of()->Get(j));
       }
     }
+    if (const S::LiquidSolver* liquid = b->solver_as_LiquidSolver())
+      for (std::uint32_t k = 0; liquid->fills() && k < liquid->fills()->size(); ++k)
+        for (const std::uint32_t of : *liquid->fills()->Get(k)->of())
+          if (!has(beside, of)) surface(of);
+    if (const S::LiquidSolver* liquid = b->solver_as_LiquidSolver(); liquid && liquid->sea())
+      for (const std::uint32_t of : *liquid->sea()->of()) ask(of, K::Property, P::Value);
     if (!refused(rows)) refused(walk.go());
   }
   // What takes steps, or springs, is worked out before any run is.

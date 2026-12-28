@@ -94,6 +94,9 @@ struct Progress {
 class Runner {
  public:
   Runner(const Plan& plan, const Names& names, Store store, std::string machine);
+  /// The solver will be asked again and stays: states are kept, on the way and as a call ends, only as often as costs a tenth of
+  /// the time that the steps take. A large one is half a gigabyte, and to keep it and take it up again takes longer than a step.
+  void stays() { stays_ = true; }
   /// `until`: no further than this moment. `stop` is asked once a moment that wasn't there has been worked out, so that whoever
   /// asks again and again for a short time comes to an end.
   Progress run(List& list, gpu::Device* card, const Stop& stop, std::uint32_t until = 0xFFFFFFFFu);
@@ -104,6 +107,8 @@ class Runner {
   const Store store_;
   const std::string machine_;
   std::unique_ptr<Solver> solver_;
+  bool stays_ = false;
+  double unkept_ = 0, keeping_ = 0;  // seconds of steps since a state was kept, and what that took
   std::int64_t at_ = -1;  // the moment that the solver's state is; -1: it has only begun, and nobody asked for its samples at 0 yet
 };
 
