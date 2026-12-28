@@ -149,26 +149,32 @@ std::vector<bool> PicturesSeen::again(const std::vector<std::shared_ptr<const Pi
 }
 
 void DrawnCards::each_table(auto&& visit) {
-  for (Input& in : laid_) {
-    visit(in.upload.paints);
-    for (bin::Upload& row : in.rows) visit(row.paints);
+  for (uint32_t card = 0; Input& in : laid_) {
+    ++card;
+    visit(card, in.upload.paints);
+    for (bin::Upload& row : in.rows) visit(card, row.paints);
   }
 }
 void DrawnCards::keep_pictures(std::span<const std::shared_ptr<DrawnCards>> of_frame, loop::ResidentStore& store, PicturesSeen& seen, uint64_t room) {
   std::vector<std::shared_ptr<const PictureWords>> all;
-  for (const auto& cards : of_frame)
-    cards->each_table([&](PaintTable& t) { std::ranges::transform(t.sources, std::back_inserter(all), &PaintTable::Source::of); });
+  std::vector<uint32_t> by;
+  for (uint32_t before = 0; const auto& cards : of_frame) {
+    cards->each_table([&](uint32_t card, PaintTable& t) {
+      for (const auto& s : t.sources) all.push_back(s.of), by.push_back(before + card);
+    });
+    before += uint32_t(cards->laid().size());
+  }
   const auto again = seen.again(all);
   std::vector<PaintsWith> stand;
   for (size_t i = 0; i < all.size(); ++i)
-    if (again[i]) stand.push_back({all[i]});
+    if (again[i]) stand.push_back({all[i], 0, by[i]});
   // The large ones first: they are what a frame's stream is spared.
-  std::ranges::stable_sort(stand, std::greater{}, [](const PaintsWith& p) { return p.words->words; });
+  std::ranges::stable_sort(stand, std::greater{}, [](const PaintsWith& p) { return lies_alone(*p.words) ? p.words->words : 0; });
   const auto kept = coverage2d::keep_pictures(store, stand, room);
   if (!kept.set) return;
   for (const auto& cards : of_frame) {
     cards->residents_ = kept.set;
-    cards->each_table([&](PaintTable& t) { t.reside(kept.places); });
+    cards->each_table([&](uint32_t, PaintTable& t) { t.reside(kept.places); });
   }
 }
 

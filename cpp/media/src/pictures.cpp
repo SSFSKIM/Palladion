@@ -273,7 +273,11 @@ public:
         std::ifstream f(path, std::ios::binary);
         if (!f) throw std::runtime_error("LOCK_BLOB_MISSING: blob sha256:" + hex + " is not in the store at " + root_.string());
         if (!whole) return {};
-        auto bytes = std::make_shared<std::vector<uint8_t>>(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        f.seekg(0, std::ios::end);
+        auto bytes = std::make_shared<std::vector<uint8_t>>(size_t(std::max<std::streamoff>(f.tellg(), 0)));
+        f.seekg(0);
+        if (!f.read(reinterpret_cast<char*>(bytes->data()), std::streamsize(bytes->size())))
+            throw std::runtime_error("LOCK_BLOB_MISSING: blob sha256:" + hex + " could not be read from the store at " + root_.string());
         return {*bytes, bytes};
     }
 

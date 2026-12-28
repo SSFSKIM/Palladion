@@ -719,6 +719,20 @@ TEST(CoverageNode, ThePicturesOfDrawnCardsThatStandLieInResidentMemory) {
   EXPECT_EQ(after({9, 18}, kRoom), (Out{{1, false}, {0, true}}));
   EXPECT_EQ(after({9, 18}, 100), (Out{{0, true}, {0, true}}));
   EXPECT_EQ(after({9, 18}, kRoom), (Out{{1, false}, {1, false}}));
+  // What comes beside them has none of theirs written again.
+  const auto lie = [&](const std::vector<double>& blurs) {
+    std::set<ir::Hash> out;
+    for (int frames = 2; frames--;) {
+      const auto frame = cards(blurs);
+      DrawnCards::keep_pictures({&frame, 1}, residents, seen, kRoom);
+      for (uint32_t i = 0; frame->residents() && i < frame->residents()->size(); ++i) out.insert(frame->residents()->key(i).content);
+    }
+    return out;
+  };
+  const auto two = lie({9, 12}), three = lie({15, 9, 12});
+  EXPECT_EQ(two.size(), 2u);
+  EXPECT_EQ(three.size(), 3u);
+  EXPECT_TRUE(std::ranges::includes(three, two));
 }
 
 // What paints a new part's draws lies in resident memory once, for all its parts and for the frames that may make them: not for one that is made again long after.

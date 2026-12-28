@@ -216,8 +216,10 @@ std::shared_ptr<const LayerData> LayerData::make(std::vector<std::shared_ptr<con
   }
   if (!lie) return out;
   std::vector<PaintsWith> pictures;
-  for (const LayerName& n : lie->parts)
-    for (auto& p : out->store_->begun(n)) pictures.push_back({p}), out->begun_.push_back(std::move(p));
+  for (uint32_t part = 0; const LayerName& n : lie->parts) {
+    ++part;
+    for (auto& p : out->store_->begun(n)) pictures.push_back({p, 0, part}), out->begun_.push_back(std::move(p));
+  }
   auto kept = keep_pictures(lie->store, pictures, lie->room);
   out->residents_ = std::move(kept.set), out->resident_ = std::move(kept.places);
   for (const auto& s : out->slots_) s->input.upload.paints.reside(out->resident_);  // the frame's others name no set, and make nothing

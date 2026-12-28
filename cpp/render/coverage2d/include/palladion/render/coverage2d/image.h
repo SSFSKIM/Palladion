@@ -42,7 +42,8 @@ struct ImageSides {
   bool operator==(const ImageSides&) const = default;
 };
 
-// Copies kept across frames and shared by a render's workers. Bounded: the image used longest ago goes first.
+// Copies kept across frames and shared by a render's workers. Bounded: the copy used longest ago goes first. What a frame that shows
+// an image asks of it without reading a copy (`extent`) is held apart, and outlives them.
 // A copy is the same store.
 class ImageStore {
  public:
