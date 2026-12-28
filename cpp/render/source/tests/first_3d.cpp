@@ -137,7 +137,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   parts.under = !arm.ends_with("views2-");
   parts.two_views = !parts.under || arm.ends_with("2");
   parts.lit = arm.ends_with("lit") || arm.ends_with("given2");
-  if (arm.ends_with("tiles")) parts.tile_layers = true;
+  parts.tile_layers = arm.ends_with("tiles");
   if (arm == "regions") parts.reads = regions::ViewReads::ActiveTiles;
   // Every view stored and read back, whatever a frame of one step could do without it.
   if (arm.ends_with("stored"))
@@ -270,7 +270,7 @@ int main(int argc, char** argv) try {
   const bool lengthy = mode == "long";
   require(argc == 9 ? trace || mode == "lavapipe" || mode == "hardware"
             : lengthy ? (arm == "plain" || arm == "kept") && count >= 4 * source::rate::kLongEnds
-                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions" || arm == "stored" || arm == "views2" || arm == "views2-" || arm == "given2" || arm == "lit" ||
+                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions" || arm == "stored" || arm == "tiles" || arm == "views2" || arm == "views2-" || arm == "given2" || arm == "lit" ||
                                                                                           (timed && arm.starts_with("surface"))),
           "unknown executor or rate arm");
   ir::Diagnostics diag;
