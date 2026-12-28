@@ -297,7 +297,7 @@ def test_who_has_its_back_to_a_seat_steps_back_to_it(file):  # noqa: F811
 
 
 def test_feet_that_went_round_with_a_look_stay_there_until_a_walk_lifts_them(file, pld_ir, tmp_path):  # noqa: F811
-    s, girl, thing = P.Scene(fps=60), P.Figure(file, alive=0), P.Sphere(radius=.1).move_to((3, 1.2, 1.5))
+    s, girl, thing = P.Scene(fps=60), P.Figure(file, alive=0), P.Sphere(radius=.1).move_to((1.2, 3, 1.5))
     s.add(girl, thing)
     act = P.Act(girl, {.5: {"gaze": {"at": thing, "head": 1}}, 2.5: {"brows": {"up": .1}}})
     s.play(act)

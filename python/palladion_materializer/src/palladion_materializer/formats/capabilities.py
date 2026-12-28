@@ -64,6 +64,15 @@ class ModelCapabilities:
     # A frame of the scene is then drawn at ``input_size``.
     as_is: bool = False
     input_size: tuple[int, int] = (1024, 1024)
+    # What a file that goes to it may be: its kinds (``PICTURES``), and its bytes at most. ``()`` and ``None``: whatever comes.
+    takes: tuple[str, ...] = ()
+    most_bytes: int | None = None
+    # What one call costs in dollars at the provider's list, by the value of the one spec field that decides it, which a request then has to
+    # say. A script tells its author this before anything is bought (``price``). Empty: nothing, or it isn't known before.
+    priced_by: str = ""
+    prices: Mapping[str, str] = field(default_factory=dict)
+    # The other spec fields that the adapter can't make a call without: a request says them, or is refused before anything is sent.
+    needs: tuple[str, ...] = ()
 
 
 SPEECH_RENDITIONS = MappingProxyType({"final": MappingProxyType({"output_format": "pcm_24000"})})
@@ -113,6 +122,9 @@ OPEN: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType({
         kind="image", max_inputs={"base": 1, "reference": 3}, image_area=896 * 1536, as_is=True, renditions=_ONE,
         allowed_renditions={"draft": {}, "final": {}},
         spec_fields={**_BASE_FIELDS, "prompt": "string", "aspect": "aspect", "seed": "integer"}),
+    # The picture ``base`` without its light: the own colour of each thing in it, point on point. It takes no words.
+    ("open", "marigold-v2-albedo"): ModelCapabilities(
+        kind="image", max_inputs={"base": 1}, as_is=True, renditions=_ONE, allowed_renditions={"draft": {}, "final": {}}, spec_fields=_BASE_FIELDS),
     # ``fov``: how many degrees the picture is wide, as a camera would have taken it (40 for a whole figure, 34 near).
     ("open", "pixal3d"): ModelCapabilities(
         kind="mesh", max_inputs={"view_front": 1}, as_is=True, renditions=_ONE, allowed_renditions={"draft": {}, "final": {}},
@@ -131,6 +143,19 @@ LIBRARY: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType({
         spec_fields={**_BASE_FIELDS, "name": "string", "resolution": "one:1k,2k,4k,8k"}),
 })
 
+# Services that make a mesh of one picture, a paid call each (``adapters/services.py``). Prices, limits and names are those of their
+# documents on 2026-12-28; a name that moves ("latest") isn't taken. Neither promises the same mesh for the same request.
+_SERVICE = {"kind": "mesh", "max_inputs": {"view_front": 1}, "as_is": True, "renditions": _ONE, "allowed_renditions": {"draft": {}, "final": {}}, "most_bytes": 20_000_000}
+SERVICES: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType({
+    ("hi3d", "hi3dv3.0"): ModelCapabilities(
+        **_SERVICE, takes=("png", "jpeg", "webp"), priced_by="resolution", prices={"2048flash": "0.30", "2048quality": "0.90", "2048master": "2.90"},
+        spec_fields={**_BASE_FIELDS, "resolution": "one:2048flash,2048quality,2048master", "faces": "integer:100000:5000000"}),
+    # Its form and its colours are two models, each named.
+    ("tripo", "v3.5-20261108"): ModelCapabilities(
+        **_SERVICE, takes=("png", "jpeg"), priced_by="texture_quality", prices={"standard": "0.40", "detailed": "0.50", "extreme": "0.60"}, needs=("texture_model",),
+        spec_fields={**_BASE_FIELDS, "texture_model": "one:v3.5-20260815", "texture_quality": "one:standard,detailed,extreme", "faces": "integer:20000:2000000"}),
+})
+
 DEFAULT: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType(
     {
         # Wan 3.0, the modes S4 measured: text only; first frame; first + last; one or two
@@ -147,6 +172,7 @@ DEFAULT: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType(
         ("openrouter", "openai/gpt-image-2.6-sunburst"): _GPT_IMAGE,
         **OPEN,
         **LIBRARY,
+        **SERVICES,
         ("elevenlabs", "eleven_multilingual_v2"): _SPEECH,
         ("elevenlabs", "eleven_flash_v2_5"): _SPEECH,
         ("elevenlabs", "eleven_v3"): ModelCapabilities(
@@ -155,6 +181,24 @@ DEFAULT: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType(
         ),
     }
 )
+
+
+PICTURES = {"png": (b"\x89PNG\r\n\x1a\n",), "jpeg": (b"\xff\xd8\xff",), "webp": (b"RIFF",)}  # how a file of each kind begins
+
+
+def unfit(model_caps: ModelCapabilities, begins: bytes, size: int) -> str | None:
+    """Why a model would refuse a file, by its first bytes and its length: said before anything is paid."""
+    kind = next((k for k, starts in PICTURES.items() if begins.startswith(starts) and (k != "webp" or begins[8:12] == b"WEBP")), None)
+    if model_caps.takes and kind not in model_caps.takes:
+        return f"it takes a picture that is {' or '.join(k.upper() for k in model_caps.takes)}, and this is {kind.upper() if kind else 'none of them'}"
+    if model_caps.most_bytes is not None and size > model_caps.most_bytes:
+        return f"it takes a picture of {model_caps.most_bytes / 1e6:g} MB at most, and this one has {size / 1e6:.1f}"
+    return None
+
+
+def price(model_caps: ModelCapabilities, spec: Mapping[str, Any]) -> str | None:
+    """What one call costs in dollars by the provider's list; ``None``: nothing, or it isn't known before."""
+    return model_caps.prices.get(spec.get(model_caps.priced_by))
 
 
 def effective_rendition(model_caps: ModelCapabilities, request: Mapping[str, Any], tier: str) -> dict:
