@@ -417,7 +417,7 @@ void csFill(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
     if (which >= g.frame->count) return;
     const Solid s = ((Solid*)(words() + g.frame->solids))[which];
     const Body b = g.bodies[which];
-    const Placed place = placeOf(chunkOf(SHADED, (words() + g.frame->things)[kThing * s.draw]));
+    const Placed place = placeOf(chunkOf(SHADED, metThing(s.draw).first));
     const float3x4 placed = float3x4(place.x.x, place.y.x, place.z.x, place.at.x, place.x.y, place.y.y, place.z.y, place.at.y, place.x.z, place.y.z, place.z.z, place.at.z);
     [ForceUnroll] for (uint i = 0; i < 4u; ++i) gShone[thread][i] = 0.0;
     gLeft[thread] = 1.0;

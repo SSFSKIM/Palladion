@@ -227,9 +227,7 @@ void csThrow(uint3 t : SV_DispatchThreadID) {
 struct Triangle3 { float3 at, flat; };
 // Where a ray met a thing that isn't clear, and the triangle's plane.
 Triangle3 triangleOf(Hit h) {
-    uint* things = words() + g.frame->things;
-    const uint id = things[kThing * h.draw];
-    const Chunk chunk = id != 0u ? chunkOf(SHADED, id) : *(Chunk*)(things + things[kThing * h.draw + 1u]);
+    const Chunk chunk = chunkOfHit(h);
     const Mesh mesh = ((Mesh*)(SHADED + 1))[chunk.mesh];
     uint* i = mesh.indices + chunk.indices + 3u * h.triangle;
     const float3 a = words3(mesh.vertices + 6u * i[0]), b = words3(mesh.vertices + 6u * i[1]), c = words3(mesh.vertices + 6u * i[2]);
