@@ -110,7 +110,6 @@ class One(Shape):
     built: bool = False
     stage: object = None  # a leaf of the stage
     made: object = None  # the stage
-    cuts: list = field(default_factory=list)  # what cuts all that is in the host, the edge of a page
     amid: object = None  # the change before this one, on whose way it begins
 
     # -- what the others ask (`Shape`) ---------------------------------------------------------------
@@ -185,22 +184,30 @@ class One(Shape):
         self.seen = [{id(n): k for n in its if (k := S.drawing(n, item)) is not None and k != nothing(n)} for its in self.leaves]
         for n in self.nodes:
             S._movers.setdefault(id(n), []).append(self)
-        self.cuts = [n for n in host.children if n.group_part in (fb.Part.Clip, fb.Part.Mask)]
-        those = {id(x) for n in self.cuts for x in _subtree(n)}
         for n in self.leaves[mine]:
-            if id(n) in those:  # one that draws nothing would cut off all that is under way, which is in the same group (`_uncut`)
-                continue
             its = S._of.get(id(n), ())
             new = bool(its) and its[0].turn and not its[0].own  # it came with a change, and is no leaf the object was made with
             on_way = self.amid is not None and self.drawer == "source"
             if (seen := S.drawing(n, item)) != nothing(n) or on_way:
                 self._turn(n, nothing(n), nothing(n) if self.lands or on_way else S.own(n) if seen is None else seen, own=not new)
+        self._uncut(host)
         if self.lands:
             self._land()
         self._by_choice()
         S._at_once(self)
         S._casting(self)
         S.all.append(self)
+
+    def _uncut(self, host) -> None:
+        """What cuts all that is in the host, the edge of a page, is there only while the host's own drawing shows: once that draws nothing it would cut off all that is under way."""
+        turned = {id(t.node) for t in self.turns}
+        for n in host.children:
+            if n.group_part not in (fb.Part.Clip, fb.Part.Mask) or vars(n).get("_shown_by") is not None:
+                continue
+            leaf = next((x for x in _subtree(n) if id(x) in turned), None)
+            if leaf is not None:
+                n._shown_by = leaf
+                n.visible = n.base("visible") * X.where(X.eq(leaf.read("choice"), nothing(leaf)), 0.0, 1.0)
 
     def _before(self) -> One | None:
         """The change that the source is on its way in, or stays in, as this one begins."""
@@ -281,6 +288,8 @@ class One(Shape):
     # -- in numbers --------------------------------------------------------------------------------------
     def number(self, node, prop: str) -> tuple:
         """What a property is as the change begins."""
+        if prop == "visible" and (leaf := vars(node).get("_shown_by")) is not None:  # what cuts a page (`_uncut`)
+            return (0.0 if self.shapes.drawing(leaf, self.item) == nothing(leaf) else 1.0,)
         got = self._numbers.get((id(node), prop), ())
         if not got:
             if (id(node), prop) in self._numbers:
@@ -608,17 +617,9 @@ class One(Shape):
                 n.site = self.item.site
                 self._turn(n, 1.0, 0.0 if r == 1.0 or r == 0.0 and self.amid is None or not self.stays else 1.0)
                 self.stage = n
-        self._uncut()
         if self.lands:
             self._settle(second)
         self._by_choice()
-
-    def _uncut(self) -> None:
-        """Nothing under way is cut off at the edge of the one drawing's page: what cuts that is there while the drawing itself shows."""
-        r = self.at(self.moving)
-        own = X.where(r == 0.0, 1.0, 0.0) if self.drawer == "source" else X.where(r == 1.0, 1.0, 0.0)
-        for n in self.cuts:
-            n.visible = n.visible * own
 
     def _by_choice(self) -> None:
         """What is in the room is there or not by its leaves' `choice`, whatever puts the object on the screen or takes it off."""

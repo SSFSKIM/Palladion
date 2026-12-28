@@ -268,6 +268,7 @@ class Drawn:
 
     def __init__(self, tops: Sequence[tuple], number: Callable, line_of: Callable, live: Callable | None = None, values: Callable | None = None):
         self.tops = [Piece(n, gradients._through(m, placed(n, number)), thick * float(number(n, "stroke_scale")[0]), number, line_of) for n, m, thick in tops]
+        self.tops.sort(key=lambda p: (float(p.value("z_index")[0]), float(p.value("paint_rank")[0])))  # from the back to the front
         self.leaves = [p for t in self.tops for p in t.leaves()]
         self.nets: dict[int, Net] = {}
         for p in self.leaves:

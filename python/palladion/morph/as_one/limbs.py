@@ -145,7 +145,7 @@ def _same_places(a: np.ndarray, b: np.ndarray, closed: bool, fit: tuple[complex,
         s = r.s[:-1][_needed(r.line, slack / size, 24 * slack / size)]
         s = np.concatenate([s - 1, s, s + 1, s + 2])
         x = np.interp(s, long[:, d], v)
-        at.append(x[(x >= 0) & (x < m)])
+        at.append(x[(x >= -.5) & (x < m - .5)])  # once round, from where hardly a place lies: the beginning of the line may lie at 0, a hair before, or a hair before m
     at = np.unique(np.round(np.concatenate(at), 3))
     if len(at) < 3:
         at = np.arange(0, m, m / 8)
@@ -570,7 +570,7 @@ class Moved:
     def _slid(self, a: int, b: int) -> tuple:
         """The place at which two limbs that touch move least against one another: which of some places it is, where these lie on the two, how far apart in either
         drawing, how much each slips, and that one."""
-        look, (i, j) = self.looks[0], zip(self.pairs[a], self.pairs[b])
+        look, i = self.looks[0], (self.pairs[a][0], self.pairs[b][0])
         places = [look.at[i]] if look.touch[i] > 0 else [look.parts[i[0]].middle]
         if look.touch[i] > 0:
             y, x = np.nonzero(look.masks[i[0]] & look.masks[i[1]])

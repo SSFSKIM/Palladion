@@ -25,7 +25,7 @@ from palladion.rig.net import net
 from .contour import _within
 from .drawn import Drawn, copied
 from .limbs import Moved
-from .parts import Looks, Part, _SHARES, even, looked, met, tops_of
+from .parts import Looks, NoParts, Part, _SHARES, even, looked, met, tops_of
 
 #: So much of what is seen of both drawings must be parts that both have, of the one that has less of it; and one part alone is no figure.
 ENOUGH, LEAST = .5, 2
@@ -48,7 +48,11 @@ class Figure:
         self.drawings = first, second
         boxes = np.array([first.box, second.box])
         self.middles = (boxes[:, :2] + boxes[:, 2:]) / 2
-        self.looks = tuple(looked(d, n) for d, n in zip(self.drawings, names))
+        self.good = False
+        try:
+            self.looks = tuple(looked(d, n) for d, n in zip(self.drawings, names))
+        except NoParts:
+            return
         self.got = met(*self.looks, [tuple({k for k, p in enumerate(x.parts) if any(id(q.node) in its for q in (p.piece, *p.leaves))} for x, its in zip(self.looks, one)) for one in same], marks)
         self.good = len(self.got.pairs) >= LEAST and min(self.got.much) >= ENOUGH
         if not self.good:
@@ -301,7 +305,7 @@ class Figure:
         both.isolate = True
         for of, p in ((0, a), (1, b)):
             much = self.over if of else 1.0 - self.over
-            made = self._copy(p, of, lambda x, of=of: self.moved.along(k, x, of), line if bool(p.wide) == (not limb.strands[0].closed or bool(a.wide and b.wide)) else None)
+            made = self._copy(p, of, lambda x, of=of: self.moved.along(k, x, of), line if not p.formed and bool(p.wide) == (not limb.strands[0].closed or bool(a.wide and b.wide)) else None)
             if made is None:
                 continue
             g = N.Group(type_name="Side")

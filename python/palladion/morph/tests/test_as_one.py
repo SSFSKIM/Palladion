@@ -354,6 +354,19 @@ def test_a_leg_that_one_drawing_hides_comes_out_from_behind_its_twin(art):
     assert len(one.figure.got.pairs) == 4 and len(one.figure.got.behind) == 1 and not one.figure.riders
 
 
+def test_a_figure_of_which_every_part_is_named_is_one(art):
+    a, b = (art(HEAD + f'<rect id="torso" x="{x}" y="150" width="100" height="110" fill="#36c"/><circle id="skull" cx="{x + 50}" cy="70" r="40" fill="#e84"/></svg>') for x in (150, 180))
+    s = scene_of(a)
+    s.play(P.Transform(a, b, same=["torso", "skull"]))
+    s.to_wire()
+    from palladion.timeline.shapes import _subtree
+
+    of = lambda h, name: {id(n) for m in h[name]._carriers() for n in _subtree(m.node)}  # noqa: E731
+    middle = lambda h: np.array(h.get_center()[:2], float)  # noqa: E731
+    names = ("torso", "skull")
+    assert isinstance(between(drawn(a), drawn(b), [(middle(a[n]), middle(b[n])) for n in names], [(of(a, n), of(b, n)) for n in names], ({}, {})), Figure)
+
+
 def test_what_an_author_says_is_the_same_goes_there(art):
     from palladion.timeline.shapes import _subtree
 
@@ -365,6 +378,69 @@ def test_what_an_author_says_is_the_same_goes_there(art):
     of = lambda h, name: {id(n) for m in h[name]._carriers() for n in _subtree(m.node)}  # noqa: E731
     assert (2, 2) in Poses(a, b).figure.got.pairs
     assert {(2, 3), (3, 2)} <= set(Poses(a, b, same=[(of(a, "one"), of(b, "two"))]).figure.got.pairs)
+
+
+def test_every_corner_of_a_part_is_there_as_it_begins(art):
+    """Poses that differ too much for the same places of an outline to go together as they are told."""
+    a, b = art(boy((262, 195))).stretch(1.6, 0), art(boy((300, 60), 20))
+    one = Poses(a, b)
+    for k, p in enumerate(one.figure.looks[0].parts):
+        here = one.at(k, 0.0) + one.figure.middles[0]
+        corners = p.line if len(p.line) < 10 else p.line[::7]
+        assert np.linalg.norm(corners[:, None] - here[None], axis=2).min(1).max() < .02
+
+
+def shaped(leg: str, more: str = "") -> str:
+    """A cup on a box, and something else."""
+    return HEAD + f'<g transform="rotate({leg} 200 150)"><rect x="150" y="150" width="100" height="100" fill="#3366cc"/>{more}</g></svg>'
+
+
+@pytest.mark.parametrize("more", [
+    '<path d="M120 40 L200 140 L280 40" fill="#e84" stroke="#fff" stroke-width="8"/>',  # an open line round what is filled
+    '<path d="M130 270 L270 270" fill="#e84" stroke="#fff" stroke-width="8"/>',  # and one with nothing in it
+    '<circle cx="200" cy="100" r="40" fill="#e84"/><g opacity=".5"><path d="M120 40 L280 260" stroke="#fff" stroke-width="8"/><path d="M280 40 L120 260" stroke="#a22" stroke-width="8"/></g>',
+    '<circle cx="200" cy="100" r="40" fill="#e84"/><circle cx="150" cy="200" r="60" fill="#6cc" style="mix-blend-mode:multiply"/>',
+], ids=["open", "line", "crossed", "multiplied"])
+def test_a_drawing_that_only_turns_looks_the_same_all_the_way(art, tmp_path, more):
+    a, b = art(shaped("0", more)), art(shaped("0", more)).shift([.02, 0, 0])
+    s = scene_of(a)
+    s.play(P.Transform(a, b, as_one=True), run_time=.5, rate_func=P.linear)
+    still = scene_of(art(shaped("0", more)).shift([.01, 0, 0]))
+    still.wait(.2)
+    assert (np.abs(Film(s, tmp_path).picture(5) - Film(still, tmp_path).picture(1)).max(2) > .1).mean() < 3e-4
+
+
+def test_a_page_is_cut_whenever_the_drawing_itself_shows(art, tmp_path):
+    a, b = ends(art, two=(boy((262, 195)), boy((470, 60))))
+    s = scene_of(a)
+    s.play(P.ReplacementTransform(a, b, as_one=True, rate_func=P.there_and_back), run_time=.5)
+    s.wait(.2)
+    s.play(P.ReplacementTransform(b, c := art(boy((262, 195))).move_to([0, 0, 0]), as_one=True), run_time=.5)
+    s.wait(.2)
+    s.play(P.Transform(c, ends(art, two=(boy((262, 195)), boy((470, 60))))[1], as_one=True), run_time=.5)
+    s.wait(.2)
+    film = Film(s, tmp_path)
+    still = scene_of(ends(art, two=(boy((262, 195)), boy((470, 60))))[1])
+    still.wait(.2)
+    want = Film(still, tmp_path).picture(1)
+    assert np.abs(film.picture(12) - want).max() < .02 and np.abs(film.picture(40) - want).max() < .02
+
+
+def test_more_shapes_than_can_be_looked_through_are_no_figure(monkeypatch, art):
+    from palladion.morph.as_one import parts
+
+    monkeypatch.setattr(parts, "MOST", 5)
+    assert not Figure(drawn(art(boy((262, 195)))), drawn(art(boy((300, 60), 25)))).good
+
+
+def test_lines_are_laid_on_each_other_a_few_at_a_time_as_all_at_once(monkeypatch):
+    from palladion.morph.as_one import parts
+
+    rng = np.random.default_rng(1)
+    a, b = (np.cumsum(rng.normal(size=(n, parts.TOLD, 2)) @ (1, 1j), axis=1) for n in (7, 5))
+    whole = parts.lies(a, b, True)
+    monkeypatch.setattr(parts, "AT_ONCE", 700)
+    assert all(np.allclose(x, y) for x, y in zip(whole, parts.lies(a, b, True), strict=True))
 
 
 def test_two_things_are_no_figure(art):

@@ -25,6 +25,8 @@ from .drawn import Drawn, Piece, cover, stroked
 
 #: On so many squares it is looked at what is seen and what touches what; and by so many places a line is told for laying it on another.
 SQUARES, TOLD = 224, 64
+#: More parts than this are not looked through for what goes with what; and so many numbers are held at once while they are laid on each other.
+MOST, AT_ONCE = 1200, 2 ** 23
 #: How far off, of all of a drawing, two parts may lie from one another and touch.
 TOUCH = .012
 #: What a pair of parts costs at the most by each thing: how they are painted, how much is there, how long the edge, how badly they lie on each other, where in the whole, in which order painted, a shape and
@@ -51,7 +53,7 @@ FEW, WAYS, NEAR, ROUNDS, OFTEN = 9, 4, 7, 7, 3
 @dataclass(eq=False)
 class Part:
     """`lines`: its outline, each piece of it by places and whether it closes, the largest first; `wide`: its stroke's width, of one that is only a line. `share`: how much of it is there by what
-    holds it. `whole`: a group that shows as one, a clip and what lies in it, and no single shape."""
+    holds it. `whole`: a group that shows as one, a clip and what lies in it, and no single shape. `formed`: its stroke is no line of one width all along it, or has ends where the fill has none."""
 
     piece: Piece
     leaves: list[Piece]
@@ -62,6 +64,7 @@ class Part:
     plain: bool
     whole: bool = False
     names: frozenset = frozenset()
+    formed: bool = False
     much: float = 0.0
     long: float = 0.0
     seen: float = 0.0
@@ -116,8 +119,10 @@ def tops_of(drawing: Drawn) -> tuple[list[Piece], tuple, Piece | None]:
     """The outermost pieces of a drawing that hold several, how much of all of it is there by what holds those, and the edge of the page that it is cut at, if it is."""
     its, share, page = drawing.tops, (1.0, 1.0, 1.0), None
     while len(its) == 1 and its[0].line is None and its[0].mask is None and its[0].node.blend == fb.BlendMode.Normal and its[0].kids:
+        if any(k.node.blend != fb.BlendMode.Normal for k in its[0].kids):  # what is painted into what lies behind it stays with that
+            break
         if (clip := its[0].clip) is not None:
-            if page is not None or not len(clip.points):
+            if page is not None or not len(clip.points) or len(cubics(clip.line.verbs, clip.points)) != 1:
                 break
             page = clip
         share = tuple(a * float(its[0].value(k)[0]) for a, k in zip(share, _SHARES))
@@ -126,6 +131,10 @@ def tops_of(drawing: Drawn) -> tuple[list[Piece], tuple, Piece | None]:
 
 
 _SHARES = ("opacity", "layer_opacity", "brightness")
+
+
+class NoParts(ValueError):
+    """A drawing of which something is seen that is no part."""
 
 
 def parts_of(drawing: Drawn, names: dict | None = None) -> list[Part]:
@@ -141,9 +150,11 @@ def parts_of(drawing: Drawn, names: dict | None = None) -> list[Part]:
             return
         if _whole(p):
             leaves = [q for q in p.leaves() if len(q.points)]
-            of = p.clip if p.clip is not None and len(p.clip.points) else max(leaves, key=lambda q: _large(q.wide ** 2 + abs(area(q.points))), default=None)
-            if of is not None:
-                out.append(_part(p, leaves, of, share, above, True))
+            ranked = [p.clip] if p.clip is not None and len(p.clip.points) else sorted(leaves, key=lambda q: -_large(q.wide ** 2 + abs(area(q.points))))
+            if leaves:
+                if (part := next((x for q in ranked if (x := _part(p, leaves, q, share, above, True)) is not None), None)) is None:
+                    raise NoParts
+                out.append(part)
             return
         if p.line is not None and len(p.points):
             if part := _part(p, [p], p, share, above, False):
@@ -156,15 +167,19 @@ def parts_of(drawing: Drawn, names: dict | None = None) -> list[Part]:
         fill, stroke = value("fill_opacity") > 0, value("stroke_opacity") > 0 and of.wide > 0
         if not whole and not fill and not stroke:
             return None
-        closes = True if fill or whole else None
-        its = [(q, c) for q, c in lines_of(of, cell, closes) if len(q) > (2 if c else 1) and np.ptp(q, 0).max() > 1e-6 * size]
+        its = _outline(of, True) if fill or whole else []
+        if not its and (whole or stroke):  # it has no inside
+            fill, its = False, _outline(of, None)
+        round_ = fill or whole and its and its[0][1]
         if not its:
             return None
         colour = np.array(of.value("fill_color" if fill else "stroke_color"), float)
-        plain = not whole and of.node.dash is None and (not fill or of.node.fill_paint is None) and (not stroke or of.node.stroke_paint is None)
+        #: whether its line can't be drawn as another outline's
+        formed = stroke and (of.line.widths is not None or _stretched(of.map) > 1.02 or fill and any(not c for _, c in cubics(of.line.verbs, of.points)))
+        plain = not whole and not formed and of.node.dash is None and (not fill or of.node.fill_paint is None) and (not stroke or of.node.stroke_paint is None)
         if not plain and (use := getattr(of.node, "fill_paint" if fill else "stroke_paint", None)) is not None:
             colour = _mean(of, use, fill, colour)
-        part = Part(p, leaves, its, 0.0 if fill or whole else of.wide, colour, share, plain, whole, frozenset(above))
+        part = Part(p, leaves, its, 0.0 if round_ else max(of.wide, 1e-3 * size), colour, share, plain, whole, frozenset(above), formed)
         if part.wide:
             part.long = 2 * sum(_length(q, c) for q, c in its)
             part.much = part.long * part.wide / 2
@@ -174,10 +189,21 @@ def parts_of(drawing: Drawn, names: dict | None = None) -> list[Part]:
         part.middle = (its[0][0].min(0) + its[0][0].max(0)) / 2
         return part
 
+    def _outline(of: Piece, closes: bool | None) -> list:
+        return [(q, c) for q, c in lines_of(of, cell, closes) if len(q) > (2 if c else 1) and np.ptp(q, 0).max() > 1e-6 * size and (not c or abs(area(q)) > 1e-9 * size * size)]
+
     tops, *_ = tops_of(drawing)
+    if len(tops) > 1 and any(t.node.blend != fb.BlendMode.Normal for t in tops):
+        raise NoParts
     for t in tops:
         go(t, (1.0, 1.0, 1.0), ())
     return out
+
+
+def _stretched(m: tuple) -> float:
+    """How much more a map stretches one way than another."""
+    s = np.linalg.svd(np.reshape(m[:4], (2, 2)), compute_uv=False)
+    return float(s[0] / max(s[1], 1e-12))
 
 
 def _mean(p: Piece, use, fill: bool, own: np.ndarray) -> np.ndarray:
@@ -210,6 +236,8 @@ def looked(drawing: Drawn, names: dict | None = None) -> Looks:
     from scipy import ndimage
 
     parts = parts_of(drawing, names)
+    if not parts or len(parts) > MOST:
+        raise NoParts
     low, high = np.reshape(drawing.box, (2, 2))
     size = float((high - low).max())
     cell = size / (SQUARES - 8)
@@ -268,6 +296,10 @@ class Turned(NamedTuple):
 
 def lies(a: np.ndarray, b: np.ndarray, closed: bool, ways: int = WAYS, upright: float = 0.0) -> Turned:
     """All lines `a` (n x TOLD, complex) laid on all lines `b`, the best few ways of each two: arrays n x m x ways. `upright`: how much worse it may lie to be turned half round less."""
+    if len(a) > 1 and len(a) * len(b) * a.shape[1] > AT_ONCE:
+        few = max(1, AT_ONCE // (len(b) * a.shape[1]))
+        its = [lies(a[k:k + few], b, closed, ways, upright) for k in range(0, len(a), few)]
+        return Turned(*(np.concatenate([x[f] for x in its]) if f != 2 else its[0].to for f in range(5)))
     p, q = a.mean(1), b.mean(1)
     a, b = a - p[:, None], b - q[:, None]
     much, more = (np.abs(a) ** 2).sum(1), (np.abs(b) ** 2).sum(1)
@@ -321,7 +353,7 @@ def met(first: Looks, second: Looks, same: Sequence[tuple[set, set]] = (), marks
     much = []
     for of, x in enumerate((first, second)):
         seen = np.array([p.seen for p in x.parts])
-        sure = sum(seen[p[of]] * max(0.0, 1 - (c / ALIKE) ** 2) for k, (p, c) in enumerate(zip(pairs, costs)) if k not in behind)
+        sure = sum(seen[p[of]] * max(0.0, 1 - (max(c, 0.0) / ALIKE) ** 2) for k, (p, c) in enumerate(zip(pairs, costs)) if k not in behind)
         much.append(float(sure / max(seen.sum(), 1e-12)))
     return Met(pairs, turns, alone, tuple(much), costs, behind)
 
