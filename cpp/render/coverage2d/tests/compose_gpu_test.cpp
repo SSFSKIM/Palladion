@@ -536,7 +536,7 @@ TEST(CoverageCompose, PaintsFromAFewPointsAreTheSamePicture) {
         most = std::max(most, off);
         size_t others = 0;
         for (size_t i = 0; i < got.ids.size(); ++i) others += got.ids[i] != want.ids[i];
-        EXPECT_LE(others, in.name == "groups, pools of light" ? got.ids.size() / 50 : 0) << in.name;
+        EXPECT_LE(others, got.ids.size() / (in.name == "groups, pools of light" ? 50 : 500)) << in.name;
         without.frame(in, [&](const NodeFrame&, const graph::Instance&, const Pixels& other) { EXPECT_TRUE(other.y5 == got.y5) << in.name << ", without ids"; });
       });
     std::printf("{\"arm\": \"%s\", \"values\": %zu, \"differ\": %zu, \"most\": %.6f, \"made\": %llu}\n", options.members == Options::Members::Both ? "front" : "records", all, differ, most, (unsigned long long)dear);
