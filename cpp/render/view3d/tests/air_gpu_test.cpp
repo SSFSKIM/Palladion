@@ -673,7 +673,6 @@ TEST(AirBodies, AVolumeThatTimeDrivesIsWalkedTwice) {
   }
 }
 
-// Scene light in the air goes to the composite as light, whatever is behind it: before a black background it is what it is before a black wall, by every look.
 // One that goes across behind many that stand still has its own way through the shutter.
 TEST(AirBodies, WhatGoesAcrossIsNotTakenForWhatStandsBeforeIt) {
   const Meshes meshes;
@@ -698,6 +697,8 @@ TEST(AirBodies, WhatGoesAcrossIsNotTakenForWhatStandsBeforeIt) {
   EXPECT_EQ(read(false), 1u);
   EXPECT_GT(read(true), 2u);
 }
+
+// Scene light in the air goes to the composite as light, whatever is behind it: before a black background it is what it is before a black wall, by every look.
 TEST(AirGpu, LightIsOneBeforeNothingAndBeforeABlackWall) {
   PLD_GPU_OPEN(dev, tk::options());
   const Meshes meshes;
