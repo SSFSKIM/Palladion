@@ -48,7 +48,7 @@ A shot is built so that `--light all`, the engine's own path tracer, takes the s
 
 **Beside `--light all`**, the same moment under a plain sky with a lamp for the sun, 128 samples a pixel: the engine's film light agrees with it to a few percent. Red, green and blue of the engine as a share of the path tracer's: the whole frame 1.02, 1.02, 1.07; the path .98, 1.00, .98; the fallen leaves .99, 1.00, 1.00; the crowns 1.04, 1.04, 1.18; the ferns 1.07, 1.04, 1.12; the puddle .93, .94, .81. So thousands of leaves that let light through are lit rightly; under them the engine has a little too much blue, and in the puddle too little.
 
-**It also found a fault of mine.** The trunks were black in the path tracer's picture and olive in the engine's: the grower made its stems with their fronts inwards. The two renderers disagree about such a mesh, and neither says a word. It is mended in the script. For after the pause: `P.Mesh` could say that a mesh is inside out when it is built, as `clear=` already turns one.
+**It also found a fault of mine.** The trunks were black in the path tracer's picture and olive in the engine's: the grower made its stems with their fronts inwards. The two renderers disagree about such a mesh, and neither says a word. It is mended in the script and drawn again: the trunks are pale birch bark with dark marks, bright on the side of the sun (the picture above). For after the pause: `P.Mesh` could say that a mesh is inside out when it is built, as `clear=` already turns one.
 
 ## How to go on
 
