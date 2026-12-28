@@ -6,6 +6,7 @@
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/scene/compose.h"
+#include "../src/reads.h"
 #include "../src/wide.h"
 #include <numbers>
 #include <fstream>
@@ -72,10 +73,13 @@ struct Room : Package {
     p.nodes = {n}, p.strength = value(strength);
     give(std::move(p), plane({0,0,1,-z},true));
   }
-  void surface(std::vector<std::uint32_t> nodes, std::vector<double> shares, std::uint32_t sheet) {
+  void surface(std::vector<std::uint32_t> nodes, std::vector<double> shares, std::uint32_t sheet,
+               std::vector<std::uint32_t> within = {}, std::vector<double> within_shares = {}) {
     S::WideSurfaceT p;
     p.nodes = std::move(nodes);
     for (auto x : shares) p.gives.push_back(value(x));
+    p.within = std::move(within);
+    for (auto x : within_shares) p.within_gives.push_back(value(x));
     give(std::move(p), sheet);
   }
   void sky(RGB rgb) {
@@ -84,11 +88,11 @@ struct Room : Package {
     for (double x : {1.,0.,rgb[0],rgb[1],rgb[2]}) value(x);
     give(std::move(sky));
   }
-  void finish_room(bool wide = true) {
+  void finish_room(bool wide = true, std::uint32_t parent = 0) {
     if (wide) {
       S::NodeKindUnion k;
       k.Set(std::move(w));
-      const auto room = add(std::move(k), 0, "WideLight");
+      const auto room = add(std::move(k), parent, "WideLight");
       for (auto paint : users) pkg->composition->nodes[paint]->kind.AsFormPaint()->wide = room;
     }
     if (t().intervals.empty()) t().root = frames(1);
@@ -120,6 +124,9 @@ Shot shoot(Room& s, int width = 320, int height = 180, int frame = 0) {
 double linear(double x) { return x <= .04045 ? x/12.92 : std::pow((x+.055)/1.055,2.4); }
 double code(double x) { return x <= .0031308 ? x*12.92 : 1.055*std::pow(x,1/2.4)-.055; }
 
+namespace gather {
+#include "../src/wide_gather.h"
+}
 namespace scan {
 using std::max;
 using std::min;
@@ -128,8 +135,8 @@ struct float3 { float x,y,z; };
 }
 
 // Read the actual 4K placement without painting eight million unrelated pixels.
-std::shared_ptr<const WideField> first_field(Room& s) {
-  s.finish_room();
+std::shared_ptr<const WideField> first_field(Room& s, std::uint32_t parent = 0) {
+  s.finish_room(true,parent);
   const auto built=build(s);
   ir::Diagnostics d;
   const auto opened=scene::OpenedScene::open(built->file,d);
@@ -170,11 +177,16 @@ void bounded(const WideField& field) {
     ASSERT_LE(end,room.size());
     ASSERT_EQ((end-begin)%6,0u);
     bound+=(end-begin)/6;
+    ASSERT_LT(size_t(run.w),room.size());
+    ASSERT_EQ(room[size_t(run.w)].x,float(field.most[i]));
+    ASSERT_EQ(room[size_t(run.w)].z,float(kWideLooks));
     if (run.z!=2.f) {
-      ASSERT_LE(size_t(run.w)+8,room.size());
+      ASSERT_LE(size_t(run.w)+9,room.size());
       uint32_t previous=begin;
+      double all=0;
       for (int stripe=0;stripe<8;++stripe) {
-        const auto part=room[size_t(run.w)+size_t(stripe)];
+        const auto part=room[size_t(run.w)+1+size_t(stripe)];
+        all+=part.z;
         ASSERT_EQ(part.x,float(previous));
         ASSERT_LE(part.x,part.y);
         ASSERT_LE(part.y,float(end));
@@ -182,6 +194,7 @@ void bounded(const WideField& field) {
         previous=uint32_t(part.y);
       }
       ASSERT_EQ(previous,end);
+      ASSERT_EQ(all,double(field.most[i]));
     }
     for(uint32_t j=begin;j<end;j+=6) {
       const auto jump=uint32_t(room[j+2].w);
@@ -194,21 +207,37 @@ void bounded(const WideField& field) {
   const auto& grid=field.input;
   ASSERT_LE(13+field.sites(),uint32_t(grid[1].w));
   ASSERT_EQ(size_t(grid[1].w)+sheets,grid.size());
-  // What a probe walks, as the kernel does, against what the dispatches are sized by.
-  uint64_t walked=0, promised=0;
+  // What a probe walks where nothing holds it, against what it is held to: that never bites in a room that is drawn. Each worker
+  // of a surface or a stopper has a share of its own.
+  uint64_t walked=0, promised=0, looked=0;
   for (uint32_t i=0;i<sheets;++i) {
-    uint64_t worst=0;
+    const auto plane=room[1+6*i], run=room[6+6*i];
+    EXPECT_LE(field.most[i],uint64_t(run.y-run.x)/6);
+    promised=std::max(promised,field.most[i]);
+    const auto n=gather::wgXYZ(grid[0]);
     for (uint32_t k=0;k<field.sites();k+=1+field.sites()/2000) {
-      uint64_t visits=0;
-      for (uint32_t c=uint32_t(room[6+6*i].x);c<uint32_t(room[6+6*i].y);++visits) {
-        const float x=room[c].x-grid[13+k].x, y=room[c].y-grid[13+k].y, z=room[c].z-grid[13+k].z;
-        c=room[c+2].w>0 && x*x+y*y+z*z>=room[c+3].w ? uint32_t(room[c+2].w) : c+6;
+      const auto p=gather::wgXYZ(grid[13+k]);
+      const float side=std::abs(gather::wgRow(plane,p));
+      uint64_t all=0, looks=0;
+      for (int part=0;part<(run.z==2.f ? 1 : 8);++part) {
+        const auto of=run.z==2.f ? WideRow{run.x,run.y,room[size_t(run.w)].x,0} : room[size_t(run.w)+1+size_t(part)];
+        uint64_t visits=0;
+        for (uint32_t c=uint32_t(of.x);c<uint32_t(of.y);++visits) {
+          const auto away=gather::wgXYZ(room[c])-p;
+          const bool leaf=!(room[c+2].w>0), opens=!leaf && gather::wgDot(away,away)<room[c+3].w;
+          if (!opens && run.z!=2.f && side>=1.e-5f && !(gather::wgDot(n,away)<=0)) {
+            auto v=gather::wgIntegral(room.data(),c,p,away,side,room[c].w);
+            if (run.z==1.f) v=v*gather::wgSmooth(side*room[5+6*i].w);
+            looks+=!(gather::wgDot(n,v)<.012f);
+          }
+          c=leaf || opens ? c+6 : uint32_t(room[c+2].w);
+        }
+        ASSERT_LE(visits,uint64_t(of.z)) << "sheet " << i << ", part " << part;
+        all+=visits;
       }
-      worst=std::max(worst,visits);
+      ASSERT_LE(looks,kWideLooks) << "sheet " << i;
+      walked=std::max(walked,all), looked=std::max(looked,looks);
     }
-    EXPECT_LE(worst,field.most[i]) << "sheet " << i;
-    EXPECT_LE(field.most[i],uint64_t(room[6+6*i].y-room[6+6*i].x)/6);
-    walked=std::max(walked,worst), promised=std::max(promised,field.most[i]);
   }
   uint32_t links=0;
   for (uint32_t k=0;k<field.sites();++k) {
@@ -225,8 +254,8 @@ void bounded(const WideField& field) {
       ASSERT_LE((uint32_t(tag)>>3)+side*side,field.sites());
     }
   }
-  std::printf("walk: %u sites + %u joins, <=%u cells per evaluation, %llu walked of %llu promised, %u sheets, %zu sky rows\n",
-              field.sites(),links,bound,(unsigned long long)walked,(unsigned long long)promised,sheets,sky-size_t(room[0].y)-1);
+  std::printf("walk: %u sites + %u joins, <=%u cells per evaluation, %llu walked of %llu promised, %llu looks, %u sheets, %zu sky rows\n",
+              field.sites(),links,bound,(unsigned long long)walked,(unsigned long long)promised,(unsigned long long)looked,sheets,sky-size_t(room[0].y)-1);
   ASSERT_NE(field.read(),nullptr);
 }
 
@@ -759,6 +788,49 @@ TEST(WideLight, ASurfaceGivesTheSameThroughAPictureOfItself) {
   EXPECT_NEAR(draw(true,false),0,.001);
 }
 
+// Two drawings that change as one are painted by one picture: each gives its own share, whichever comes first, one that lies on
+// another plane none here, and it is all the same where a picture is in a picture.
+TEST(WideLight, PartsOfOnePictureGiveTheirOwnShares) {
+  const auto draw=[](int carried,std::array<double,2> gives,bool turned=false) {  // a share below 0: on another plane
+    Room s;
+    s.lit(s.card(-2,-2,2,2,{}),s.plane({0,0,1,0},false));
+    const auto shown=s.group();
+    s.pkg->composition->nodes[shown]->part=S::Part::Source;
+    std::vector<std::uint32_t> in{shown};
+    for (int k=0;k<carried;++k) in.push_back(s.group()), s.pkg->composition->nodes[in.back()]->part=S::Part::Source;
+    std::vector<std::uint32_t> parts;
+    std::vector<double> shares;
+    for (int k=0;k<2;++k) {
+      const int side=turned ? 1-k : k;
+      const double x=side ? 0 : -1, share=gives[std::size_t(side)];
+      const auto n=s.card(x,-2,x+1,-.6,{.55,.1,.1},in.back());
+      s.form_light(s.lit(n,s.plane({0,.8,.6,.5},false)),s.form_lamp({0,0,1},0,S::FormLampKind::Far),s.stop_list({{0,{.55,0,0}},{1,{.55,0,0}}}));
+      if (share<0 && !carried) s.base(n,P::Opacity,constant({0}));
+      if (share>=0) parts.push_back(n), shares.push_back(share);
+    }
+    std::uint32_t carrier=0;
+    for (int k=carried;k-->0;) {
+      carrier=s.card(-1,-2,1,-.6,{},in[std::size_t(k)]);
+      s.paint_with(carrier,true,s.soft_picture(in[std::size_t(k)+1],{0,0}));
+    }
+    const auto sheet=s.plane({0,.8,.6,.5},true);
+    if (carried) s.surface({carrier},{0},sheet,parts,shares);
+    else s.surface(parts,shares,sheet);
+    s.finish_room();
+    const auto shot=shoot(s,128,72);
+    return std::array{linear(shot.at(50,36)[0]),linear(shot.at(78,36)[0])};
+  };
+  for (const auto& gives:std::vector<std::array<double,2>>{{1,0},{0,1},{.4,2.},{1,-1},{-1,.5}}) {
+    const auto want=draw(0,gives);
+    EXPECT_GT(want[0]+want[1],.01);
+    if (gives[0]+gives[1]==1) EXPECT_GT(std::abs(want[0]-want[1]),.01);
+    for (int carried:{1,2}) for (bool turned:{false,true}) {
+      const auto got=draw(carried,gives,turned);
+      for (std::size_t k=0;k<2;++k) EXPECT_NEAR(got[k],want[k],.002) << gives[0] << ' ' << gives[1] << ", in " << carried << (turned ? ", turned" : "");
+    }
+  }
+}
+
 TEST(WideLight, TheUnseenRoomTakesTheAngleAndNotTheArea) {
   // Only the return through the unseen walls reaches a plane facing away
   // from the patch. A nearby square spans almost the whole hemisphere.
@@ -940,6 +1012,75 @@ TEST(WideLight, AFineLampIsPricedByWhatAProbeReads) {
   const uint64_t all=uint64_t(std::ranges::max(field->room->at(12).y-field->room->at(12).x,field->room->at(6).y-field->room->at(6).x))/6;
   EXPECT_GT(all,40000u);
   EXPECT_LT(std::ranges::max(field->most),all/6);
+}
+
+// A receiver and, a little before it, a card that shines or that takes the sky, whose plane's row is `by` long; the room's own place
+// lies `far` off, so that all that stands in it has large numbers. Gives the group that the light goes into.
+std::uint32_t apart(Room& s, double far, double by, bool sky, double size = .5) {
+  s.lit(s.card(-size,-size,size,size,{}),s.plane({0,0,1,0},false));
+  const auto n=s.card(-.5,-.5,.5,.5,{.6,.8,1});
+  s.pkg->composition->nodes[n]->part=S::Part::Source;
+  const auto sheet=s.plane({0,0,by,-.3*by},true);
+  if (sky) {
+    s.sky({.2,.3,.5});
+    S::WideStopperT stopper;
+    stopper.nodes={n}, stopper.stands=sheet;
+    s.w.stoppers.push_back(std::make_unique<S::WideStopperT>(std::move(stopper)));
+  } else {
+    S::WidePictureT p;
+    p.nodes={n}, p.strength=s.value(4);
+    s.give(std::move(p),sheet);
+  }
+  const auto room=s.group();
+  s.base(room,P::Translation,constant({-far,-far,0}));
+  return room;
+}
+
+// Wherever a drawing lies and however long the normal is by which its plane is said, a probe walks as much and the light is the
+// same: a plane's row counts for its direction, and places count from amid what is drawn.
+TEST(WideLight, AFarDrawingAndALongNormalCostNoMore) {
+  const auto field=[](double far,double by,bool sky) {
+    Room s;
+    const auto room=apart(s,far,by,sky);
+    return first_field(s,room);
+  };
+  for (const bool sky:{false,true}) {
+    const auto a=field(0,1,sky);
+    bounded(*a);
+    for (const auto& b:{field(0,20,sky),field(0x1p20,1,sky),field(0x1p30,1,sky),field(0x1p30,20,sky)}) {
+      bounded(*b);
+      EXPECT_EQ(a->most,b->most);
+      double off=0, most=0;
+      for (float x:{1800.f,1919.5f,2030.f}) for (scan::uint c=0;c<3;++c) {
+        const double is=scan::wideAt(a->read(),x,1000,{},c);
+        most=std::max(most,std::abs(is)), off=std::max(off,std::abs(is-scan::wideAt(b->read(),x,1000,{},c)));
+      }
+      EXPECT_GT(most,.01);
+      EXPECT_LT(off,1e-4*most);
+    }
+  }
+}
+
+// Whatever its numbers are, a gather ends where its price did.
+TEST(WideLight, AGatherGoesNoFurtherThanItsPrice) {
+  Room s;
+  s.lit(s.card(-8,-4,8,4,{}),s.plane({0,0,1,0},false));
+  s.panel(-.7,-.55,.7,.55,.05,{1,.84,.6});
+  const auto whole=first_field(s);
+  const auto held=[&](float to) {
+    auto rows=std::make_shared<std::vector<WideRow>>(*whole->room);
+    (*rows)[size_t((*rows)[6].w)].x=to;
+    WideField f;
+    f.room=rows, f.input=whole->input, f.header=whole->header;
+    float light=0;
+    for (float x:{1800.f,1919.5f,2030.f}) light+=scan::wideAt(f.read(),x,1079.5f,{},0);
+    return light;
+  };
+  const float all=held(float(whole->most.at(0)));
+  EXPECT_GT(all,.1f);
+  EXPECT_EQ(held(0),0.f);
+  EXPECT_GT(held(40),0.f);
+  EXPECT_LT(held(40),all);
 }
 
 TEST(WideLight, TheFloorLightsTheWallAndTheFigure) {
@@ -1127,6 +1268,15 @@ TEST(WideLight, DISABLED_Frames) {
       bounded(*field);
       const auto wire=s.wire();
       std::ofstream out(std::string(dir)+"/tiny"+std::to_string(k)+".wire",std::ios::binary);
+      out.write(reinterpret_cast<const char*>(wire.data()),std::streamsize(wire.size()));
+      ASSERT_TRUE(out.good());
+    }
+    for (const bool sky:{false,true}) {  // numbers by which a price could be far too low
+      Room s;
+      const auto room=apart(s,sky ? 0 : 0x1p30,sky ? 20 : 1,sky,.025);
+      s.finish_room(true,room);
+      const auto wire=s.wire();
+      std::ofstream out(std::string(dir)+"/tiny"+(sky ? "4" : "3")+".wire",std::ios::binary);
       out.write(reinterpret_cast<const char*>(wire.data()),std::streamsize(wire.size()));
       ASSERT_TRUE(out.good());
     }

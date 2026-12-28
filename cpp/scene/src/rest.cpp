@@ -50,12 +50,24 @@ Hash form_hash(const Form& f, Bytes* preimage) {
   return e.done();
 }
 
+namespace {
+void shares_in(Encoder& key, const std::vector<std::shared_ptr<const WideShares>>& all) {
+  key.count(all);
+  for (const auto& s : all) {
+    key.u8(s != nullptr);
+    if (s) key.count(s->gives).raw(s->gives.data(), s->gives.size() * sizeof(double)), shares_in(key, s->within);
+  }
+}
+}  // namespace
+
 Hash wide_room_hash(const WideRoom& room) {
   Encoder key("palladion.wide.direct.v1");
   key.raw(&room.factor, sizeof(double)).raw(&room.closed, sizeof(double)).count(room.sheets);
-  for (const auto& s : room.sheets)
+  for (const auto& s : room.sheets) {
     key.u8(std::uint8_t(s.kind)).raw(s.sheet.data(), sizeof s.sheet).hash(s.picture->hash)
       .raw(&s.strength, sizeof(double)).count(s.gives).raw(s.gives.data(), s.gives.size() * sizeof(double));
+    shares_in(key, s.within);
+  }
   key.count(room.skies);
   for (const auto& sky : room.skies) key.count(sky).raw(sky.data(), sky.size() * sizeof(sky[0]));
   return key.done();

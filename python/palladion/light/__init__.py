@@ -1046,7 +1046,7 @@ def stand(compiler) -> None:
     order = _painted(core.root)
     nodes.sort(key=lambda n: order[id(n)])
     there = {id(n) for n in nodes}
-    given.stand(compiler, nodes, sorted((f for f in floors if id(f.node) in there and "light_of" not in f.node.__dict__), key=lambda f: order[id(f.node)]), at, shown, after)
+    given.stand(compiler, nodes, sorted((f for f in floors if id(f.node) in there), key=lambda f: order[id(f.node)]), at, shown, after)
 
 
 def _look(nodes: list, scene) -> float:

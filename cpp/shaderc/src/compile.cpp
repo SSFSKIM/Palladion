@@ -377,13 +377,13 @@ class Job {
   }
 
   /// The wrapper round the type, linked. Null after its message.
-  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker };
+  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker, First };
   ComPtr<slang::IComponentType> linked(Of of, std::size_t asker = 0, bool marked = false) {
-    const bool place = of == Of::Place || of == Of::PlaceFar, far = of == Of::Far || of == Of::PlaceFar || of == Of::Asker, in_place = far && !in_place_.empty();
+    const bool place = of == Of::Place || of == Of::PlaceFar, far = of == Of::Far || of == Of::PlaceFar || of == Of::Asker || of == Of::First, in_place = far && !in_place_.empty();
     Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, out_->reads | std::uint32_t(out_->lamps) << 8, {}, {}};
     formula_code(kernel, formulas_, q_.formulas, marked);
-    const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : point_ == kMatter ? matter_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
-    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker"};
+    const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : of == Of::First ? first_wrapper(kernel, out_->fields, tables_) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : point_ == kMatter ? matter_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
+    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker", "first"};
     const std::string name = names[int(of)] + (of == Of::Asker ? std::to_string(asker) : "") + (in_place ? "_in_place" : "") + (marked ? "_marked" : "");
     ComPtr<slang::IBlob> d;
     slang::IModule* m = session_.loadModuleFromSourceString((ours_ + "pld_" + name).c_str(), (ours_ + name + "/" + kWrapperFile).c_str(), text.c_str(), d.writeRef());
@@ -712,6 +712,25 @@ class Job {
     }
     if (counts) count(words_of(counts->get()), words_of(counts_plain->get()), block);
     if (placed_ && m) place();
+    if (metal) {
+      if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
+      else push(true, "#pragma METAL fp contract(off)\n" + text);
+    }
+    if (block.surface && m && !(out_->reads & kAskedOnce)) first();
+  }
+
+  /// A kernel for the first answers alone, beside the one for all places that a point may be asked at (wrapper.cpp's first_surface).
+  void first() {
+    const auto shipping = linked_far(Of::First);
+    if (!shipping) return;
+    std::optional<Beside> metal;
+    if (q_.metal) metal.emplace(*this, shipping, kMetal);
+    const auto push = [&](bool metal_code, std::string_view code) {
+      auto c = std::make_unique<wire::CodeT>();
+      c->metal = metal_code, c->entry = kEntry, c->kernel = out_->kernel + kFirst, c->code.assign(code.begin(), code.end());
+      out_->codes.push_back(std::move(c));
+    };
+    if (auto p = parse_any(words_of(emit(shipping, kShipped)))) push(false, as_bytes(shipped(*p, true)));
     if (metal) {
       if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
       else push(true, "#pragma METAL fp contract(off)\n" + text);

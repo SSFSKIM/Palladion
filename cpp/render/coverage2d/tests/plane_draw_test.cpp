@@ -420,18 +420,20 @@ TEST(PlaneDraw, APictureBentOnALeaningPlaneIsTheDrawingBentByHand) {
     by_hand.color = bar.color;
     source.push_back(bar), moved.push_back(by_hand);
   }
-  for (const double sigma : {0., .001}) {
-    auto bent = fill({0, 1, 1, 1, 4}, {{-60, -60}, {90, -60}, {90, 90}, {-60, 90}});
-    scene::paint_with(bent, scene::make_soft_picture(scene::make_picture_content(source), {sigma, sigma}, schema::Interpolation::Encoded, false), {1, 0, 0, 1, 0, 0}, {}, 1, false);
-    bent.rest = testing::grid(4, 60, to);
-    Leaning is(std::array{bent}, moved);
-    for (const double pitch : {0., .8, 1.15}) {
-      double far = 0;
-      const double rms = is.off(pitch, "bent-" + std::to_string(sigma), far);
-      std::printf("[bent] %.3f at %.2f: %.3f of 255 rms, %.1f %% off by more than 6\n", sigma, pitch, rms, 100 * far);
-      EXPECT_LT(rms, 2.2) << sigma << " at " << pitch;  // with a read for every four cells it is 4.3 at .8, its edges ragged
+  for (const bool net : {true, false})  // and a picture of what was moved by hand
+    for (const double sigma : {0., .001}) {
+      auto card = fill({0, 1, 1, 1, 4}, {{-60, -60}, {90, -60}, {90, 90}, {-60, 90}});
+      if (!net) card = fill({0, 1, 1, 1, 4}, {{-90, -90}, {90, -90}, {90, 90}, {-90, 90}});
+      scene::paint_with(card, scene::make_soft_picture(scene::make_picture_content(net ? source : moved), {sigma, sigma}, schema::Interpolation::Encoded, false), {1, 0, 0, 1, 0, 0}, {}, 1, false);
+      if (net) card.rest = testing::grid(4, 60, to);
+      Leaning is(std::array{card}, moved);
+      for (const double pitch : {0., .8, 1.15}) {
+        double far = 0;
+        const double rms = is.off(pitch, (net ? "bent-" : "whole-") + std::to_string(sigma), far);
+        std::printf("[%s] %.3f at %.2f: %.3f of 255 rms, %.1f %% off by more than 6\n", net ? "bent" : "whole", sigma, pitch, rms, 100 * far);
+        EXPECT_LT(rms, 2.2) << net << " " << sigma << " at " << pitch;  // with a read for every four cells it is 4.3 on the net and 2.6 without one at .8, their edges ragged
+      }
     }
-  }
 }
 
 // Beside its pictures a field's distance is held: a pixel there meets one colour, however wide it is, flat and leaning, and so do

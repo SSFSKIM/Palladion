@@ -829,7 +829,8 @@ class Writer {
   /// The layers in the world, each with its content (FrameContext::stand); of step 0's scene, the frame's one instant.
   /// The draws of `source`'s content and its groups; of a card's under `stretch`, with its strokes widened.
   std::vector<DrawGroup> content_drawn(std::uint32_t source, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out,
-                                       const std::optional<Affine2d>& stretch = std::nullopt, double width = 1);
+                                       const std::optional<Affine2d>& stretch = std::nullopt, double width = 1,
+                                       std::vector<std::uint32_t>* by = nullptr);  // by the draw, the node that it is of
   std::vector<SeenLayer> world_layers(const Scene& sc);
   std::shared_ptr<const OverlayStep> layer_content(std::uint32_t node, const Scene& sc);
   /// The layers on planes, which are the frame's cards, and the eye that sees them (camera_steps_).

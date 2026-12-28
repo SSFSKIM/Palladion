@@ -114,7 +114,6 @@ float3 wgArc(float3 a,float3 b,uint k) {
   return k==2 ? middle : wgUnit((k==1 ? a : b)+middle);
 }
 float3 wgCoveredSky(WG_READ room,uint c,float3 p,float3 n,float3 v) {
-  if (wgDot(n,v)<.012f) return wgSky(room,wgUnit(v));
   float3 a=wgUnit(wgXYZ(room[c+2])-p), b=wgUnit(wgXYZ(room[c+3])-p);
   float3 d=wgUnit(wgXYZ(room[c+4])-p), e=wgUnit(wgXYZ(room[c+5])-p);
   float3 sum=float3(0.f,0.f,0.f);
@@ -172,13 +171,17 @@ void wgSample(WG_READ room, WG_READ field, out float4 output[10], uint site, uin
   for (uint s=1;s<end;s+=6) {
     const float side=wgRow(room[s],p);
     float4 run=room[s+5];
+    // How many rows a probe visits and at how many cells it looks at 16 angles: what the dispatch was sized by, and no more.
+    const float4 rest=room[uint(run.w)];
+    uint left=uint(rest.x), looks=uint(rest.z);
     if (field[omit+(s-1u)/6u].x!=0.f || (abs(side)<1.e-5f && run.z!=2.f) || (side<0.f && run.z==0.f)) continue;
-    if (simple && terms==1u) { float4 piece=room[uint(run.w)+stripe]; run.x=piece.x; run.y=piece.y; }
+    if (simple && terms==1u) { float4 piece=room[uint(run.w)+1u+stripe]; run.x=piece.x; run.y=piece.y; left=uint(piece.z); }
     uint cursor=uint(run.x);
     // Six rows consumed per iteration, even when a skip is refused.
     const uint finish=min(uint(run.y),1u<<24);
-    while (cursor<finish) {
+    while (cursor<finish && left>0u) {
       uint c=cursor;
+      --left;
       cursor+=6;
       float4 cell=room[c];
       float3 delta=wgXYZ(cell)-p;
@@ -189,7 +192,7 @@ void wgSample(WG_READ room, WG_READ field, out float4 output[10], uint site, uin
       if (terms==1 && wgDot(n,delta)<=0.f) continue;
       float3 v;
       if (!simple && run.z==2.f) {
-        const float inv=WG_ROOT(max(wgDot(delta,delta),run.w));
+        const float inv=WG_ROOT(max(wgDot(delta,delta),rest.y));
         v=delta*((cell.w*.31830988618f)*((inv*inv)*inv));
       } else {
         v=wgIntegral(room,c,p,delta,abs(side),cell.w);
@@ -198,9 +201,15 @@ void wgSample(WG_READ room, WG_READ field, out float4 output[10], uint site, uin
       float4 lit=room[c+1];
       float3 value=wgXYZ(lit);
       if (!simple && (room[0].z>room[0].y+1.f || (run.z==2.f && room[0].w>0.f))) {
-        float3 sky=run.z==2.f ? wgSky(room,wgUnit(delta)) : wgCoveredSky(room,c,p,n,v);
+        float3 sky;
+        if (run.z!=2.f && looks>0u && !(wgDot(n,v)<.012f)) {
+          --looks;
+          sky=wgCoveredSky(room,c,p,n,v);
+        } else {
+          sky=wgSky(room,wgUnit(run.z==2.f ? delta : v));
+        }
         if (!simple && run.z==2.f) {
-          float loss=wgSmooth(abs(side)*room[s+4].w)*abs(side)*WG_ROOT(max(wgDot(delta,delta),run.w));
+          float loss=wgSmooth(abs(side)*room[s+4].w)*abs(side)*WG_ROOT(max(wgDot(delta,delta),rest.y));
           sky=(sky+wgXYZ(room[uint(room[0].y)]))*loss;
         }
         value=value-sky*float3(lit.w,run.z==2.f ? lit.w : room[c+4].w,room[c+5].w);

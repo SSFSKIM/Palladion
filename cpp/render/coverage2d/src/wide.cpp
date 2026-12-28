@@ -100,13 +100,25 @@ V rgb(const Cells& c, uint32_t x, uint32_t y) {
 double thickness(const Sheet&,const Cells&,int,int,double,double);
 
 // One of a surface's two pictures: every lit form in it, those in the pictures that it paints with too (a drawing that a net
-// bends), as `mode` has it. Null: nothing in it is lit. `gives`: how much each draw returns.
-std::shared_ptr<const scene::PictureContent> returned(const scene::PictureContent& of, Return mode, const std::vector<double>& gives, double peak) {
+// bends), as `mode` has it. Null: nothing in it is lit. `gives`: how much each draw returns; `within`: of a draw that is painted with
+// a picture in which some have shares of their own, those; `alone`: what has none here is left out, for it is no part of this sheet.
+using Within = std::vector<std::shared_ptr<const scene::WideShares>>;
+std::shared_ptr<const scene::PictureContent> returned(const scene::PictureContent& of, Return mode, const std::vector<double>& gives, const Within& within,
+                                                      double peak, bool alone = false) {
   auto draws = of.draws;
   bool lit = false;
+  std::vector<bool> shapes(alone ? draws.size() : 0);  // a mask or a clip
+  for (const auto& g : alone ? std::span(of.groups) : std::span<const scene::DrawGroup>{}) {
+    if (g.clipped) shapes[g.first] = true;
+    if (g.mask != scene::MaskKind::None) std::fill(shapes.begin()+g.mask_first, shapes.begin()+g.last, true);
+  }
   for (std::size_t j=0; j<draws.size(); ++j) {
-    if (gives[j] < 0) continue;  // a mask or a clip
     auto& d = draws[j];
+    const scene::WideShares* own = j<within.size() ? within[j].get() : nullptr;
+    if (gives[j] < 0 && !own) {  // a mask or a clip
+      if (alone && !shapes[j]) d.opacity = 0;
+      continue;
+    }
     if (d.form) {
       auto f = *d.form;
       if (mode == Return::Material) {
@@ -122,12 +134,12 @@ std::shared_ptr<const scene::PictureContent> returned(const scene::PictureConten
     }
     if (d.picture && d.picture->soft && !d.picture->tinted) {
       const auto& inside = *d.picture->soft->content;
-      std::vector<double> each(inside.draws.size(), gives[j]);
+      std::vector<double> each = own ? own->gives : std::vector<double>(inside.draws.size(), gives[j]);
       for (const auto& g : inside.groups) {
         if (g.clipped) each[g.first] = -1;
         if (g.mask != scene::MaskKind::None) std::fill(each.begin()+g.mask_first, each.begin()+g.last, -1.);
       }
-      if (auto made = returned(inside, mode, each, peak)) {
+      if (auto made = returned(inside, mode, each, own ? own->within : Within{}, peak, own!=nullptr)) {
         auto use = std::make_shared<scene::PictureUse>(*d.picture);
         auto soft = *use->soft;
         soft.content = std::move(made);
@@ -149,8 +161,9 @@ std::optional<Sheet> raster(const scene::WideSheet& source, double factor, const
   const auto& a = source.sheet;
   Sheet s;
   s.kind = source.kind;
-  s.n = {a[0],a[1],a[2]}, s.r = a[3];
-  if (!(length(s.n)>0)) return {};
+  const double of=length({a[0],a[1],a[2]});  // a plane is the same whatever its row is multiplied by
+  if (!(of>0 && std::isfinite(of))) return {};
+  s.n = V{a[0],a[1],a[2]}*(1/of), s.r = a[3]/of;
   for (std::size_t i=0; i<3; ++i) s.map[i] = {a[4+4*i],a[5+4*i],a[6+4*i]};
   s.origin = {a[7],a[11],a[15]};
   s.much = std::clamp(a[16],0.,1.), s.clear = std::clamp(a[19],0.,1.);
@@ -183,11 +196,17 @@ std::optional<Sheet> raster(const scene::WideSheet& source, double factor, const
   // A physical transition width, independent of how finely this picture is sampled.
   s.thickness = std::max({a[17], .06*std::max(width,height), 1.e-6});
   const double x0 = s.box[0], top = s.box[3];
-  const double peak = std::max(1., source.gives.empty() ? 1. : *std::ranges::max_element(source.gives));
+  const auto most = [](const auto& self,const std::vector<double>& gives,const Within& within)->double {
+    double m = 1;
+    for (double v:gives) m=std::max(m,v);
+    for (const auto& w:within) if (w) m=std::max(m,self(self,w->gives,w->within));
+    return m;
+  };
+  const double peak = most(most,source.gives,source.within);
   const auto picture = [&](Return mode) {
     auto content = source.picture;
     if (mode != Return::None) {
-      if (auto made = returned(*content, mode, source.gives, peak)) content = std::move(made);
+      if (auto made = returned(*content, mode, source.gives, source.within, peak)) content = std::move(made);
       else if (mode == Return::Emission) {  // nothing in it is lit: how much is there, and no light
         auto draws = content->draws;
         for (std::size_t j=0; j<draws.size(); ++j) if (source.gives[j] >= 0) draws[j].brightness = 0;
@@ -385,6 +404,7 @@ struct GeometryCache {
 // How many rows of a sheet's tree one probe can visit, wherever it stands. A node is opened from within a distance of its
 // centre in proportion to its size, and nodes of one level are disjoint pieces of one plane: those that open lie whole in a
 // disc, so no more of them open than their areas fit into it. Counted by octaves of area, since a receding plane's differ.
+// The gather holds itself to this (wide_gather.h), so it is the size of a dispatch whatever the numbers are.
 struct Reach {
   struct Bin {
     int level, octave;
@@ -393,9 +413,10 @@ struct Reach {
   };
   std::vector<Bin> bins;
   std::size_t last=0;
-  void open(int level,const std::array<V,4>& q,double opens2,uint64_t children) {
+  void open(int level,V centre,const std::array<V,4>& q,double opens2,uint64_t children) {
     const V a=q[2]-q[0], b=q[3]-q[1];
-    const double area=.5*length(cross(a,b)), radius=1.001*std::sqrt(opens2)+std::max(length(a),length(b));
+    const double packed=0x1p-23*(std::abs(centre.x)+std::abs(centre.y)+std::abs(centre.z));  // how far off a float has it
+    const double area=.5*length(cross(a,b)), radius=1.001*std::sqrt(opens2)+std::max(length(a),length(b))+packed;
     const int octave=area>0 && std::isfinite(area) ? std::ilogb(area) : INT_MAX;
     const auto same=[&](const Bin& v) {return v.level==level && v.octave==octave;};
     if (last>=bins.size() || !same(bins[last])) {
@@ -421,6 +442,7 @@ struct Transport {
     std::vector<uint64_t> most;  // of each sheet's rows, how many a probe visits
   };
   Packed packed;
+  V origin{};  // that packed places count from, amid what is drawn: a small drawing far from the room's own has floats to spare
   // A draw needs only the sends and the masks, neither materials nor the direct pictures.
   Packed pack(const std::vector<Detail>& details={}) const {
     std::vector<uint64_t> most;
@@ -443,11 +465,12 @@ struct Transport {
       const auto at=1+6*i;
       const Detail* detail=details.empty() || !details[i].scale ? nullptr : &details[i];
       const double width=detail ? detail->contact : s.thickness;
-      out[at]=row(s.n,s.r);
+      const auto plane_row=[&](V n,double w) {return row(n,w+dot(n,origin));};
+      out[at]=plane_row(s.n,s.r);
       const double x=.5-s.box[0]/s.dx, y=.5+s.box[3]/s.dy;
-      out[at+1]=row(s.map[0]*(1/s.dx)+s.map[2]*x,s.origin.x/s.dx+s.origin.z*x);
-      out[at+2]=row(s.map[1]*(-1/s.dy)+s.map[2]*y,-s.origin.y/s.dy+s.origin.z*y);
-      out[at+3]=row(s.map[2],s.origin.z);
+      out[at+1]=plane_row(s.map[0]*(1/s.dx)+s.map[2]*x,s.origin.x/s.dx+s.origin.z*x);
+      out[at+2]=plane_row(s.map[1]*(-1/s.dy)+s.map[2]*y,-s.origin.y/s.dy+s.origin.z*y);
+      out[at+3]=plane_row(s.map[2],s.origin.z);
       out[at+4]={float(s.w+2),float(s.h+2),float(out.size()),s.kind==Kind::Surface ? 0.f : float(1/width)};
       const auto start = out.size();
       out.resize(start+std::size_t((s.w+2)*(s.h+2)));
@@ -483,17 +506,17 @@ struct Transport {
         }
         if (!(weight>0 && area>0)) return false;
         const auto n=out.size();
-        centre=centre*(1/weight);
+        centre=centre*(1/weight)-origin;
         out.push_back(row(centre,area));
         const V removed=lost*(1/area);
         out.push_back(row(light*(1/area),removed.x));
-        out.push_back(row(get(x,y).corner[0]));
-        out.push_back(row(get(x1-1,y).corner[1]));
+        out.push_back(row(get(x,y).corner[0]-origin));
+        out.push_back(row(get(x1-1,y).corner[1]-origin));
         // A picture's three coverages are equal. Its spare lane
         // converts emitted intensity back to the drawn, straight colour.
         const double power=s.power*removed.x;
-        out.push_back(row(get(x1-1,y1-1).corner[2],s.kind==Kind::Picture ? (power>0 ? 1/power : 0) : removed.y));
-        out.push_back(row(get(x,y1-1).corner[3],removed.z));
+        out.push_back(row(get(x1-1,y1-1).corner[2]-origin,s.kind==Kind::Picture ? (power>0 ? 1/power : 0) : removed.y));
+        out.push_back(row(get(x,y1-1).corner[3]-origin,removed.z));
         const auto* next=fine ? fine->nested.get() : detail;
         const int u=fine ? x+fine->left*fine->scale : x, v=fine ? y+fine->top*fine->scale : y;
         const bool split=next && next->scale && size==1 && next->contains(u,v);
@@ -506,7 +529,7 @@ struct Transport {
           const double opens2=area*(s.kind==Kind::Picture ? 64 : fine ? 24 : 16);
           out[n+2].w=float(out.size());
           out[n+3].w=float(opens2);
-          reach.open((!fine ? 0 : fine==detail ? 16 : 32)+size,
+          reach.open((!fine ? 0 : fine==detail ? 16 : 32)+size,centre,
                      {get(x,y).corner[0],get(x1-1,y).corner[1],get(x1-1,y1-1).corner[2],get(x,y1-1).corner[3]},opens2,children);
         }
         return true;
@@ -515,24 +538,37 @@ struct Transport {
       // between complete roots; no skip can cross a stripe boundary.
       const int count=((s.w+3)/4)*((s.h+3)/4);
       int index=0;
-      uint64_t roots=0;
+      uint64_t roots=0, all=0;
       std::array<size_t,9> offsets{};
+      std::array<uint64_t,8> visits{};
       for(int lane=0;lane<8;++lane) {
         offsets[size_t(lane)]=out.size();
+        if (s.kind!=Kind::Picture) reach={}, roots=0;  // each worker is held to its own
         for(;index<(lane+1)*count/8;++index)
           roots+=write(write,(index%((s.w+3)/4))*4,(index/((s.w+3)/4))*4,4,nullptr);
+        visits[size_t(lane)]=reach.visits(roots);
+        all=s.kind==Kind::Picture ? visits[size_t(lane)] : all+visits[size_t(lane)];
       }
       offsets.back()=out.size();
-      most.push_back(reach.visits(roots));
-      out[at+5]={float(first),float(out.size()),float(s.kind==Kind::Picture ? 2 : s.kind==Kind::Stopper ? 1 : 0),float(width*width)};
-      if (s.kind!=Kind::Picture) {
-        out[at+5].w=float(out.size());
+      most.push_back(all);
+      out[at+5]={float(first),float(out.size()),float(s.kind==Kind::Picture ? 2 : s.kind==Kind::Stopper ? 1 : 0),float(out.size())};
+      out.push_back({float(all),float(width*width),float(kWideLooks),0});
+      if (s.kind!=Kind::Picture)
         for(size_t lane=0;lane<8;++lane)
-          out.push_back({float(offsets[lane]),float(offsets[lane+1]),0,0});
-      }
+          out.push_back({float(offsets[lane]),float(offsets[lane+1]),float(visits[lane]),0});
     }
     if (out.size() >= 1u<<24) throw std::length_error("coverage2d: too many lit sheets");
     return {std::move(made),std::move(most)};
+  }
+  // The median, that a floor which goes to the horizon doesn't pull away.
+  V middle() const {
+    std::array<std::vector<double>,3> at;
+    for (const auto& s:sheets) for (const auto& c:s.cells) if (c.alpha>0)
+      at[0].push_back(c.at.x), at[1].push_back(c.at.y), at[2].push_back(c.at.z);
+    if (at[0].empty()) return {};
+    for (auto& v:at) std::ranges::nth_element(v,v.begin()+std::ptrdiff_t(v.size()/2));
+    const size_t k=at[0].size()/2;
+    return {at[0][k],at[1][k],at[2][k]};
   }
   std::vector<Sheet> sheets;
   std::vector<std::vector<std::array<double,6>>> skies;
@@ -644,7 +680,7 @@ struct Transport {
       unseen = {};
       for (const auto& s : fine) if (s.kind == Kind::Surface)
         for (const auto& c : s.cells) unseen += c.sent*c.solid;
-      if (bounce == 3) { sheets=std::move(fine); packed=pack(); break; }
+      if (bounce == 3) { sheets=std::move(fine), origin=middle(), packed=pack(); break; }
       size_t index=0;
       for (std::size_t k=0;k<sheets.size();++k) {
         const auto& s=sheets[k];
@@ -780,12 +816,12 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
       const double side=fold.other->side(here);
       if (side<.0001) here+=fold.along*(.0001-side);
     }
-    return row(here);
+    return row(here-light.origin);
   };
   if (plane) {
     probe(0,0);
     const auto mid=probe(.5*(w-1),.5*(h-1));
-    const V point{mid.x,mid.y,mid.z}, normal{input[0].x,input[0].y,input[0].z};
+    const V point=V{mid.x,mid.y,mid.z}+light.origin, normal{input[0].x,input[0].y,input[0].z};
     for (const auto& self:light.sheets) {
       if (self.kind!=Kind::Surface || std::abs(self.side(point))>1.e-4 || dot(self.n,normal)<.99999) continue;
       for (const auto& other:light.sheets) {
@@ -802,7 +838,7 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
   for (uint32_t j=0; j<h; ++j) for (uint32_t i=0; i<w; ++i) input.push_back(probe(i,j));
   const auto world=[&](uint32_t k) {
     const auto& p=input[13+k];
-    return V{p.x,p.y,p.z};
+    return V{p.x,p.y,p.z}+light.origin;
   };
   std::vector<uint32_t> level(w*h);
   std::vector<Detail> detail(light.sheets.size());

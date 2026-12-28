@@ -454,16 +454,13 @@ std::string parts::shaded_error(const regions::FrameContext& ctx, std::span<cons
   return shaded_reads(*nodes.front()) == shaded(ctx, nodes).size()+fields ? "" : "coverage2d: the node reads other than what shaders of the package paint its draws with";
 }
 namespace {
-// A provisional upper estimate in visits. Charge every row of a tree
-// that a probe can reach (WideField::most). A cell can look through
-// every other sheet and sample every sky way once, and at 16 subangles
-// if it fills .012 of what a receiver sees (wgCoveredSky). Cells of one
-// sheet never overlap there, so at most 1/.012 of them do, and some for
-// rounding. Simple planes split the walk across lanes, but each lane
-// visits the sheets.
+// An upper bound in visits that the gather is held to (wide_gather.h):
+// the rows of a tree that a probe can reach (WideField::most), each of
+// which can look through every other sheet and sample every sky way
+// once, and kWideLooks of them at 16 subangles. Simple planes split the
+// walk across lanes, but each lane visits the sheets.
 constexpr uint64_t kVisitLimit = 4'000'000;  // already beyond a single-site budget
 constexpr uint64_t kWalkBudget = kAppleTileHardDispatchNs * 1000;
-constexpr uint64_t kCovering = 90;
 constexpr char kSites[] = "light_sites", kVisits[] = "light_visits", kCharge[] = "light_ps";
 
 struct Walk {
@@ -479,7 +476,7 @@ struct Walk {
       const auto run = room[6 + 6 * k];
       const uint64_t cells = field.most.at(k);
       const uint64_t light = sky ? 4 + sky : 0;
-      work += cells * (4 + sheets + light) + (run.z == 2.f ? 0 : std::min(cells, kCovering) * 15 * light);
+      work += cells * (4 + sheets + light) + (run.z == 2.f ? 0 : std::min<uint64_t>(cells, kWideLooks) * 15 * light);
     }
     // A negative tag reads both ends of a chord. Even a single such
     // point can be in the longest batch, irrespective of the cut.
