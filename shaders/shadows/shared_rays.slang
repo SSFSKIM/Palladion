@@ -194,7 +194,7 @@ static const uint kDrawnBy = 1u << 31;
 
 groupshared uint groupRest, groupThrough;
 static const uint kSeenThrough = 1u << 30;  // in `seen`, of each block of a tile: some first ray of the tile met what is translucent
-groupshared float3 groupLow[64], groupHigh[64], groupWidth[64], groupMet[64];
+groupshared float3 groupLow[64], groupHigh[64], groupWidth[64], groupMet[64], groupSure[64], groupSures[64];
 
 uint inQuarter(uint2 quarter, uint q) { return quarter.x * 4u + (q & 3u) + (quarter.y * 4u + (q >> 2)) * 8u; }
 void lowHigh(uint2 quarter, out float3 low, out float3 high) {
@@ -456,7 +456,7 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
     const uint2 tile = tileAt(those, group.x, lamps), id = tile * 8u + lane.xy;
     const bool some = behind && markedAt(those, group.x);
     ShadowFrame* f = g.frame;
-    float3 low = 1.0, high = 0.0, widths = 0.0, met = 0.0;
+    float3 low = 1.0, high = 0.0, widths = 0.0, met = 0.0, sure = 0.0, sures = 0.0;
     const bool here = all(id < size());
     const int2 p = int2(id);
     Pixel x = {};
@@ -543,15 +543,22 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
             if (k == 0u) g.spare[marksAt(id)] = some ? 0u : marks;
             low = min(low, light), high = max(high, light);
             widths += joined(width), met += select(width > 0.0, float3(1.0), float3(0.0));
+            const bool3 both = light > 0.0 && light < .999 && width > 0.0;
+            sure += select(both, joined(width), float3(0.0)), sures += select(both, float3(1.0), float3(0.0));
         }
     }
-    groupLow[at] = low, groupHigh[at] = high, groupWidth[at] = widths, groupMet[at] = met;
+    groupLow[at] = low, groupHigh[at] = high, groupWidth[at] = widths, groupMet[at] = met, groupSure[at] = sure, groupSures[at] = sures;
     GroupMemoryBarrierWithGroupSync();
     if (at >= 4u) return;
     const uint2 quarter = uint2(at & 1u, at >> 1);
     lowHigh(quarter, low, high);
-    widths = 0.0, met = 0.0;
-    for (uint q = 0; q < 16; ++q) widths += groupWidth[inQuarter(quarter, q)], met += groupMet[inQuarter(quarter, q)];
+    widths = 0.0, met = 0.0, sure = 0.0, sures = 0.0;
+    for (uint q = 0; q < 16; ++q) {
+        const uint n = inQuarter(quarter, q);
+        widths += groupWidth[n], met += groupMet[n], sure += groupSure[n], sures += groupSures[n];
+    }
+    // Deep in a shadow what stands nearest a surface says nothing of its edge: only a pixel whose rays differ sees what casts that.
+    widths = select(sures > 0.0, sure, widths), met = select(sures > 0.0, sures, met);
     const uint2 b = tile * 2u + quarter;
     if (all(b < blocks())) setEdge(int2(b), select(high - low > 2e-3, max(widthOver(widths, met), 1e-6), float3(0.0)));
 }
