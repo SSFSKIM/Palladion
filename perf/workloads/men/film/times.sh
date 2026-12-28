@@ -3,6 +3,7 @@
 #
 #     PALLADION_FIGURES=<absolute path: the people of tools/people> bash perf/workloads/men/film/times.sh [another pld-frame-stages to hold it against]
 #
+# The numbers in the study's page are of people without their cloths: the [cloth.…] tables taken out of a copy of their cards.
 # From a checkout whose build/release is built. The film is C5-cinematic-3d's, its men all of flesh. Building it measures the light that
 # surfaces send on, which takes a quarter of a minute.
 eval "$(tools/env --print)"; R=$PWD/build/release/bin; O=$PWD/crowd-packages
