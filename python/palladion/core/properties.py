@@ -123,6 +123,7 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.Slack: (0.0,),
     P.Heat: (0.0,),
     P.Outward: (0.0,),
+    P.ContrastColor: (1.0,),
     P.BlurGrowth: (1.0, 0.0, 0.0),
     P.BlurHorizon: (0.0, 0.0),
     P.GlowColor: (1.0, 1.0, 1.0),

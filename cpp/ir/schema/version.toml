@@ -145,5 +145,6 @@
 #     And heaps, sand and snow and mud: LiquidSolver.heap (HeapStuff), and where the pattern of a mesh that bends lies: ShapeMesh.owns.
 #     Light that drawn things give: FormPaint.wide and WideLight, NodeKind 52, for 51 is SurfaceMark's.
 #     And a blur whose width grows over the picture: BlurGrowth, BlurHorizon.
+#     How much stronger a finish's contrast makes strong colours: ContrastColor, FinishSection.contrast_color.
 version = 87
-fingerprint = "2a4269eec9e9a29649ce91f2694f579da773bf57438babbb8f1f4d870c0645f1"
+fingerprint = "568074ae2182624b84f6c681e6bce4d7d28b47bbcfd86d9399cbdebaf391ba84"
