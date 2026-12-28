@@ -59,7 +59,7 @@ So a film that doesn't ask for it pays nothing that can be measured, blurred one
 
 The aim was a rule that is on in every film, still and preview: areas only where four samples leave gaps. Its bars: `ripple` under .5 ms with no gap in its grid at 480x270 and 1080p and over 12 frames; `life_and_the_body` at most 3 % of the frame; nothing where nothing is thin. **The first is met. The second is missed by more than four times (12 to 16 %), and the third by .2 ms.** So it isn't on, and is no part of the 55th. Branch `c12/edges-thin`, where `--edges thin` asks for it.
 
-*The sign:* one of a pixel's samples shows what no four pixels in a square beside it show as a whole. *And a finer one:* a line narrower than about a third of a pixel passes by the samples of three pixels and more in a row. Round such a line the pixels two on count too. Each looks at every sample up to two pixels on for another thing, and walks over that thing's mesh to itself.
+*The sign:* one of a pixel's samples shows what no four pixels in a square beside it show as a whole. *And a finer one:* a line narrower than about a third of a pixel passes by the samples of three pixels and more in a row. Round such a line the pixels two on count too. Each looks at every sample up to two pixels on for another thing, and walks over that thing's mesh to itself. By the branch's test (`Edges.AFineLineHasNoGap`) a line of a fifth of a pixel then has between .17 and .27 of a pixel's light in every column, where samples have none to .5. One of an eighth of a pixel that lies nearly along the rows still has gaps.
 
 An L4 at 1080p, ms a frame. The gaps are places on the lines of `ripple`'s floor at 480x270 that have less than half of their light, of 1,045, the mean of 12 frames:
 
