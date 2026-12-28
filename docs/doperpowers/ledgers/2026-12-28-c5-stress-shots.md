@@ -40,7 +40,7 @@ A shot is built so that `--light all`, the engine's own path tracer, takes the s
 
 **One second of wind**, 24 frames of 1920x1080 with blur, the camera still, the gust strongest at frame 14. Looked at frame by frame in five places by measuring and by a model that watches film:
 
-- **Far leaves don't flicker.** The crowns sway together; white points on them are glints that stay from frame to frame. Two frames apart the grey of a pixel there goes up and back by 3.4 steps of 255 on average.
+- **Far leaves don't flicker.** The crowns sway together; white points on them are glints that stay from frame to frame. Over three frames a pixel's grey there strays from a steady change by 3.4 steps of 255 on average.
 - **The sun spots on the path stand still** where their leaves do, without crawling or steps. One glint of a pixel or two comes and goes at frames 7 to 13.
 - **The puddle is a stable mirror**, a little coarse when enlarged.
 - **No ghost, double edge or tile edge** in the blur.
