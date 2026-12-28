@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from palladion import constants as C
+from palladion.theme import constants as C
 from palladion.core import Group as GroupNode
 from palladion.core import bakes
 from palladion.mobject.frame import Hull

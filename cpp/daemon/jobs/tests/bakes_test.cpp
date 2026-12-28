@@ -1392,8 +1392,8 @@ TEST(Together, TheirNamesHangOnAllOfBoth) {
 TEST(Together, WhatCannotBeIsRefusedByWhatIsWrongWithIt) {
   const std::vector<std::pair<std::function<void(Blocks&, S::BakeT&)>, std::string>> cases = {
       {[](Blocks&, S::BakeT&) {}, ""},
-      {[](Blocks& f, S::BakeT& b) { b.with = f.floor; }, "only a cloth is, with stiff bodies"},
-      {[](Blocks& f, S::BakeT& b) { f.run().with = b.with; }, "only a cloth is, with stiff bodies"},
+      {[](Blocks& f, S::BakeT& b) { b.with = f.floor; }, "only a cloth or a liquid is, with stiff bodies"},
+      {[](Blocks& f, S::BakeT& b) { f.run().with = b.with; }, "only a cloth or a liquid is, with stiff bodies"},
       {[](Blocks& f, S::BakeT& b) { b.step = f.frame / 2, f.pkg->composition->nodes[f.cloth]->kind.AsSurface()->source.AsSampledMesh()->sample_step = f.frame / 2; }, "which goes in other steps"},
       {[](Blocks& f, S::BakeT& b) { b.with = 0xFFFFFFFFu; (void)f; }, "one simulation that goes by another's is not done yet"},
       {[](Blocks& f, S::BakeT&) { f.set(f.cloth, P::Translation, {-.5, -.5, .43}); }, "inside Box at line"},

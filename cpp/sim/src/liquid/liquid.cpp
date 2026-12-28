@@ -348,7 +348,7 @@ std::uint64_t words_of(std::uint32_t a, const Room& r) {
     case Floats: return std::max(r.floats, 1u) * sizeof(Afloat) / 4;
     case Pulls: return std::max(r.floats, 1u) * 48;
     case Tied: return std::max(r.ties(), 1u);
-    case Turns: return 4;
+    case Turns: return 1;  // these are the card's own
     case Points: return std::uint64_t(r.points) * 9;
     case Sides: return std::uint64_t(r.sides) * 6;
     default: return std::uint64_t(kMostParts + 1) * 32 * sizeof(gas::Pose) / 4;
@@ -661,7 +661,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
         std::array<std::uint64_t, kArrays> at;
         for (std::uint32_t a = 0; a < kArrays; ++a) at[a] = p.state + at_[a];
         std::memcpy(&s, at.data(), sizeof at);
-        s.turns = p.state + at_[Turns], s.skin = p.constant + f_.at_skin, s.shapes = p.constant + f_.at_shapes, s.grids = p.constant + f_.at_grids, s.out = p.back;
+        s.turns = p.turns, s.skin = p.constant + f_.at_skin, s.shapes = p.constant + f_.at_shapes, s.grids = p.constant + f_.at_grids, s.out = p.back;
         std::memcpy(to.data() + i * kStride, &s, sizeof s);
       }
     };
@@ -1129,6 +1129,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
       lay_ = laid({}, {1, 1, 1}), was_ = {};
       make_room({1000, 2048, 3072, 4096, room_.points, room_.sides});
       lay_.flows = 0, lay_.start = {}, begun_ = true;
+      bias_ = 1;  // a first few drops say nothing of how full a pool is
       return;
     }
     std::vector<Where> at;

@@ -53,7 +53,7 @@ std::vector<Row> rows(gpu::Device& d, const Plan& plan, std::uint32_t b, const f
   std::vector<Row> out;
   for (Progress q; !q.whole;) q = Runner(plan, names, {at}, "test").run(list, &d, stop);
   for (const ir::Hash& n : names.names)
-    if (const Entry* e = list.find(n)) {
+    if (const Entry* e = list.find(n); e && !e->samples.empty()) {  // the tries before the story give none
       const Digest its = e->samples.at(2).digest;
       const Bytes bytes = *Store{at}.get(its, fs::file_size(Store{at}.path(its)));
       Row r{};
