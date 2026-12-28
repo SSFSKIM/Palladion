@@ -1988,12 +1988,16 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         return;
     }
 #ifdef CROWD
-    if (!moved) {
-        leave(out, crowdStill<kind != GENERAL>(xy, ov));
+    if (!moved && kind == STILL) {
+        leave(out, crowdStill<true>(xy, ov));
         return;
     }
-#endif
     if (!moved) {
+        sum = unexposed();
+        crowdResting(crowdRest<kind != GENERAL>(xy), 0.0, 1.0, kPixel, sampleShares(ov), 1.0, sum);
+    }
+#endif
+    if (!moved && !kCrowd) {
         linesBegin();
         const Mean mean = meanOf(stillPlaces(kind != PLAIN && kind != ALONG && kind != GENERAL, tile, xy, cardsLieOver<kind>(tile)), sampleShares(ov), 1.0);
         sum = unexposed();
@@ -2038,14 +2042,55 @@ struct StillSquare : ISquare {
 // step's part of the shutter is under that step's own, and steps in a row that have the same one are one run, as a frame of
 // plain steps has them (compose_common.slang). By one light for all places first, and by that alone what no view has: those are
 // single pixels beside what goes past.
+#ifdef CROWD
+// With copies nothing is told apart by what moves but where the light comes from: a turn finds that nothing does, and the next one takes it from there.
+void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, uint2 xy) {
+    const uint2 out = xy - g.p->margin;
+    const uint width = g.p->size.x - 2u * g.p->margin;
+    float3 picture = float3(0);
+    bool hidden = false, moved = false, rests = (g.kinds[tile] & 0xffffu) == 0u;
+    crowdAt<kind == GLASS>(xy);
+    const Rest rest = crowdRest<kind == GLASS>(xy);
+    uint by = 0u;  // 1: by its places
+    [loop] for (uint turn = 0u; turn < 4u; ++turn) {
+        bool near = true;
+        Starts starts;
+        uint end = 0u;
+        picture = float3(0);
+        for (uint first = 0; first < kOverlays; first = end) {
+            const uint4 raw = overlayAt(first, out, width);
+            for (end = first + 1u; end < kOverlays && all(overlayAt(end, out, width) == raw); ++end) {}
+            const OverlayRec ov = unpackOverlay(raw);
+            const float4 q = sampleShares(ov);
+            const float m = end - first == kOverlays ? 1.0 : float(end - first);
+            float3 sums = float3(0);
+            for (uint place = by != 0u ? 0u : kPixel; place < (by != 0u ? 4u : 5u); ++place) {
+                Exposure sum = unexposed();
+                if (rests) crowdResting(rest, float(first) / float(kOverlays), float(end) / float(kOverlays), place, q, m, sum);
+                else sum = exposed<kind, again, places>(tile, xy, place, first, end, starts, moved, hidden);
+                bool is;
+                const float3 shown = crowdPicture(sum, m, place, is);
+                near = near && is;
+                sums += by != 0u ? q[place & 3u] * shown : shown;
+            }
+            picture += float(end - first) * (ov.a == 1.0 ? srgbDecode(ov.o) : underOverlay(sums, ov));
+        }
+        if (!rests && !moved) {
+            rests = true, by = 0u;
+            continue;
+        }
+        if (near || by != 0u || places != BOTH) break;
+        by = 1u;
+    }
+    if (!again && hidden) hide(xy);
+    else leave(out, picture / float(kOverlays));
+}
+#else
 void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, uint2 xy) {
     const uint2 out = xy - g.p->margin;
     const uint width = g.p->size.x - 2u * g.p->margin;
     float3 picture = float3(0);
     bool hidden = false, moved = kind == AMONG_CARDS && ((g.kinds[tile] & kChanging) != 0u || cardsMove(tile));
-#ifdef CROWD
-    crowdAt<kind == GLASS>(xy);
-#endif
     if ((g.kinds[tile] & 0xffffu) != 0u || moved) {
         LightOfSteps each;
         if (kind == AMONG_CARDS) {
@@ -2071,11 +2116,7 @@ void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, 
                     else sum = exposed<kind, again, places>(tile, xy, place, first, end, starts, moved, hidden);
                     if (lined()) linesOver(sum, m, xy);
                     bool is;
-#ifdef CROWD
-                    const float3 shown = crowdPicture(sum, m, place, is);
-#else
                     const float3 shown = onePicture(sum, m, is);
-#endif
                     near = near && is;
                     sums += by != 0u ? q[place & 3u] * shown : shown;
                 }
@@ -2088,21 +2129,15 @@ void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, 
         hide(xy);
         return;
     }
-#ifdef CROWD
-    if (!moved) {
-        leave(out, crowdStillOver<kind == GLASS>(xy, out, width) / float(kOverlays));
-        return;
-    }
-#else
     if (!moved) {
         if (kind == AMONG_CARDS) {
             const AmongPlaces still = { samplesAmong(xy, tile), xy };
             picture = stillOver(still, out, width);
         } else picture = stillOver(stillPlaces(kind == GLASS, tile, xy, false), out, width);  // cards over it are csOverCards'
     }
-#endif
     leave(out, picture / float(kOverlays));
 }
+#endif
 // The sum over the steps where nothing moves.
 float3 stillOver<P : IPlaces>(P still, uint2 out, uint width) {
     float3 picture = float3(0);
@@ -2228,6 +2263,14 @@ void shadePlaces<let kind : uint>(uint first, uint i) {
         ov = unpackOverlay(overlayAt(0u, out, g.p->size.x - 2u * g.p->margin));
         float share = sampleShares(ov)[j];
         Exposure own = unexposed();
+#ifdef CROWD
+        if ((word & kNoneMoved) != 0u) {
+            crowdResting(crowdRest<kind == GLASS>(xy), 0.0, 1.0, j, float4(0.25), 1.0, own);
+            bool near;
+            shown = share * crowdPicture(own, 1.0, j, near);
+            share = 0.0;
+        } else
+#endif
         if ((word & kNoneMoved) != 0u) {
             own.all = shareOf(stillPlaces(kind == GLASS, tile, xy, cardsLieOver<kind>(tile)), j, sampleShares(ov), share);
             own.front = frontOf<kind>(tile, xy);

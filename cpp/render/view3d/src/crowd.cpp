@@ -14,6 +14,7 @@
 #include "palladion/render/pictures/pictures.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/view3d/crowd_tiles.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/solids.h"
 #include "palladion/scene/moments.h"
@@ -218,10 +219,13 @@ void put_rows(float (*to)[4], const M4& m) {
 // Beside one another, in about the picture's shape.
 std::array<U, 2> beside(U n) { return n == 1 ? std::array{1u, 1u} : n == 4 ? std::array{2u, 2u} : std::array{4u, 4u}; }
 
-// A still frame may name its camera three times (scene::middle_of_still).
-bool moves(const scene::FrameDescription& d) {
-  const scene::EyeBetween eye(d.view->steps);
-  return eye.moves() || eye.zooms() || (d.scene3 && std::ranges::any_of(d.scene3->runs, [](const auto& placed) { return placed.run->steps > 1; }));
+// Whether what leads from the rows' places to the scene turns left into right.
+bool turns_over(const scene::Draw3& d) {
+  const auto volume = [](const auto& m) {
+    return dot(P3{m[0], m[1], m[2]}, cross(P3{m[4], m[5], m[6]}, P3{m[8], m[9], m[10]}));
+  };
+  const auto& below = d.copied->below;
+  return (volume(scene::Between(d.model[0], d.model[0]).at(4)) < 0) != (!below.empty() && volume(below[0]) < 0);
 }
 constexpr bool takes_low(const scene::Draw3& d) { return d.apart() && d.flat->soft > 0; }
 
@@ -229,7 +233,9 @@ constexpr bool takes_low(const scene::Draw3& d) { return d.apart() && d.flat->so
 
 std::shared_ptr<const scene::FlatPicture> FlatPictures::of(const scene::Draw3& d, const ResourceFn& resources) {
   using Kind = schema::SurfaceMapKind;
-  if (d.kind != scene::Draw3::Kind::Mesh || !d.copied || d.shader || d.color_by || d.lines || d.layers || !d.cut_by.empty() || d.vertex_colors) return nullptr;
+  if (d.kind != scene::Draw3::Kind::Mesh || !d.copied || d.color_by || d.lines || d.layers || !d.cut_by.empty() || d.vertex_colors) return nullptr;
+  // A shader may say what they show, by texels, where light comes through: of an opaque one an edge would be needed, and of glass what is behind it.
+  if (d.shader && (d.shader->point != schema::ShaderPoint::PaintedSurface || !d.translucent || d.glass || d.inside_of || !d.maps.empty() || !d.skin.is_zero())) return nullptr;
   const scene::SurfaceMap *colour = nullptr, *glow = nullptr;
   for (const scene::SurfaceMap& m : d.maps) {
     if (m.kind == Kind::Color && m.alpha == d.translucent && !colour) colour = &m;
@@ -247,6 +253,7 @@ std::shared_ptr<const scene::FlatPicture> FlatPictures::of(const scene::Draw3& d
   }
   if (!mesh->second) return nullptr;
   auto out = std::make_shared<scene::FlatPicture>(*mesh->second);
+  out->painted = d.shader != nullptr;
   if (!colour || !d.translucent) return out;
   auto [image, first] = images_.try_emplace(colour->image);
   if (first) {
@@ -277,6 +284,12 @@ std::shared_ptr<const scene::FlatPicture> FlatPictures::of(const scene::Draw3& d
   return out;
 }
 
+// A still frame may name its camera three times (scene::middle_of_still).
+bool crowd_moves(const scene::FrameDescription& d) {
+  const scene::EyeBetween eye(d.view->steps);
+  return eye.moves() || eye.zooms() || (d.scene3 && std::ranges::any_of(d.scene3->runs, [](const auto& placed) { return placed.run->steps > 1; }));
+}
+
 bool has_crowd(const scene::FrameDescription& d) {
   return d.scene3 && std::ranges::any_of(d.scene3->runs, [](const auto& placed) { return placed.run->crowd; });
 }
@@ -289,10 +302,16 @@ CrowdPlan CrowdPlan::of(const scene::FrameDescription& d, U width, U height, boo
     for (std::size_t k = 0; placed.run->crowd && k < placed.run->draws.size(); ++k)
       if (const scene::Draw3& draw = placed.run->draws[k]; draw.flat) {
         p.cards = p.cards || !draw.apart();
-        (draw.domain == schema::RadiometricDomain::DisplayReferred ? shown : light) = true;
         p.low = p.low || takes_low(draw);
+        if (draw.flat->painted) {
+          p.marks = true;
+          continue;
+        }
+        (draw.domain == schema::RadiometricDomain::DisplayReferred ? shown : light) = true;
       }
-  const bool moving = moves(d);
+  p.lamps = light;
+  light = light || p.marks, shown = shown || p.marks;  // either may be a shader's answer
+  const bool moving = crowd_moves(d);
   p.more = p.light = light, p.shown = shown;
   p.low = p.low && light != shown;  // the layer has room for one kind
   p.slices = moving ? abi::kCrowdPoses - 1 : 1;
@@ -352,9 +371,17 @@ std::shared_ptr<const Crowd> Crowd::of(std::shared_ptr<const FrameData> view, co
       to.values = U(std::ranges::find(out->works, draw.copied->looks->hash, [](const auto& x) { return x->hash; }) - out->works.begin());
     const abi::Look look = look_of(draw);
     std::ranges::copy(look.base, c.base), std::ranges::copy(look.emission, c.emission), std::ranges::copy(look.params, c.params);
-    const bool display = draw.domain == schema::RadiometricDomain::DisplayReferred;
-    (display ? out->shown : out->light) = true;
-    count[display] += l.rows, own[display] += double(l.rows) * (draw.apart() ? look.base[3] * flat.own : 1);
+    const double shows = double(l.rows) * (draw.apart() ? look.base[3] * flat.own : 1);
+    if (flat.painted) {
+      // Its shader is told its colour and its gloss: here they are nobody's.
+      for (U k = 0; k < 3; ++k) c.base[k] = 1, c.emission[k] = 0;
+      std::ranges::fill_n(c.own, 4, UINT32_MAX);
+      out->marks += l.rows;
+      for (U k = 0; k < 2; ++k) count[k] += l.rows, own[k] += shows;
+    } else {
+      const bool display = draw.domain == schema::RadiometricDomain::DisplayReferred;
+      count[display] += l.rows, own[display] += shows;
+    }
     for (U p = 0; p < h.poses; ++p) {
       abi::CrowdPose& pose = out->poses.emplace_back();
       const Bracket at = bracket(draw.model.size(), s.middle, time(p));
@@ -375,7 +402,7 @@ std::shared_ptr<const Crowd> Crowd::of(std::shared_ptr<const FrameData> view, co
         }
     }
   });
-  out->cards = plan.cards;
+  out->cards = plan.cards, out->light = plan.light, out->shown = plan.shown;
   h.holds = (out->light ? abi::kHoldsLight : 0) | (out->shown ? abi::kHoldsShown : 0) | (plan.more ? abi::kHoldsSecond : 0);
   h.own = count[0] > 0 ? float(own[0] / count[0]) : 0, h.own_shown = count[1] > 0 ? float(own[1] / count[1]) : 0;
   const auto& lit = f.view3d.steps;
@@ -399,11 +426,11 @@ Cost texels(Bytes each) {
 // ---- engine.crowd.list
 namespace list {
 enum Slot : U { Initial, Poses, Draws, Pairs, Pairs2, Table, Sums, Pieces, Ranks, Slots };
-enum Pass : U { Initialize, Keys, Room, Cut, FirstSort };
+enum Pass : U { Initialize, Keys, Room, Cuts, Begins, Cut, FirstSort };
 enum Sorting : U { Count, Blocks, Before, Move, Sorts };
 constexpr U kRounds = 4, Records = FirstSort + kRounds * Sorts, Arguments = Records + 1;
 struct Push {
-  Bytes head, poses, draws, pairs, copies, pieces, ranks, seen, taken;
+  Bytes head, poses, draws, pairs, copies, pieces, ranks, seen, taken, cuts;
   U base, end;
 };
 struct SortPush {
@@ -444,7 +471,10 @@ Fragment plan(const NodeShape& node) {
   }
   pass("crowd.keys", with_rows({out(CrowdListHead, ReadWrite), own(Poses, Read), own(Draws, Read), own(Pairs, Write), own(Ranks, Write), out(CrowdListTaken, Write)}), "units", 60'000'000);
   pass("crowd.room", {out(CrowdListHead, Read), own(Pairs, Write)}, nullptr, 0);
-  pass("crowd.pieces", with_rows({out(CrowdListHead, ReadWrite), own(Poses, Read), own(Draws, Read), own(Pairs, ReadWrite), own(Pieces, Write)}), "units", 60'000'000);
+  // What is counted lies where the sort has nothing yet.
+  pass("crowd.cuts", with_rows({out(CrowdListHead, Read), own(Poses, Read), own(Draws, Read), own(Pairs, Read), own(Pairs2, Write)}), "units", 60'000'000);
+  pass("crowd.begins", {out(CrowdListHead, ReadWrite), own(Pairs2, ReadWrite)}, nullptr, 0);
+  pass("crowd.pieces", with_rows({out(CrowdListHead, ReadWrite), own(Poses, Read), own(Draws, Read), own(Pairs, ReadWrite), own(Pieces, Write), own(Pairs2, Read)}), "units", 60'000'000);
   for (U round = 0; round < kRounds; ++round) {
     const U from = round % 2 ? Pairs2 : Pairs, to = round % 2 ? Pairs : Pairs2;
     pass("crowd.count", {own(from, Read), own(Table, Write)}, nullptr, 0);
@@ -454,7 +484,7 @@ Fragment plan(const NodeShape& node) {
   }
   pass("crowd.write", with_rows({out(CrowdListHead, ReadWrite), own(Poses, Read), own(Draws, Read), own(Pairs, Read), own(Pieces, Read), own(Ranks, Read), out(CrowdListCopies, Write), out(CrowdListSeen, Write)}), "records", 60'000'000);
   pass("crowd.arguments", {out(CrowdListHead, ReadWrite), own(Pairs, Read)}, nullptr, 0);
-  f.passes[Keys].table = f.passes[Cut].table = f.passes[Records].table = Draws;
+  f.passes[Keys].table = f.passes[Cuts].table = f.passes[Cut].table = f.passes[Records].table = Draws;
   return f;
 }
 
@@ -488,9 +518,10 @@ void upload(const CpuContext& c) {
   for (const Crowd::Draw& d : all.draws) {
     const scene::Draw3& draw = f.source->scene3->draw(d.scene);
     abi::CrowdWear w{};
-    w.flags = look_of(draw).meta[0] & 0xFFFu;
-    if (!draw.double_sided) w.flags |= abi::kCrowdOneSided;
-    w.draw = d.scene;
+    // Of a painted one nothing here is lit, and its answers' colours are as they are.
+    w.flags = draw.flat->painted ? kFlagDisplay | abi::kCrowdPainted : look_of(draw).meta[0] & 0xFFFu;
+    if (!draw.double_sided) w.flags |= abi::kCrowdOneSided | (turns_over(draw) ? abi::kCrowdMirrored : 0u);
+    w.draw = d.scene, w.specular = 1 + look_of(draw).params[3];
     if (!draw.apart()) w.flags |= abi::kCrowdOpaque;
     w.most = draw.flat->most, w.soft = all.head.coarse ? draw.flat->soft : 0;
     ir::Hash shown{};
@@ -541,10 +572,10 @@ void record(RecordContext& c) {
     return e->end();
   }
   Push push{address(SlotRef::output(Port::Main, CrowdListHead)), address(SlotRef::own(Poses)), 0, address(SlotRef::own(Pairs)), address(SlotRef::output(Port::Main, CrowdListCopies)), address(SlotRef::own(Pieces)), address(SlotRef::own(Ranks)),
-            address(SlotRef::output(Port::Main, CrowdListSeen)), address(SlotRef::output(Port::Main, CrowdListTaken)), U(c.chunk.begin), U(c.chunk.end)};
-  if (pass == Arguments || pass == Room) {
+            address(SlotRef::output(Port::Main, CrowdListSeen)), address(SlotRef::output(Port::Main, CrowdListTaken)), address(SlotRef::own(Pairs2)), U(c.chunk.begin), U(c.chunk.end)};
+  if (pass == Arguments || pass == Room || pass == Begins) {
     const U n = pass == Room ? all.head.room / kRows : 1;
-    if (n) e->dispatch(c.pipelines[pass == Room ? 7 : 2], &push, sizeof push, n);
+    if (n) e->dispatch(c.pipelines[pass == Room ? 7 : pass == Begins ? 10 : 2], &push, sizeof push, n);
     return e->end();
   }
   const TableRow row = c.table(*e);
@@ -567,7 +598,7 @@ void record(RecordContext& c) {
   }
   push.draws = row.address;
   const U count = all.head.units ? push.end - push.base : 0;
-  if (count) e->dispatch(c.pipelines[pass == Keys ? 0 : pass == Cut ? 8 : 1], &push, sizeof push, std::min(count, kFold), (count + kFold - 1) / kFold);
+  if (count) e->dispatch(c.pipelines[pass == Keys ? 0 : pass == Cut ? 8 : pass == Cuts ? 9 : 1], &push, sizeof push, std::min(count, kFold), (count + kFold - 1) / kFold);
   e->end();
 }
 }  // namespace list
@@ -579,6 +610,12 @@ struct DrawPush {
   Bytes light = 0, tiles = 0, asked = 0, solid = 0, veil = 0, about = 0, then = 0, low = 0;
 };
 static_assert(sizeof(DrawPush) == shaders::push::crowd_draw::gPush::size);
+struct MarksDrawPush {  // CROWD_MARKS
+  Bytes head, copies;
+  U batch, flags;
+  Bytes light, tiles, asked, solid, veil, about, marks, answers, then, low;
+};
+static_assert(sizeof(MarksDrawPush) == shaders::push::crowd_draw_marks::gPush::size);
 struct LayPush {
   U both, pad;
   Bytes light, shown = 0, under = 0, under_shown = 0;
@@ -596,9 +633,9 @@ bool holds_images(RecordContext& c) {
   return !residents || residents->pin(c).size() == residents->size();
 }
 
-gpu::RenderPipelineDesc pipeline(const char* fragment, U targets, bool shut = false) {
+gpu::RenderPipelineDesc pipeline(const char* fragment, U targets, bool shut = false, bool marks = false) {
   gpu::RenderPipelineDesc p;
-  p.module = shaders::crowd_draw(), p.vertex = shut ? "vsShut" : "vsCrowd", p.fragment = fragment, p.label = std::string("crowd.") + fragment;
+  p.module = marks ? shaders::crowd_draw_marks() : shaders::crowd_draw(), p.vertex = shut ? "vsShut" : "vsCrowd", p.fragment = fragment, p.label = std::string("crowd.") + fragment;
   for (U k = 0; k < targets; ++k) p.colors.push_back({gpu::Format::RGBA16Float, true, gpu::BlendFactor::DstAlpha, gpu::BlendFactor::One});
   return p;
 }
@@ -658,8 +695,8 @@ namespace sharp {
 enum Slot : U { Depth };
 enum Pass : U { Nearest, Front, FirstBatch, Laid = FirstBatch + 2 * abi::kCrowdBatches };  // then what closes full pixels and what draws, for each batch
 enum Pipe : U { NearestOf, FrontOf, ShutOf, BehindOf, LaidOf };
-constexpr U kPort = 2, kTiles = 3, kStands = 4, kCards = 5;
-bool there(const auto& n, U port) { return !n.inputs[port].empty(); }
+constexpr U kPort = 2, kTiles = 3, kStands = 4, kCards = 5, kMarks = 6, kAnswers = 7;
+bool there(const auto& n, U port) { return port < n.inputs.size() && !n.inputs[port].empty(); }
 
 Fragment plan(const NodeShape& node, bool more, bool parted) {
   constexpr U fs = gpu::kStageFragment, vf = gpu::kStageVertex | fs;
@@ -675,6 +712,7 @@ Fragment plan(const NodeShape& node, bool more, bool parted) {
   };
   const auto drawn = [&](std::vector<UseTemplate> uses) {
     std::vector<UseTemplate> all{head, {SlotRef::input(0, 0, CrowdListCopies), Read, gpu::kStageVertex}, {SlotRef::input(kLight), Read, vf}};
+    if (there(node, kMarks)) all.push_back({SlotRef::input(kMarks, 0, CrowdTilesList), Read, gpu::kStageVertex}), all.push_back({SlotRef::input(kAnswers), Read, fs});
     all.insert(all.end(), uses.begin(), uses.end());
     return all;
   };
@@ -751,8 +789,15 @@ void record(RecordContext& c, bool more, bool parted) {
       if (cards) push.about = c.address(*e, SlotRef::input(kCards, 0, CardsAbout)), push.then = c.handle(*e, SlotRef::input(kCards, 0, CardsThen));
       if (under) push.low = c.handle(*e, SlotRef::input(kPort));
     }
-    e->drawIndirect(c.pipelines[nearest ? NearestOf : whole ? FrontOf : BehindOf], &push, sizeof push, c.use(head),
-                    found + (whole ? offsetof(abi::CrowdFound, all) : offsetof(abi::CrowdFound, behind) + 16 * Bytes(batch)));
+    const U pipe = nearest ? NearestOf : whole ? FrontOf : BehindOf;
+    const Bytes from = found + (whole ? offsetof(abi::CrowdFound, all) : offsetof(abi::CrowdFound, behind) + 16 * Bytes(batch));
+    if (there(node, kMarks)) {
+      const MarksDrawPush with{push.head, push.copies, push.batch, push.flags, push.light, push.tiles, push.asked, push.solid, push.veil, push.about,
+                               c.address(*e, SlotRef::input(kMarks, 0, CrowdTilesList)), c.address(*e, SlotRef::input(kAnswers)), push.then, push.low};
+      e->drawIndirect(c.pipelines[pipe], &with, sizeof with, c.use(head), from);
+    } else {
+      e->drawIndirect(c.pipelines[pipe], &push, sizeof push, c.use(head), from);
+    }
   }
   e->end();
 }
@@ -763,7 +808,7 @@ void require(bool ok, const std::string& error) {
 }
 }  // namespace
 
-std::string crowd_kind(bool more, bool parted) { return std::string(kCrowd) + (more ? ".more" : "") + (parted ? ".parted" : ""); }
+std::string crowd_kind(bool more, bool parted, bool marks) { return std::string(kCrowd) + (more ? ".more" : "") + (parted ? ".parted" : "") + (marks ? ".marks" : ""); }
 std::string crowd_form(bool more, bool parted) { return std::string("crowd") + (more ? "_more" : "") + (parted ? "_parted" : "") + ".v1"; }
 std::string cards_kind(bool both, bool parted) { return std::string(kCrowdCards) + (both ? ".both" : "") + (parted ? ".parted" : ""); }
 std::string cards_form(bool both, bool parted) { return std::string("crowd_cards") + (both ? "_both" : "") + (parted ? "_parted" : "") + ".v1"; }
@@ -794,7 +839,7 @@ NodeRef add_crowd_asks(GraphBuilder& b, const scene::FrameDescription& d, const 
   return b.add(kCrowdAsks, crowd_params(d, of), {{graph::Input::of(add_crowd_list(b, d, of))}, {graph::Input::of(tiles)}});
 }
 
-CrowdNodes add_crowd(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, const CrowdView& of, std::optional<CrowdBehind> behind, bool parted, const CrowdShares& shares) {
+CrowdNodes add_crowd(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, const CrowdView& of, std::optional<CrowdBehind> behind, bool parted, const CrowdShares& shares, const CrowdAnswers& answers) {
   const CrowdPlan plan = CrowdPlan::of(d, width, height, parted);
   const Params what = crowd_params(d, of);
   const auto sized = [&](const std::array<U, 2>& size) {
@@ -806,7 +851,7 @@ CrowdNodes add_crowd(GraphBuilder& b, const scene::FrameDescription& d, U width,
   out.list = add_crowd_list(b, d, of);
   const graph::Input list = graph::Input::of(out.list);
   std::vector<graph::Input> arrives;
-  if (plan.light && shares)
+  if (plan.lamps && shares)
     for (const NodeRef n : shares(b, out.list)) arrives.push_back(graph::Input::of(n));
   const graph::Input light = graph::Input::of(b.add(kCrowdLight, what, {{list}, std::move(arrives)}));
   if (plan.low) out.low = b.add(kCrowdLow, sized(plan.low_size), {{list}, {light}});
@@ -817,7 +862,15 @@ CrowdNodes add_crowd(GraphBuilder& b, const scene::FrameDescription& d, U width,
     if (plan.slices == 1) throw std::invalid_argument("copies of flat pictures: opaque ones are drawn so where something moves");
     out.cards = b.add(cards_kind(plan.light && plan.shown, plan.parted), sized(plan.size), {{list}, {light}, maybe(out.low), tiles, stands});
   }
-  out.crowd = b.add(crowd_kind(plan.more, plan.parted), sized(plan.size), {{list}, {light}, maybe(out.low), tiles, stands, maybe(out.cards)});
+  std::vector<std::vector<graph::Input>> of{{list}, {light}, maybe(out.low), tiles, stands, maybe(out.cards)};
+  if (plan.marks) {
+    if (!answers) throw std::invalid_argument("copies that a shader paints are drawn apart, and nobody says what it answers");
+    Params room = what;
+    room.push_back(Value::u32(crowd_texels(d, width, height)));
+    const NodeRef marks = b.add(kCrowdMarks, std::move(room), {{list}});
+    of.push_back({graph::Input::of(marks)}), of.push_back({graph::Input::of(answers(b, marks))});
+  }
+  out.crowd = b.add(crowd_kind(plan.more, plan.parted, plan.marks), sized(plan.size), std::move(of));
   return out;
 }
 
@@ -828,11 +881,10 @@ void ensure_crowd_list_form(Registry& r) {
   require(r.add_form({kCrowdListForm, {bytes("head", 16), bytes("copies", 4), bytes("seen", 4), bytes("taken", 8)}, ""}, &error), error);
 }
 
-void register_crowd_kinds(Registry& r) {
-  if (r.kind(kCrowdList)) return;
-  ensure_crowd_list_form(r), ensure_solids_forms(r);
+void ensure_crowd_forms(Registry& r) {
+  if (r.form(kCrowdLightForm)) return;
+  ensure_crowd_list_form(r);
   std::string error;
-  rows::ensure_form(r);
   const auto bytes = [](const char* name, U record) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record}; };
   const auto texture = [](const char* name, U more) { return Component{name, gpu::SlotKind::Texture, gpu::Format::RGBA16Float, gpu::kTexSampled | gpu::kTexCopySrc | more}; };
   require(r.add_form({kCrowdLightForm, {bytes("light", 4)}, ""}, &error), error);
@@ -855,76 +907,114 @@ void register_crowd_kinds(Registry& r) {
       if (both && parted) parts.push_back(texture("under_shown", gpu::kTexStorage));
       require(r.add_form({cards_form(both, parted), std::move(parts), ""}, &error), error);
     }
+}
+
+namespace {
+// A kind of the frame's crowd; `sized`: by the size of its targets. `room`: how many texels there may be.
+void add_crowd_kind(Registry& r, std::string id, std::vector<PortDecl> ports, bool sized, bool room = false) {
   const auto param = [](std::string name, ParamType type, bool shape = false) {
     ParamDecl p;
     p.name = std::move(name), p.type = type, p.shape = shape;
     return p;
   };
-  const auto port = [](std::string name, bool list) {
-    PortDecl p;
-    p.name = std::move(name), p.domain = Domain::Data, p.list = list;
+  NodeKind k;
+  k.id = std::move(id);
+  k.stage = Stage::Data;
+  k.conversion = Conversion::None;
+  k.scene_form = SceneForm::None;
+  k.inputs = std::move(ports);
+  k.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("margin", ParamType::U32), param("step", ParamType::U32)};
+  if (room) k.params.push_back(param("room", ParamType::U32));
+  if (sized) {
+    k.params.push_back(param("across", ParamType::U32, true)), k.params.push_back(param("down", ParamType::U32, true));
+    k.output = [](const TypeArgs& a) {
+      ProductType t{Domain::Data, Structure::PerPixel, graph::Coverage::None, {}};
+      t.raster.grid = Grid::extent(a.params[4].u, a.params[5].u);
+      return t;
+    };
+  } else {
+    k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
+  }
+  k.ids = false;
+  k.reuse = Reuse::Frame;
+  k.stochastic = false;
+  k.frame_cache = false;
+  std::string error;
+  require(r.add_kind(std::move(k), &error), error);
+}
+PortDecl crowd_port(std::string name, bool list) {
+  PortDecl p;
+  p.name = std::move(name), p.domain = Domain::Data, p.list = list, p.structure = Structure::Records;
+  return p;
+}
+// engine.crowd's; those of its targets in pixels.
+std::vector<PortDecl> crowd_ports() {
+  PortDecl low = crowd_port("low", true), cards = crowd_port("cards", true);
+  low.structure = cards.structure = PortDecl{}.structure;
+  return {crowd_port("list", false), crowd_port("light", false), low, crowd_port("tiles", true), crowd_port("solids", true), cards};
+}
+Implementation crowd_implementation(const std::string& kind, const std::string& form) {
+  Implementation i;
+  i.kind = kind, i.id = i.group = kind;
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.forms = {form, "", {}};
+  return i;
+}
+void finish_crowd(Registry& r, Implementation i) {
+  std::string error;
+  const std::string kind = i.kind;
+  require(r.add_implementation(std::move(i), &error) && r.prefer(kind, gpu::DeviceClass::VulkanCore, {kind}, &error), error);
+}
+// engine.crowd in one of its ways. `answers`: the form of what a shader says of its copies' texels, or none.
+void add_slabs(Registry& r, bool more, bool parted, const char* answers) {
+  Implementation i = crowd_implementation(crowd_kind(more, parted, answers), crowd_form(more, parted));
+  i.forms.inputs = {{kCrowdListForm}, {kCrowdLightForm}, {kCrowdLowForm}, {kSolidTilesForm}, {kSolidsForm}, {cards_form(false, parted), cards_form(true, parted)}};
+  if (answers) i.forms.inputs.push_back({kCrowdTilesForm}), i.forms.inputs.push_back({answers});
+  i.exec.modules = {answers ? shaders::crowd_draw_marks() : shaders::crowd_draw(), shaders::crowd_lay()};
+  const auto drawn = [&](gpu::CompareOp compare) {
+    auto p = pipeline(more ? (parted ? "fsCrowdMoreParted" : "fsCrowdMore") : parted ? "fsCrowdParted" : "fsCrowd", (1 + more) * (1 + parted), false, answers);
+    p.depth = gpu::Format::Depth32Float, p.depthCompare = compare;
     return p;
   };
-  const auto add = [&](std::string id, std::vector<PortDecl> ports, bool sized) {
-    NodeKind k;
-    k.id = std::move(id);
-    k.stage = Stage::Data;
-    k.conversion = Conversion::None;
-    k.scene_form = SceneForm::None;
-    k.inputs = std::move(ports);
-    k.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("margin", ParamType::U32), param("step", ParamType::U32)};
-    if (sized) {
-      k.params.push_back(param("across", ParamType::U32, true)), k.params.push_back(param("down", ParamType::U32, true));
-      k.output = [](const TypeArgs& a) {
-        ProductType t{Domain::Data, Structure::PerPixel, graph::Coverage::None, {}};
-        t.raster.grid = Grid::extent(a.params[4].u, a.params[5].u);
-        return t;
-      };
-    } else {
-      k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
-    }
-    k.ids = false;
-    k.reuse = Reuse::Frame;
-    k.stochastic = false;
-    k.frame_cache = false;
-    require(r.add_kind(std::move(k), &error), error);
-  };
-  PortDecl rows = port("rows", true), list = port("list", false);
-  PortDecl light = port("light", false), shares = port("shares", true);
-  rows.structure = list.structure = light.structure = shares.structure = Structure::Records;
-  add(kCrowdList, {rows}, false);
-  add(kCrowdLight, {list, shares}, false);
-  add(kCrowdLow, {list, light}, true);
-  PortDecl tiles = port("tiles", true), stands = port("solids", true), all_tiles = port("tiles", false);
-  tiles.structure = stands.structure = all_tiles.structure = Structure::Records;
-  add(kCrowdAsks, {list, all_tiles}, false);
+  auto nearest = pipeline("fsNearest", 0, false, answers), shut = pipeline("fsShut", 0, true, answers);
+  nearest.depth = shut.depth = gpu::Format::Depth32Float, nearest.depthWrite = shut.depthWrite = true;
+  nearest.depthCompare = gpu::CompareOp::Greater;
+  i.exec.pipelines = {nearest, drawn(gpu::CompareOp::GreaterEqual), shut, drawn(gpu::CompareOp::Less)};
+  auto lay = pipeline("", (1 + more) * (1 + parted));
+  lay.module = i.exec.modules[1], lay.vertex = "vsLay", lay.fragment = std::string("fsLay") + (more ? "More" : "") + (parted ? "Parted" : ""), lay.label = "crowd.lay";
+  i.exec.pipelines.push_back(std::move(lay));
+  i.exec.plan = [more, parted](std::span<const NodeShape> nodes, const PlanContext&) { return sharp::plan(nodes.front(), more, parted); };
+  i.exec.sizes = [parted](const SizeContext& c) { return sharp::sizes(c, parted); };
+  i.exec.record = [more, parted](RecordContext& c) { sharp::record(c, more, parted); };
+  finish_crowd(r, std::move(i));
+}
+}  // namespace
+
+void register_crowd_kinds(Registry& r) {
+  if (r.kind(kCrowdList)) return;
+  ensure_crowd_forms(r), ensure_solids_forms(r);
+  rows::ensure_form(r);
+  const PortDecl list = crowd_port("list", false), light = crowd_port("light", false), tiles = crowd_port("tiles", true), stands = crowd_port("solids", true);
+  const std::vector<PortDecl> all = crowd_ports();
+  add_crowd_kind(r, kCrowdList, {crowd_port("rows", true)}, false);
+  add_crowd_kind(r, kCrowdLight, {list, crowd_port("shares", true)}, false);
+  add_crowd_kind(r, kCrowdLow, {list, light}, true);
+  add_crowd_kind(r, kCrowdAsks, {list, crowd_port("tiles", false)}, false);
   for (const bool both : {false, true})
-    for (const bool parted : {false, true}) add(cards_kind(both, parted), {list, light, port("low", true), tiles, stands}, true);
+    for (const bool parted : {false, true}) add_crowd_kind(r, cards_kind(both, parted), {list, light, all[sharp::kPort], tiles, stands}, true);
   for (const bool more : {false, true})
-    for (const bool parted : {false, true}) add(crowd_kind(more, parted), {list, light, port("low", true), tiles, stands, port("cards", true)}, true);
+    for (const bool parted : {false, true}) add_crowd_kind(r, crowd_kind(more, parted), all, true);
 }
 
 void register_crowd(Registry& r) {
   register_crowd_asks(r), register_crowd_light(r), register_crowd_cards(r);
-  std::string error;
-  const auto start = [](const std::string& kind, const std::string& form) {
-    Implementation i;
-    i.kind = kind, i.id = i.group = kind;
-    i.classes = {gpu::DeviceClass::VulkanCore};
-    i.forms = {form, "", {}};
-    return i;
-  };
-  const auto finish = [&](Implementation i) {
-    const std::string kind = i.kind;
-    require(r.add_implementation(std::move(i), &error) && r.prefer(kind, gpu::DeviceClass::VulkanCore, {kind}, &error), error);
-  };
   {
-    Implementation i = start(kCrowdList, kCrowdListForm);
+    Implementation i = crowd_implementation(kCrowdList, kCrowdListForm);
     i.forms.inputs = {{rows::kForm}};
     i.exec.modules = {shaders::crowd_list(), shaders::crowd_sort()};
     for (const char* entry : {"crowdKeys", "crowdWrite", "crowdArguments"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[0], entry, entry});
     for (const char* entry : {"sortCount", "sortBlocks", "sortBefore", "sortMove"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[1], entry, std::string("crowd.") + entry});
-    for (const char* entry : {"crowdRoom", "crowdPieces"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[0], entry, entry});
+    for (const char* entry : {"crowdRoom", "crowdPieces", "crowdCuts", "crowdBegins"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[0], entry, entry});
     i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return list::plan(nodes.front()); };
     i.exec.sizes = list::sizes;
     i.exec.outputs = [](const SizeContext& c) {
@@ -933,39 +1023,33 @@ void register_crowd(Registry& r) {
     };
     i.exec.cpu = list::upload;
     i.exec.record = list::record;
-    finish(std::move(i));
+    finish_crowd(r, std::move(i));
   }
   {
-    Implementation i = start(kCrowdLow, kCrowdLowForm);
+    Implementation i = crowd_implementation(kCrowdLow, kCrowdLowForm);
     i.forms.inputs = {{kCrowdListForm}, {kCrowdLightForm}};
     i.exec.modules = {shaders::crowd_draw(), shaders::crowd_sums()};
     i.exec.pipelines = {pipeline("fsLow", 1), gpu::ComputePipelineDesc{i.exec.modules[1], "crowdSums", "crowd.sums"}};
     i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) { return low::plan(); };
     i.exec.sizes = low::sizes;
     i.exec.record = low::record;
-    finish(std::move(i));
+    finish_crowd(r, std::move(i));
   }
-  for (U which = 0; which < 4; ++which) {
-    const bool more = which & 1, parted = which & 2;
-    Implementation i = start(crowd_kind(more, parted), crowd_form(more, parted));
-    i.forms.inputs = {{kCrowdListForm}, {kCrowdLightForm}, {kCrowdLowForm}, {kSolidTilesForm}, {kSolidsForm}, {cards_form(false, parted), cards_form(true, parted)}};
-    i.exec.modules = {shaders::crowd_draw(), shaders::crowd_lay()};
-    const auto drawn = [&](gpu::CompareOp compare) {
-      auto p = pipeline(more ? (parted ? "fsCrowdMoreParted" : "fsCrowdMore") : parted ? "fsCrowdParted" : "fsCrowd", (1 + more) * (1 + parted));
-      p.depth = gpu::Format::Depth32Float, p.depthCompare = compare;
-      return p;
-    };
-    auto nearest = pipeline("fsNearest", 0), shut = pipeline("fsShut", 0, true);
-    nearest.depth = shut.depth = gpu::Format::Depth32Float, nearest.depthWrite = shut.depthWrite = true;
-    nearest.depthCompare = gpu::CompareOp::Greater;
-    i.exec.pipelines = {nearest, drawn(gpu::CompareOp::GreaterEqual), shut, drawn(gpu::CompareOp::Less)};
-    auto lay = pipeline("", (1 + more) * (1 + parted));
-    lay.module = i.exec.modules[1], lay.vertex = "vsLay", lay.fragment = std::string("fsLay") + (more ? "More" : "") + (parted ? "Parted" : ""), lay.label = "crowd.lay";
-    i.exec.pipelines.push_back(std::move(lay));
-    i.exec.plan = [more, parted](std::span<const NodeShape> nodes, const PlanContext&) { return sharp::plan(nodes.front(), more, parted); };
-    i.exec.sizes = [parted](const SizeContext& c) { return sharp::sizes(c, parted); };
-    i.exec.record = [more, parted](RecordContext& c) { sharp::record(c, more, parted); };
-    finish(std::move(i));
+  for (const bool more : {false, true})
+    for (const bool parted : {false, true}) add_slabs(r, more, parted, nullptr);
+}
+
+void register_crowd_marks(Registry& r, const char* answers) {
+  if (!r.kind(kCrowdList) || !r.implementation(kCrowdList, kCrowdList) || r.kind(kCrowdMarks)) return;
+  std::string error;
+  require(ensure_crowd_tiles_form(r, &error), error);
+  add_crowd_kind(r, kCrowdMarks, {crowd_port("list", false)}, false, true);
+  register_crowd_marks_node(r);
+  for (const bool parted : {false, true}) {
+    std::vector<PortDecl> ports = crowd_ports();
+    ports.push_back(crowd_port("marks", false)), ports.push_back(crowd_port("answers", false));
+    add_crowd_kind(r, crowd_kind(true, parted, true), std::move(ports), true);
+    add_slabs(r, true, parted, answers);
   }
 }
 

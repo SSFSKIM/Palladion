@@ -288,7 +288,9 @@ static std::uint64_t moving_copies(const scene::Scene3& s) {
 constexpr std::uint32_t kFewCards = 64;
 bool Describer::crowd_apart(std::shared_ptr<const scene::FrameDescription>& d, const Blur& blur) {
   if (!d->view || std::ranges::any_of(d->view->steps, [](const auto& s) { return s.projection != schema::Projection::Perspective; })) return false;
-  const bool still = scene::scene3_steps(*d) == 1;
+  // Its targets are up to four pictures across, and textures have an end.
+  if (std::max(blur.size[0], blur.size[1]) > 8192) return false;
+  const bool still = !view3d::crowd_moves(*d);
   auto apart = scene::with_crowds(*d, [&](const scene::Draw3& draw) -> std::shared_ptr<const scene::FlatPicture> {
     if (!draw.translucent && (still || rows::layout_of(*draw.copied->places).rows < kFewCards)) return nullptr;
     return flat_pictures_->of(draw, resources_of(scene_));
@@ -1096,7 +1098,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (painted) read = coverage2d::shaded_steps(*description, kept.layers.get(), kept.parts.get(), int(settings.output_width), int(settings.output_height), resources);
     else if (kept.layers) read = coverage2d::layered_steps(*kept.layers, kept.parts.get());
     const graph::Views views = wide ? graph::Views::Two : graph::views_of(*description, roots);  // its roots know that below
-    if (roots.cards && !on_planes && layers_ && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && !roots.traced)
+    // One view has its cards from their paths (Describer::at_two).
+    const bool middle = description->scene3 && description->scene3->middle;
+    if (roots.cards && !middle && !on_planes && layers_ && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && !roots.traced)
       pictures = view3d::card_frames(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_, true, views, store_.get(),
                                        [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; });
     pictures.inputs(roots, card_parts, drawn);

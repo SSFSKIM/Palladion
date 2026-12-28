@@ -802,6 +802,26 @@ TEST_F(PackageTest, CopiesOfAFlatPictureAreLaidOnOneView) {
     EXPECT_TRUE(nodes.contains(view3d::kCopies));
   }
   EXPECT_TRUE(of(true, false, false, true, schema::Projection::Perspective, 100).contains(view3d::cards_kind(false, false)));
+  // Opaque ones that rest stay with the view where a lamp grows dim over them. And a drawing that stands among leaves is drawn into the one view
+  // that they are laid on, whatever a preset would else make of it.
+  {
+    Leaves p(false, false, false, schema::Projection::Perspective, 100);
+    p.t().root = p.frames(1);
+    const auto lamp = p.light(0, schema::LightKind::Directional);
+    p.base(lamp, schema::PropertyId::Illuminance, eval::test::expr({(3. - 60. * p.b.time()).id}));
+    const auto [refusal, nodes] = graph_of(p, cls, false, {}, true);
+    EXPECT_EQ(refusal, "");
+    EXPECT_FALSE(nodes.contains(view3d::kCrowdList));
+    EXPECT_TRUE(nodes.contains(view3d::kCopies));
+  }
+  for (const std::uint32_t cards : {0u, 100u}) {
+    Leaves p(true, false, false, schema::Projection::Perspective, cards);
+    p.path(p.group(0, schema::Embedding::PlanarInWorld), eval::test::unit_square());
+    const auto [refusal, nodes] = graph_of(p, cls, false, {}, true);
+    EXPECT_EQ(refusal, "");
+    EXPECT_TRUE(nodes.contains(view3d::kCrowdList));
+    EXPECT_FALSE(nodes.contains("engine.cards2d") || nodes.contains("engine.layer2d"));
+  }
   // A sharp frame; an orthographic camera; opaque ones that rest, or are few.
   for (const auto& nodes : {of(true, false, false, false), of(true, false, false, true, schema::Projection::Orthographic), of(false, false, false, true, schema::Projection::Perspective, 100),
                             of(true, false, false, true, schema::Projection::Perspective, 10)}) {

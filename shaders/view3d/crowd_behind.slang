@@ -26,6 +26,7 @@ StandsThere standsThere(CrowdBehind b, CrowdHead* head, uint2 px) {
     const uint tile = crowdTile(head, px);
     StandsThere o;
     o.its = b.asked[tile], o.most = b.tiles[tile].most;
+    if (!hasSolids(o.its.word)) o.its.word = 0u;  // it had no room: the frame is drawn again
     o.pixel = { uint4(0u), uint4(0u) };
     if ((o.its.word & ASKS_SOLID) != 0u) o.pixel = b.solid[solidPlace(o.its.word, px)];
     return o;
@@ -33,7 +34,7 @@ StandsThere standsThere(CrowdBehind b, CrowdHead* head, uint2 px) {
 // How near what is seen through at a pixel is in each quarter of the shutter, 0 where nothing is.
 float4 veilsThere(CrowdBehind b, CrowdHead* head, uint2 px) {
     const uint word = b.asked[crowdTile(head, px)].word;
-    if ((word & ASKS_VEIL) == 0u) return float4(0.0);
+    if ((word & ASKS_VEIL) == 0u || !hasSolids(word)) return float4(0.0);
     const uint4 of = b.veil[solidPlace(word, px)].of;
     return float4(unpackHalf2(of.x).x, unpackHalf2(of.y).x, unpackHalf2(of.z).x, unpackHalf2(of.w).x);
 }

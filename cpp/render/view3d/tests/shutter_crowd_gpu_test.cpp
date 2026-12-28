@@ -5,7 +5,9 @@
 
 #include "crowd_flock.h"
 #include "palladion/gpu/testkit.h"
+#include "palladion/render/loop/finish.h"
 #include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/glow.h"
 #include "palladion/scene/moments.h"
 #include "shutter_frames.h"
 
@@ -22,6 +24,8 @@ struct Case {
   bool sharp = false;  // none goes to the coarse layer
   float largest = 0;   // px: the longest side of an opaque one that lamps light and that is taken from the view; 0: what engine.crowd asks for
   double over = 1;     // times the eight steps' error that it may have
+  float glows = 0;     // what is brighter glows; 0: there is no finish
+  float lamp = 0;      // a lamp behind the copies in the place of the panel, so bright
 };
 void PrintTo(const Case& c, std::ostream* to) { *to << c.name; }
 
@@ -42,6 +46,22 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
     EXPECT_TRUE(tk::noErrors(*dev_));
     tk::drain(dev_);
   }
+  void open(Case& c) {
+    c.shot.width = 256, c.shot.height = 144;
+    c.shot.stand = {0, 0, 9};  // before the camera of the room
+    flocked_.emplace(c.shot, meshes_);
+    ASSERT_TRUE(flocked_->tables);
+    package_ = rows::Package::open(std::array{flocked_->ask, flocked_->kept});
+    Registry r(*registry(false, false, true, {.middle = true, .crowds = true}));
+    rows::register_kind(r), register_copies_kind(r), register_copies(r), register_crowd(r);
+    if (c.glows > 0) loop::register_finish(r, [](FusedForm&) { return false; }), register_glow_light(r);
+    rows::add_rows(r, package_);
+    std::string why;
+    reg_ = r.freeze(&why);
+    ASSERT_TRUE(reg_) << why;
+    pl_ = Pipelines::begin(*reg_, *dev_, nullptr, &why);
+    ASSERT_TRUE(pl_) << why;
+  }
   enum class How { Steps, OneView };
   void draw(Case c, How how, U steps, bool copies, std::vector<std::uint8_t>& out, U fine = 1) {
     c.shot.width *= fine, c.shot.height *= fine, overlay_fine = fine;
@@ -53,8 +73,10 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
         scene::Draw3 d;
         d.mesh = meshes_.cube;
         for (const float t : times) d.model.push_back(scene::Mat4{1.2f, 0, 0, 0, 0, 2, 0, 0, 0, 0, .05f, 0, float(c.gate) * (t - .5f), 0, 1.5f, 1});
-        d.domain = S::RadiometricDomain::DisplayReferred;
-        d.material = {{.5f, .1f, .6f, c.clear ? .5f : 1.f}, 0, .45f, {}};
+        d.domain = c.lamp > 0 ? S::RadiometricDomain::SceneReferred : S::RadiometricDomain::DisplayReferred;
+        d.material = {{.5f, .1f, .6f, c.clear ? .5f : 1.f}, 0, .45f, {c.lamp, c.lamp, c.lamp}};
+        if (c.lamp > 0)
+          for (std::size_t k = 0; k < d.model.size(); ++k) d.model[k] = scene::Mat4{.5f, 0, 0, 0, 0, .5f, 0, 0, 0, 0, .05f, 0, 0, 0, -3, 1};
         d.translucent = c.clear;
         b.draw3(std::move(d));
       }
@@ -112,6 +134,12 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
         return to;
       };
     };
+    if (c.glows > 0)
+      ask.finish = [&](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>& seen, auto) {
+        loop::Finish f;
+        f.bloom = 1, f.bloom_from = c.glows;
+        return loop::add_finish(b, light, add_glow_light(b, *seen, f, schema::Look::Film), {}, f, {});
+      };
     Frame f;
     TestStore store(*dev_);
     ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev_, reg_, pl_, desc, meshes_, store, ask, f));
@@ -183,21 +211,7 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
 
 TEST_P(CopiesOverAShutter, AreThePictureOfManySteps) {
   Case c = GetParam();
-  c.shot.width = 256, c.shot.height = 144;
-  c.shot.stand = {0, 0, 9};  // before the camera of the room
-  flocked_.emplace(c.shot, meshes_);
-  ASSERT_TRUE(flocked_->tables);
-  {
-    package_ = rows::Package::open(std::array{flocked_->ask, flocked_->kept});
-    Registry r(*registry(false, false, true, {.middle = true, .crowds = true}));
-    rows::register_kind(r), register_copies_kind(r), register_copies(r), register_crowd(r);
-    rows::add_rows(r, package_);
-    std::string why;
-    reg_ = r.freeze(&why);
-    ASSERT_TRUE(reg_) << why;
-    pl_ = Pipelines::begin(*reg_, *dev_, nullptr, &why);
-    ASSERT_TRUE(pl_) << why;
-  }
+  ASSERT_NO_FATAL_FAILURE(open(c));
   const bool still = !c.shot.moves;
   std::vector<std::uint8_t> bare, eight, one;
   std::vector<float> exact, exact_bare;
@@ -220,6 +234,41 @@ TEST_P(CopiesOverAShutter, AreThePictureOfManySteps) {
   EXPECT_LE(faulty.mean, 1.1 * std::max(fault.mean, off(eight, exact, &bare, &exact_bare, 2, true).mean)) << "where it is wrong without them";
 }
 
+// What a finish spreads of them begins where they are at each moment, though no view has them: its glow is the mean of its moments', each a frame
+// of its own. And of what shines behind them it is as much less as they hide.
+class CopiesThatGlow : public CopiesOverAShutter {
+ protected:
+  // What the finish adds, in light. As a frame has it; and of each of so many moments.
+  void glow(const Case& c, How how, bool copies, std::vector<double>& out) {
+    constexpr U kMoments = 32;
+    const U n = how == How::OneView ? 1 : kMoments;
+    out.assign(std::size_t(c.shot.width) * c.shot.height * 3, 0);
+    for (U k = 0; k < n; ++k)
+      for (const bool with : {true, false}) {
+        Case at = c;
+        if (how == How::Steps) at.shutter.from = at.shutter.to = (float(k) + .5f) / float(n);
+        if (!with) at.glows = 1e6f;
+        std::vector<std::uint8_t> p;
+        ASSERT_NO_FATAL_FAILURE(draw(at, how, 1, copies, p));
+        for (std::size_t i = 0, j = 0; i < p.size(); ++i)
+          if (i % 4 != 3) out[j++] += (with ? 1 : -1) * linear_of(p[i] / 255.) / n;
+      }
+  }
+};
+TEST_P(CopiesThatGlow, AsTheMeanOfTheirMoments) {
+  Case c = GetParam();
+  ASSERT_NO_FATAL_FAILURE(open(c));
+  std::vector<double> one, all, bare;
+  ASSERT_NO_FATAL_FAILURE(glow(c, How::OneView, true, one));
+  ASSERT_NO_FATAL_FAILURE(glow(c, How::Steps, true, all));
+  ASSERT_NO_FATAL_FAILURE(glow(c, How::Steps, false, bare));
+  double off = 0, sum = 0, its = 0, without = 0;
+  for (std::size_t i = 0; i < all.size(); ++i) off += std::abs(one[i] - all[i]), sum += all[i], its += one[i], without += bare[i];
+  std::printf("[glow] %s: %.3f of it is elsewhere, its sum %.1f for %.1f, and without copies %.1f\n", c.name, off / sum, its, sum, without);
+  EXPECT_GT(std::abs(sum - without), .3 * std::max(sum, without)) << "the copies hardly change it";
+  EXPECT_LT(off / sum, .2);
+}
+
 Shot still(Shot s = {}) { return s.moves = false, s; }
 Shot lit(Shot s = {}) { return s.shown = false, s.light = true, s; }
 Shot cards(Shot s = {}) { return s.opaque = true, s; }
@@ -235,11 +284,18 @@ INSTANTIATE_TEST_SUITE_P(Cards, CopiesOverAShutter,
                                            // A card's edge hides what lets light through behind it by whole halves of a slice, and not by the share of the pixel that it covers.
                                            Case{.name = "mixed", .shot = {.rows = 1500, .large = .1, .light = true, .mixed = true, .matte = true}, .largest = 4000, .over = 1.45}, Case{.name = "mixed_glass", .shot = {.rows = 1500, .large = .1, .light = true, .mixed = true, .matte = true}, .shutter = {.glass = true}, .largest = 4000, .over = 1.45}),
                          [](const auto& p) { return std::string(p.param.name); });
+INSTANTIATE_TEST_SUITE_P(Copies, CopiesThatGlow,
+                         ::testing::Values(Case{.name = "sparks", .shot = lit({.rows = 60, .large = .12, .gives = 30}), .glows = 1}, Case{.name = "sparks_glass", .shot = lit({.rows = 60, .large = .12, .gives = 30}), .shutter = {.glass = true}, .glows = 1},
+                                           Case{.name = "bright_cards", .shot = cards({.rows = 100, .large = .12, .shown = false, .light = true, .gives = 30}), .largest = 4000, .glows = 1},
+                                           Case{.name = "before_a_lamp", .shot = {.rows = 1500, .large = .4}, .shutter = {.way = 0}, .gate = 1, .glows = 1, .lamp = 30}),
+                         [](const auto& p) { return std::string(p.param.name); });
 INSTANTIATE_TEST_SUITE_P(Rooms, CopiesOverAShutter,
                          ::testing::Values(Case{"still", still(), {.way = 0}}, Case{"still_light", still(lit({.opacity = .7})), {.way = 0}}, Case{"still_glass", still(), {.way = 0, .glass = true}},
                                            Case{"moving", {}, {}}, Case{"over_things_at_rest", {}, {.way = 0}}, Case{"glass", {}, {.glass = true}}, Case{"cards", {}, {.cards = true}}, Case{.name = "gate", .shot = {.large = .5}, .shutter = {.way = 0}, .gate = 2.5}, Case{.name = "clear_gate", .shot = {.large = .5}, .shutter = {.way = 0}, .gate = 2.5, .clear = true},
                                            Case{.name = "overlays", .shutter = {.moving_overlay = true}}, Case{.name = "overlays_glass", .shutter = {.moving_overlay = true, .glass = true}}, Case{"light", lit({.opacity = .7, .gives = 5}), {}}, Case{"lamps", lit({.rows = 1500, .large = .1, .matte = true}), {}},
                                            Case{"light_glass", lit({.gives = 5}), {.glass = true}}, Case{"both", {.rows = 80, .light = true}, {.glass = true}}, Case{"camera", {.shift = .1}, {.pan = true}}, Case{.name = "leaping_leaves", .shot = {.rows = 150, .large = .25, .leap = 1.5}, .over = 3},
+                                           // From their fronts alone, in a space that a mirror has turned over; without a sheen; and with a picture of its own for what they give off.
+                                           Case{"one_sided", {.one_sided = true, .turned = true}, {}}, Case{"matt", lit({.rows = 1500, .large = .1, .matte = true, .specular = 0}), {}}, Case{"other_glow", lit({.gives = 3, .other = true}), {}},
                                            Case{"floor_still", still({.rows = 400, .large = .3, .floor = 1.2}), {.way = 0}}, Case{.name = "floor", .shot = {.rows = 400, .large = .3, .shift = .2, .spin = .5, .floor = 1.2}, .shutter = {.way = 0}, .over = 1.05},
                                            Case{.name = "coarse", .shot = {.rows = 40, .picture = puff(), .large = 3, .shift = .15, .spin = .1, .lean = .05}, .shutter = {.glass = true}},
                                            Case{.name = "coarse_as_sharp", .shot = {.rows = 40, .picture = puff(), .large = 3, .shift = .15, .spin = .1, .lean = .05}, .shutter = {.glass = true}, .sharp = true},

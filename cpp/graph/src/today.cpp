@@ -603,7 +603,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (!apart.coarse.empty()) coarse_tiles.push_back(stands), coarse_solids.push_back(solids);
       for (std::size_t k = 0; k < kinds.size(); ++k) laid.push_back(Input::of(b.add("engine.lines.drawn", kinds[k], {{lines}, {asked[k]}, {solids}, cards})));
     }
-    seen->lined = laid;  // what glows begins from them too
+    seen->lined = laid, seen->crowd_list = apart.copies, seen->crowd = apart.slabs, seen->crowd_low = apart.coarse;  // what glows begins from them too
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
                  {surfaces, std::move(moved), std::move(lights), std::move(below), std::move(overlay_in), std::move(glass),
                   cards.empty() ? std::vector<Input>{} : std::move(drawn), cards, std::move(laid), std::move(apart.copies), std::move(apart.slabs), std::move(apart.coarse), std::move(coarse_tiles), std::move(coarse_solids), std::move(apart.cards)});
