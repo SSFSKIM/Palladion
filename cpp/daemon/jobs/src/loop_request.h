@@ -115,7 +115,7 @@ struct LoopGpu {
   render::loop::JobId last_job = 0;
   std::uint64_t positions = 0;  // of all the engine's jobs so far
   std::chrono::steady_clock::time_point last_request = {};  // that may have left memory; 0: none since it was let go of
-  // What the frames' limit is lowered by, for each request that draws layers in a world (lower_frames), and the limit without.
+  // What the frames' limit is lowered by, for each request that draws layers in a world (lower_frames), and the device's own.
   std::multiset<std::uint64_t> lowered;
   std::uint64_t frames_limit = 0;
   // The videos' alone, of which the daemon makes one at a time.

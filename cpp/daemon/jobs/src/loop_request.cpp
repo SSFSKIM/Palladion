@@ -126,6 +126,7 @@ LoopGpu& loop_gpu() {
   if (device->errorCount())
     throw JobError("the device reported " + std::to_string(device->errorCount()) + " error(s) while it was created");
   g.device = std::move(device);
+  g.frames_limit = g.device->frameBudget().limit();
   std::thread([&g = g] { rest(g); }).detach();
   return g;
 }
@@ -548,7 +549,8 @@ SavedShaders& saved_shaders() {
 namespace {
 // Lowers what the frames may take while a request draws layers in a world. The copies its lens makes lie in blocks of memory
 // (cpp/gpu/vulkan/device_vk.cpp, TexBlock) that no budget counts whole: idle beside them were up to .9 GB in the films looked
-// at, more above 1080p than up to it. These are the most seen and a margin, not a bound, for there is none. A pool for
+// at, more above 1080p than up to it. These are the most seen and a margin, not a bound, for there is none; where the limit is
+// small few frames are under way, and a quarter of it is the most that goes. A pool for
 // products' memory in the GPU layer's core, charged by what it holds, takes this and the blocks out. From before the request's
 // first frame to its end, so that no frame of a film has less than the one before it.
 std::shared_ptr<void> lower_frames(LoopGpu& g, std::uint32_t width, std::uint32_t height) {
@@ -556,10 +558,9 @@ std::shared_ptr<void> lower_frames(LoopGpu& g, std::uint32_t width, std::uint32_
   const std::uint64_t by = std::uint64_t(width) * height <= 1920 * 1080 ? 1000ull << 20 : 1500ull << 20;
   const auto set = [&g] {
     const std::uint64_t less = g.lowered.empty() ? 0 : *g.lowered.rbegin();
-    g.device->frameBudget().setLimit(g.frames_limit - std::min(less, g.frames_limit / 2));
+    g.device->frameBudget().setLimit(g.frames_limit - std::min(less, g.frames_limit / 4));
   };
   const std::lock_guard l(g.m);
-  if (g.lowered.empty()) g.frames_limit = g.device->frameBudget().limit();
   g.lowered.insert(by);
   set();
   return std::shared_ptr<void>(&g, [by, set](void* p) {
