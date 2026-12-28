@@ -2443,6 +2443,35 @@ TEST(SceneCorpus, MeshKernelLightsAndAPerspectiveCamera) {
   expect_same("3d-perspective", *built);
 }
 
+TEST(SceneCorpus, ColoursAtVerticesSurviveTheFrameCheck) {
+  // No shader or other feature that would already ask for the description's own oracle.
+  Package s;
+  s.camera();
+  s.mesh(0);
+  S::MeshDataT mesh;
+  mesh.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+  mesh.indices = {0, 1, 2};
+  mesh.colors = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+  flatbuffers::FlatBufferBuilder fb;
+  s.resources.back() = eval::test::finish(fb, S::MeshData::Pack(fb, &mesh));
+  Spans{s, {}}.finish(1);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  const auto e = eval::SceneEvaluator::create(*built->container, d);
+  ASSERT_TRUE(e) << messages(d);
+  ir::Diagnostics refused;
+  EXPECT_FALSE(e->snapshot(0, {1}, refused)) << "a snapshot would silently drop the vertex colours";
+  EXPECT_TRUE(refused.has_errors());
+  Worker worker(o);
+  const auto frame = worker.describe(0, {1}, d);
+  ASSERT_TRUE(frame && frame->scene3) << messages(d);
+  ASSERT_EQ(frame->scene3->draw_count, 1u);
+  EXPECT_TRUE(frame->scene3->draw(0).vertex_colors);
+}
+
 TEST(SceneCorpus, AnOrthographicCamera) {
   Package s;
   auto built = three_d(s, S::Projection::Orthographic);
