@@ -128,7 +128,7 @@ class Rig(DrawnHands, Drapes, Breathes, Stages, Sees):
         self._holds: tuple = (), ()  # what its hands and feet are on (`_bears`)
         self._lands: dict[str, tuple] = {}  # of the loose chains that land on things: on what, how high the ground is, and how (`landing.Lands`)
         self._strands: dict = {}  # its chains that hang over things (`draped.Draped`), the ways in which their backs bend, and how many joints of such its hands have taken hold of
-        self._behind_how, self._gripped = set(), 0
+        self._behind_how, self._ends_held = set(), 0
         self._bends: dict[str, tuple] = {}  # the side an elbow or a knee goes to, where somebody has said it: whether, and which
         self._walks: list = []  # its walks as they were written (`acting.Walk`)
         self._grips: dict = {}  # what its hands are for what they hold (`hands`)

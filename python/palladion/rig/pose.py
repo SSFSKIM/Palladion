@@ -235,7 +235,7 @@ class Controls:
                 from .draped import grip
 
                 return out | {(name, "grips"): grip(figure, name, thing)}
-            if any(self.strands) or figure is not None and getattr(figure, "_gripped", 0):
+            if any(self.strands) or figure is not None and getattr(figure, "_ends_held", 0):
                 out[name, "grips"] = 0.0
             if thing is not None and not hasattr(thing, "live"):
                 raise ValueError(f"{name!r}: what it holds is a thing of the scene, or None for nothing any longer, not {thing!r}")

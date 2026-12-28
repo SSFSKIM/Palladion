@@ -456,8 +456,8 @@ def grip(figure, hand: str, joint: Joint) -> float:
             for of, h, j, code in d.hands:
                 if of.it is figure and h == hand and j == name:
                     return code
-            code = float(1 + figure._gripped)
-            figure._gripped += 1
+            code = float(1 + figure._ends_held)
+            figure._ends_held += 1
             d.hands.append((Named(figure), hand, name, code))
             rig._unsettled = True
             return code
