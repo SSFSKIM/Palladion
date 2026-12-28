@@ -45,6 +45,14 @@ What to do about it, with what it gave in the 2D kernel that lays a tile's level
   8.5 ms, and take 4.0 with 1.7 for the making. It writes and reads 2 KB for each paint of each tile: 60 MB each way in that
   frame. What did not help: leaving out pixels that the paint doesn't cover (32 threads wait for the one that has some), and
   making cheap paints before too, whose reading costs more than their making.
+- **Lay what is even before the pixels are.** Between two rough layers of a tile (a photo, a painted form, an edge) its
+  gradients, glows and grades come together to one even map of the colour below, `a + b c`. A pass before works that map out at 25
+  points of the tile (`coverage_join`, coverage2d_join.slang), so a pixel walks its rough layers alone, and a further even layer
+  costs it nothing. For painted figures at 4K the tiles went from 4.2 ms to 2.8, and the joining takes .67.
+- **Watch how much group memory a kernel takes.** It decides how many groups a core has in hand, as registers do. Holding every
+  even paint at its 25 points before the list was walked, instead of asking for each as it came, took 6.4 KB a group instead of 2.5
+  and made the joining half again as slow. The Vulkan layers add up what *all* entry points of a module declare, and Mesa's
+  software driver allows 32 KB: kernels of one file share their pools.
 
 Time each kernel with the others switched off. Two that run side by side take each other's turns, and a gain in one shows up in
 the other. And look at a pass's tail: one tile that goes through many batches can hold the whole pass while the card idles.
