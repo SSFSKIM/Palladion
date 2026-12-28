@@ -390,7 +390,7 @@ Stills at 1920x1080, one step. *Today*: the measured light with the gloss mended
 
 hub_gear and saddle have no *all*: the tool that draws it refuses their 2D. down_landscape, reading_room and wheel were drawn with an earlier program only; the last two came out the same with and without.
 
-What it says: it is worth asking in rooms with a window and in dense small scenes, and brings next to nothing in a closed box. It says nothing about motion or cost.
+What it says: it is worth asking in rooms with a window and in dense small scenes, and brings next to nothing in a closed box. It says nothing about motion or cost. (The two rooms and the scripts that took these numbers are in `perf/near_rays` on `c12/near-read`.)
 
 **An error of mine on the way.** The first count gave the open room 82 % of moved tiles. Suns with an automatic fill have a little daylight, which neither the paths nor *all* had then (mended for *all* by C12-film-light, ecc6e10a71). With it the room has 2.4 %. The other stills that were drawn both ways have the same numbers in both tables; drawn_and_strange was drawn with the mend alone.
 
@@ -481,7 +481,7 @@ The rays are nearly all of it. Pixels without a place used to be the dearest par
 2. **More rays where few places share.** A place that found many others like it needs 16, one in a corner 256. The join knows it: it is the sum of its weights. That is the way to corners as clean as 256 rays make them for about the price of 64.
 3. **A row of places along the upper side of the board's frame is up to 20 codes too light,** also with 1,024 rays and unlike the whole paths' (187, 160, and 148 in all the light). So it is in what a near ray brings and not in how it is shared. Where on its pixel a ray begins changes nothing; my guess, not tried, is that it begins too far off the wall and passes over the frame.
 4. **The piano's shaded soundboard, frame 250, loses light that surfaces send on.** C9 drew that window exactly: *all* is right there (board 28 13 3 against 28 13 2, means taken in light), and half of the board's light comes by way of the brass plate and the wood. In my stills it has 42 33 34 with *all*, 35 34 32 with whole paths and with near rays alike, and the strings 62 65 80 against 37 47 59. Both makers lose the same, so it is likely in how the light that has arrived is read by something polished, and not in how it is found.
-5. For the default level, in this order, none begun: a cheap sign that finds the tiles where it matters (a trial on `c12/near-read` can show three signs in a still, not yet drawn: how shut in a place is, how much the measured places about it differ, how much of its light doesn't come from lamps); both views of the shutter asking a place once where nothing moves; places kept over frames, with 4 to 8 rays where something near moves. The bar was 8 ms a frame together.
+5. For the default level, in this order, none begun: a cheap sign that finds the tiles where it matters (`perf/near_rays/sign.py` on `c12/near-read` patches the shading so that a still shows one of three signs, not yet drawn: how shut in a place is, how much the measured places about it differ, how much of its light doesn't come from lamps); both views of the shutter asking a place once where nothing moves; places kept over frames, with 4 to 8 rays where something near moves. The bar was 8 ms a frame together.
 
 ## 13. The text for the design page
 
