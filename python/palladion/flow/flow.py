@@ -132,6 +132,8 @@ class Flow(Copies):
         super().__init__(course.things, course.rows, key=key)
         course.settle(self)
 
+    _stands = False  # what its rows read is said once it is made
+
     @property
     def _course(self) -> Course:
         return self.node.course

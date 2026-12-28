@@ -24,6 +24,7 @@ from palladion.ir import schema_fb as fb
 from palladion.mobject.animate import FLOWS
 from palladion.mobject.own_time import Word
 from palladion.mobject.values import fold, is_expr
+from palladion.three_d.copies import stand_close
 from palladion.timeline.presence import _subtree
 
 from .start import Begins, placed, stands
@@ -139,6 +140,7 @@ def _settle(compiler, node, course, updaters: list) -> None:
                  for a, b in course.shuts])
     course.reseat()
     course.rows.table.begins = Begins(course.rows.table)
+    node.thins = stand_close(node.sides, course.rows)
 
 
 def _above(node):
