@@ -13,8 +13,39 @@ using Place = std::array<double, 3>;
 using scene::WorldLamp;
 using scene::WorldLight;
 
+/// An opaque rectangle that throws shadows, `far` ahead: x0, y0, x1, y1 of that plane, x to the right and z up.
+struct Board {
+  std::array<double, 4> box{};
+  double far = 0;
+  std::uint32_t lamps = 0xFFFFFFFF;
+};
+/// How much of a lamp is seen from a place past them all, by many points of it.
+double seen_past(const WorldLamp& l, std::uint32_t bit, const Place& p, const Place& way, std::span<const Board> boards) {
+  const double d = std::hypot(way[0], way[1], way[2]);
+  if (boards.empty()) return 1;
+  const Place z{way[0] / d, way[1] / d, way[2] / d};
+  Place x = std::fabs(z[2]) < .9 ? Place{z[1], -z[0], 0} : Place{0, z[2], -z[1]};
+  const double size = std::hypot(x[0], x[1], x[2]);
+  for (double& v : x) v /= size;
+  const Place y{z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};
+  constexpr int kMany = 400;
+  int past = 0;
+  for (int i = 0; i < kMany; ++i) {
+    const double r = double(l.radius) * std::sqrt((i + .5) / kMany), a = i * 2.399963229728653;
+    Place to;
+    for (std::size_t k = 0; k < 3; ++k) to[k] = way[k] + r * (std::cos(a) * x[k] + std::sin(a) * y[k]);
+    past += std::ranges::none_of(boards, [&](const Board& b) {
+      const double t = (b.far - p[1]) / to[1];
+      if (!(b.lamps & bit) || !(t > 1e-6) || (!l.far && t >= 1)) return false;
+      const double u = p[0] + t * to[0], v = p[2] + t * to[2];
+      return u > b.box[0] && u < b.box[2] && v > b.box[1] && v < b.box[3];
+    });
+  }
+  return double(past) / kMany;
+}
+
 /// The light at a place (scene::WorldLight).
-Place light_at(const WorldLight& w, const scene::Lit& lit, const Place& n, const Place& p) {
+Place light_at(const WorldLight& w, const scene::Lit& lit, const Place& n, const Place& p, std::span<const Board> boards = {}) {
   Place out{double(w.fill[0]), double(w.fill[1]), double(w.fill[2])};
   for (std::size_t k = 0; k < w.lamps.size(); ++k) {
     if (!(lit.lamps >> k & 1)) continue;
@@ -24,7 +55,8 @@ Place light_at(const WorldLight& w, const scene::Lit& lit, const Place& n, const
       for (std::size_t i = 0; i < 3; ++i) way[i] -= p[i];
     const double d = std::hypot(way[0], way[1], way[2]), c = (way[0] * n[0] + way[1] * n[1] + way[2] * n[2]) / d;
     const double falls = l.far || l.reach == 0 ? 1 : 1 / (1 + d * d / (double(l.reach) * double(l.reach)));
-    for (std::size_t i = 0; i < 3; ++i) out[i] += double(l.colour[i]) * falls * (lit.body ? (1 + c) / 2 : std::max(c, 0.));
+    const double share = seen_past(l, 1u << k, p, way, boards);
+    for (std::size_t i = 0; i < 3; ++i) out[i] += double(l.colour[i]) * falls * share * (lit.body ? (1 + c) / 2 : std::max(c, 0.));
   }
   return out;
 }
@@ -142,6 +174,43 @@ TEST_F(LightGpu, WhatMovesTakesTheLightWithIt) {
       ground.lit = scene::Lit{7, false, upright(6)}, l.lit = scene::Lit{7, true, upright(5.72)};
       const Frame f = lit_world({ground, l}, w);
       near(std::to_string(px).substr(0, 4) + " px, a disc of " + std::to_string(disc).substr(0, 3), stage->draw(f, kWide, kHigh), stage->draw(f, kWide, kHigh, true), 1, 6);
+    }
+}
+
+TEST_F(LightGpu, WhatStandsInTheWayThrowsItsShadow) {
+  WorldLight w{{.1f, .12f, .2f}, {{false, {1, 3.7, 2.2}, {1, .7f, .4f}, 2.5f, .06f}, {true, {-.3, -.8, .52}, {.3f, .45f, .9f}, 0, .02f}}};
+  auto& a = w.lamps[1].at;
+  const double s = std::hypot(a[0], a[1], a[2]);
+  for (double& v : a) v /= s;
+  const std::vector<std::pair<std::string, std::vector<Board>>> cases{
+      {"a board", {{{-.4, .8, .5, 1.7}, 5}}},
+      {"thin bars", {{{-1, 1.2, 2, 1.215}, 5}, {{.4, .2, .42, 2.4}, 5.2}}},
+      // Two leaves that overlap, one behind the other: what a product of both would let through.
+      {"a shutter", {{{-3, -1, .55, 4}, 4.9}, {{.5, -1, 3, 4}, 5.1}}},
+      {"a gap", {{{-3, -1, .5, 4}, 4.9}, {{.55, -1, 3, 4}, 5}}},
+      {"for one lamp alone", {{{-.4, .8, .5, 1.7}, 5, 2}}}};
+  for (const auto& [name, boards] : cases)
+    for (const int way : {0, 1, 2}) {  // a picture that keeps, one that a layer has kept, and one drawn for the frame
+      if (way && name != "a board") continue;
+      w.casters.clear();
+      for (const Board& b : boards) {
+        const Content c = scene::make_picture_content({box(float(b.box[0]), float(b.box[1]), float(b.box[2]), float(b.box[3]), {.2f, .3f, 1, 1})});
+        scene::WorldCaster x;
+        x.content = way == 1 ? standing(c, {{1, 0, 0, 1, 0, 0}}).content : scene::own_overlay_step(c->draws, c->groups);
+        if (way == 0) x.picture = c;
+        x.place = {1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, b.far, 0, 1};
+        x.lamps = b.lamps & 3;
+        w.casters.push_back(std::move(x));
+      }
+      auto wall = standing(white(), {{1, 0, 0, 1, 0, 0}});
+      wall.lit = scene::Lit{3, false, upright(6)};
+      Picture want{kWide, kHigh, std::vector<float>(std::size_t(kWide) * kHigh * 4, 1.f), {}};
+      for (int y = 0; y < kHigh; ++y)
+        for (int x = 0; x < kWide; ++x) {
+          const Place c = light_at(w, *wall.lit, {0, -1, 0}, {(x + .5 - kWide / 2.) * kPx * .3, 6, (kHigh / 2. - y - .5) * kPx * .3 + 1.5}, boards);
+          for (std::size_t k = 0; k < 3; ++k) want(x, y)[k] = float(c[k]);
+        }
+      near(name + ", " + std::to_string(way), stage->draw(lit_world({wall}, w), kWide, kHigh), want, .6, 6);
     }
 }
 
