@@ -18,7 +18,7 @@ constexpr size_t kHop = kMixRate / 10;
 constexpr size_t kDown = 5, kBefore = 1, kAfter = 3, kBack = 15, kPause = 30;
 static_assert(kPause > kAfter + kBack + kBefore + kDown);
 constexpr size_t kAround = 15;     // each side of a moment, over which it is measured there and evened out
-constexpr double kOwnShape = 3;    // LU that a moment may be louder than the passage
+constexpr double kOwnShape = 3;    // LU that the two may be closer at a moment than over the passage
 constexpr double kNotThere = 20;   // LU under the loudness of the group in front
 constexpr double kLeast = 0.5;     // dB
 
@@ -59,15 +59,21 @@ MakingWay makeWay(std::span<const double> front, std::span<const double> behind,
     front = front.first(n), behind = behind.first(n);
     const double speaks = integrated(front);
     if (speaks < -1e8) return out;
-    for (const auto& [first, end] : passagesOf(front, std::max(speaks - kNotThere, -70.0))) {
+    const double from = std::max(speaks - kNotThere, -70.0);
+    for (const auto& [first, end] : passagesOf(front, from)) {
         // A block of the measure is four tenths: a shorter passage is measured with what is beside it.
         const size_t count = std::max(end - first, size_t(4)), a = std::min(first - std::min(first, (count - (end - first)) / 2), n - count);
         MakingWay::Passage p{.first = first, .end = end, .front = integrated(front.subspan(a, count)), .behind = integrated(behind.subspan(a, count))};
         if (p.front < -1e8) p.front = speaks;
         if (p.behind < -1e8) continue;
-        const double allowed = p.front - under, whole = std::max(0.0, p.behind - allowed);
+        const double whole = std::max(0.0, p.behind - p.front + under);
         std::vector<double> held = around({behind.begin() + long(first), behind.begin() + long(end)}, false);
-        for (double& x : held) x = std::max(whole, lufs(x) - allowed - kOwnShape);
+        std::vector<double> heard(end - first), there(end - first);  // of what is in front, without the pauses in it
+        for (size_t h = first; h < end; ++h)
+            if (lufs(front[h]) > from) heard[h - first] = front[h], there[h - first] = 1;
+        heard = around(heard, false), there = around(there, false);
+        for (size_t k = 0; k < held.size(); ++k)
+            held[k] = there[k] > 0 ? std::max(whole, lufs(held[k]) - lufs(heard[k] / there[k]) + under - kOwnShape) : whole;
         // The largest around each moment and then the mean around it: at least what the moment itself needs, and no step.
         held = around(around(held, true), false);
         p.lowered = std::ranges::max(held);

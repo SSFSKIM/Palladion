@@ -23,8 +23,9 @@ struct MakingWay {
 // `front` and `behind`: loudness.h's energies of each group, as many. `under`: LU between the two over a passage, at least.
 //
 // In front is what is less than 20 LU under that group's own programme loudness, so the noise of a quiet room is not. Over each
-// passage the two are measured as BS.1770 does, and the group behind goes down by what is missing. Within the passage it keeps
-// its own louder and quieter moments, but where three seconds of it are over 3 LU louder than that allows, it goes down further for them.
+// passage the two are measured as BS.1770 does, and the group behind goes down by what is missing. Within the passage both keep
+// their louder and quieter moments, but where the two are more than 3 LU closer than that over three seconds, a swell behind or a
+// soft voice in front, the group behind goes down further there.
 // Under half a decibel nothing is done: a level set by hand that is right already is left alone.
 MakingWay makeWay(std::span<const double> front, std::span<const double> behind, double under);
 

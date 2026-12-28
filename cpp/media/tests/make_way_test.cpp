@@ -79,6 +79,16 @@ TEST(MakeWay, ItKeepsItsShapeAndDoesNotPump) {
     for (size_t h = 101; h <= 700; ++h) EXPECT_LT(std::fabs(way.decibels[h] - way.decibels[h - 1]), 0.3) << h;
 }
 
+// Two who speak in turn, the second softly: the music is under the second too.
+TEST(MakeWay, ASoftVoiceIsHeardBesideALoudOne) {
+    Row speech = row(400, -80);
+    put(speech, 100, 200, -14), put(speech, 210, 300, -23);
+    const MakingWay way = makeWay(speech, row(400, -14), 12);
+    ASSERT_EQ(way.passages.size(), 1u);
+    for (size_t h = 230; h <= 300; ++h) EXPECT_LE(way.decibels[h], -(12 + 9 - 3) + 1e-4) << h;
+    EXPECT_GT(way.decibels[120], -15) << "and not as far under the first";
+}
+
 // An edit that moves what is said moves the way with it, and changes nothing else of it.
 TEST(MakeWay, ItGoesAlong) {
     const auto at = [](size_t first) {
