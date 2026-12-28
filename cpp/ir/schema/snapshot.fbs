@@ -335,6 +335,8 @@ table InWorldCard {
   /// As an overlay step's. The card is a sheet of its own: what is on it blends with what is below it there, and not
   /// with what the sheet lies before.
   groups:[DrawGroup] (id: 5);
+  /// Its drawing throws a shadow (Node.card_shadow, resolved by `domain`).
+  casts_shadows:bool (id: 6);
 }
 
 /// The Tier-1 section, always present. A frame whose section has no draws and no

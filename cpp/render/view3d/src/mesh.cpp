@@ -180,8 +180,22 @@ std::span<const std::uint8_t> sky_box() {
   return {bytes.data(), bytes.size()};
 }
 
+std::span<const std::uint8_t> unit_sheet() {
+  static const flatbuffers::DetachedBuffer bytes = [] {
+    flatbuffers::FlatBufferBuilder b;
+    const auto positions = b.CreateVector(std::vector<double>{0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}), uvs = b.CreateVector(std::vector<double>{0, 1, 1, 1, 1, 0, 0, 0});
+    const auto indices = b.CreateVector(std::vector<uint32_t>{0, 1, 2, 0, 2, 3});
+    schema::MeshDataBuilder mesh(b);
+    mesh.add_positions(positions), mesh.add_indices(indices), mesh.add_uvs(uvs);
+    b.Finish(mesh.Finish());
+    return b.Release();
+  }();
+  return {bytes.data(), bytes.size()};
+}
+
 std::span<const std::uint8_t> bytes_of(const ResourceFn& resources, const ir::Hash& id) {
   if (id == scene::sky_box()) return sky_box();
+  if (id == scene::unit_sheet()) return unit_sheet();
   return resources ? resources(id) : std::span<const std::uint8_t>{};
 }
 

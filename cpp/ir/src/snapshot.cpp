@@ -511,7 +511,7 @@ struct Checker {
       if (has_draws)
         for (const S::Tier1Draw* d : *t.draws()) of.push_back(d->lamps()), told.push_back({d->domain() == S::RadiometricDomain::SceneReferred, d->casts_shadows()});
       if (has_cards)
-        for (const S::InWorldCard* c : *t.cards()) of.push_back(c->lamps()), told.push_back({c->domain() == S::RadiometricDomain::SceneReferred, false});
+        for (const S::InWorldCard* c : *t.cards()) of.push_back(c->lamps()), told.push_back({c->domain() == S::RadiometricDomain::SceneReferred, c->casts_shadows()});
       std::uint64_t shadowless = 0;
       if (has_lamps && t.lamps()->size() <= kMostLampBits)
         for (flatbuffers::uoffset_t i = 0; i < t.lamps()->size(); ++i) shadowless |= std::uint64_t(!t.lamps()->Get(i)->casts_shadows()) << i;

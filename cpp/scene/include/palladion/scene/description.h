@@ -589,7 +589,7 @@ bool says_numbers(schema::SurfaceMapKind);
 /// The picture of a view (ViewUse) as surfaces show it: a texture with its smaller copies, once for all that show the same.
 struct ViewMap {
   Hash image;            // SurfaceMap::image
-  bool numbers = false;  // as says_numbers has it: by the numbers from 0 to 1 that sRGB encodes the colours to
+  bool numbers = false;  // as says_numbers has it: by the numbers from 0 to 1 that sRGB encodes the colours to; of a cover never
   std::uint32_t width = 0, height = 0;
   std::shared_ptr<const ViewUse> view;
 };
@@ -718,6 +718,11 @@ struct Draw3 {
   /// And where that shader looks at how deep a place lies: the body's skin at rest, before `size`, as render/cuts makes it and
   /// brings it with the frame (eval::BodyDepth::words); zero for none. No FrameSnapshot holds one.
   Hash skin{};
+  /// No view shows it and nothing mirrors it: it is there for the light alone, as what keeps some off (casts_shadows). A drawing on a
+  /// card is seen by its exact picture, and rays meet a sheet with its map (render/source/views.h). No FrameSnapshot holds one.
+  bool unseen = false;
+  /// Of an unseen one that is told at two moments, the place in its own space that goes straight on between them, while all else turns about it (Between).
+  Vec3 pivot{};
   /// Its mesh is likely this frame's alone, a cut face's: no work is worth it that pays off over many frames. In no hash.
   bool fleeting = false;
   std::uint32_t entity = 0;
@@ -729,6 +734,9 @@ struct Draw3 {
 /// no lamp shines on it and no ray meets it, and still radiance, as the look and the lens take it.
 const Hash& sky_box();
 inline bool shows_sky(const Draw3& d) { return d.kind == Draw3::Kind::Mesh && d.mesh == sky_box(); }
+/// The mesh of a flat sheet, from 0 to 1 along x and y, with v falling as y rises: an image's first row lies along y = 1. As the box
+/// above, no package holds it.
+const Hash& unit_sheet();
 /// Whether an image or a cutter cuts holes into it: whether a ray passes is then asked where it meets the surface.
 inline bool has_holes(const Draw3& d) {
   return !d.cut_by.empty() || std::any_of(d.maps.begin(), d.maps.end(), [](const SurfaceMap& m) { return m.kind == schema::SurfaceMapKind::Cut; });
@@ -771,6 +779,7 @@ struct Run3 {
   bool cut = false;          // or names a cutter,
   bool shaded = false;       // or a shader's material, or a body whose cut faces have one
   bool copied = false;       // is drawn for the rows of a table
+  bool unseen = false;       // or no view shows it: then `opaque` counts it, and lit, display and images say nothing of it
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite
   /// Of a run that frames share, a number no other run of this process has; 0 of a frame's own. What a
   /// reader keeps of more than the look (the entity ids) goes by it: an address may come again for
@@ -842,6 +851,7 @@ struct Card {
   /// Its content stands still for so many frames about this one that a picture of it, made once, is worth keeping. Said
   /// where the frame is described with kept layers, or for a reader of cards as pictures (Worker::describe).
   bool still = false;
+  bool casts_shadows = false;  // by its drawing's cover (package.fbs CardShadow, resolved)
   std::uint32_t entity = 0;
   Hash leaf;
 };
@@ -993,6 +1003,7 @@ struct Lamp {
   bool two_sided = false, casts_shadows = true;
   Within<LampValue> value;
   std::vector<std::uint32_t> stands_in{};  // a Ball's: the numbers of the draws that are not in its light's way, ascending
+  std::vector<std::uint32_t> in_cards{};   // and of the cards, by their place among the scene's; no FrameSnapshot holds any
   std::uint32_t named = 0;  // 1 + its place among the scene's lamps where a painted surface names it (ShaderCall::lamps), else 0
 };
 
@@ -1312,6 +1323,8 @@ struct FrameDescription {
   /// Of the views that its surfaces show, each once: set by who draws the frame, for one size of the output (render/source/views.h).
   /// Beside the sections, and in no hash.
   std::vector<ViewMap> maps;
+  /// And of the drawings on unseen draws, with their cover, for whoever asks rays. Likewise.
+  std::vector<ViewMap> covers;
 };
 /// Which of them a surface's image is. Throws std::invalid_argument where nobody has set it.
 std::uint32_t map_of(const FrameDescription&, const SurfaceMap&);

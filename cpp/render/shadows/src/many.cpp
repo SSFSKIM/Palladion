@@ -123,6 +123,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
       uses.push_back({SlotRef::own(U(Of::Table) + tables), Read, gpu::kStageCompute});
       if (copies) uses.push_back({SlotRef::input(Copied), Read, gpu::kStageCompute});
       for (U k = 0; k < scenes; ++k) uses.push_back({SlotRef::input(Scenes, std::int32_t(k)), Read, gpu::kStageCompute});
+      use_covers(uses, nodes[0]);
     }
     pass(s.name, gpu::PassKind::Compute, std::move(uses));
     if (s.rays) f.passes.back().table = U(Of::Table) + tables++;
@@ -251,7 +252,7 @@ void upload(const CpuContext& c, const Rays& rays) {
   std::memcpy(base + at.lamps, cast.data(), sizeof(CastLamp) * lamps * (f.turning ? kMoments : 1));
   const auto& chunks = view3d::chunk_draws(view);
   put_after(d, &view, step, some_glass(n) ? taken_by(scene) : view3d::Takes{}, some_moves(n) ? movers(d, step) : Movers{}, some_moves(n) ? std::span<const U>(chunks) : std::span<const U>{},
-            some_moves(n) && !n.inputs.at(Copied).empty() ? &view3d::Copies::of_frame(c.frame, view) : nullptr, f, base);
+            some_moves(n) && !n.inputs.at(Copied).empty() ? &view3d::Copies::of_frame(c.frame, view) : nullptr, f, base, covers_in(c));
   // What each lamp may give: at the view's step, or as the mean of the steps.
   std::vector<Gives> gives(lamps);
   const auto sets = view3d::share_nodes(scene, 64);
@@ -378,17 +379,17 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 
 NodeRef add_many(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const CastScenes> scenes, U step, bool whole, float opacity) {
   if (scenes.size() > kSets) throw std::invalid_argument("the scene's lamps cast shadows of " + std::to_string(scenes.size()) + " different sets of things, and a frame holds " + std::to_string(kSets) + ": let more of the lamps have the same things in their way");
-  std::vector<Input> asked, copies;
+  std::vector<Input> asked, copies, covers;
   U solids = 0, glasses = 0;
   for (U k = 0; k < scenes.size(); ++k) {
     if (scenes[k].opaque) solids |= 1u << k, asked.push_back(Input::of(*scenes[k].opaque));
-    if (scenes[k].translucent) glasses |= 1u << k, asked.push_back(Input::of(*scenes[k].translucent));
+    if (scenes[k].translucent) glasses |= 1u << k, asked.push_back(Input::of(*scenes[k].translucent)), covers = covers_of(scenes[k]);
   }
   const Movers m = whole ? movers(d, step) : Movers{};
   if (m.copies && !scenes[0].copies) throw std::invalid_argument("shadows: copies that move, and no node that says where");
   if (m.copies) copies.push_back(Input::of(*scenes[0].copies));
   return b.add(kManyLampsKind, {Value::of(d.scene3->hash), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::u32(solids), Value::u32(glasses), Value::boolean(m.any)},
-               {{Input::of(surfaces)}, asked, copies});
+               {{Input::of(surfaces)}, asked, copies, covers});
 }
 
 void register_many(Registry& r) {
@@ -401,7 +402,7 @@ void register_many(Registry& r) {
   surfaces.name = "surfaces";
   scene.name = "scenes", scene.structure = Structure::Records, scene.list = true;
   copies.name = "copies", copies.structure = Structure::Records, copies.list = true;
-  k.inputs = {surfaces, scene, copies};
+  k.inputs = {surfaces, scene, copies, covers_port()};
   const auto param = [&](const char* name, ParamType type) {
     ParamDecl p;
     p.name = name, p.type = type;
@@ -418,7 +419,7 @@ void register_many(Registry& r) {
     i.id = group_of(asked);
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {view3d::kManySharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
+    i.forms = {view3d::kManySharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {rays::kSceneForm}, {view3d::kCopiesForm}, {pictures::kMapForm}}};
     auto& x = i.exec;
     x.modules = variants();
     for (const auto& m : x.modules)

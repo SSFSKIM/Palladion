@@ -1077,6 +1077,7 @@ bool DrawList::takes_films(const scene::Scene3& s) {
   return s.lines.empty() && std::ranges::none_of(s.densities, [](const scene::Density& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; });
 }
 DrawList::Part DrawList::part(const scene::Draw3& d) const {
+  if (d.unseen) return Part::Unseen;
   if (!d.translucent) return Part::Opaque;
   const bool still = d.model.size() == 1 && (d.kind != scene::Draw3::Kind::Kernel || exprnodes::leaf_steps(d.kernel) == 1) &&
                      (d.kind != scene::Draw3::Kind::Shape || shapes::steps_of(*d.shape) == 1);
@@ -1111,6 +1112,7 @@ DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
     l.entities.push_back(d.entity);
     l.parts_.push_back(l.part(d)), l.flags.push_back(chunk_flags(d));
     if ((l.flags.back() & (kFlagDisplay | kFlagGlass)) == kFlagDisplay) l.display[i / 32] |= 1u << (i % 32);
+    if (d.unseen) return;
     if (const uint32_t rows = rows_of(d)) {
       using Kind = Copied::Kind;
       l.rows_.resize(s.draw_count), l.rows_[i] = rows;

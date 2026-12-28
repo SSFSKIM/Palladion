@@ -22,6 +22,7 @@
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
+#include "palladion/scene/encoder.h"
 #include "palladion/shaders/pld_mirror_shaders.h"
 
 namespace palladion::render::sky {
@@ -221,13 +222,21 @@ bool moves(const scene::Draw3& d) {
   return d.model.size() > 1 || (d.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(d.kernel) > 1) || (d.kind == scene::Draw3::Kind::Shape && shapes::steps_of(*d.shape) > 1) ||
          (d.copied && (d.copied->below.size() > 1 || rows::layout_of(*d.copied->places).steps > 1));
 }
+// What is on the way of its rays and theirs to the lamps. In the lamps' scenes there are the drawings on unseen sheets too, which it lets by: words of
+// their own say so where nothing else would have any.
+view3d::Takes taken_there(const scene::Scene3& s) {
+  view3d::Takes t = taken_by(s);
+  if (t.words.empty() && std::ranges::any_of(s.runs, [](const auto& p) { return p.run->unseen; }))
+    t.words.assign(s.draw_count, 0), t.hash = scene::Encoder("palladion.sky.lets_by.v1").u32(s.draw_count).done();
+  return t;
+}
 constexpr std::size_t kManySetBytes = 64;  // a byte a lamp
 Places places(const Node& n, const view3d::FrameData& view) {
   const auto even = [](std::size_t b) { return (b + 15) & ~std::size_t(15); };
   const auto& s = *view.source->scene3;
   Places p;
   p.bytes = even(sizeof(MirrorFrame) + view3d::lit_step::bytes(view));
-  if (n.params[kThrough].hash != ir::Hash{}) p.takes = p.bytes, p.bytes = even(p.bytes + taken_by(s).bytes());
+  if (n.params[kThrough].hash != ir::Hash{}) p.takes = p.bytes, p.bytes = even(p.bytes + taken_there(s).bytes());
   if (std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); })) p.stands = p.bytes, p.bytes = even(p.bytes + (view3d::many_lamps(s) ? 2 : 1) * sizeof(U) * s.draw_count);
   if (view3d::many_lamps(s)) p.sets = p.bytes, p.bytes = even(p.bytes + kManySetBytes);
   bool some = false, throws = false;
@@ -286,7 +295,7 @@ void put(const CpuContext& c, const MirrorQuality& q) {
     std::ranges::copy(view3d::shares_where(s), f.casts);
   }
   view3d::lit_step::put(view, step, light, c.width, to + sizeof f);
-  if (at.takes) taken_by(s).put(&view, step, to, at.takes), f.takes = U(at.takes / 4);
+  if (at.takes) taken_there(s).put(&view, step, to, at.takes), f.takes = U(at.takes / 4);
   if (at.stands) {
     f.stands = U(at.stands / 4);
     const std::size_t words = at.sets ? 2 : 1;  // a draw
@@ -454,7 +463,7 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
   bool some = false;
   // What is alone has only itself to mirror, which shows on a metal; a graph's surface or a solid by itself pays for no rays.
   U things = 0;
-  d_->scene3->each_draw([&](U, const scene::Draw3& d) { things += d.copied ? 2 : 1; });
+  d_->scene3->each_draw([&](U, const scene::Draw3& d) { things += d.unseen ? 0 : d.copied ? 2 : 1; });
   d_->scene3->each_draw([&](U, const scene::Draw3& d) {
     if (some || d.domain != schema::RadiometricDomain::SceneReferred || d.translucent || scene::answers_light(d)) return;
     if (d.shader) {  // what it says of its surface is known on the GPU alone
@@ -481,7 +490,7 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
       if (at == all.size()) all.push_back(Input::of(*casters[k][sheer]));
       which[sheer] |= U(at + 1) << 4 * k;
     }
-  const Params params{Value::of(d_->view->hash), Value::of(d_->scene3->hash), Value::u32(step), Value::u32(light), Value::boolean(whole), Value::of(taken_by(*d_->scene3).hash), Value::f32(d_->around->reach), Value::u32(which[0]), Value::u32(which[1])};
+  const Params params{Value::of(d_->view->hash), Value::of(d_->scene3->hash), Value::u32(step), Value::u32(light), Value::boolean(whole), Value::of(taken_there(*d_->scene3).hash), Value::f32(d_->around->reach), Value::u32(which[0]), Value::u32(which[1])};
   const std::vector<Input> rows = rays::met::add_looks(b, *d_->scene3);
   std::vector<Input> told;
   const auto rays_of_it = [&](bool shared) {

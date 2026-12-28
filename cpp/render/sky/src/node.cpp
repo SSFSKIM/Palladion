@@ -574,7 +574,7 @@ U divide_of(const ResolvedPreset& p, const char* kind) {
 
 Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes) {
   const scene::Around& a = *d->around;
-  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.only = only, .bytes = bytes}); };
+  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.unseen = false, .only = only, .bytes = bytes}); };
   Casting out;
   out.all = of({});
   if (!out.all) return out;

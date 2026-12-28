@@ -1200,6 +1200,8 @@ bool Preparer::node(std::uint32_t i) {
   // domain); content that inherits the embedding lies on its nearest such ancestor.
   if (p.embedding == S::Embedding::PlanarInWorld)
     p.card = n.embedding() == S::Embedding::Inherit && parent ? parent->card : std::int32_t(i);
+  if (p.card == std::int32_t(i))
+    p.card_casts = n.card_shadow() == S::CardShadow::ByLight ? p.domain == S::RadiometricDomain::SceneReferred : n.card_shadow() == S::CardShadow::Throws;
   p.in_view = parent && (std::uint32_t(p.parent) == e_.view_group || parent->in_view);
   p.beside = (parent && parent->beside) || (p.kind == S::NodeKind::Group && n.kind_as_Group()->space());
 

@@ -44,6 +44,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
                                   {SlotRef::own(List), first ? ReadWrite : Read, first ? cs : cs | args}};
     for (U k = 0; k < in.at(Scenes).size(); ++k) uses.push_back({SlotRef::input(Scenes, std::int32_t(k)), Read, cs});
     if (!in.at(Copied).empty()) uses.push_back({SlotRef::input(Copied), Read, cs});
+    use_covers(uses, nodes[0]);
     pass(name, gpu::PassKind::Compute, std::move(uses));
   };
   pass("clear", gpu::PassKind::Fill, {{SlotRef::own(List), Write, copy}});
@@ -78,7 +79,7 @@ void upload(const CpuContext& c) {
   const Node& n = *c.nodes[0];
   const std::size_t scenes = n.inputs[Scenes].size();
   const How h = how(n);
-  placed::put(c.frame, h, n.params[PFirst].u / kNodeLamps, scenes == 2 || (scenes && !h.glass), h.glass, c.stream[0].data());
+  placed::put(c.frame, h, n.params[PFirst].u / kNodeLamps, scenes == 2 || (scenes && !h.glass), h.glass, c.stream[0].data(), covers_in(c));
 }
 
 void record(RecordContext& c) {
@@ -120,7 +121,7 @@ U groups(const scene::Scene3& s) { return U(view3d::share_nodes(s).size()); }
 A frame_bytes(const scene::FrameDescription& d, const How& h) {
   return sizeof(Frame) + after_bytes(h.glass ? taken_by(*d.scene3) : view3d::Takes{}, h.moves ? movers(d, h.step) : Movers{}, d.scene3->draw_count + 1) + insides_bytes(d.scene3->draw_count);
 }
-void put(const void* frame, const How& h, U group, bool opaque, bool sheer, std::byte* to) {
+void put(const void* frame, const How& h, U group, bool opaque, bool sheer, std::byte* to, std::span<const A> covers) {
   const auto& context = regions::FrameContext::from(frame);
   const auto& d = *context.description;
   const view3d::FrameData* view = context.producers.view.get();
@@ -135,7 +136,7 @@ void put(const void* frame, const How& h, U group, bool opaque, bool sheer, std:
   f.solid = opaque, f.sheer = sheer;
   put_glass(context.producers.rays.get(), f);
   const Movers m = h.moves ? movers(d, a.step) : Movers{};
-  const std::size_t after = put_after(d, view, a.step, sheer ? taken_by(*d.scene3) : view3d::Takes{}, m, draws_of(*d.scene3), m.copies ? &view3d::Copies::of_frame(frame, *view) : nullptr, f, to);
+  const std::size_t after = put_after(d, view, a.step, sheer ? taken_by(*d.scene3) : view3d::Takes{}, m, draws_of(*d.scene3), m.copies ? &view3d::Copies::of_frame(frame, *view) : nullptr, f, to, covers);
   if (const auto in = insides(*d.scene3, a.lamps); !in.empty()) {
     f.insides = U(sizeof f + after);
     std::memset(to + f.insides, 0, insides_bytes(d.scene3->draw_count));
@@ -164,7 +165,7 @@ std::vector<NodeRef> add_placed_light(GraphBuilder& b, const scene::FrameDescrip
     out.push_back(b.add(kPlacedLight,
                         {Value::of(lamps_hash(d, {nodes[node], step, whole})), Value::of(through), Value::u32(node * kNodeLamps), Value::u32(step), Value::boolean(whole), Value::of(reads.moving),
                          Value::boolean(through != ir::Hash{}), Value::u32(expected)},
-                        {{Input::of(places)}, inputs_of(scenes[node]), copies}));
+                        {{Input::of(places)}, inputs_of(scenes[node]), copies, covers_of(scenes[node])}));
   }
   return out;
 }
@@ -179,7 +180,7 @@ void register_placed(Registry& r) {
   in.name = "places", in.structure = Structure::Records;
   scenes.name = "scenes", scenes.structure = Structure::Records, scenes.list = true;
   copies.name = "copies", copies.structure = Structure::Records, copies.list = true;
-  k.inputs = {in, scenes, copies};
+  k.inputs = {in, scenes, copies, covers_port()};
   const auto param = [&](const char* name, ParamType type) {
     ParamDecl p;
     p.name = name, p.type = type;
@@ -198,7 +199,7 @@ void register_placed(Registry& r) {
   i.id = "rays";
   i.classes = {gpu::DeviceClass::VulkanCore};
   i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-  i.forms = {kPlacedLightForm, "", {{kLightPlacesForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
+  i.forms = {kPlacedLightForm, "", {{kLightPlacesForm}, {rays::kSceneForm}, {view3d::kCopiesForm}, {pictures::kMapForm}}};
   auto& x = i.exec;
   x.modules = placed::modules();
   for (auto& p : placed::pipelines()) x.pipelines.push_back(std::move(p));

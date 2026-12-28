@@ -92,7 +92,8 @@ constexpr std::uint32_t moment_step(std::uint32_t m, std::uint32_t steps, std::u
 /// The steps that moments show, ascending, each once.
 std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t moments = kMoments);
 
-/// Where a draw is at every moment, as `Choice::between` has it.
+/// Where a draw is at every moment, as `Choice::between` has it: an unseen draw exactly where the card is whose light a moving frame asks for
+/// (view3d::CardPictures::Then), or the sheet would lie in its own shadow.
 class Places {
  public:
   /// `middle`: the draw is of a scene that has its Scene3::middle.
@@ -105,6 +106,7 @@ class Places {
   const scene::Draw3& draw_;
   std::uint32_t moments_;
   std::optional<scene::Between> way_;
+  std::array<double, 3> pivot_{};  // Draw3::pivot
 };
 
 /// One instance as the frame's stream holds it, for scene.slang's csPlace.
@@ -183,6 +185,7 @@ struct Casters {
   struct Choice {
     bool between = false;
     bool seen = false;  // in place of both: all that a view shows of surfaces, whatever it is in light's way of, and what isn't lit too
+    bool unseen = true;  // those that no view shows (scene::Draw3::unseen) among them; never with `seen`
     Kind kind = Kind::Both;
     std::span<const std::uint8_t> only{};
     std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large

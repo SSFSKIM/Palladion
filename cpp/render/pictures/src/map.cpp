@@ -26,6 +26,7 @@ static_assert(offsetof(abi::Map, from_width) == push::gMap::offset::fromWidth);
 static_assert(offsetof(abi::Map, from) == push::gMap::offset::from);
 static_assert(offsetof(abi::Map, to) == push::gMap::offset::to);
 static_assert(offsetof(abi::Map, texels) == push::gMap::offset::texels);
+static_assert(offsetof(abi::Map, tiles) == push::gMap::offset::tiles);
 
 enum Param : U { Width, Height, Encoded };
 enum Pass : U { Lay, Halve, Put };
@@ -36,7 +37,9 @@ constexpr U kMostSide = 16384;  // what every device of ours has
 U half(U side, U level) { return std::max(1u, side >> level); }
 U levels(const Params& p) { return U(std::bit_width(std::max(p[Width].u, p[Height].u))); }
 
-Fragment plan(std::span<const NodeShape>, const PlanContext& pc) {
+bool covers(const Params& p) { return p.size() == Encoded; }  // engine.map.cover, which says nothing of numbers
+
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
   using gpu::Access;
   SlotTemplate next;
@@ -44,6 +47,10 @@ Fragment plan(std::span<const NodeShape>, const PlanContext& pc) {
   Fragment f;
   f.slots = {next};
   PassTemplate lay{"map", gpu::PassKind::Compute, 0, Axis::None, {{SlotRef::input(0), Access::Read, cs}, {SlotRef::output(), Access::Write, cs}}, {}, {}};
+  if (const auto& in = nodes[0].inputs[0][0]; in.form == regions::kOverlayTiled || in.form == regions::kOverlay) {
+    lay.uses[0].slot = SlotRef::input(0, 0, regions::OverlayPixels);
+    if (in.form == regions::kOverlayTiled) lay.uses.push_back({SlotRef::input(0, 0, regions::OverlayTiles), Access::Read, cs});
+  }
   PassTemplate halve{"copy of a map", gpu::PassKind::Compute, 0, Axis::Tile, {{SlotRef::output(), Access::Read, cs}, {SlotRef::own(0), Access::Write, cs}}, {}, {}};
   PassTemplate put{"copy into its map", gpu::PassKind::Copy, 0, Axis::Tile, {{SlotRef::own(0), Access::Read, copy}, {SlotRef::output(), Access::ReadWrite, copy}}, {}, {}};
   // Provisional: as engine.mix's (loop/mix.cpp). A copy, which is a quarter at most, is told as if it were whole.
@@ -84,8 +91,10 @@ void record(RecordContext& c) {
   const U first = U(std::min<Bytes>(c.chunk.begin, h)), last = U(std::min<Bytes>(c.chunk.end, h));
   if (last > first) {
     abi::Map p{};
-    p.width = w, p.height = h, p.row0 = first, p.rows = last - first, p.encoded = given[Encoded].u;
-    p.from = e->handle(c.uses[0][0]);
+    p.width = w, p.height = h, p.row0 = first, p.rows = last - first, p.encoded = covers(given) ? 2 : given[Encoded].u;
+    const bool overlay = pass == Lay && covers(given);
+    if (!overlay) p.from = e->handle(c.uses[0][0]);
+    if (overlay) p.texels = e->address(c.uses[0][0]), p.tiles = c.uses.size() > 2 ? e->address(c.uses[2][0]) : 0;
     if (pass == Lay) p.to = e->handle(c.uses[1][0]);
     else {
       p.level = level - 1, p.from_width = half(given[Width].u, level - 1), p.from_height = half(given[Height].u, level - 1);
@@ -102,6 +111,8 @@ void record(RecordContext& c) {
 NodeRef add_map(GraphBuilder& b, Input picture, U width, U height, bool encoded) {
   return b.add(kMap, {Value::u32(width), Value::u32(height), Value::boolean(encoded)}, {{picture}});
 }
+
+NodeRef add_cover_map(GraphBuilder& b, Input overlay, U width, U height) { return b.add(kCoverMap, {Value::u32(width), Value::u32(height)}, {{overlay}}); }
 
 void ensure_map_form(Registry& r) {
   if (r.form(kMapForm)) return;
@@ -132,7 +143,13 @@ void register_map(Registry& r) {
     return t;
   };
   k.reuse = Reuse::Shared;
+  NodeKind cover = k;
   require(r.add_kind(std::move(k), &error));
+  cover.id = kCoverMap;
+  cover.inputs = {r.kind("engine.composite")->inputs[1]};
+  cover.inputs[0].optional = cover.inputs[0].list = false, cover.inputs[0].other_contexts = true, cover.inputs[0].ids_reads = {};
+  cover.params.pop_back();
+  require(r.add_kind(std::move(cover), &error));
 
   Implementation i;
   i.kind = kMap, i.id = "pictures.map";
@@ -142,6 +159,11 @@ void register_map(Registry& r) {
   i.exec.modules = {module};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csLay", "pictures.map"}, gpu::ComputePipelineDesc{module, "csHalve", "pictures.map.copy"}};
   i.exec.plan = plan, i.exec.sizes = sizes, i.exec.record = record;
+  require(r.add_implementation(i, &error));
+  for (auto cls : i.classes) require(r.prefer(i.kind, cls, {i.id}, &error));
+  i.kind = kCoverMap, i.id = "pictures.map.cover";
+  i.forms = {kMapForm, "", {{regions::kOverlay, regions::kOverlayTiled}}};
+  i.exec.pipelines[Lay] = gpu::ComputePipelineDesc{module, "csCover", "pictures.map.cover"};
   require(r.add_implementation(i, &error));
   for (auto cls : i.classes) require(r.prefer(i.kind, cls, {i.id}, &error));
 }

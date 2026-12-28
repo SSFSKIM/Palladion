@@ -22,26 +22,45 @@ from palladion.core.nodes import FromCurrent
 from palladion.ir import schema_fb as fb
 
 from .frame import authored, mul, quaternion_matrix
-from .handle import Mobject
+from .handle import Mobject, for_the_film
 from .owner import Owner
 from .values import fold, is_expr
 
 _INHERIT, _PLANAR_IN_WORLD = Node.EMBEDDINGS["inherit"], Node.EMBEDDINGS["planar_in_world"]
+_AS_ABOVE = fb.RadiometricDomain.Inherit
 _FLAT_KINDS = frozenset({fb.NodeKind.Path2D, fb.NodeKind.Text, fb.NodeKind.Equation, fb.NodeKind.Glyph})
 
 
 class InWorld(Owner):
     """`InWorld(card)`: flat drawings as a card that stands in the 3D scene, to be turned and placed like any thing there; what is
-    nearer the camera hides it. It is seen in its colours as they are written: no lamp shines on it and it throws no shadow.
+    nearer the camera hides it. It is seen in its colours as they are written: no lamp shines on it, and it throws no shadow
+    but where you say so. `casts_shadows=True`: what is drawn on it keeps the light of the scene's lamps from what stands behind
+    it, as much as it covers.
 
     It lies as it was drawn, in the plane of x and y, its up along y: `.rotate(P.PI / 2, axis=P.RIGHT)` stands it upright,
     facing -y. `width`, `height` and `depth` are read along the scene's x, y and z, as of every thing: of a card that has been
     turned they are how far it reaches that way, and no more the sides of the drawing on it. For those read the drawing before it is
     put on the card, or the card before it is turned."""
 
-    def __init__(self, *children: Mobject, key: str | None = None):
-        super().__init__(Group(key=key, type_name="InWorld",
-                               embedding="planar_in_world"), *children)
+    def __init__(self, *children: Mobject, casts_shadows: bool | None = None, key: str | None = None):
+        node = Group(key=key, type_name="InWorld", embedding="planar_in_world")
+        node.card_shadow = None if casts_shadows is None else bool(casts_shadows)
+        super().__init__(node, *children)
+
+    @property
+    def casts_shadows(self) -> bool:
+        """Whether what is drawn on it throws a shadow, over the whole film."""
+        if self.node.card_shadow is not None:
+            return self.node.card_shadow
+        n = self.node
+        while n.parent is not None and n.domain == _AS_ABOVE:
+            n = n.parent
+        return n.domain == fb.RadiometricDomain.SceneReferred
+
+    @casts_shadows.setter
+    def casts_shadows(self, value) -> None:
+        for_the_film(self, "whether it throws a shadow", "casts_shadows")
+        self.node.card_shadow = bool(value)
 
 
 def _card_above(node):

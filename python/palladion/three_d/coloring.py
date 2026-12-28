@@ -376,17 +376,11 @@ class SurfaceHandle(Deep, SpaceHandle):
         self._for_the_film("lights_others", thrown(value), "how much it lights others")
 
     def _for_the_film(self, name: str, value, what: str) -> None:
-        from palladion.mobject.at_line import FilmHolds
-        from palladion.mobject.handle import _guard_edit, is_view
+        from palladion.mobject.handle import for_the_film
 
         if value or name != "casts_shadows":
             self._of_a_surface(name)
-        if is_view(self):
-            raise FilmHolds(f"{self._real!r}: {what} holds for the whole film: say {name}= where it "
-                            "is made, or show a copy that says otherwise in its place")
-        if _IN_CALL and (call := stepping.CALL.get()) is not None:
-            call.refuse_edit(self, what)
-        _guard_edit(self)
+        for_the_film(self, what, name)
         setattr(self.node, name, value)
 
 

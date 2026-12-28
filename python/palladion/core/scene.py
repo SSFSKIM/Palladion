@@ -1980,6 +1980,8 @@ class _Emitter:
             fb.NodeAddAtOpening(b, True)
         if own is not None:
             fb.NodeAddOwnTime(b, own)
+        if n.card_shadow is not None:
+            fb.NodeAddCardShadow(b, fb.CardShadow.Throws if n.card_shadow else fb.CardShadow.None_)
         return fb.NodeEnd(b)
 
     def order_by(self, n: N.Node) -> int:

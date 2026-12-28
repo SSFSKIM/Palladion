@@ -108,7 +108,7 @@ SlotRef slot(Of what) {
   }
 }
 
-constexpr U kScenes = 1, kCopies = 2;  // ports; the first is empty where nothing is in the way of the lamps, the second where no copy moves
+constexpr U kScenes = 1, kCopies = 2;  // ports, before covers_port; the first is empty where nothing is in the way of the lamps, the second where no copy moves
 // What a step uses, by Step::uses, of a node with so many scenes.
 std::vector<Used> uses_of(const Step& s, std::size_t scenes) {
   std::vector<Used> out = s.uses;
@@ -140,6 +140,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     for (const Used& u : uses_of(s, scenes)) uses.push_back({slot(u.what), u.access, gpu::kStageCompute | (u.sizes && sized ? U(gpu::kStageIndirect) : 0u)});
     if (copies && std::ranges::any_of(s.uses, [](const Used& u) { return u.what == Of::Scene; })) uses.push_back({SlotRef::input(kCopies), Read, gpu::kStageCompute});
     if (both && (s.glass || k == 0)) uses.push_back({slot(Of::Glass), Read, gpu::kStageCompute});
+    if (std::ranges::any_of(s.uses, [](const Used& u) { return u.what == Of::Scene; })) use_covers(uses, nodes[0]);
     pass(s.name, gpu::PassKind::Compute, std::move(uses));
     rays::parts::tell(f.passes.back(), pc.device_class, over_of(s));
   }
@@ -266,8 +267,8 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
   }
   const Movers m = some_moves(n) ? movers_of(n, d) : Movers{};
   if (some_glass(n) && sheer_moves(m, taken)) f.sheer |= 2;
-  A more = some_moves(n) ? put_after(d, &view, a.step, taken, m, view3d::chunk_draws(view), copies_of(n, c.frame, view, copies), f, c.stream[0].data())
-                               : put_after(d, &view, a.step, taken, {}, {}, nullptr, f, c.stream[0].data());
+  A more = some_moves(n) ? put_after(d, &view, a.step, taken, m, view3d::chunk_draws(view), copies_of(n, c.frame, view, copies), f, c.stream[0].data(), covers_in(c))
+                               : put_after(d, &view, a.step, taken, {}, {}, nullptr, f, c.stream[0].data(), covers_in(c));
   if (const auto in = insides(*d.scene3, a.lamps); !in.empty()) {
     f.insides = U(sizeof f + more), more += insides_bytes(d.scene3->draw_count);
     std::memset(c.stream[0].data() + f.insides, 0, insides_bytes(d.scene3->draw_count));
@@ -330,7 +331,7 @@ void record(RecordContext& c) {
   std::size_t more = used.size();
   if (more < c.uses.size() && !n.inputs.at(kCopies).empty()) p.between = e->address(c.uses[more++][0]);
   // Of csFirst too, which looks whether anything translucent is on a way.
-  if (more < c.uses.size()) p.glass = e->handle(c.uses[more][0]);
+  if (n.inputs.at(kScenes).size() == 2 && (s.glass || mine[at] == 0)) p.glass = e->handle(c.uses[more][0]);
   gpu::Pipeline* pipeline = c.pipelines[some_moves(n) * steps().size() + mine[at]];
   const auto itself = [&] {
     const auto& d = *regions::FrameContext::from(c.frame).description;
@@ -419,6 +420,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   if (copies) uses.push_back({SlotRef::input(Copied), Read, cs});
   for (U k = 0; k < scenes; ++k) uses.push_back({SlotRef::input(Scenes, std::int32_t(k)), Read, cs});
   uses.push_back({SlotRef::own(Turn), ReadWrite, cs});
+  use_covers(uses, nodes[0]);
   pass("own", gpu::PassKind::Compute, std::move(uses));
   pass("report", gpu::PassKind::Copy, {{SlotRef::own(Own), Read, copy}, {SlotRef::own(Report), Write, copy}});
   f.judged = {{"shadows", {Report}}};
@@ -461,7 +463,7 @@ void record(RecordContext& c) {
     if (copies) p.between = address(UScene);
     const U scenes = U(n.inputs.at(Scenes).size());
     if (scenes) p.scene = handle(UScene + copies), p.glass = handle(UScene + copies + scenes - 1);
-    p.tiles = address(U(c.uses.size() - 1));
+    p.tiles = address(UScene + copies + scenes);
     e->dispatchIndirect(c.pipelines[1 + variant(n)], &p, sizeof p, c.uses[UOwn][0], 0);
   }
   e->end();
@@ -509,6 +511,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
                                   {SlotRef::input(Arrives, 0, kLight), Read, cs}, {SlotRef::input(Arrives, 0, kRest), Read, cs}};
     for (U k = 0; k < in.at(Scenes).size(); ++k) uses.push_back({SlotRef::input(Scenes, std::int32_t(k)), Read, cs});
     if (!in.at(Copied).empty()) uses.push_back({SlotRef::input(Copied), Read, cs});
+    use_covers(uses, nodes[0]);
     pass(first ? "changing" : "changes", gpu::PassKind::Compute, std::move(uses));
   }
   pass("report", gpu::PassKind::Copy, {{SlotRef::own(List), Read, copy}, {SlotRef::own(Report), Write, copy}});
@@ -585,17 +588,17 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
   if (taken && taken->shares.size() != nodes.size()) throw std::invalid_argument("shadows: a second view of other lamps than the first");
   std::vector<NodeRef> out;
   for (U node = 0; node < nodes.size(); ++node) {
-    const std::vector<Input> asked = inputs_of(scenes[node]);
+    const std::vector<Input> asked = inputs_of(scenes[node]), covers = covers_of(scenes[node]);
     const ir::Hash through = scenes[node].translucent ? reads.through : ir::Hash{};
     std::vector<Value> params{Value::of(lamps_hash(d, {nodes[node], step, whole})), Value::of(through),
                               Value::u32(node * kNodeLamps), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::of(reads.moving), Value::boolean(through != ir::Hash{}),
                               Value::of(answers)};
     if (!changes_of.empty()) {
-      out.push_back(b.add(kLampChanges, std::move(params), {{Input::of(surfaces)}, {Input::of(changes_of[node])}, asked, copies}));
+      out.push_back(b.add(kLampChanges, std::move(params), {{Input::of(surfaces)}, {Input::of(changes_of[node])}, asked, copies, covers}));
       continue;
     }
     if (!taken) {
-      out.push_back(b.add(kLampSharesKind, std::move(params), {{Input::of(surfaces)}, asked, copies}));
+      out.push_back(b.add(kLampSharesKind, std::move(params), {{Input::of(surfaces)}, asked, copies, covers}));
       continue;
     }
     // Where each draw was, which the two views' own keys leave out.
@@ -609,7 +612,7 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
       places = hash_of(at.data(), at.size() * sizeof(scene::Mat4));
     }
     params.push_back(Value::u32(taken->step)), params.push_back(Value::of(places));
-    out.push_back(b.add(kLampSharesFromFirst, std::move(params), {{Input::of(surfaces)}, {Input::of(taken->surfaces)}, {Input::of(taken->shares[node])}, asked, copies}));
+    out.push_back(b.add(kLampSharesFromFirst, std::move(params), {{Input::of(surfaces)}, {Input::of(taken->surfaces)}, {Input::of(taken->shares[node])}, asked, copies, covers}));
   }
   return out;
 }
@@ -661,7 +664,7 @@ void register_shadows(Registry& r) {
   scene.name = "scenes", scene.structure = Structure::Records, scene.list = true;
   PortDecl copies;
   copies.name = "copies", copies.structure = Structure::Records, copies.list = true;
-  k.inputs = {surfaces, scene, copies};
+  k.inputs = {surfaces, scene, copies, covers_port()};
   const auto param_of = [](NodeKind& of, const char* name, ParamType type) {
     ParamDecl p;
     p.name = name, p.type = type;
@@ -681,7 +684,7 @@ void register_shadows(Registry& r) {
   again.id = kLampSharesFromFirst;
   PortDecl was = surfaces, taken;
   was.name = "first", taken.name = "taken";
-  again.inputs = {surfaces, was, taken, scene, copies};
+  again.inputs = {surfaces, was, taken, scene, copies, covers_port()};
   param_of(again, "from", ParamType::U32), param_of(again, "moved", ParamType::Hash);
   require(r.add_kind(std::move(again), &error));
 
@@ -691,7 +694,7 @@ void register_shadows(Registry& r) {
     i.id = group_of(asked);
     i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
+    i.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {rays::kSceneForm}, {view3d::kCopiesForm}, {pictures::kMapForm}}};
     auto& x = i.exec;
     x.modules = variants();
     for (const U moves : {0u, 2u})
@@ -710,7 +713,7 @@ void register_shadows(Registry& r) {
     again.id = group_of(asked);
     again.classes = {gpu::DeviceClass::VulkanCore};
     again.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    again.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kSurfacesForm, view3d::kDrawnForm}, {kLampSharesForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
+    again.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kSurfacesForm, view3d::kDrawnForm}, {kLampSharesForm}, {rays::kSceneForm}, {view3d::kCopiesForm}, {pictures::kMapForm}}};
     auto& y = again.exec;
     y.modules = variants();
     y.modules.insert(y.modules.begin(), shaders::from_first());
@@ -738,7 +741,7 @@ void register_shadows(Registry& r) {
   changed.id = kLampChanges, changed.stage = Stage::Data;
   PortDecl arrives;
   arrives.name = "shares";
-  changed.inputs = {shares.inputs[0], arrives, shares.inputs[1], shares.inputs[2]};
+  changed.inputs = {shares.inputs[0], arrives, shares.inputs[1], shares.inputs[2], shares.inputs[3]};
   changed.params = shares.params;
   changed.output = as_port(0);
   changed.reuse = Reuse::Frame;
@@ -746,7 +749,7 @@ void register_shadows(Registry& r) {
   Implementation of;
   of.kind = kLampChanges, of.id = "rays", of.classes = {gpu::DeviceClass::VulkanCore};
   of.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-  of.forms = {kLampChangesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {kLampSharesForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
+  of.forms = {kLampChangesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {kLampSharesForm}, {rays::kSceneForm}, {view3d::kCopiesForm}, {pictures::kMapForm}}};
   of.exec.modules = {shaders::changes(), shaders::changes_glass()};
   for (const auto& m : of.exec.modules)
     for (const char* entry : {"csChanging", "csChanges"}) of.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, entry, std::string("shadows.") + entry});

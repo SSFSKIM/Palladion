@@ -2269,6 +2269,10 @@ union NodeKind {
 /// transform; Curve3D draws a path through 3D space.
 enum Embedding : ubyte { Inherit = 0, Screen = 1, PlanarInWorld = 2, Curve3D = 3 }
 
+/// Whether an in-world card throws a shadow (Node.card_shadow), by its drawing's cover. ByLight: where light shows on it
+/// (its domain is SceneReferred), and ink throws none.
+enum CardShadow : ubyte { ByLight = 0, Throws = 1, None = 2 }
+
 /// What a node is to its parent (Node.part). A clip or a mask is a child of the group it acts on, a Group, a
 /// FlexContainer or a GridContainer, which has one of each at most, and it is placed in the group as any child is. It
 /// takes no room in a layout and counts in no box but its own, and its ZIndex orders nothing. Hidden, it does not act.
@@ -2444,6 +2448,8 @@ table Node {
   /// name (CUT_INVALID, CUT_UNSUPPORTED): one that is no Cutter or is named twice, and what is drawn in 2D below the node.
   /// A Density below it is not cut: the glow of a solid stays that of the whole one.
   cut_by:[uint] (id: 22);
+  /// Of a node that sets PlanarInWorld itself, a card; read on no other.
+  card_shadow:CardShadow (id: 23);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose

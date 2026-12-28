@@ -128,5 +128,6 @@
 #     together (Bake.with), a figure's garment as cloth (Rig.rest); and rows of a table that a rig, or what leads one node, goes by
 #     (no new fields).
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
+#     And a card in the world that throws a shadow, by its light or its author's word: Node.card_shadow (CardShadow).
 version = 86
-fingerprint = "d76367c28d0854aa5d4c30f0d8b7313bb50e3dffe555392a8ce26c278df45408"
+fingerprint = "a6ea7bc9888d1b7e741cc1ffefa03ce5bcc685acf8fcf73c6630af49cd312a9b"

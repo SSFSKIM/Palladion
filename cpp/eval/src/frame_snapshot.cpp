@@ -1073,7 +1073,7 @@ class Realizer {
     if (FrameReach reach(e_, light.lamps); reach.asks()) {
       for (std::size_t k = 0; k < nodes.size(); ++k)
         reach.add(nodes[k], t->draws[k]->domain == S::RadiometricDomain::SceneReferred, t->draws[k]->casts_shadows);
-      for (std::size_t k = 0; k < cards.size(); ++k) reach.add(cards[k], t->cards[k]->domain == S::RadiometricDomain::SceneReferred, false);
+      for (std::size_t k = 0; k < cards.size(); ++k) reach.add(cards[k], t->cards[k]->domain == S::RadiometricDomain::SceneReferred, t->cards[k]->casts_shadows);
       reach.done();
       for (const ir::DrawLamps& r : reach.rows) t->draw_lamps.push_back(S::DrawLamps(r.lights, r.casts));
       for (std::size_t k = 0; k < reach.of.size(); ++k) (k < nodes.size() ? t->draws[k]->lamps : t->cards[k - nodes.size()]->lamps) = reach.of[k];
@@ -1202,6 +1202,7 @@ class Realizer {
     c->plane = per_step(root);
     c->domain =
         prep(root).domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::DisplayReferred : prep(root).domain;
+    c->casts_shadows = prep(root).card_casts;
     return c;
   }
 

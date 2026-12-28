@@ -973,6 +973,7 @@ struct NodePrep : SourcePrep {
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
   bool casts_shadows = false;  // a Surface or a Light: package.fbs
+  bool card_casts = false;     // an in-world card: Node.card_shadow by its light
   float lights_others = 1;     // a Surface
   float angular_size = 0, width = 0, height = 0;
   bool two_sided = false;

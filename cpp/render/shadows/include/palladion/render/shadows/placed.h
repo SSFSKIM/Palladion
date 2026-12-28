@@ -33,7 +33,8 @@ constexpr std::uint64_t shares_bytes(std::uint64_t places) { return 8 * places; 
 std::uint32_t groups(const scene::Scene3&);
 std::uint64_t frame_bytes(const scene::FrameDescription&, const How&);
 /// Of a group, for a frame's context (regions::FrameContext); `opaque` and `sheer`: which scenes it has (CastScenes).
-void put(const void* frame, const How&, std::uint32_t group, bool opaque, bool sheer, std::byte* to);
+/// `covers`: the handles of the frame's scene::FrameDescription::covers.
+void put(const void* frame, const How&, std::uint32_t group, bool opaque, bool sheer, std::byte* to, std::span<const std::uint64_t> covers = {});
 
 struct Push {
   std::uint64_t frame, places, shares, list, copies = 0;  // addresses; `copies`: engine.copies' product, where copies move

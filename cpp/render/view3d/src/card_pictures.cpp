@@ -968,7 +968,7 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
       sheet.push_back(all);
     };
     d.scene3->each_draw([&](U draw, const scene::Draw3& t) {
-      if (!t.translucent) return;
+      if (!t.translucent || t.unseen) return;
       if (t.kind == scene::Draw3::Kind::Mesh && store) meshes.push_back(t.mesh), of_meshes.push_back(draw);
       else formula(draw, t);
     });

@@ -56,6 +56,11 @@ const Hash& sky_box() {
   return name;
 }
 
+const Hash& unit_sheet() {
+  static const Hash name = list_root("palladion.scene.unit_sheet.v1", 0, {});
+  return name;
+}
+
 std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> leaves, FrameBlock* block, std::uint64_t serial) {
   Run3 r;
   r.serial = serial;
@@ -70,14 +75,14 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
   if (serial) make_pieces(r.leaves);
   const auto largest = [&](double x) { r.reach = std::isfinite(x) ? std::max(r.reach, std::fabs(x)) : HUGE_VAL; };
   for (const Draw3& d : r.draws) {
-    r.opaque += !d.translucent;
+    r.opaque += !d.translucent || d.unseen, r.unseen |= d.unseen;
     r.steps = std::max(r.steps, std::uint32_t(d.model.size()));
     if (d.shader) r.steps = std::max(r.steps, std::uint32_t(d.shader->moments()));
     if (d.cut_shader) r.steps = std::max(r.steps, std::uint32_t(d.cut_shader->moments()));
     const bool scene = d.domain == schema::RadiometricDomain::SceneReferred || shows_sky(d);
-    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader || d.cut_shader;
+    r.casts |= d.casts_shadows, r.lit |= scene && !d.unseen, r.display |= !scene && !d.unseen, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader || d.cut_shader;
     r.layers |= d.layers != nullptr;
-    r.images |= !d.maps.empty() || d.layers || d.lines || d.vertex_colors || (d.color_by && (d.color_by->scale || d.color_by->value > schema::SurfaceValue::Z));
+    r.images |= (!d.maps.empty() && !d.unseen) || d.layers || d.lines || d.vertex_colors || (d.color_by && (d.color_by->scale || d.color_by->value > schema::SurfaceValue::Z));
     r.cut |= !d.cut_by.empty();
     if (d.copied) r.copied = true, r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
     if (d.kind == Draw3::Kind::Shape) {
@@ -1042,7 +1047,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       std::uint64_t shadowless = 0;
       for (std::size_t k = 0; k < t.lamps.size(); ++k) shadowless |= std::uint64_t(!t.lamps[k].casts_shadows) << k;
       const auto lit = [&](std::size_t k) { return (k < t.draw_count ? t.draw(std::uint32_t(k)).domain : t.cards[k - t.draw_count].domain) == schema::RadiometricDomain::SceneReferred; };
-      const auto throws = [&](std::size_t k) { return k < t.draw_count && t.draw(std::uint32_t(k)).casts_shadows; };
+      const auto throws = [&](std::size_t k) { return k < t.draw_count ? t.draw(std::uint32_t(k)).casts_shadows : t.cards[k - t.draw_count].casts_shadows; };
       if (t.draw_lamps.empty() || t.lamps_of.size() != t.draw_count + t.cards.size()) in.fail("tier1.lamps_of", "not one for each draw and card, or of no row");
       else if (const char* why = ir::reach_problem(t.draw_lamps, t.lamps_of, t.lamps.size(), shadowless, lit, throws)) in.fail("tier1.draw_lamps", why);
     }

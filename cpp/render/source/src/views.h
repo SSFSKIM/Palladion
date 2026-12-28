@@ -3,7 +3,8 @@
 // pixel of the frame is one of its. Under a shutter that it moves or grows in it is drawn once, as it is in the shutter's
 // middle, and read from there at each step. One on surfaces is drawn whole, once for all that show it, and becomes a map with its
 // smaller copies (render/pictures/map.h): about as large as the nearest of them shows it, in steps of √2, so that a camera that
-// comes nearer gets another size now and then and not in every frame.
+// comes nearer gets another size now and then and not in every frame. And a card that throws a shadow is there for rays as a sheet that no
+// view shows (scene::Draw3::unseen), with the map of its drawing and what that covers: at twice the pixels that it is seen at, in the same steps.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -35,6 +36,7 @@ struct OnSurfaces {
   const regions::ResourceFn& resources;
   MeshSpreads& meshes;
   std::function<std::optional<std::array<float, 6>>(const scene::Kernel&, std::uint32_t step)> about;  // exprnodes::about
+  std::function<std::optional<std::array<double, 4>>(const scene::PictureContent&)> box{};  // coverage2d::content_box; without it no card throws a shadow
 };
 
 struct PlacedViews {
@@ -45,6 +47,7 @@ struct PlacedViews {
   };
   std::vector<Shown> shown;          // by ViewUse::index
   std::vector<std::uint32_t> maps;   // which of them each of the frame's `maps` is made of
+  std::vector<Shown> covers;         // the drawings of the frame's `covers`, in that order
 };
 /// Nothing shown and the frame itself for one without views. Throws std::invalid_argument for what isn't drawn.
 PlacedViews place_views(std::shared_ptr<const scene::FrameDescription> frame, std::uint32_t width, std::uint32_t height, const OnSurfaces& on);

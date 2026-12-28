@@ -1153,6 +1153,16 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         f"change the object from the first frame. {how[0].upper()}{how[1:]}.", file, line)
 
 
+def for_the_film(handle, what: str, name: str) -> None:
+    """Refuses a change of what holds for the whole film (`what`, the word `name`) where it can't be one."""
+    if is_view(handle):
+        raise at_line.FilmHolds(f"{handle._real!r}: {what} holds for the whole film: say {name}= where it "
+                                "is made, or show a copy that says otherwise in its place")
+    if _IN_CALL and (call := CALL.get()) is not None:
+        call.refuse_edit(handle, what)
+    _guard_edit(handle)
+
+
 def at_once(form: str) -> str:
     """The item that makes the change `form` (`set_fill(...)`) at its place in a timeline."""
     name, given = form.split("(", 1)

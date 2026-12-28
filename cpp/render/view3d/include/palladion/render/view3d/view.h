@@ -162,7 +162,7 @@ struct FrameData final {
   /// The sampler that mixes the four texels round a place, and stops at the edge.
   std::uint64_t smooth() const { return store_->sampler({}); }
   // Likewise the records of a draw's images that let light through, for a kernel that asks rays (takes.h, Takes::put).
-  void put_ray_images(std::uint32_t draw, std::byte* to) const;
+  void put_ray_images(std::uint32_t draw, std::byte* to, std::span<const std::uint64_t> covers = {}) const;
   // The chunks of DrawList's parts. They are numbered whether or not the frame's graph has a node that looks for them, so
   // one that has it later finds the numbers as they are.
   ChunkRange opaque() const { return range(0, 1); }

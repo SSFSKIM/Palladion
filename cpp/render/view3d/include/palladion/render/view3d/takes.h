@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <vector>
 
 #include "palladion/ir/hash.h"
@@ -29,8 +30,8 @@ struct Takes {
   std::size_t bytes() const;  // the words and then the records, a multiple of 16
   /// Writes them at `at` from `base`, a multiple of 16, which the kernel names the records from, for a view of shutter step
   /// `step`. Of a frame's attempt alone, as FrameData::put_images: they hold the addresses of what it has loaded.
-  /// Null serves where there is no record.
-  void put(const FrameData*, std::uint32_t step, std::byte* base, std::size_t at) const;
+  /// Null serves where there is no record. `covers`: the handles of the frame's scene::FrameDescription::covers, where one of the draws is unseen.
+  void put(const FrameData*, std::uint32_t step, std::byte* base, std::size_t at, std::span<const std::uint64_t> covers = {}) const;
 };
 /// `asks`: whether rays may meet the draw. Only what is translucent or has holes takes less than all.
 Takes takes_of(const scene::Scene3&, const std::function<bool(const scene::Draw3&)>& asks);

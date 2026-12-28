@@ -6,6 +6,7 @@
 #include <span>
 #include <vector>
 
+#include "palladion/graph/exec.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/view3d/copies.h"
@@ -71,7 +72,7 @@ Movers movers(const scene::FrameDescription&, std::uint32_t step);
 /// and gives the bytes, a multiple of 16. The view's data is read for `taken`'s images and, where `m.copies`, with `copies`.
 std::size_t after_bytes(const view3d::Takes& taken, const Movers& m, std::size_t chunks);
 std::size_t put_after(const scene::FrameDescription&, const view3d::FrameData*, std::uint32_t step, const view3d::Takes& taken, const Movers& m,
-                      std::span<const std::uint32_t> chunks, const view3d::Copies* copies, Frame&, std::byte* base);
+                      std::span<const std::uint32_t> chunks, const view3d::Copies* copies, Frame&, std::byte* base, std::span<const std::uint64_t> covers = {});
 
 /// The numbers of the draws that some of a node's lamps stand in, each with the lamps' bits (CastLamp::inside): empty where none
 /// of them stands in anything. And their words, one for each draw of the frame: how many bytes, a multiple of 16; written.
@@ -130,6 +131,13 @@ Reads reads_of(const scene::FrameDescription&, std::span<const CastScenes>, std:
 /// The ports of what is in the way of a node's lamps and of the copies' places. The second throws std::invalid_argument where the frame
 /// needs a node that is not there.
 std::vector<graph::Input> inputs_of(const CastScenes&), copies_of(const Reads&, std::span<const CastScenes>);
+/// The last port of every node here that asks rays: the drawings on unseen sheets (scene::FrameDescription::covers), where one can be in a way. What they show and how
+/// fine they are is in Reads::through, so a frame without them has the hashes that it had before the port. Every pass whose rays may read them says so,
+/// after all else that it uses. And their handles, which are the last that such a node's CPU work is given.
+std::vector<graph::Input> covers_of(const CastScenes&);
+graph::PortDecl covers_port();
+void use_covers(std::vector<graph::UseTemplate>& uses, const graph::NodeShape&);
+std::span<const std::uint64_t> covers_in(const graph::CpuContext&);
 
 /// placed.cpp's part of register_shadows, and clouds.cpp's.
 void register_placed(graph::Registry&);

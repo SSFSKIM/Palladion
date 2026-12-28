@@ -607,6 +607,7 @@ Pre card_pre(const Card& c) {
   for (const Mat4& m : c.plane) p.f32s(m);
   p.u8(std::uint8_t(c.domain)).hash(c.content->hash);
   if (c.still) p.u8(1);
+  if (c.casts_shadows) p.u8(3);
   return p;
 }
 
@@ -736,6 +737,9 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   Card still = w.card;
   still.still = true;
   put("card-still", card_pre(still), [&](Bytes* b) { return card_leaf(still, b); });
+  Card casts = w.card;
+  casts.casts_shadows = true;
+  put("card-casts", card_pre(casts), [&](Bytes* b) { return card_leaf(casts, b); });
   put("view", view_pre(w.v), [&](Bytes* b) { return view_hash(w.v, b); });
   put("scene3-v3", scene3_pre(w.s), [&](Bytes* b) { return scene3_hash(w.s, b); });
   // An overlay step's list over five records (a whole leaf and one past it), and the step's hash

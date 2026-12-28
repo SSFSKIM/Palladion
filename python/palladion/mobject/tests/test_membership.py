@@ -232,6 +232,25 @@ def test_a_refused_cycle_leaves_the_tree_as_it_was() -> None:
     assert inner.node.parent is outer.node and keys(outer.node) == ["in"]
 
 
+def test_a_card_says_whether_it_throws_a_shadow() -> None:
+    from palladion.ir import container, schema_fb as fb
+
+    ink, thrown, lit, dark = InWorld(tri(), key="ink"), InWorld(tri(), key="thrown", casts_shadows=True), InWorld(tri(), key="lit"), InWorld(tri(), key="dark")
+    lit.node.domain = dark.node.domain = fb.RadiometricDomain.SceneReferred
+    dark.casts_shadows = False
+    assert [c.casts_shadows for c in (ink, thrown, lit, dark)] == [False, True, True, False]
+    assert ink.copy().casts_shadows is False and thrown.copy().casts_shadows and not dark.copy().casts_shadows
+    s = Scene()
+    s.add(ink, thrown, lit, dark)
+    nodes = fb.ScenePackage.GetRootAs(container.read(s.to_wire()).ir).Composition()
+    said = {n.Key(): n.CardShadow() for n in map(nodes.Nodes, range(nodes.NodesLength())) if n.Key()}
+    W = fb.CardShadow
+    assert [said[k] for k in (b"ink", b"thrown", b"lit", b"dark")] == [W.ByLight, W.Throws, W.ByLight, W.None_]
+    s.play(ink.animate.shift(RIGHT))
+    with pytest.raises(Exception, match="ink"):
+        ink.casts_shadows = True
+
+
 def test_an_owner_reads_what_its_node_holds() -> None:
     path = tri("p")
     inner = InWorld(path, key="in").shift(4 * RIGHT)

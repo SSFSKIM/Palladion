@@ -219,6 +219,7 @@ std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
   card->plane = {translation(0, 4), translation(0.75f, 4)};
   card->domain = usual_light ? S::RadiometricDomain::DisplayReferred : S::RadiometricDomain::SceneReferred;
   if (!usual_light) card->lamps = 2;
+  card->casts_shadows = true;
   card->draws.push_back(fill(65, 0.5f, false, 14));  // a card's draw carries no scene map
   card->draws.push_back(stroke(0.25f, false, 15));
   card->groups.emplace_back(0, 2, 1, S::MaskKind::Alpha, false, true, S::BlendMode::Multiply, 0.5f);

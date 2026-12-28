@@ -61,7 +61,7 @@ bool asks_again(const N& node) { return !through(node) && !tiled(node); }
 // How the places are asked that painted surfaces' shaders state (view3d::PlacedBits).
 U places_of(const NodeShape& n) { return lit(n) ? n.param("placed")->u : 0; }
 U places_of(const Node& n) { return lit(n) ? n.params[n.params.size() - 3].u : 0; }
-/// Which of `casters` is in the way of a group of lamps (view3d::scene_of): of what is opaque, and of what is translucent.
+/// Which of `casters`, after which come the maps of the drawings on unseen sheets (scene::FrameDescription::covers), is in the way of a group of lamps (view3d::scene_of): of what is opaque, and of what is translucent.
 std::array<U, 2> in_way(const Node& n, U group) { return {view3d::scene_of(n.params[n.params.size() - 2].u, group), view3d::scene_of(n.params.back().u, group)}; }
 template <class N>
 const auto& casters(const N& node) { return node.inputs[node.inputs.size() - 2]; }
@@ -890,9 +890,10 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
       const auto how = how_of(*c.nodes.front(), f);
       const std::span<std::byte> all = c.stream[slot_of(*c.nodes.front(), Casters)];
       const U groups = shadows::placed::groups(*f.source->scene3);
+      const auto covers = c.handles.subspan(tiled(*c.nodes.front()) ? 0 : f.source->maps.size(), f.source->covers.size());  // after what the surfaces show
       for (U g = 0; g < groups; ++g) {
         const auto [opaque, sheer] = in_way(*c.nodes.front(), g);
-        shadows::placed::put(c.frame, how, g, opaque != view3d::kNoScene, sheer != view3d::kNoScene, all.data() + g * (all.size() / groups));
+        shadows::placed::put(c.frame, how, g, opaque != view3d::kNoScene, sheer != view3d::kNoScene, all.data() + g * (all.size() / groups), covers);
       }
     }
   }
@@ -1222,10 +1223,10 @@ void record(RecordContext& c, const Impl& im) {
   } else if (at == Few || at == Many) {
     const auto how = how_of(node, d.view());
     const Bytes groups = shadows::placed::groups(*d.view().source->scene3);
-    const U scenes = U(casters(node).size());
+    const U copies = 4 + U(casters(node).size());
     shadows::placed::Push push{};
     push.places = e->address(c.uses[1][0]), push.room = U(room);
-    if (c.uses.size() > 4 + scenes) push.copies = e->address(c.uses[4 + scenes][0]);
+    if (c.uses.size() > copies) push.copies = e->address(c.uses[copies][0]);
     for (Bytes g = 0; g < groups; ++g) {
       const auto [opaque, sheer] = in_way(node, U(g));
       const auto scene = [&](U at, U other) { return at != view3d::kNoScene ? e->handle(c.uses[4 + at][0]) : other != view3d::kNoScene ? e->handle(c.uses[4 + other][0]) : 0; };
@@ -1488,8 +1489,8 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package,
     for (int f = int(S::TexelFormat::MIN); f <= int(S::TexelFormat::MAX); ++f) texels.push_back(std::string(graph::package_texel_kind(S::TexelFormat(f))) + ".v1");
     const std::vector<std::string> surfaces = {view3d::kSurfacesForm, view3d::kDrawnForm}, shares = {view3d::kLampSharesForm, view3d::kManySharesForm}, around = {view3d::kAroundForm, view3d::kKnottedForm};
     i.forms = {listed ? view3d::kThroughForm : view3d::kMaterialsForm, "", {r.implementation(view3d::kSurfaces, "surfaces.ids")->forms.inputs.at(0), surfaces}};
-    if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {shares, around, {view3d::kMirrorForm}, surfaces, shares, around, {view3d::kLampChangesForm}, {listed ? view3d::kThroughForm : view3d::kMaterialsForm}, {rays ? rays::kSceneForm : view3d::kCopiesForm}});
-    if (tiles) i.forms = {kAnswersForm, "", {{rows::kForm}, {view3d::kCrowdTilesForm}, {rays ? rays::kSceneForm : view3d::kCopiesForm}}};
+    if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {shares, around, {view3d::kMirrorForm}, surfaces, shares, around, {view3d::kLampChangesForm}, {listed ? view3d::kThroughForm : view3d::kMaterialsForm}, {rays ? rays::kSceneForm : view3d::kCopiesForm, pictures::kMapForm}});
+    if (tiles) i.forms = {kAnswersForm, "", {{rows::kForm}, {view3d::kCrowdTilesForm}, {rays ? rays::kSceneForm : view3d::kCopiesForm, pictures::kMapForm}}};
     i.forms.inputs.push_back(texels);
     auto& x = i.exec;
     x.modules = {view3d::shaders::addresses(), tiles ? view3d::shaders::find_tiles() : listed ? view3d::shaders::find_through() : lit ? view3d::shaders::find_painted() : view3d::shaders::find_materials()};

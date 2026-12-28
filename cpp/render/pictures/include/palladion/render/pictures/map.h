@@ -15,22 +15,26 @@
 
 namespace palladion::render::pictures {
 
-inline constexpr char kMap[] = "engine.map", kMapForm[] = "map.v1";
+inline constexpr char kMap[] = "engine.map", kCoverMap[] = "engine.map.cover", kMapForm[] = "map.v1";
 
 /// Adds the map of `picture`, which is `width` by `height`. `encoded`: its texels are the numbers 0 to 1 that sRGB encodes the
 /// light to, for whoever reads numbers and not colours of it; else display-linear light, which ends at white.
 graph::NodeRef add_map(graph::GraphBuilder&, graph::Input picture, std::uint32_t width, std::uint32_t height, bool encoded);
 
+/// Adds the map of a drawing by itself, which is what a flat frame of nothing else has over its scene: `overlay`, as engine.composite reads one, `width` by
+/// `height`. Its texels are display-linear light times their cover, and the cover beside it, for whoever asks what a ray meets there.
+graph::NodeRef add_cover_map(graph::GraphBuilder&, graph::Input overlay, std::uint32_t width, std::uint32_t height);
+
 /// Declares the form alone, for whoever reads one: once in a registry, whoever is first.
 void ensure_map_form(graph::Registry&);
-/// The kind and its implementation on both classes. After the output kinds are (graph::register_today_kinds).
+/// Both kinds and their implementations on both classes. After today's kinds are, and the overlay's forms (regions::register_composite).
 void register_map(graph::Registry&);
 
 namespace abi {
 /// shaders/pictures/map.slang's push; map.cpp asserts it against the shader tool's.
 struct alignas(16) Map {
   std::uint32_t width, height, row0, rows, level, encoded, from_width, from_height;
-  std::uint64_t texels, pad, from, to;
+  std::uint64_t texels, tiles, from, to;
 };
 inline constexpr std::uint32_t kMapGroup = 8;
 }  // namespace abi

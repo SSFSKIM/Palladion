@@ -32,6 +32,19 @@ struct RayCuts {  // view3d/abi.h's
 // A draw's word: with the upper bit, where its images are, in sixteens of a byte from `base`; with the one below it too, its
 // cutters; else what it takes.
 bool imaged(uint word) { return (word >> 31) != 0u; }
+// Whether a word is of a sheet with a drawing on it that no view shows (abi.h's kRaySheet), and a ray from `from` starts on its plane,
+// as near as the bits of its place can tell: from the drawing itself, from one beside it on the same board, or from the wall that it
+// lies on. It meets the sheet at its first step then or, along it, anywhere: that is no meeting.
+static const float kOnSheet = 128.0 / 8388608.0;  // of the largest number about
+bool startsOn(uint64_t base, uint word, float3x4 placed, float3 from) {
+    if ((word >> 30) != 2u) return false;
+    RayImage* h = (RayImage*)(base + 16u * uint64_t(word & 0x3fffffffu));
+    if ((h->image.bits >> 30 & 1u) == 0u) return false;
+    const float3 at = float3(placed[0].w, placed[1].w, placed[2].w);
+    const float3 n = cross(float3(placed[0].x, placed[1].x, placed[2].x), float3(placed[0].y, placed[1].y, placed[2].y));
+    const float3 large = max(abs(at), abs(from));
+    return abs(dot(n, from - at)) <= kOnSheet * max(large.x, max(large.y, large.z)) * length(n);
+}
 // `corner`: how much the triangle's second and third corner count at the place, and `at`: where that is in the mesh;
 // `placed`: from the mesh to the scene.
 // `wide`: how far the rays that share an answer are apart there. As far as it is less than a texel each asks the image

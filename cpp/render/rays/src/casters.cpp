@@ -182,6 +182,12 @@ ParamDecl param(const char* name, ParamType type, bool shape = false) {
 
 }  // namespace
 
+// Moves where a pose has its origin by so much of its own space.
+static void carry(scene::Pose& p, const std::array<double, 3>& by, double times) {
+  for (std::size_t r = 0; r < 3; ++r)
+    for (std::size_t k = 0; k < 3; ++k) p.at[r] += times * p.turn[4 * k + r] * by[k];
+}
+
 std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t moments) {
   std::vector<std::uint32_t> out;
   for (std::uint32_t m = 0; m < kMoments; ++m)
@@ -190,15 +196,33 @@ std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t momen
 }
 
 Places::Places(const scene::Draw3& d, bool middle, std::uint32_t moments) : draw_(d), moments_(moments) {
-  if (d.model.size() == (middle ? 3 : 2) && shape_steps(d) < 2) way_.emplace(d.model.front(), d.model.back());
+  if (d.model.size() != (middle ? 3 : 2) || shape_steps(d) >= 2) return;
+  if (d.unseen) std::ranges::copy(d.pivot, pivot_.begin());
+  scene::Pose from = d.model.front(), to = d.model.back();
+  if (d.unseen)
+    for (scene::Pose* p : {&from, &to}) carry(*p, pivot_, 1);
+  way_.emplace(from, to);
 }
 std::uint32_t Places::number(std::uint32_t moment) const {
-  if (way_) return moment * moments_ / kMoments;
+  if (way_ || (draw_.unseen && draw_.model.size() > 1)) return moment * moments_ / kMoments;
   return draw_.model.size() == 1 ? 0 : moment_step(moment, std::uint32_t(draw_.model.size()), moments_);
 }
 scene::Pose Places::at(std::uint32_t moment) const {
   const std::uint32_t n = number(moment);
-  return way_ ? way_->pose((2 * n + 1) * 8 / moments_) : draw_.model.at(n);
+  if (way_) {
+    scene::Pose p = way_->pose((2 * n + 1) * 8 / moments_);
+    if (draw_.unseen) carry(p, pivot_, -1);
+    return p;
+  }
+  if (!draw_.unseen || draw_.model.size() == 1) return draw_.model.at(n);
+  // On a straight line between the steps about it, as card_pictures.cpp goes on between more than two.
+  const double at = (n + .5) / moments_ * double(draw_.model.size()) - .5;
+  const std::size_t from = std::min(std::size_t(std::max(at, 0.)), draw_.model.size() - 2);
+  scene::Pose p = draw_.model[from];
+  const scene::Pose& to = draw_.model[from + 1];
+  for (std::size_t k = 0; k < p.turn.size(); ++k) p.turn[k] = float(std::lerp(double(p.turn[k]), double(to.turn[k]), at - double(from)));
+  for (std::size_t k = 0; k < p.at.size(); ++k) p.at[k] = std::lerp(p.at[k], to.at[k], at - double(from));
+  return p;
 }
 
 bool Casters::blocks(const scene::Draw3& d) {
@@ -220,7 +244,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   auto out = std::make_shared<Casters>();
   out->moments = moments;
   std::array<std::unordered_map<ir::Hash, std::uint32_t, HashOfHash>, 2> meshes;  // of what is opaque or not: a mesh's structure
-  const auto asked = [&](const scene::Draw3& w) { return choice.seen || blocks(w); };
+  const auto asked = [&](const scene::Draw3& w) { return w.unseen ? choice.unseen && !choice.seen && blocks(w) : choice.seen || blocks(w); };
   const auto takes = [&](std::uint32_t i) {
     return asked(*draws[i]) && (choice.only.empty() || choice.only[i]) &&
            (choice.kind == Kind::Both || solid(*draws[i]) == (choice.kind == Kind::Opaque));

@@ -38,6 +38,16 @@ struct Bar {
   D3 goes{};        // within the frame
   double sends = 0;  // light of its own
 };
+// A bar drawn on a board of its own, or a mesh in its place: `far` metres from the picture's middle towards the first lamp, so that its shadow falls
+// there and itself is seen in no picture.
+struct Drawn {
+  enum As { Nothing, Lit, Ink, Mesh } as = Nothing;
+  S::CardShadow word = S::CardShadow::ByLight;
+  double far = 7, opacity = 1, turn = .3;  // the last about y
+  D3 goes{};
+  double turns = 0;
+  bool net = false;  // drawn as lines, a quarter of what the bar covers; and the mesh lets by as much
+};
 struct Shot {
   std::vector<Lamp> lamps{{{.5, .6, 0}}};
   std::vector<Bar> bars;
@@ -51,8 +61,12 @@ struct Shot {
   bool notes = false;            // before its right side, turned as it is, a smaller card in the same light and one of ink
   bool ink = false;  // the one of them alone that is ink
   double glare = 0;              // of the finish
+  Drawn drawn{};
+  S::CardShadow word = S::CardShadow::ByLight;  // of the card's own shadow
+  bool beside = false;           // in the card's plane, over its right side and past it, another in the same light
+  D3 off{};                      // where in the world all of it stands
   bool moves() const {
-    return goes != D3{} || eye_goes != D3{} || turns != 0 || std::ranges::any_of(bars, [](const Bar& b) { return b.goes != D3{}; }) || std::ranges::any_of(lamps, [](const Lamp& l) { return l.turns != D3{}; });
+    return drawn.goes != D3{} || drawn.turns != 0 || goes != D3{} || eye_goes != D3{} || turns != 0 || std::ranges::any_of(bars, [](const Bar& b) { return b.goes != D3{}; }) || std::ranges::any_of(lamps, [](const Lamp& l) { return l.turns != D3{}; });
   }
   // As it stands after `t` of the frame.
   Shot after(double t) const {
@@ -72,10 +86,16 @@ std::array<double, 4> turned(double x, double y) {
 double decoded(double e) { return e <= .04045 ? e / 12.92 : std::pow((e + .055) / 1.055, 2.4); }
 struct Room : eval::test::Package {
   enum Sheet { Card, Mesh, None };
+  // Towards where a lamp's light comes from.
+  static D3 towards(const Lamp& l) {
+    const auto q = turned(-l.turn[0], l.turn[1]);
+    return {2 * (q[0] * q[2] + q[3] * q[1]), 2 * (q[1] * q[2] - q[3] * q[0]), 1 - 2 * (q[0] * q[0] + q[1] * q[1])};
+  }
   std::shared_ptr<const scene::OpenedScene> open(const Shot& s, Sheet sheet) {
     pkg->composition->background = std::make_unique<S::Vec3>(s.behind[0], s.behind[1], s.behind[2]);
     const U whole = frames(1);
     const Shot end = s.after(1);
+    off = s.off;
     place(camera(), s.eye, end.eye, whole);
     for (std::size_t k = 0; k < s.lamps.size(); ++k) {
       const Lamp& l = s.lamps[k];
@@ -104,6 +124,14 @@ struct Room : eval::test::Package {
       base(n, P::FillColor, constant({s.colour[0], s.colour[1], s.colour[2]})), base(n, P::StrokeOpacity, constant({0}));
       base(n, P::FillOpacity, constant({s.opacity}));
       stand(n), base(n, P::Scale, constant({4, 2.5, 1}));
+      pkg->composition->nodes[n]->card_shadow = s.word;
+      if (s.beside) {
+        const U m = path(0, eval::test::unit_square(), S::FillRule::NonZero, S::Embedding::PlanarInWorld);
+        pkg->composition->nodes[m]->domain = S::RadiometricDomain::SceneReferred, pkg->composition->nodes[m]->card_shadow = s.word;
+        base(m, P::FillColor, constant({.3, .6, .5})), base(m, P::FillOpacity, constant({1})), base(m, P::StrokeOpacity, constant({0}));
+        const auto by = [](const Shot& at) { return D3{at.at[0] + 3.3 * std::cos(at.turn), at.at[1] + .7, at.at[2] - 3.3 * std::sin(at.turn)}; };
+        place(m, by(s), by(end), whole), turn(m), base(m, P::Scale, constant({1.5, 1, 1}));
+      }
     } else if (sheet == Mesh) {
       const U n = solid({-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, {0, 1, 2, 0, 2, 3}, false);
       base(n, P::BaseColor, constant({decoded(s.colour[0]), decoded(s.colour[1]), decoded(s.colour[2])}));
@@ -119,6 +147,7 @@ struct Room : eval::test::Package {
       base(n, P::Translation, constant({ink ? 2.3 : 1.2, 1.4, 1})), base(n, P::Scale, constant({.4, .3, 1}));
       turn(n);
     }
+    if (s.drawn.as != Drawn::Nothing) draw(s, whole);
     if (s.glare > 0) base(picture_finish(), P::Glare, constant({s.glare}));
     t().root = whole;
     const auto built = eval::test::build(*this);
@@ -130,18 +159,60 @@ struct Room : eval::test::Package {
   }
 
  private:
-  void place(U n, const D3& at, const D3& to, U whole) {
+  D3 off{};
+  void place(U n, D3 at, D3 to, U whole) {
+    for (int a = 0; a < 3; ++a) at[a] += off[a], to[a] += off[a];
     base(n, P::Translation, constant({at[0], at[1], at[2]}));
     if (to != at) tween(n, P::Translation, whole, constant({at[0], at[1], at[2]}), constant({to[0], to[1], to[2]}));
   }
-  U solid(const std::vector<double>& p, const std::vector<U>& t, bool casts) {
+  // The bar lies aside of its board's middle.
+  void draw(const Shot& s, U whole) {
+    const Drawn& d = s.drawn;
+    const bool mesh = d.as == Drawn::Mesh;
+    const U board = mesh ? group() : group(0, S::Embedding::PlanarInWorld, d.as == Drawn::Lit ? S::RadiometricDomain::SceneReferred : S::RadiometricDomain::DisplayReferred);
+    pkg->composition->nodes[board]->card_shadow = d.word;
+    constexpr std::array<double, 2> kAside{.7, -.3}, kHalf{.25, .9};
+    const auto stands = [&](const Shot& of) {
+      const D3 to = towards(s.lamps.at(0));
+      return D3{d.far * to[0] - kAside[0] * std::cos(d.turn), d.far * to[1] - kAside[1], d.far * to[2] + kAside[0] * std::sin(d.turn)};
+    };
+    const D3 at = stands(s);
+    place(board, at, {at[0] + d.goes[0], at[1] + d.goes[1], at[2] + d.goes[2]}, whole);
+    const auto q = turned(0, d.turn), last = turned(0, d.turn + d.turns);
+    base(board, P::Rotation, constant({q[0], q[1], q[2], q[3]}));
+    if (d.turns != 0) tween(board, P::Rotation, whole, constant({q[0], q[1], q[2], q[3]}), constant({last[0], last[1], last[2], last[3]}));
+    U bar = 0;
+    if (mesh) {
+      bar = solid({-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, {0, 1, 2, 0, 2, 3}, true, board);
+      base(bar, P::BaseColor, constant({.4, .4, .4}));
+      if (d.opacity < 1 || d.net) base(bar, P::Opacity, constant({d.net ? .25 * d.opacity : d.opacity}));
+    } else {
+      auto drawing = eval::test::unit_square();
+      if (d.net) {  // .002 wide, at 256 texels a metre
+        std::vector<S::PathVerb> verbs;
+        std::vector<double> points;
+        constexpr int kLines = 225;
+        for (int k = 0; k < kLines; ++k) {
+          using V = S::PathVerb;
+          verbs.insert(verbs.end(), {V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close});
+          const double y = -1 + (2. * k + .75) / kLines, to = y + .5 / kLines;
+          points.insert(points.end(), {-1, y, 1, y, 1, to, -1, to});
+        }
+        drawing = eval::test::path_data(verbs, points);
+      }
+      bar = path(board, drawing);
+      base(bar, P::FillColor, constant({.665, .665, .665})), base(bar, P::FillOpacity, constant({d.opacity})), base(bar, P::StrokeOpacity, constant({0}));
+    }
+    base(bar, P::Translation, constant({kAside[0], kAside[1], 0})), base(bar, P::Scale, constant({kHalf[0], kHalf[1], 1}));
+  }
+  U solid(const std::vector<double>& p, const std::vector<U>& t, bool casts, U parent = 0) {
     S::MeshResourceT m;
     m.data = std::make_unique<S::ResourceRef>(ref(eval::test::mesh_data(p, t)));
     S::SurfaceT s;
     s.source.Set(std::move(m)), s.double_sided = true, s.casts_shadows = casts;
     S::NodeKindUnion k;
     k.Set(std::move(s));
-    return add(std::move(k), 0, "Mesh", S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
+    return add(std::move(k), parent, "Mesh", S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
   }
   void box(const Bar& b, const D3& to, U whole) {
     std::vector<double> p;
@@ -545,6 +616,82 @@ TEST_F(Sheets, VeilThePictureByTheirLight) {
   std::printf("[sheets] the veil of a card in a strong light: %.3f of that of sharp frames, %.4f a pixel\n", a / b, b / (3 * kHigh * 100));
   EXPECT_GT(b / (3 * kHigh * 100), .002);
   EXPECT_NEAR(a / b, 1, .1);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// ---- What a drawing keeps off (scene::Draw3::unseen) -------------------------------------------------------------------
+
+// On what: a floor, a mesh that stands before it, another card.
+struct Falls { std::string name; Room::Sheet on; Shot shot; double mean = .12, past = .0015; };
+std::vector<Falls> falls() {
+  const std::vector<Bar> block{{{0, 0, .8}, {1.2, .9, .25}, .4}};
+  std::vector<Falls> out;
+  for (const auto& [name, wide] : {std::pair{"Sharp", .0093}, {"Soft", .08}})
+    for (const auto& [on, sheet, bars] : {std::tuple{"Floor", Room::Mesh, std::vector<Bar>{}}, {"Mesh", Room::Mesh, block}, {"Card", Room::Card, {}}})
+      out.push_back({std::string(name) + on, sheet, {.lamps = {{{.5, .6, 0}, 4, wide}}, .bars = bars}});
+  const std::vector<Bar> beside{{{-3.2, 1.8, .3}, {.1, .1, .1}, 0, {.3, 0, 0}}};
+  for (const auto& [on, sheet] : {std::pair{"Floor", Room::Mesh}, {"Card", Room::Card}}) {
+    Shot s{.lamps = {{{.5, .6, 0}, 4, .02}}};
+    s.drawn.goes = {.6, .2, 0};
+    out.push_back({std::string("Goes") + on, sheet, s});
+    s.drawn.goes = {}, s.drawn.turns = 1.2;
+    out.push_back({std::string("Turns") + on, sheet, s});
+    s.drawn.turns = 0, s.bars = beside;
+    out.push_back({std::string("RestsWhereSomethingMoves") + on, sheet, s});
+    s.bars = {}, s.drawn.far = 14;
+    out.push_back({std::string("BehindTheCamera") + on, sheet, s});
+    s.drawn.far = 7, s.drawn.opacity = .5;
+    out.push_back({std::string("HalfSeeThrough") + on, sheet, s});
+    s.drawn.opacity = 1, s.drawn.net = true;
+    out.push_back({std::string("Net") + on, sheet, s});
+  }
+  return out;
+}
+class Drawings : public Sheets, public testing::WithParamInterface<Falls> {};
+TEST_P(Drawings, ThrowTheShadowOfAMeshInTheirPlace) {
+  const Falls& f = GetParam();
+  Shot s = f.shot;
+  const auto bare = draw(s, f.on, true, f.name + "-bare");
+  s.drawn.as = Drawn::Lit;
+  const auto card = draw(s, f.on, true, f.name + "-drawn");
+  s.drawn.as = Drawn::Mesh;
+  const auto mesh = draw(s, f.on, true, f.name + "-mesh");
+  const Apart off = apart(card, mesh), none = apart(bare, mesh);
+  std::printf("[sheets] %s, drawn: %d codes at most, %.3f in the mean, %.3f%% of the pixels past 12; without its shadow %d, %.3f and %.3f%%\n", f.name.c_str(), off.most, off.mean, 100 * off.past, none.most, none.mean, 100 * none.past);
+  EXPECT_LE(off.mean, f.mean);
+  EXPECT_LE(off.past, f.past);
+  EXPECT_GT(none.mean, 4 * f.mean) << "no shadow falls there to speak of";
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+INSTANTIATE_TEST_SUITE_P(Shots, Drawings, testing::ValuesIn(falls()), [](const auto& i) { return i.param.name; });
+TEST_F(Sheets, ThrowAShadowAsTheirAuthorSays) {
+  for (const Room::Sheet on : {Room::Mesh, Room::Card}) {
+    Shot s;
+    const auto bare = draw(s, on, true, "word-bare");
+    ASSERT_FALSE(bare.empty());
+    const auto with = [&](Drawn::As as, S::CardShadow word) { return s.drawn.as = as, s.drawn.word = word, draw(s, on, true, "word"); };
+    const auto lit = with(Drawn::Lit, S::CardShadow::ByLight);
+    EXPECT_GT(apart(lit, bare).past, .01);
+    EXPECT_EQ(apart(with(Drawn::Lit, S::CardShadow::None), bare).most, 0);
+    EXPECT_EQ(apart(with(Drawn::Ink, S::CardShadow::ByLight), bare).most, 0);
+    EXPECT_EQ(apart(with(Drawn::Ink, S::CardShadow::Throws), lit).most, 0);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+// Neither on itself nor on the next one on the same board, however low the light comes and wherever in the world it hangs.
+TEST_F(Sheets, ThrowNoShadowInTheirOwnPlane) {
+  for (const double low : {.6, 1.5, 1.56})
+    for (const D3 off : {D3{}, D3{30000, -20000, 9000}})
+      for (const double turn : {0., .37})
+        for (const D3 goes : {D3{}, D3{.3, .1, .2}}) {
+          Shot s{.lamps = {{{.1, low + turn, 0}, 4 / std::cos(low), .0093}}, .turn = turn, .goes = goes, .beside = true, .off = off};
+          const std::string name = "own-" + std::to_string(low) + "-" + std::to_string(turn) + (off[0] ? "-far" : "") + (goes[0] ? "-goes" : "");
+          const auto with = draw(s, Room::Card, true, name);
+          s.word = S::CardShadow::None;
+          const Apart o = apart(with, draw(s, Room::Card, true, name + "-none"));
+          std::printf("[sheets] %s: %d codes at most, %.4f in the mean\n", name.c_str(), o.most, o.mean);
+          EXPECT_LE(o.most, 1) << name;
+        }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

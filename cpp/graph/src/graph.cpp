@@ -4,6 +4,7 @@
 #include <cmath>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <tuple>
 
 #include "palladion/graph/key.h"
@@ -240,6 +241,12 @@ NodeRef GraphBuilder::again(const Node& n, Params params, std::vector<std::vecto
 
 NodeRef GraphBuilder::graft(const Graph& g, std::uint32_t context, std::array<std::uint32_t, 2> extent) {
   return graft(g, g.picture_index(), g.nodes()[g.picture_index()].place, 0, context, {}, extent);
+}
+
+NodeRef GraphBuilder::graft_input(const Graph& g, std::size_t port, std::size_t element, std::uint32_t context, std::array<std::uint32_t, 2> extent) {
+  const Input& in = g.picture().inputs.at(port).at(element);
+  if (in.from != Input::From::Node) throw std::invalid_argument("a graph's picture without the input that is asked for");
+  return graft(g, in.node.index, g.nodes()[in.node.index].place, 0, context, {}, extent);
 }
 
 std::optional<NodeRef> GraphBuilder::graft(const Graph& g, const std::string& place, std::int32_t frame, std::uint32_t context,

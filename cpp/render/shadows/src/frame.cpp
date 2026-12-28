@@ -207,8 +207,8 @@ std::size_t after_bytes(const view3d::Takes& taken, const Movers& m, std::size_t
 }
 
 std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData* view, std::uint32_t step, const view3d::Takes& taken, const Movers& m,
-                      std::span<const std::uint32_t> chunks, const view3d::Copies* copies, Frame& f, std::byte* base) {
-  taken.put(view, step, base, sizeof(Frame));
+                      std::span<const std::uint32_t> chunks, const view3d::Copies* copies, Frame& f, std::byte* base, std::span<const std::uint64_t> covers) {
+  taken.put(view, step, base, sizeof(Frame), covers);
   f.moves = std::uint32_t(sizeof(Frame) + taken.bytes());
   if (!m.any) return taken.bytes();
   std::byte* to = base + f.moves;
@@ -380,6 +380,23 @@ std::vector<graph::Input> inputs_of(const CastScenes& scenes) {
     if (n) out.push_back(graph::Input::of(*n));
   return out;
 }
+std::vector<graph::Input> covers_of(const CastScenes& scenes) {
+  std::vector<graph::Input> out;
+  if (scenes.translucent)
+    for (const graph::NodeRef n : scenes.covers) out.push_back(graph::Input::of(n));
+  return out;
+}
+graph::PortDecl covers_port() {
+  graph::PortDecl p;
+  p.name = "covers", p.structure = graph::Structure::Records, p.list = true, p.derived = true;
+  return p;
+}
+void use_covers(std::vector<graph::UseTemplate>& uses, const graph::NodeShape& n) {
+  const auto port = std::uint32_t(n.inputs.size() - 1);
+  for (std::uint32_t k = 0; k < n.inputs[port].size(); ++k)
+    if (n.inputs[port][k].first_same == k) uses.push_back({graph::SlotRef::input(port, std::int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
+}
+std::span<const std::uint64_t> covers_in(const graph::CpuContext& c) { return c.handles.last(std::min(c.handles.size(), c.nodes[0]->inputs.back().size())); }
 std::vector<graph::Input> copies_of(const Reads& reads, std::span<const CastScenes> scenes) {
   if (!reads.copies) return {};
   if (scenes.empty() || !scenes[0].copies) throw std::invalid_argument("shadows: copies that move, and no node that says where");

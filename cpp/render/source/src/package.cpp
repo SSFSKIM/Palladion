@@ -660,7 +660,7 @@ std::shared_ptr<const FrameMaker> FrameMaker::sized(std::uint32_t width, std::ui
   auto made = std::make_shared<FrameMaker>(registry_, as(preset_), store_, roots_, bounds_, OverlayStores{outlines_, paths_, soft_, layers_, cuts_, nullptr, layer_bytes_}, plans_, as(flat_), whose_);
   made->key_views_ = key_views_, made->draw_sets_ = draw_sets_, made->spreads_ = spreads_;
   all.emplace_back(nth, made);
-  if (all.size() > 16) all.pop_front();
+  if (all.size() > std::max<std::size_t>(16, 2 * nth)) all.pop_front();
   return made;
 }
 
@@ -715,20 +715,24 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return refuse(e.what());
   }
   // The views that it shows, each made as a frame of its own size is; before anything is found by the description.
-  const OnSurfaces on{resources, *spreads_, [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; }};
-  std::vector<std::shared_ptr<loop::Described>> views;
+  OnSurfaces on{resources, *spreads_, [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; }};
+  if (!roots_.samples && !roots_.ids_alone && outlines_ && registry_->kind(shadows::kLampSharesKind) && registry_->kind(pictures::kCoverMap))
+    on.box = [&](const scene::PictureContent& c) { return soft_ ? soft_->box(c, resources) : coverage2d::content_box(c, resources); };
+  std::vector<std::shared_ptr<loop::Described>> views, covers;
   std::vector<std::uint32_t> maps;  // which of them is on surfaces, by FrameDescription::maps
   try {
     PlacedViews placed = place_views(description, preset_->table.settings->output_width, preset_->table.settings->output_height, on);
     maps = placed.maps;
     description = placed.frame;
     if (!placed.shown.empty() && roots_.ids) return refuse("a frame that shows views has no entity ids");
-    beside *= std::uint32_t(1 + placed.shown.size());
+    beside *= std::uint32_t(1 + placed.shown.size() + placed.covers.size());
     key_views_->beside(beside), draw_sets_->beside(beside);
-    for (const auto& v : placed.shown) {
-      views.push_back(sized(v.width, v.height, views.size())->make(result->name + ", a view", [&](ir::Diagnostics&, std::span<const ir::Hash>) { return v.seen; }, resources, brought, false, beside));
-      if (!views.back()->refusal.empty()) return result->fault = views.back()->fault, result->refusal = views.back()->refusal, result;
-    }
+    std::size_t nth = 0;
+    for (const auto& [shown, made, what] : {std::tuple{&placed.shown, &views, ", a view"}, {&placed.covers, &covers, ", a card's shadow"}})
+      for (const auto& v : *shown) {
+        made->push_back(sized(v.width, v.height, nth++)->make(result->name + what, [&](ir::Diagnostics&, std::span<const ir::Hash>) { return v.seen; }, resources, brought, false, beside));
+        if (!made->back()->refusal.empty()) return result->fault = made->back()->fault, result->refusal = made->back()->refusal, result;
+      }
   } catch (const std::invalid_argument& e) {
     return refuse(e.what());
   }
@@ -746,10 +750,13 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (const std::string why = traced::refusal(*description); !why.empty()) return refuse(why);
     roots.two_views = roots.cards = false;
   }
-  for (const auto& v : views) {
-    const auto& of = v->contexts[0]->settings;
+  const auto extent = [&](const loop::Described& v) {
+    const auto& of = v.contexts[0]->settings;
     const bool same = of.output_width == settings.output_width && of.output_height == settings.output_height;
-    roots.views.push_back({v->graph.get(), std::uint32_t(v->contexts.size()), same ? std::array<std::uint32_t, 2>{} : std::array{of.output_width, of.output_height}, std::ranges::find(maps, std::uint32_t(roots.views.size())) != maps.end()});
+    return same ? std::array<std::uint32_t, 2>{} : std::array{of.output_width, of.output_height};
+  };
+  for (const auto& v : views) {
+    roots.views.push_back({v->graph.get(), std::uint32_t(v->contexts.size()), extent(*v), std::ranges::find(maps, std::uint32_t(roots.views.size())) != maps.end()});
   }
   if (!maps.empty())
     roots.maps = [&](graph::GraphBuilder& b, std::span<const graph::NodeRef> shown) {
@@ -784,8 +791,13 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::vector<shadows::CastScenes> scenes;
   std::optional<graph::NodeRef> copied;  // of the frame's copies, once the graph has their node
   const auto add_casters = [&](graph::GraphBuilder& b) -> const std::vector<shadows::CastScenes>& {
-    if (scenes.empty())
-      for (const rays::Scenes& s : casters) scenes.push_back(shadows::add_scenes(b, s)), scenes.back().copies = copied;
+    if (!scenes.empty()) return scenes;
+    std::vector<graph::NodeRef> maps;
+    std::uint32_t context = 1;
+    for (const auto& v : views) context += std::uint32_t(v->contexts.size());
+    for (std::size_t k = 0; k < covers.size(); context += std::uint32_t(covers[k++]->contexts.size()))
+      maps.push_back(pictures::add_cover_map(b, graph::Input::of(b.graft_input(*covers[k]->graph, 1, 0, context, extent(*covers[k]))), description->covers[k].width, description->covers[k].height));
+    for (const rays::Scenes& s : casters) scenes.push_back(shadows::add_scenes(b, s)), scenes.back().copies = copied, scenes.back().covers = maps;
     return scenes;
   };
   // Of shares that clouds have had their part of, those before that: what else is made of them is made of those.
@@ -905,6 +917,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         const auto& of = scenes.at(std::size_t(std::ranges::find_if(sets, [&](const auto& set) { return std::ranges::contains(set, nodes[k][0]); }) - sets.begin()));
         out.opaque |= named(of.opaque) << 4 * k, out.sheer |= named(of.translucent) << 4 * k;
       }
+      for (const graph::NodeRef n : scenes.at(0).covers) out.casts.push_back(graph::Input::of(n));  // after all of them
       return out;
     };
   if (description->scene3 && !scene::space_calls(*description->scene3).empty() && preset.group(view3d::kSpace).empty())
@@ -1199,6 +1212,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
     result->contexts = {std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
                                                                      std::move(data), bounds, true)};
+    views.insert(views.end(), covers.begin(), covers.end());
     if (!views.empty()) {
       std::vector<std::shared_ptr<const loop::ResidentSet>> all{result->residents};
       for (const auto& v : views) {

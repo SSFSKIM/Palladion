@@ -643,6 +643,43 @@ TEST(Lights, InkThrowsNoShadowWhateverHoldsIt) {
   EXPECT_EQ(casts, (std::map<std::uint32_t, bool>{{3, false}, {ink + 1, false}, {lit + 1, true}, {quiet + 1, false}}));
 }
 
+/// A card in the light throws a shadow unless its author says no, and ink where he says so; of a lamp that is not for it, none.
+TEST(Lights, ACardThrowsAShadowByItsLightOrItsAuthorsWord) {
+  const auto card = [](Package& s, S::RadiometricDomain domain, S::CardShadow word) {
+    const auto g = s.group(0, S::Embedding::PlanarInWorld, domain);
+    s.pkg->composition->nodes[g]->card_shadow = word;
+    s.base(s.path(g, unit_square()), P::FillOpacity, constant({1}));
+    return g;
+  };
+  Package s;
+  stage(s);
+  std::vector<std::uint32_t> all;
+  for (const auto domain : {S::RadiometricDomain::SceneReferred, S::RadiometricDomain::Inherit})
+    for (const auto word : {S::CardShadow::ByLight, S::CardShadow::Throws, S::CardShadow::None}) all.push_back(card(s, domain, word));
+  const auto lamp = s.light();
+  light_of(s, lamp).casts = std::make_unique<S::ThingsT>();
+  light_of(s, lamp).casts->but = {all[1]};
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto bytes = frame(*b);
+  std::vector<int> casts, rows;
+  for (const S::InWorldCard* c : *root(bytes).tier1()->cards()) casts.push_back(c->casts_shadows()), rows.push_back(c->lamps());
+  EXPECT_EQ(casts, (std::vector<int>{1, 1, 0, 0, 1, 0}));
+  EXPECT_EQ(rows, (std::vector<int>{0, 1, 0, 0, 0, 0}));
+  // What lies on a card says nothing of its own.
+  Package on;
+  stage(on);
+  const auto g = card(on, S::RadiometricDomain::SceneReferred, S::CardShadow::None);
+  const auto in = on.group(g);
+  on.pkg->composition->nodes[in]->card_shadow = S::CardShadow::Throws;
+  on.base(on.path(in, unit_square()), P::FillOpacity, constant({1}));
+  const auto c = build(on);
+  ASSERT_TRUE(c);
+  const auto other = frame(*c);
+  ASSERT_EQ(root(other).tier1()->cards()->size(), 1u);
+  EXPECT_FALSE(root(other).tier1()->cards()->Get(0)->casts_shadows());
+}
+
 TEST(Lights, ALookIsInTheFrameWhereLightIsAndNowhereElse) {
   for (const S::Look look : {S::Look::Film, S::Look::Vivid, S::Look::Soft}) {
     Package s, flat, ink;

@@ -179,6 +179,8 @@ struct CutterPlace {
   float rows[3][4];  // from the draw's own space to the cutter's; one that takes nothing at the step is a half space far off
 };
 static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48 && sizeof(SurfaceLines) == 48 && sizeof(CutterShapes) == 48 && sizeof(CutterPlace) == 48);
+// In SurfaceImage::bits, of the drawing on an unseen draw (scene::Draw3::unseen): a ray that starts on its plane does not meet it.
+inline constexpr std::uint32_t kRaySheet = 1u << 30;
 // shaders/rays/let_by.slang: an image that lets light through its surface, for a kernel that asks rays.
 struct RayImage {
   SurfaceImage image;

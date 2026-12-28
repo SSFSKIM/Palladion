@@ -513,7 +513,7 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
       const std::string at = "tier1.cards[" + std::to_string(k) + "]";
       auto content = in.draws2(c.draws(), at + ".draws");
       if (!content) return nullptr;
-      out.card({.plane = in.mats(c.plane()), .domain = c.domain(), .entity = c.entity()}, std::move(*content), in.groups(c.groups()));
+      out.card({.plane = in.mats(c.plane()), .domain = c.domain(), .casts_shadows = c.casts_shadows(), .entity = c.entity()}, std::move(*content), in.groups(c.groups()));
     }
 
   {
@@ -682,6 +682,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       card->entity = c.entity;
       card->plane = mat4fs(c.plane);
       card->domain = c.domain;
+      card->casts_shadows = c.casts_shadows;
       if (!t->lamps_of.empty()) card->lamps = t->lamps_of[t->draw_count + s.tier1->cards.size()];
       if (c.content) {
         for (const Draw2& r : c.content->draws) card->draws.push_back(draw2d(r));

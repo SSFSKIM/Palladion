@@ -736,6 +736,14 @@ class Embedding(object):
     Curve3D = 3
 
 
+# Whether an in-world card throws a shadow (Node.card_shadow), by its drawing's cover. ByLight: where light shows on it
+# (its domain is SceneReferred), and ink throws none.
+class CardShadow(object):
+    ByLight = 0
+    Throws = 1
+    None_ = 2
+
+
 # What a node is to its parent (Node.part). A clip or a mask is a child of the group it acts on, a Group, a
 # FlexContainer or a GridContainer, which has one of each at most, and it is placed in the group as any child is. It
 # takes no room in a layout and counts in no box but its own, and its ZIndex orders nothing. Hidden, it does not act.
@@ -13993,8 +14001,16 @@ class Node(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(48))
         return o == 0
 
+    # Of a node that sets PlanarInWorld itself, a card; read on no other.
+    # Node
+    def CardShadow(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(50))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def NodeStart(builder):
-    builder.StartObject(23)
+    builder.StartObject(24)
 
 def NodeAddId(builder, id):
     builder.PrependUint64Slot(0, id, 0)
@@ -14076,6 +14092,9 @@ def NodeAddCutBy(builder, cutBy):
 
 def NodeStartCutByVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def NodeAddCardShadow(builder, cardShadow):
+    builder.PrependUint8Slot(23, cardShadow, 0)
 
 def NodeEnd(builder):
     return builder.EndObject()
@@ -26482,8 +26501,16 @@ class InWorldCard(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         return o == 0
 
+    # Its drawing throws a shadow (Node.card_shadow, resolved by `domain`).
+    # InWorldCard
+    def CastsShadows(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def InWorldCardStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def InWorldCardAddEntity(builder, entity):
     builder.PrependUint32Slot(0, entity, 0)
@@ -26511,6 +26538,9 @@ def InWorldCardAddGroups(builder, groups):
 
 def InWorldCardStartGroupsVector(builder, numElems):
     return builder.StartVector(20, numElems, 4)
+
+def InWorldCardAddCastsShadows(builder, castsShadows):
+    builder.PrependBoolSlot(6, castsShadows, 0)
 
 def InWorldCardEnd(builder):
     return builder.EndObject()

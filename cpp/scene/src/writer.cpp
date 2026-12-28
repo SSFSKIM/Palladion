@@ -4222,7 +4222,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     if (sky3_.empty()) light = light_->done();
     if (eval::FrameReach reach(e_, light.lamps); reach.asks()) {
       t.each_draw([&](std::uint32_t k, const Draw3& d) { reach.add(drawn_[k].node, d.domain == S::RadiometricDomain::SceneReferred, d.casts_shadows); });
-      for (std::size_t c = 0; c < t.cards.size(); ++c) reach.add(cards3_[c].node, t.cards[c].domain == S::RadiometricDomain::SceneReferred, false);
+      for (std::size_t c = 0; c < t.cards.size(); ++c) reach.add(cards3_[c].node, t.cards[c].domain == S::RadiometricDomain::SceneReferred, t.cards[c].casts_shadows);
       for (std::size_t k = 0; k < airs3_.size(); ++k)
         if (t.densities[k].lit) t.densities[k].lamps = reach.lights(airs3_[k]);
       reach.done();
@@ -4234,6 +4234,9 @@ std::shared_ptr<const Scene3> Writer::tier1() {
       if (p.stands_in >= 0 && p.casts_shadows)
         for (std::uint32_t k = 0; k < drawn_.size(); ++k)
           if (eval::is_under(e_.nodes, drawn_[k].node, p.stands_in)) t.lamps.back().stands_in.push_back(k);
+      if (p.stands_in >= 0 && p.casts_shadows)
+        for (std::uint32_t c = 0; c < cards3_.size(); ++c)
+          if (t.cards[c].casts_shadows && eval::is_under(e_.nodes, cards3_[c].node, p.stands_in)) t.lamps.back().in_cards.push_back(c);
       if (o_.shaders)
         if (const auto named = o_.shaders->lamps.find(l.node); named != o_.shaders->lamps.end()) t.lamps.back().named = named->second;
     }
@@ -4476,6 +4479,7 @@ std::optional<Card> Writer::card(const Scene& s0, std::size_t k) {
   c.entity = prep(root).entity;
   c.domain =
       prep(root).domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::DisplayReferred : prep(root).domain;
+  c.casts_shadows = prep(root).card_casts;
   return c;
 }
 

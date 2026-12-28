@@ -736,6 +736,10 @@ class Node:
     # build refuses (`EXPR_READ_CYCLE`), and one that is no number (`OWN_TIME_INVALID`).
     own_time = OwnTime(time, "the time in seconds")
 
+    # Whether what is drawn on it throws a shadow, of a node that is itself a card in the world: True, False, or None, as its
+    # light has it (package.fbs CardShadow).
+    card_shadow: bool | None = None
+
     # Whether the node and all it holds are worked out once for each frame of the film, at the frame's opening, whatever
     # time is around them (package.fbs): one thing in a frame of a film with motion blur. A frame's still is the same with
     # it, so nothing that is worked out here for a frame asks for it. It is for trackers, and for groups that hold nothing

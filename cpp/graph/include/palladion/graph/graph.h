@@ -216,6 +216,8 @@ class GraphBuilder {
   /// the same offsets: a node that stands in `g` for equal ones of several frames is added at each, where it is read. Its own
   /// further contexts follow on `context`. `extent`: the size of its frame's pictures, where that isn't this frame's.
   NodeRef graft(const Graph& g, std::uint32_t context = 0, std::array<std::uint32_t, 2> extent = {});
+  /// The same of one of its picture's inputs, in the picture's place.
+  NodeRef graft_input(const Graph& g, std::size_t port, std::size_t element, std::uint32_t context, std::array<std::uint32_t, 2> extent = {});
   /// The same of one node of `g`, the one of its own frame and first context at `place`, as a node of `frame` here: for a port that reads
   /// other frames, whose graphs those are. `params`: in place of its own. None: `g` has none there.
   std::optional<NodeRef> graft(const Graph& g, const std::string& place, std::int32_t frame, std::uint32_t context = 0,

@@ -14,6 +14,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/paint.h"
 #include "palladion/scene/compose.h"
+#include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/eval/resources.h"
 
@@ -165,6 +166,115 @@ void place_maps(PlacedViews& out, std::uint32_t width, std::uint32_t height, con
   }
   out.frame = std::move(frame);
 }
+
+/// How near the camera's eye comes to a card's sheet, at a step: in front of it or behind.
+double distance_to(const scene::Mat4& view, const scene::Mat4& plane, const std::array<double, 4>& box) {
+  using D3 = std::array<double, 3>;
+  const auto seen = [&](double x, double y, double w) {
+    D3 p{}, out{};
+    for (std::size_t r = 0; r < 3; ++r) p[r] = plane[r] * x + plane[4 + r] * y + plane[12 + r] * w;
+    for (std::size_t r = 0; r < 3; ++r) out[r] = view[r] * p[0] + view[4 + r] * p[1] + view[8 + r] * p[2] + view[12 + r] * w;
+    return out;
+  };
+  const D3 o = seen(box[0], box[1], 1), a = seen(box[2] - box[0], 0, 0), b = seen(0, box[3] - box[1], 0);
+  const auto dot = [](const D3& p, const D3& q) { return p[0] * q[0] + p[1] * q[1] + p[2] * q[2]; };
+  const double aa = dot(a, a), ab = dot(a, b), bb = dot(b, b), oa = dot(o, a), ob = dot(o, b), det = aa * bb - ab * ab;
+  const auto at = [&](double s, double t) { return std::sqrt(std::max(0., dot(o, o) + 2 * (s * oa + t * ob + s * t * ab) + s * s * aa + t * t * bb)); };
+  const auto held = [](double v) { return v > 0 ? std::min(v, 1.) : 0.; };  // which also takes 0 / 0
+  double least = INFINITY;
+  for (const double e : {0., 1.}) least = std::min({least, at(e, held(-(ob + e * ab) / bb)), at(held(-(oa + e * ab) / aa), e)});
+  if (const double s = (ab * ob - bb * oa) / det, t = (ab * oa - aa * ob) / det; s > 0 && s < 1 && t > 0 && t < 1) least = std::min(least, at(s, t));
+  return least;
+}
+
+/// Puts an unseen sheet with the map of its drawing in the place of every card that throws a shadow, where a lamp's light can be missed.
+void place_covers(PlacedViews& out, std::uint32_t width, std::uint32_t height, const OnSurfaces& on) {
+  const std::shared_ptr<const scene::FrameDescription> own = out.frame;
+  if (!on.box || !own->scene3) return;
+  const scene::Scene3& s = *own->scene3;
+  const auto lit = [](const scene::Card& c) { return c.domain == schema::RadiometricDomain::SceneReferred; };
+  if (std::ranges::none_of(s.lamps, &scene::Lamp::casts_shadows) || (std::ranges::none_of(s.runs, [](const auto& p) { return p.run->lit; }) && std::ranges::none_of(s.cards, lit))) return;
+  const scene::CameraStep& eye = own->view->steps[own->view->steps.size() / 2];
+  constexpr std::uint32_t kMargin = 2;  // clear pixels round the drawing
+  scene::BlockArray<scene::Draw3> sheets;
+  std::vector<std::uint32_t> of;  // the card of each
+  auto frame = std::make_shared<scene::FrameDescription>(*own);
+  for (std::uint32_t k = 0; k < s.cards.size(); ++k) {
+    const scene::Card& card = s.cards[k];
+    if (!card.casts_shadows || card.layer || card.content->draws.empty() || card.plane.empty()) continue;
+    const auto box = on.box({card.content->draws, card.content->groups, card.content->hash});
+    if (!box) continue;
+    const double w = (*box)[2] - (*box)[0], h = (*box)[3] - (*box)[1], longer = std::max(w, h);
+    const scene::Mat4& there = card.plane[card.plane.size() / 2];
+    const auto length = [&](std::size_t column) { return std::hypot(double(there[column]), double(there[column + 1]), double(there[column + 2])); };
+    const double metres = std::max(length(0), length(4));
+    if (!(longer > 0) || !(metres > 0) || !std::isfinite(longer * metres)) continue;
+    // Twice the pixels that a unit of it is seen at, in steps of a square root of two: however it is turned, and as if the camera looked its
+    // way, as its shadow is seen where it is not.
+    const double a_metre = height / (eye.projection == schema::Projection::Orthographic ? double(eye.ortho_height)
+                                                                                      : 2 * std::tan(double(eye.vertical_fov) / 2) * std::max({distance_to(eye.view_from_world, there, *box), double(eye.near), 1e-6}));
+    double unit = std::exp2(std::ceil(2 * std::log2(2 * metres * a_metre) - 1e-3) / 2);
+    unit = std::max(std::min({unit, 2. * width / w, 2. * height / h}), 512 / longer);
+    unit = std::min(unit, (16384. - 2 * kMargin) / longer);
+    const std::uint32_t across = std::uint32_t(std::ceil(w * unit)) + 2 * kMargin, down = std::uint32_t(std::ceil(h * unit)) + 2 * kMargin;
+    const double wide = across / unit, high = down / unit, x0 = .5 * ((*box)[0] + (*box)[2] - wide), y0 = .5 * ((*box)[1] + (*box)[3] - high);
+
+    scene::DescriptionBuilder b;
+    scene::View view;
+    view.frame_size = {float(wide), float(high)}, view.middle = {float(x0 + .5 * wide), float(y0 + .5 * high)};
+    b.view(std::move(view));
+    b.overlay_step(card.content->draws, std::nullopt, std::nullopt, card.content->groups);
+    b.pin(own);  // its outlines may lie in what that holds
+    auto use = std::make_shared<scene::ViewUse>();
+    use->frame = b.finish(), use->size = {float(wide), float(high)}, use->width = across, use->height = down;
+    if (std::ranges::find(frame->covers, use->frame->digest, &scene::ViewMap::image) == frame->covers.end()) {
+      frame->covers.push_back({use->frame->digest, false, across, down, use});
+      out.covers.push_back({use->frame, across, down});
+    }
+
+    scene::Draw3& d = sheets.emplace_back();
+    d.mesh = scene::unit_sheet();
+    for (const scene::Mat4& m : card.plane) {
+      scene::Pose& p = d.model.emplace_back();
+      const double by[3] = {wide, high, std::sqrt(wide * high)};
+      for (std::size_t r = 0; r < 3; ++r) {
+        for (std::size_t c = 0; c < 3; ++c) p.turn[4 * c + r] = float(m[4 * c + r] * by[c]);
+        p.at[r] = s.origin[r] + m[12 + r] + m[r] * x0 + m[4 + r] * y0;
+      }
+      p.turn[15] = 1;
+    }
+    d.pivot = {float(-x0 / wide), float(-y0 / high), 0};
+    d.material.base_color = {1, 1, 1, 1};
+    d.maps = {{.kind = schema::SurfaceMapKind::Color, .image = use->frame->digest, .to_image = {1, 0, 0, 1, 0, 0}, .alpha = true, .view = use}};
+    d.translucent = d.double_sided = d.casts_shadows = d.unseen = true;
+    d.domain = schema::RadiometricDomain::SceneReferred;
+    d.entity = card.entity;
+    of.push_back(k);
+  }
+  if (of.empty()) return;
+  const auto run = scene::make_run3(std::move(sheets));
+  auto all = std::make_shared<scene::Scene3>(s);
+  const std::uint32_t first = s.draw_count;
+  all->add(run);
+  if (!s.lamps_of.empty()) {  // the lamps have to do with a sheet as with its card
+    std::vector<std::uint16_t> rows;
+    for (const std::uint32_t k : of) rows.push_back(s.lamps_of[first + k]);
+    all->lamps_of.insert(all->lamps_of.begin() + first, rows.begin(), rows.end());
+  }
+  for (scene::Lamp& l : all->lamps)
+    for (std::uint32_t n = 0; n < of.size(); ++n)
+      if (std::ranges::binary_search(l.in_cards, of[n])) l.stands_in.push_back(first + n);
+  all->hash = scene::Encoder("palladion.source.covers.v1").hash(s.hash).hash(run->hash).done();
+  frame->scene3 = std::move(all);
+  if (own->around) {  // which takes none of its light away for them
+    auto around = std::make_shared<scene::Around>(*own->around);
+    around->still.insert(around->still.end(), of.size(), 1);
+    around->hash = scene::Encoder("palladion.source.covers.around.v1").hash(around->hash).u32(std::uint32_t(of.size())).done();
+    frame->around = std::move(around);
+  }
+  scene::seal(*frame);
+  out.frame = std::move(frame);
+}
 }  // namespace
 
 // A drawing among which views may be shown, and by step of the shutter how it lies on the frame's pixels.
@@ -189,7 +299,7 @@ std::vector<Drawing> drawings_of(const scene::FrameDescription& d, float unit, s
 }
 
 static PlacedViews place_on_screen(std::shared_ptr<const scene::FrameDescription> frame, std::uint32_t width, std::uint32_t height) {
-  PlacedViews out{std::move(frame), {}, {}};
+  PlacedViews out{std::move(frame), {}, {}, {}};
   const scene::FrameDescription& d = *out.frame;
   const float unit = float(width) / d.view->frame_size[0];
   std::vector<Drawing> drawings = drawings_of(d, unit, width, height);
@@ -321,6 +431,7 @@ static PlacedViews place_on_screen(std::shared_ptr<const scene::FrameDescription
 PlacedViews place_views(std::shared_ptr<const scene::FrameDescription> frame, std::uint32_t width, std::uint32_t height, const OnSurfaces& on) {
   PlacedViews out = place_on_screen(std::move(frame), width, height);
   place_maps(out, width, height, on);
+  place_covers(out, width, height, on);
   return out;
 }
 

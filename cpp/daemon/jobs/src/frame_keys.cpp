@@ -448,8 +448,12 @@ std::string lamp_that_casts(const schema::ScenePackage& package) {
     return n->domain() == schema::RadiometricDomain::DisplayReferred;
   };
   bool surface = false, caster = false;
-  for (std::uint32_t i = 0; nodes && i < nodes->size() && !caster; ++i)
-    if (const auto* s = nodes->Get(i)->kind_as_Surface(); s && !ink(*nodes->Get(i))) surface = true, caster = s->casts_shadows();
+  for (std::uint32_t i = 0; nodes && i < nodes->size() && !(surface && caster); ++i)
+    if (const schema::Node& n = *nodes->Get(i); const auto* s = n.kind_as_Surface()) {
+      if (!ink(n)) surface = true, caster = caster || s->casts_shadows();
+    } else if (n.embedding() == schema::Embedding::PlanarInWorld) {  // a card
+      surface = surface || !ink(n), caster = caster || (n.card_shadow() == schema::CardShadow::ByLight ? !ink(n) : n.card_shadow() == schema::CardShadow::Throws);
+    }
   if (!surface) return {};
   bool fill = false;
   for (const schema::Node* n : *nodes)

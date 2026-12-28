@@ -201,7 +201,7 @@ struct DrawList {
   static std::vector<Surface> surfaces_of(const scene::Scene3&, std::uint32_t steps3d);  // as of()
 
  private:
-  enum class Part : std::uint8_t { Opaque, Fading, FadingFilm, GlassFilm, Glass, Others, OtherFilm };
+  enum class Part : std::uint8_t { Opaque, Fading, FadingFilm, GlassFilm, Glass, Others, OtherFilm, Unseen };  // the last in no view
   Part part(const scene::Draw3&) const;
   std::vector<Part> parts_;  // per draw
   std::vector<std::uint32_t> rows_;  // likewise: rows_of; empty where nothing is copied
