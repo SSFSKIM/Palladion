@@ -89,7 +89,7 @@ class DrawnHands(Hands):
         over = tuple(over.values()) if isinstance(over, Mapping) else (over,) if isinstance(over, Mobject) else tuple(over)
         if odd := next((h for h in over if not isinstance(h, Mobject)), None):
             raise TypeError(f"hand: over= names the parts of its drawings that lie over what it holds, not {odd!r}")
-        way = next((p for p in (parts.get(k) for k in PARTS) if p is not None and p != (0.0, 0.0)), None)  # a palm on the joint itself has none
+        way = next((p for p in (parts.get(k) for k in PARTS) if p is not None and math.hypot(*p) > 1e-6), None)  # a palm on the joint itself has none
         it._grips[name] = Grip(parts, way, over, holds, drawn, curls)
         it._controls.parts_of[name] = tuple(parts)
         it._unsettled = True
@@ -343,6 +343,8 @@ class DrawnHands(Hands):
                     has = has + self._says(name, "on", on) * (self._says(name, "has", on) - self._says(name, "has"))
                 free = (1.0 - level[1]) * (1.0 - (has if isinstance(has, float) else self._as_taken(name, 4, has)))
             out["part"] = free * part[0], free * part[1]
+        if (name, "bent") in self._said:
+            out["bent"] = tuple(self._says(name, k) for k in ("bent up", "bent on", "bent long", "bent"))
         return out
 
     def _limb_at(self, hand: str, still=False) -> tuple:

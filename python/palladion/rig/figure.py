@@ -35,6 +35,7 @@ from .breath import Breathes
 from .chain import Chain
 from .contact import at_first, capsules
 from .drawn import Drawings
+from .elbows import Elbows
 from .gaze import GAZE
 from .hands import DrawnHands
 from .hang import LOW, RISE, SHIN, THICK, Falling, Hang, Hem, Legs as Beneath, Threads
@@ -73,7 +74,7 @@ HINGES, NEAR = ("elbow", "knee"), .3
 HANGS, PRESSED = .45, 2.5
 
 
-class Rig(DrawnHands, Breathes, InPicture, Stages, Sees):
+class Rig(Elbows, DrawnHands, Breathes, InPicture, Stages, Sees):
     """A figure with joints. `joints`: a place for each name, in the picture. `chains`: each a name and the joints along it, every
     joint hanging from the one before: `{"arm": "chest shoulder elbow hand"}`. `sides`: the chains there are two of; the figure
     faces us, a joint typed at positive x is its left one, and the right one is its mirror picture. `profile="right"`: it is
@@ -1293,7 +1294,7 @@ class Rig(DrawnHands, Breathes, InPicture, Stages, Sees):
 
     def _side_said(self, end: str):
         """The side the elbow or the knee goes to, `Reach.bend`: what somebody has said, by how much it holds, over its own."""
-        own, got = self._side(end), self._bends.get(self._elbow(end))
+        own, got = self._kept_side(end, self._side(end)), self._bends.get(self._elbow(end))
         if got is None:
             return own
         said, to = (t.node.read("value", 0) for t in got)
@@ -1518,7 +1519,7 @@ def _both(walks: Reach, own: Reach) -> Reach:
     return Reach(walks.end, tuple(mix(a, b) for a, b in zip(walks.to, own.to)), weight=much,
                  bend=side if callable(side) or side is None else walks.bend if own.bend is None else mix(walks.bend, own.bend), soft=mix(walks.soft, own.soft),
                  turn=None if walks.turn is None else mix(walks.turn, own.turn) if isinstance(own.turn, X.Expr) or own.turn else walks.turn * (1 - share), cut=walks.cut,
-                 eases=None if walks.eases is None else (walks.eases[0], walks.eases[1] * (1 - share)), part=own.part or walks.part, level=own.level or walks.level)
+                 eases=None if walks.eases is None else (walks.eases[0], walks.eases[1] * (1 - share)), part=own.part or walks.part, level=own.level or walks.level, bent=own.bent or walks.bent)
 
 
 __all__ = ["Rig", "Limb", "Joint", "Mark"]

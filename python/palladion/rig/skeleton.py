@@ -64,7 +64,8 @@ class Reach:
     bones that keep their length would have its middle joint shoot out; its bones are up to a third of the width shorter meanwhile.
 
     `part`: what of the end goes to `to`, as it was drawn against the joint, a palm. `level`, (an angle, an amount): what the end's own turn is told
-    against, by so much this angle and else its bone."""
+    against, by so much this angle and else its bone. `bent`, (an angle, an angle, a length, an amount): by so much its two bones are turned so far from their rest, wherever `to` is,
+    and the second is so long, of what it is."""
 
     end: str
     to: Sequence
@@ -77,6 +78,7 @@ class Reach:
     eases: tuple | None = None
     part: tuple | None = None
     level: tuple | None = None
+    bent: tuple | None = None
 
 
 def hanging(out: float) -> Callable:
@@ -376,6 +378,10 @@ class Skeleton:
             for e in first.get(j, ()):
                 r, q = by_end[e], self.parent[e]
                 (to_q, k_q), (to_e, k_e) = self._two(r, place, base, stretch, m, angle(e, turn))
+                if r.bent is not None:
+                    up, on, long, much = r.bent
+                    to_q, to_e = to_q + much * _wrap(up - to_q, m), to_e + much * _wrap(on - to_e, m)
+                    k_q, k_e = k_q + much * (stretch.get(q, 1.0) - k_q), k_e + much * (long * stretch.get(e, 1.0) - k_e)
                 if kids[j] == [q]:  # the limb is all that hangs from it, and turns with it
                     total = over(total, to_q - angle(q, swing), r.weight)
                 else:

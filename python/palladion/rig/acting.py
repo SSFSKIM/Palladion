@@ -342,9 +342,26 @@ class Act(Animation):
         self._off = {c: v - self._start.get(c, 0.0) for c, v in at.items() if abs(v - self._start.get(c, 0.0)) > 1e-12}
         self._take({c for c in self._stay if c in self._off})
         self.__dict__["_known"] = True
+        self._settles_elbows()
         from .misses import misses
 
         self.__dict__["_short"] = misses(self)
+
+    def _settles_elbows(self) -> None:
+        """How its elbows go, where the hands' ways alone have them go badly (`elbows`)."""
+        from .elbows import SAYS, sides
+
+        for c in [c for c in self._going if c[1] in SAYS]:
+            del self._going[c]
+        if ways := sides(self):
+            said = self._rig._all_said()
+            self._start._says.update({c: float(now([current_value(said[c])], "an act")[0]) if c in said else 0.0 for c in ways})
+            self._gets(ways)
+            self._moves()
+
+    def _gets(self, ways: dict) -> None:
+        self._going.update(ways)
+        self.__dict__.update(_ways={**self._ways, **ways}, _table=None)
 
     def _has_played(self) -> None:
         """The script has come past the play that the act is in: a hand that stopped short as all else was before is said to if it does as all is now."""
@@ -405,7 +422,11 @@ class Act(Animation):
         if self._known and "when" in self._how and self._by_hands() and len(was) == len(poses) and max(abs(a - b) for a, b in zip(was, poses)) < 1e-3:
             self.__dict__["_poses"] = was  # what stood round it as it took things is known no more, and it was right about when
         else:
+            from .elbows import timed
+
+            elbows = timed(self._going, sorted(was), sorted(poses))
             self._work_out(self._start)
+            self._gets(elbows)
         lasts = (ends - begins) / second  # a whole number of frames
         self.__dict__.update({"seconds": lasts, "_given": lasts})
 

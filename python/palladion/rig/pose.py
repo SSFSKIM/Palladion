@@ -132,6 +132,11 @@ class Controls:
                 for part in self.pairs[name]:
                     out.update(self._drawing(part, v, number))
                 continue
+            if isinstance(v, str) and name in self.skeleton.rest and name not in self.drawings and (hand := self._hand_on(name)) is not None:
+                from .elbows import way_of
+
+                out[hand, "elbow"] = way_of(self.skeleton, hand, v)
+                continue
             if name in self.skeleton.rest and isinstance(v, _Mapping) and "joins" in v:
                 from .clasp import joined
 
@@ -203,6 +208,12 @@ class Controls:
             if "stretch" in v:
                 out.update({(j, "stretch"): number(name, v["stretch"]) for j in bones})
         return out
+
+    def _hand_on(self, name: str) -> str | None:
+        """The hand or the foot that a limb goes on to from its elbow or its knee."""
+        s, limbs = self.skeleton, self.skeleton.limbs()
+        is_second = name in limbs and s.parent[name] in limbs and s.parent[s.parent[name]] not in limbs
+        return next((j for j, up in s.parent.items() if up == name), None) if is_second else None
 
     def _held(self, name: str, says: Mapping) -> dict:
         """What a pose says of how a hand is held and of what it holds."""
@@ -463,9 +474,9 @@ class Pose(_Mapping):
             if isinstance(what, tuple) and (is_place(what) or name == gaze.GAZE) and isinstance(what[1], str):
                 what = what[0], swapped(what[1], "turn")
             other_way = what == "x" and (to == name or name in self.of.marks) or what[0] == "by x" or to == name and what in ("turn", "swing") or what[0] == "number" and what[1] in ("turn", "tilt", "look x")
-            if what in ("way", "aims") and not self.of.skeleton.profile:
+            if what in ("way", "aims", "elbow") and not self.of.skeleton.profile:
                 v = math.pi - v
-            out[to, what] = -v if what == "twist" or other_way and not self.of.skeleton.profile else v
+            out[to, what] = -v if what == "twist" or what == "side" and not self.of.skeleton.profile or other_way and not self.of.skeleton.profile else v
         return Pose(out, self.of, self.figure)
 
     def __repr__(self) -> str:
