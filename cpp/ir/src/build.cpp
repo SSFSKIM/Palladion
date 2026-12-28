@@ -146,6 +146,23 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
+    // How far a simulation is worked out the build finds in the store (cpp/daemon/jobs/src/bakes.h): the wire has the start alone.
+    if (const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr)
+      for (std::uint32_t i = 0; i < nodes->size(); ++i) {
+        const schema::Bake* b = nodes->Get(i)->kind_as_Bake();
+        if (!b) continue;
+        bool more = b->run() || b->done();
+        for (std::uint32_t k = 0; b->gives() && k < b->gives()->size(); ++k) {
+          const schema::Node* to = b->gives()->Get(k) < nodes->size() ? nodes->Get(b->gives()->Get(k)) : nullptr;
+          const schema::SampledMesh* mesh = to && to->kind_as_Surface() ? to->kind_as_Surface()->source_as_SampledMesh() : nullptr;
+          const schema::GasOf* gas = to && to->kind_as_Density() ? to->kind_as_Density()->gas() : nullptr;
+          more = more || (mesh && count(mesh->samples()) > 1) || (gas && count(gas->samples()) > 1);
+        }
+        if (more) {
+          invalid(diagnostics, "node " + std::to_string(i) + ": the wire has a simulation worked out, which only the build puts in (FD4)");
+          return std::nullopt;
+        }
+      }
     // A glyph's item is bound by the build (C3 AD9): the wire leaves it unbound.
     if (const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr)
       for (std::uint32_t i = 0; i < nodes->size(); ++i)
@@ -678,18 +695,18 @@ bool in_3d(const schema::ScenePackage& package) {
 /// How a 3D scene goes from frame to frame (watch.h), on the package with every other bake: writes `baked.jumps`. And what its surfaces
 /// send on of its light (sent_light.h): writes `baked.sent_light`.
 bool frames_and_light(PackageBuild& build, Diagnostics& diagnostics, const LightOptions& options) {
-  const bool measured = eval::wants_sent_light(build.view());
+  const bool measured = options.answers ? eval::may_want_sent_light(build.view()) : eval::wants_sent_light(build.view());
   if (!measured && !in_3d(build.view())) return true;
   const auto so_far = build.closed_so_far(diagnostics);
   if (!so_far) return false;
   std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
   if (!package) return false;
   package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  const eval::SceneWatch watch = eval::watch_scene(*package, options.threads, options.says);
-  if (!watch.jumps.empty()) baked(build).jumps = watch.jumps;
-  if (!measured) return true;
-  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = options.kept, .threads = options.threads, .watch = &watch, .blobs = options.blobs, .says = options.says});
+  // Where no light is measured a build goes over the frames by the camera and the lights alone: at every edit its author waits for it.
+  if (!measured) return baked(build).jumps = eval::watch_scene(*package, options.threads, options.answers, options.says, nullptr, true).jumps, true;
+  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = options.kept, .threads = options.threads, .answers = options.answers, .blobs = options.blobs, .says = options.says});
   if (!sent) return false;
+  baked(build).jumps = sent->jumps;
   if (eval::sends_nothing(*package->package(), *sent)) return true;
   auto out = std::make_unique<schema::SentLightT>();
   for (const auto& p : sent->places) out->places.push_back(schema::Vec3(p[0], p[1], p[2]));

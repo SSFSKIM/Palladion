@@ -155,7 +155,7 @@ def test_a_run_whose_reader_goes_away_still_ends(remote, tmp_path):
                           "--run-dir", str(tmp_path / "run")], cwd=checkout, env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     try:
-        assert p.stdout.readline().startswith(b"gate: run ")
+        assert any(x.startswith(b"gate: run ") for x in iter(p.stdout.readline, b""))  # on GitHub its line on memory may be first
         p.stdout.close()  # before any node reports
         assert p.wait(timeout=120) == 1  # a failure, never a pass or a loss
         summary = json.loads((tmp_path / "run/summary.json").read_text())  # and the run still recorded itself
