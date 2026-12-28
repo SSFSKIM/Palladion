@@ -442,15 +442,15 @@ float edgeEach(CastLamp l, float hit, float far) {
 float edgeSize(CastLamp l, float far) { return l.kind == kCastBall ? max(l.halfU, 1e-5 * far) : max(l.halfU, l.halfV); }
 float edgeOf(CastLamp l, float hit, float far) { return edgeSize(l, far) * edgeEach(l, hit, far); }
 
-#ifdef MANY
 // Edges' widths are put together by the mean of this: a lamp on a post is partly hidden by it for all the ground, an edge metres
 // wide, and where a narrow one crosses that the filter must not reach over it.
-static const float kNarrow = 4.0;
-float narrowness(float width) { return pow(width, -kNarrow); }
-float3 narrowness(float3 width) { return pow(width, -kNarrow); }
-float widthBy(float narrow, float met) { return pow(narrow / met, -1.0 / kNarrow); }
-float3 widthBy(float3 narrow, float3 met) { return pow(narrow / met, -1.0 / kNarrow); }
-#endif
+static const float kJoins = 4.0;
+float narrowness(float width) { return pow(width, -kJoins); }
+float3 narrowness(float3 width) { return pow(width, -kJoins); }
+float widthBy(float narrow, float met) { return pow(narrow / met, -1.0 / kJoins); }
+float3 widthBy(float3 narrow, float3 met) { return pow(narrow / met, -1.0 / kJoins); }
+float3 joined(float3 width) { return select(width > 0.0, narrowness(max(width, 1e-9)), float3(0.0)); }  // of lamps with an edge
+float3 widthOver(float3 narrow, float3 met) { return select(met > 0.0, widthBy(max(narrow, 1e-30), max(met, 1.0)), float3(0.0)); }
 
 // What a surface's rays to a lamp have found.
 struct Asked {
@@ -522,7 +522,7 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
         o.keen += narrowness(each * seen);
         o.width += narrowness(each * lerp(size, seen, parts.y / max(weight, 1e-30)));
 #else
-        o.width += edgeOf(l, hit, far);
+        o.width += narrowness(edgeOf(l, hit, far));
 #endif
         o.met += 1.0;
     }

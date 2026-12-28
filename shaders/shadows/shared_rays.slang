@@ -269,7 +269,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
                     // there would cost a quarter more rays of their own.
                     if (o.sent <= 0.0) continue;
                     light[j] = o.arrived / o.sent;
-                    width[j] = o.width;
+                    width[j] = o.met > 0.0 ? widthBy(o.width, o.met) : 0.0;
                     if ((mine >> j & 1u) != 0u) low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
                 }
             }
@@ -308,7 +308,7 @@ void csThrough(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at 
                 Asked o = {};
                 ask<Asks::Glass>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, k0), o, light[j] > 0.0);
                 if (o.sent <= 0.0) continue;
-                if (o.width > 0.0) light[j] = o.arrived / o.sent, width[j] = o.width;
+                if (o.met > 0.0) light[j] = o.arrived / o.sent, width[j] = widthBy(o.width, o.met);
                 if ((mine >> j & 1u) != 0u) low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
             }
             keepLight(p, s.index, packLight(light));
@@ -509,7 +509,7 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
                     float far, weight;
                     const CastLamp l = lampAt(f, j, a);
                     towards(l, then.start(a.pixel), a.lamp, then.normal * sideTo(l, then), far, weight);
-                    if (weight > 0.0) o.arrived = weight * (behind ? (light0[j] > 0.0 ? 1.0 : 0.0) : light0[j]), o.sent = weight, o.width = width0[j], o.met = width0[j] > 0.0 ? 1.0 : 0.0;
+                    if (weight > 0.0) o.arrived = weight * (behind ? (light0[j] > 0.0 ? 1.0 : 0.0) : light0[j]), o.sent = weight, o.width = width0[j] > 0.0 ? narrowness(width0[j]) : 0.0, o.met = width0[j] > 0.0 ? 1.0 : 0.0;
                     if (weight > 0.0 && (light0[j] <= 0.0 || light0[j] >= .999)) marks |= (light0[j] > 0.0 ? 17u : 1u) << (8u * j);
                 }
 #ifdef GLASS
@@ -536,13 +536,13 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
                     if (sent > 0.0 && (arrived <= 0.0 || arrived >= .999 * sent)) marks |= (arrived > 0.0 ? 17u : 1u) << (8u * j + t);
                 }
                 if (o.sent > 0.0) light[j] = o.arrived / o.sent * lets[j], weight[j] = o.sent / float(rays);
-                if (o.met > 0.0) width[j] = o.width / o.met;
+                if (o.met > 0.0) width[j] = widthBy(o.width, o.met);
             }
             keepLight(p, s.index, packLight(light));
             keepWord(p, s.index, packWidth(weight) | kWeighs);
             if (k == 0u) g.spare[marksAt(id)] = some ? 0u : marks;
             low = min(low, light), high = max(high, light);
-            widths += width, met += select(width > 0.0, float3(1.0), float3(0.0));
+            widths += joined(width), met += select(width > 0.0, float3(1.0), float3(0.0));
         }
     }
     groupLow[at] = low, groupHigh[at] = high, groupWidth[at] = widths, groupMet[at] = met;
@@ -553,7 +553,7 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
     widths = 0.0, met = 0.0;
     for (uint q = 0; q < 16; ++q) widths += groupWidth[inQuarter(quarter, q)], met += groupMet[inQuarter(quarter, q)];
     const uint2 b = tile * 2u + quarter;
-    if (all(b < blocks())) setEdge(int2(b), select(high - low > 2e-3, max(widths / max(met, 1.0), 1e-6), float3(0.0)));
+    if (all(b < blocks())) setEdge(int2(b), select(high - low > 2e-3, max(widthOver(widths, met), 1e-6), float3(0.0)));
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -577,7 +577,7 @@ void csEdges(uint3 id : SV_DispatchThreadID) {
             const float3 v = edgeAt(clamp(b + int2(x, y), 0, last));
             if (all(uint2(int2(x, y)) < 2u)) differs = differs || v > 0.0;
             if (any(v > 0.0)) {
-                sum += v, met += select(v > 0.0, float3(1.0), float3(0.0));
+                sum += joined(v), met += select(v > 0.0, float3(1.0), float3(0.0));
                 near = true;
                 if (y >= -1 && y <= 2) here = true;
             }
@@ -603,20 +603,20 @@ void csEdges(uint3 id : SV_DispatchThreadID) {
                         if (any(q < 0) || any(q > last)) continue;
                         const float3 v = select(none, edgeAt(q), float3(0.0));
                         const float3 is = select(v > 0.0, float3(1.0), float3(0.0));
-                        off += v, offMet += is, least = min(least, select(v > 0.0, float3(float(d)), float3(1e9)));
+                        off += joined(v), offMet += is, least = min(least, select(v > 0.0, float3(float(d)), float3(1e9)));
                     }
             if (near || any(offMet > 0.0)) {
                 planeOf(uint2(p), key, side, part);
                 const float3 scale = min(part[0] / side.x, part[1] / side.y);
-                const float3 width = off / max(offMet, 1.0);
+                const float3 width = widthOver(off, offMet);
                 const bool3 far = none && offMet > 0.0 && width * scale >= least * kFarWidth;
                 sum = select(far, off, sum), met = select(far, offMet, met);
-                pixels = sum / max(met, 1.0) * scale;
+                pixels = widthOver(sum, met) * scale;
                 if (any(pixels >= kFarWidth)) near = here = true;
             }
         }
     }
-    const float3 widths = sum / max(met, 1.0);
+    const float3 widths = widthOver(sum, met);
     const uint apart = near ? claims(id.xy, pixels, !differs) : 0u;
     if (here) list(kEdge, id.xy, apart);
     if (near) list(kNear, id.xy, apart);
