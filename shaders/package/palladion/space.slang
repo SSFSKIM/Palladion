@@ -215,7 +215,7 @@ public Along alongOf<T : IAlongRay>(T.Params p, Ray ray, uint seed, bool asked, 
 // has told of its steps; what T made of its result since then goes for each of them alike. What is a formula is asked again for
 // halves of the ray, where the most of it is.
 // `light`: what its light is multiplied by, `turns`: whether that is light in the scene, `cover`: how much of it there is. False: nothing is there, and nothing written.
-static const uint kPieces = 8u, kEndAsks = 6u;
+static const uint kPieces = 8u;
 struct Piece { float to; Along is; };
 public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light, bool turns, float cover, float least, float per, uint* record, out float4 end) {
     end = float4(0.0);
@@ -230,60 +230,49 @@ public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light
         end = gWalk.end(range, record);
         return true;
     }
-    // The asking of its parts, all in one loop: each place where a kernel calls the author's code is a copy of that code, which the
-    // compiler takes its time for, and here there were eight. First where to stop: a ray without an end stops for this where nearly all of
-    // it has been met, in a power of two. Then halves, two askings each.
+    // Each place where a kernel calls the author's code is a copy of that code, which the compiler and the driver take their time for: so
+    // both searches here are loops round one call each. (One loop for both would keep the pieces while the end is looked for, and spill.)
+    // One without an end stops for this where nearly all of it has been met, in a power of two.
     float stop = ray.far;
-    int few = -11, enough = 30;
-    const bool endless = stop > 1e29;
-    Piece piece[kPieces];
-    [ForceUnroll] for (uint k = 0u; k < kPieces; ++k) piece[k].to = stop, piece[k].is = whole;
-    uint which = 0u;
-    float low = 0.0, middle = 0.0, high = 0.0;
-    [loop] for (uint ask = 0u; ask < kEndAsks + 2u * (kPieces - 1u); ++ask) {
-        const bool ends = ask < kEndAsks, front = ((ask - kEndAsks) & 1u) == 0u;
-        const uint many = 1u + (ask - kEndAsks) / 2u;
-        const int at = (few + enough) / 2;
-        float from = ray.near, to = 0.0;
-        if (ends) {
-            if (!endless || enough - few < 2) continue;
-            to = exp2(float(at));
-        } else if (front) {
-            if (many == 1u && endless) {
-                stop = exp2(float(enough));
-                [ForceUnroll] for (uint k = 0u; k < kPieces; ++k) piece[k].to = stop;
-            }
-            // The one with the most in it that is seen, light and cover each as a share of all.
-            const float sum = max(whole.light.r + whole.light.g + whole.light.b, 1e-30);
-            float most = -1.0, before = ray.near, seen = 1.0;
-            [ForceUnroll] for (uint k = 0u; k < kPieces; ++k) {
-                const Along a = piece[k].is;
-                const float share = seen * max((a.light.r + a.light.g + a.light.b) / sum, 1.0 - coverOf(a.through));
-                if (k < many) seen *= coverOf(a.through);
-                const bool wide = k < many && piece[k].to - before > 1e-4 * max(abs(before), 1e-6);
-                if (wide && share > most) most = share, which = k, low = before, high = piece[k].to;
-                before = piece[k].to;
-            }
-            if (most <= 0.0) break;
-            middle = 0.5 * (low + high);
-            from = low, to = middle;
-        } else {
-            from = middle, to = high;
-        }
-        const Along part = T.eval(p, ray.within(from, to), seed);
-        if (ends) {
+    if (stop > 1e29) {
+        int few = -11, enough = 30;
+        [loop] for (uint k = 0u; k < 6u && enough - few >= 2; ++k) {
+            const int at = (few + enough) / 2;
+            const Along part = T.eval(p, ray.within(ray.near, exp2(float(at))), seed);
             const bool most = coverOf(part.through) - coverOf(whole.through) < 0.002 && dot(part.light, float3(1.0)) >= 0.998 * dot(whole.light, float3(1.0));
             if (most) enough = at;
             else few = at;
-        } else if (front) {
-            [ForceUnroll] for (uint k = kPieces - 1u; k > 0u; --k)
-                if (k > which) piece[k] = piece[k - 1u];
-            [ForceUnroll] for (uint k = 0u; k < kPieces; ++k)
-                if (k == which) piece[k].to = middle, piece[k].is = part;
-        } else {
-            [ForceUnroll] for (uint k = 1u; k < kPieces; ++k)
-                if (k == which + 1u) piece[k].is = part;
         }
+        stop = exp2(float(enough));
+    }
+    Piece piece[kPieces];
+    [ForceUnroll] for (uint k = 0u; k < kPieces; ++k) piece[k].to = stop, piece[k].is = whole;
+    [loop] for (uint many = 1u; many < kPieces; ++many) {
+        // The one with the most in it that is seen, light and cover each as a share of all.
+        const float sum = max(whole.light.r + whole.light.g + whole.light.b, 1e-30);
+        float most = -1.0, before = ray.near, low = ray.near, high = stop, seen = 1.0;
+        uint which = 0u;
+        [ForceUnroll] for (uint k = 0u; k < kPieces; ++k) {
+            const Along a = piece[k].is;
+            const float share = seen * max((a.light.r + a.light.g + a.light.b) / sum, 1.0 - coverOf(a.through));
+            if (k < many) seen *= coverOf(a.through);
+            const bool wide = k < many && piece[k].to - before > 1e-4 * max(abs(before), 1e-6);
+            if (wide && share > most) most = share, which = k, low = before, high = piece[k].to;
+            before = piece[k].to;
+        }
+        if (most <= 0.0) break;
+        const float middle = 0.5 * (low + high);
+        Along front = Along(), back = front;
+        [loop] for (uint half = 0u; half < 2u; ++half) {
+            front = back;
+            back = T.eval(p, half == 0u ? ray.within(low, middle) : ray.within(middle, high), seed);
+        }
+        [ForceUnroll] for (uint k = kPieces - 1u; k > 0u; --k)
+            if (k > which) piece[k] = piece[k - 1u];
+        [ForceUnroll] for (uint k = 0u; k < kPieces; ++k)
+            if (k == which) piece[k].to = middle, piece[k].is = front;
+        [ForceUnroll] for (uint k = 1u; k < kPieces; ++k)
+            if (k == which + 1u) piece[k].is = back;
     }
     BodyWalk<10> walk;
     walk.begin(ray.near * ray.unit);
