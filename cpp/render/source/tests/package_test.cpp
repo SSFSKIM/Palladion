@@ -1349,6 +1349,30 @@ TEST(PackageShutter, DenseSurfaceBesideCopies) {
   }
 }
 
+// A copied child's own transform can vanish even though both the row and its parent are present.
+TEST(PackageShutter, AChildOfACopyThatDisappearsNeedsAllTheSteps) {
+  eval::test::Rows p;
+  p.camera();
+  const auto table = p.table(2);
+  p.constants(table, "at", eval::test::Kind::Place, 3, {0, 0, 0, 1, 0, 0});
+  schema::CopiesT c;
+  c.table = table, c.place = 0;
+  schema::NodeKindUnion kind;
+  kind.Set(std::move(c));
+  const auto child = p.mesh(p.add(std::move(kind), 0, "Copies"));
+  const auto side = eval::max(p.b.constant(0), 3.25 - p.b.time() * 60.);
+  p.base(child, schema::PropertyId::Scale, eval::test::expr({side.id, side.id, side.id}));
+  const auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  const auto scene = scene::OpenedScene::open(package->file, diag);
+  ASSERT_TRUE(scene) << eval::test::messages(diag);
+  const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
+  ASSERT_TRUE(d) << eval::test::messages(diag);
+  ASSERT_TRUE(d->scene3->draw(0).copied);
+  EXPECT_EQ(d->scene3->draw(0).copied->below.size(), 8u);
+}
+
 // Light that shines between the two moments alone is in neither of their descriptions, nor what stands in its way: a frame that has
 // some is described at every step, as dense as it may be.
 TEST_F(PackageTest, ADenseSurfaceUnderAFlashIsDescribedAtEveryStep) {

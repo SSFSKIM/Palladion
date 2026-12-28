@@ -354,6 +354,8 @@ static bool membership_changes(const Lines* line, const Copied* copied) {
     if (any(its.rows, wanted[l.values[Lines::Place]]) || (l.values[Lines::Shown] != Lines::kNone && any(its.values, wanted[l.values[Lines::Shown]]))) return true;
   }
   if (!copied || !copied->places || copied->places->steps < 2 || !copied->places->ask->placing) return false;
+  // As for a draw, a row present or absent only between the two quarters is not seen
+  // changing membership. A size formula grows continuously here, even out of zero.
   const Changes its = of(*copied->places);
   const eval::Placing& p = *copied->places->ask->placing;
   return any(its.values, p.shown) || any(its.values, p.which) || any(its.values, p.itself) || any(its.rows, p.place) || any(its.rows, p.turn) || any(its.rows, p.size);
@@ -371,7 +373,10 @@ bool comes_or_goes(const Scene3& s) {
     return most > 0 && least <= kNoSide * most;
   };
   return std::ranges::any_of(s.runs, [&](const Scene3::Placed& placed) {
-           return placed.run->steps > 1 && std::ranges::any_of(placed.run->draws, [&](const Draw3& d) { return one(d.model, [](const Pose& p) -> const auto& { return p.turn; }) || membership_changes(nullptr, d.copied.get()); });
+           return placed.run->steps > 1 && std::ranges::any_of(placed.run->draws, [&](const Draw3& d) {
+             return one(d.model, [](const Pose& p) -> const auto& { return p.turn; }) ||
+                    (d.copied && (one(d.copied->below, [](const Mat4& m) -> const auto& { return m; }) || membership_changes(nullptr, d.copied.get())));
+           });
          }) || std::ranges::any_of(s.cards, [&](const Card& c) { return one(c.plane, [](const Mat4& m) -> const auto& { return m; }); }) ||
          std::ranges::any_of(s.lines, rows_come_or_go);
 }
