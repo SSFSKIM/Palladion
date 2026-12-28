@@ -276,6 +276,17 @@ Found while time of its own was tested (2026-12-25) and while heads were put on 
 | The lint `JUMPS` on what moves fast in a layer on twos | Warns though all is right | A false warning |
 | `pld-scene describe --digests` on a package with a form | Aborts | A tool for us alone |
 
+## What a tracing's parts can do (`c2/traced-parts`, 2026-12-28, for the 55th landing)
+
+Four small gaps the second author met with `P.trace`:
+
+- `family_members_with_points()` gives a tracing's shapes and no groups. This holds for every layer: it was listed beside its members, so a `lag_ratio` over a layer also began with a unit that draws nothing. A film that lags over a layer itself starts its members a little earlier than before.
+- One shape of a tracing, or those of a `select`, go on a figure by themselves: they come out of the picture and stay where they are seen, as `Face.add` has it.
+- `at_pixel` and the boxes of `parts=` count in the whole sheet's pixels also with `crop=`. That stays, since the numbers of `crop` itself are read off the same sheet; the docstrings and the guide now say it.
+- A condition used as a number names `a & b`, `a | b`, `~a` and `where(a, 1, 0)`, and the guide has a line for "from one time to another".
+
+Not begun: a condition that may be multiplied like a number, `(t > 1) * (t < 2)`. First step: ask C3 whether `f64` in `expr/_nodes.py` (and in `cpp/pyexpr`) may turn a condition into `where(c, 1, 0)`; the refusal is their design.
+
 ## Open
 
 - Nothing. How far the usual walk is exaggerated is decided (the owner, 2026-12-24): "Between (Recommended)", natural pushed to about 1.3 times, and "Also let the scene author be able to choose. We'll need broad ranges of expresions". So `USUAL` is the default, every manner can be pushed or mixed, and there are fourteen manners of walking and twenty-five expressions of a face to begin from.
