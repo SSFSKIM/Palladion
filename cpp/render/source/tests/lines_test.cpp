@@ -764,8 +764,7 @@ class LinesOnTheGpu : public ::testing::Test {
     const char* only = std::getenv("PLD_LINES_ONLY");
     std::vector<std::uint8_t> got[2];
     double exposure = 1;
-    // Lines ask nothing of the air yet, which is laid over two views: a frame with both takes its steps (package.cpp).
-    const auto wanted = [&](bool views) { return views && s.mist > 0 ? false : s.steps == 1 ? !views : !only || !*only || std::string_view(only) == (views ? "views" : "steps"); };
+    const auto wanted = [&](bool views) { return s.steps == 1 ? !views : !only || !*only || std::string_view(only) == (views ? "views" : "steps"); };
     for (const bool views : {false, true})
       if (wanted(views)) draw(s, got[views], &exposure, views);
     if (::testing::Test::HasFatalFailure()) return worst;
@@ -1796,8 +1795,8 @@ TEST_F(LinesOnTheGpu, WithAGlow) {
   EXPECT_LT(most, 12);
 }
 
-Shot in_mist() {
-  Shot s = crossing(true, 1);
+Shot in_mist(U steps = 1) {
+  Shot s = crossing(true, steps);
   s.panels.resize(2);
   s.panels.push_back({seen_at(s.shape, -20, 110, 12), seen_at(s.shape, 180, 110, 12) - seen_at(s.shape, -20, 110, 12), seen_at(s.shape, -20, -20, 12) - seen_at(s.shape, -20, 110, 12), {.05, .05, .08}});
   s.mist = .09;
@@ -1805,6 +1804,15 @@ Shot in_mist() {
   return s;
 }
 TEST_F(LinesOnTheGpu, InMist) { EXPECT_LT(against(in_mist(), "mist").mean, 6); }
+
+TEST_F(LinesOnTheGpu, InMovingMist) {
+  const Shot s = in_mist(8);
+  auto solids = std::make_shared<Solids>();
+  std::vector<std::uint8_t> picture;
+  ASSERT_NO_FATAL_FAILURE(draw(s, picture, nullptr, true, solids));
+  EXPECT_FALSE(solids->tiles.empty());  // two views, not a retreat to a whole picture at every step
+  EXPECT_LT(against(s, "mist-motion").mean, 6);
+}
 
 /// Nothing of a frame is what lay in memory that nobody wrote: among cards and with a glow, blurred both ways, and in mist.
 TEST_F(LinesOnTheGpu, ShowNothingThatNobodyWrote) {

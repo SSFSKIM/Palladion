@@ -11,6 +11,7 @@
 #include "palladion/scene/clouds.h"
 #include "palladion/scene/hashes.h"
 #include "raster_frames.h"
+#include "table_build.h"
 
 namespace palladion::render::view3d::raster_test {
 namespace {
@@ -49,6 +50,7 @@ struct Shot {
   // Light that is shown as it is goes over what sends light, which many steps take for a thing that has gone meanwhile and so make brighter: then the exact
   // picture is the mean of as many finished ones, if nothing of another colour than what it goes by moves.
   bool finished = false;
+  bool rods = false;
   bool covered = false;  // by an overlay, for the first half of the time
 };
 
@@ -81,6 +83,27 @@ Mist cloud(scene::Vec3 colour, float amount, std::vector<scene::Cloud::Ball> bal
   auto d = density(Kind::Cloud, true, kShown, colour, amount, {1, 1});
   d.cloud = std::move(c);
   return {d, [=](double t) { return placed(at(t), {1, 1, 1}); }};
+}
+
+// A pair of rows shared by all the rods. Keep the package alive for the constants that the device reads.
+std::shared_ptr<const eval::RowWork> rod() {
+  static const auto points = [] {
+    eval::test::Rows r;
+    const U table = r.table(2);
+    r.constants(table, "place", schema::ColumnKind::Place, 3, {0, -2, 0, 0, 2, 0});
+    r.lines(table, 0), r.camera();
+    static const auto built = eval::test::build(r);
+    if (!built) throw std::runtime_error("the rod's table");
+    const auto& c = *built->container;
+    const eval::PackageResources from{[&](U i) { return c.resource(i); }, U(c.resources.size())};
+    std::string why;
+    auto opened = eval::RowTables::open(*c.package(), eval::package_graph(*c.package(), from), from, why);
+    if (!opened) throw std::runtime_error(why);
+    const auto tables = std::make_shared<const eval::RowTables>(std::move(*opened));
+    auto ask = std::make_shared<const eval::RowAsk>(tables->keeping(table, std::array{0u}));
+    return std::make_shared<const eval::RowWork>(eval::RowTables::work(tables, ask, std::array{eval::RowTables::Instant{0, {}}}));
+  }();
+  return points;
 }
 
 // The frame `nth` of the film, whose shutter is open for the half of a frame's time.
@@ -116,6 +139,16 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     d.translucent = c.alpha < 1;
     b.draw3(d);
   }
+  if (s.rods)
+    for (U k = 0; k < 8; ++k) {
+      scene::Lines l;
+      l.places = rod(), l.rows = 2, l.values[scene::Lines::Place] = 0;
+      l.domain = k % 2 ? kShown : kScene;
+      l.color = k % 2 ? scene::Vec3{.03f, .01f, .01f} : scene::Vec3{2, .04f, .01f};
+      l.part = {{0, 1}}, l.width = .09f;
+      for (double t : times) l.pose.push_back(placed({-.35 + (k - 3.5) * .84 + t * .32, 0, k % 4 < 2 ? -2. : 2.}, {1, 1, 1}));
+      b.lines(std::move(l));
+    }
   if (air)
     for (const Mist& m : s.air) {
       auto d = m.what;
@@ -262,6 +295,14 @@ std::vector<Shot> shots() {
   late.covered = true;
   out.push_back(late);
   out.push_back({"light between two walls of one colour", all({kFar}, posts(0)), {ball(false, kScene, {.5f, .6f, .9f}, 1, 1.6, goes({-.5, .2, -3}, {.4, 0, 0}))}});
+  Shot rods{"rods in haze, by a cone and a halo", {kFar},
+            {mist(), halo({1.5f, .5f, .1f}, 1, .15f, 1.4, still({-1, .3, 0})),
+             {density(Kind::Cone, false, kScene, {1, .8f, .5f}, .5f, {.05f, 0}), [](double) { return down({2, 4, 0}, {1.6, 1.6, 8}, -.2); }}}};
+  rods.rods = true;
+  out.push_back(rods);
+  rods.name = "rods through a cloud";
+  rods.air = {cloud({.9f, .92f, .95f}, .9f, {{{0, 0, 0}, 2.4f}}, goes({0, 0, 0}, {.2, 0, 0}))};
+  out.push_back(rods);
   return out;
 }
 
