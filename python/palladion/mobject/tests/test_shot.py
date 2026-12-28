@@ -133,6 +133,20 @@ def test_a_video_that_only_the_other_scene_plays(bench):
     assert [(package.Blobs(i).Role() or b"").decode() for i in range(package.BlobsLength())] == ["footage"]
 
 
+def test_a_picture_that_only_the_other_scene_shows_stays_a_file(bench):
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=1", "-frames:v", "1", bench.root / "lake.png")
+    bench.write("sees.py", 'import palladion as P\ns = P.Scene(fps=30)\ns.add(P.ImageMobject("lake.png", width=8))\ns.wait(.1)\nP.run(s)\n')
+    main = bench.write("beyond.py", 'import palladion as P\ns = P.Scene(fps=30)\ns.add(P.View("sees.py", width=4))\ns.wait(.1)\nP.run(s)\n')
+    r = bench.python(main)
+    assert r.returncode == 0, r.stderr
+    path = main.parent / "beyond.out/beyond.pldn"
+    assert path.stat().st_size < 4 * 640 * 360 / 10
+    package = composition(path)
+    assert views(package)[0].Shot() is not None
+    (blob,) = [package.Blobs(i) for i in range(package.BlobsLength())]  # so that whoever gets the film gets the picture
+    assert (blob.Role(), blob.Name(), blob.Size()) == (b"picture", b"lake.png", (bench.root / "lake.png").stat().st_size)
+
+
 def test_what_an_earlier_run_left_is_not_taken_and_two_of_one_name_are_two(bench):
     bench.write("a/same.py", 'import palladion as P\ns = P.Scene()\ns.wait(1)\nP.run(s)\n')
     bench.write("b/same.py", 'import palladion as P\ns = P.Scene()\ns.wait(2)\nP.run(s)\n')
