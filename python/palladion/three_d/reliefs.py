@@ -67,7 +67,7 @@ def _rock(form, s, depth, size, seed, grain):
         off, out = form.at(probe)
         probe = probe - off[:, None] * out
     faces = []
-    for w, share in zip(ways, rng.uniform(.62, 1.0, len(ways)) ** .6):
+    for w, share in zip(ways, rng.uniform(.45, .98, len(ways)) ** .6):
         reach = float(((probe - middle) @ w).max()) * share
         faces.append(Form((lambda w, reach: lambda p, way=True: ((p - middle) @ w - reach, np.broadcast_to(w, p.shape) if way else None))(w, reach),
                           form.low, form.high))
@@ -80,7 +80,7 @@ def _rock(form, s, depth, size, seed, grain):
         clefts = noise(_bent(p, .3 * z, .10 * z, seed + 12), (.9 * z, .9 * z, .55 * z), "cracks", octaves=1, seed=seed + 3)
         fine = noise(p, .10 * z, octaves=4, roughness=.6, seed=seed + 4)
         rough = smooth(-.3, .5, noise(p, .8 * z, octaves=2, seed=seed + 5))  # some faces lie rough and some smooth
-        return d * (.55 * large + .75 * (steps - .5) * (.4 + .6 * rough) - .55 * (1 - smooth(0, .07, clefts)) * smooth(-.1, .4, large) + .14 * fine * (.3 + .7 * rough))
+        return d * (.55 * large + .75 * (steps - .5) * (.4 + .6 * rough) - .50 * (1 - smooth(0, .06, clefts)) * smooth(.05, .5, noise(p, .7 * z, octaves=2, seed=seed + 6)) + .14 * fine * (.3 + .7 * rough))
 
     return Made(height, .10 * z / 3, broken, d)
 

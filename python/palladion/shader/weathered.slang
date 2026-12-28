@@ -56,9 +56,12 @@ struct Weathered : ISurfaceMaterial {
         }
 
         // Patches that grow, away from where things rub, and more where it stays wet.
-        const float far = 0.60 * a + 0.40 * b + 0.10 * (c - 0.5) + 0.22 * hollow + 0.14 * (1.0 - open) - 0.25 * edge;
+        const float far = 0.60 * a + 0.40 * b + 0.18 * (c - 0.5) + 0.22 * hollow + 0.14 * (1.0 - open) - 0.25 * edge;
         const float there = p.grown > 0.0 ? smoothstep(0.0, 0.13, far - lerp(0.92, 0.30, p.grown)) : 0.0;
-        color = lerp(color, p.growth * (0.72 + 0.56 * c), there);
+        // It comes as a dull film, long before it is thick, and is not one colour then.
+        const float film = p.grown > 0.0 ? 0.42 * smoothstep(-0.30, 0.05, far - lerp(0.92, 0.30, p.grown)) : 0.0;
+        color = lerp(color, 0.5 * (color + p.growth), film), rough = lerp(rough, p.growthRough, film), metal *= 1.0 - 0.6 * film;
+        color = lerp(color, p.growth * (0.60 + 0.45 * c + 0.35 * b), there);
         rough = lerp(rough, p.growthRough + 0.1 * (c - 0.5), there), metal *= 1.0 - there;
 
         // Worn through.

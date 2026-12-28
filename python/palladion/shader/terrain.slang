@@ -35,14 +35,14 @@ struct Terrain : ISurfaceMaterial {
         const float3 across = float3(0.12, 0.12, 1.0) / (p.band * p.tall);
         const float layer = at.noise(across, 3, 0.35 * (a - 0.5), p.draw + 4u), thin = at.noise(across * float3(1.5, 1.5, 6.0), 3, 0.5 * (a - 0.5), p.draw + 5u);
         float3 color = lerp(p.rock, p.rock2, saturate(p.layered * (smoothstep(0.40, 0.60, layer) * 0.8 + 0.5 * (thin - 0.5)) + (1.0 - p.layered) * smoothstep(0.35, 0.65, b)));
-        color *= 0.80 + 0.25 * b + 0.30 * c;
+        color *= lerp(0.80 + 0.25 * b + 0.30 * c, 0.95 + 0.10 * b, p.rippled);
         float rough = 0.86, high = 0.10;  // how uneven it is, as a share of a cell of the mesh
 
         // What is loose lies on what isn't too steep.
         const float fallen = smoothstep(0.30, 0.60, 0.55 * loose + 0.5 * smoothstep(46.0, 30.0, steep) + uneven);
-        color = lerp(color, p.scree * (0.72 + 0.56 * c), fallen), high = lerp(high, 0.07, fallen);
+        color = lerp(color, p.scree * lerp(0.72 + 0.56 * c, 0.95 + 0.10 * b, p.rippled), fallen), high = lerp(high, 0.07, fallen);
         const float earth = smoothstep(0.35, 0.65, smoothstep(p.green_to + 9.0, p.green_to - 9.0, steep) * smoothstep(p.green_up + 0.16, p.green_up - 0.12, up + 0.25 * uneven) + 0.7 * uneven);
-        color = lerp(color, p.soil * (0.75 + 0.5 * c), 0.85 * earth * min(1.0, 1.4 * p.green + 0.2));
+        color = lerp(color, p.soil * lerp(0.75 + 0.5 * c, 0.95 + 0.10 * b, p.rippled), 0.85 * earth * min(1.0, 1.4 * p.green + 0.2));
         const float grows = p.green * smoothstep(0.40, 0.72, earth * (0.72 + 0.9 * uneven) + 0.12 * flow);
         color = lerp(color, lerp(p.grass, p.grass2, smoothstep(0.35, 0.68, 0.6 * a + 0.4 * b + 0.25 * up)) * (0.66 + 0.68 * c), grows), high = lerp(high, 0.05, grows);
 

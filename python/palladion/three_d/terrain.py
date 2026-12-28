@@ -149,7 +149,8 @@ def shaped(kind: str, wide: float, deep: float, high: float, cells: int, rain: f
         else:
             # Read a little beside each place: what the coarser lattice laid along its rows goes its own way.
             bend = [_over(0, .05, land.to_edge()) * .9 * land.noise(7 * land.cell, octaves=2, seed=seed + 70 + 2 * turn + s) for s in (0, 1)]
-            h = _softened(_resized(h, land.nx, land.ny, bend))
+            h = _resized(h, land.nx, land.ny, bend)
+            h = _softened(h) if kind in ("hills", "canyon") else .5 * (h + _softened(h))  # and sharp crests stay so
             if ground is not None:  # what the coarser lattice could not hold
                 h = h + (own - _resized(_resized(own, *before), land.nx, land.ny)) * high
             else:
@@ -157,7 +158,7 @@ def shaped(kind: str, wide: float, deep: float, high: float, cells: int, rain: f
         before = (land.nx, land.ny)
         steps = round((110 if turn == 0 else 26 if not finest else 12) * k.river * rain ** .7 * (1 if ground is None else .6))
         if steps:
-            time = .05 if turn == 0 else .05 * .6**turn
+            time = .05 * .78**turn
             sunk = .25 * k.bed * high * land.noise(.8, octaves=2, seed=seed + 60) if k.bed else np.zeros(h.shape)
             h, area = land.of(lambda *a: compiled("ground_rivers")(*a, steps, time, tan, k.bed * high, k.hard, seed), h, rise * high * 3.0, sunk)
             if rise.any() and h.max() > 0:  # as high as it was asked to be

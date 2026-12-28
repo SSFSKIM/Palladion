@@ -11,7 +11,7 @@ from . import outlines, shapes, tubes
 from .shapes import Shape, join
 from .tubes import _unit
 
-_CORNER = math.cos(math.radians(30))  # a way that turns by more has a corner there, as `tubes` takes it
+CREASE = math.radians(30)  # a way that turns by more has a corner there, as `tubes` takes it
 _TURN = math.radians(5)  # that the section turns or the way bends from one ring to the next, at most
 _FINE = 96  # pieces of a way along which the size or the turn changes, at least
 
@@ -20,14 +20,14 @@ class Folds(ValueError):
     """The way bends more sharply than the shape is wide."""
 
 
-def _stations(line: np.ndarray, closed: bool, vary: bool, most: float) -> tuple:
+def _stations(line: np.ndarray, closed: bool, vary: bool, most: float, crease: float) -> tuple:
     """The rings: where each stands, the ways in which the line comes to it and leaves it, and how far along it is. `line` ends where it began if
     it is closed."""
     step = np.diff(line, axis=0)
     size = np.linalg.norm(step, axis=1)
     way = step / size[:, None]
     before, short = np.roll(way, 1, 0), np.roll(size, 1)
-    bends = (before * way).sum(1) >= _CORNER
+    bends = (before * way).sum(1) >= math.cos(crease)
     if not closed:
         bends[0] = False
     along = _unit(before * size[:, None] + way * short[:, None])  # of the circle through a point and the two beside it
@@ -117,7 +117,35 @@ def _through(v: np.ndarray, share: np.ndarray) -> np.ndarray:
     return v[i] + t * m[i] + t * t * (3 * d[i] - 2 * m[i] - m[i + 1]) + t**3 * (m[i] + m[i + 1] - 2 * d[i])
 
 
-def swept(pieces: list, line: np.ndarray, closed: bool, *, size=1.0, turn=0.0, up=None) -> Shape:
+def _divided(line: outlines.Line) -> outlines.Line:
+    p, ends = line.points, np.roll(line.points, -1, 0)
+    long = np.linalg.norm(ends - p, axis=1)
+    n = np.ceil(long / (np.linalg.norm(np.ptp(p, 0)) / 12)).clip(1).astype(int)
+    k = np.repeat(np.arange(len(p)), n)
+    t = ((np.arange(n.sum()) - (np.cumsum(n) - n)[k]) / n[k])[:, None]
+    way, first = _unit(ends - p), t[:, 0] == 0
+    return outlines.Line(p[k] + t * (ends - p)[k], np.where(first[:, None], line.arrive[k], way[k]), np.where(first[:, None], line.leave[k], way[k]), line.closed)
+
+
+def smoothly(points: np.ndarray, closed: bool, crease: float) -> np.ndarray:
+    """A way through points that has corners where it turns by more than `crease`, and none elsewhere."""
+    from .forms import through
+
+    p = np.vstack([points, points[:1]]) if closed else points
+    way = _unit(np.diff(p, axis=0))
+    corner = [i for i in range(1, len(way)) if way[i - 1] @ way[i] < math.cos(crease) - 1e-9]
+    if closed and not way[-1] @ way[0] < math.cos(crease) - 1e-9:  # it begins and ends in a bend
+        if not corner:
+            wide = min(len(points), 3)
+            around = through(np.vstack([points[-wide:], points, points[:wide + 1]]), 16)
+            return around[16 * wide:16 * (wide + len(points)) + 1]
+        i = corner[0]
+        return smoothly(np.vstack([points[i:], points[:i]]), True, crease)
+    ends = [0, *corner, len(p) - 1]
+    return np.vstack([*(through(p[a:b + 1], 16)[:-1] for a, b in zip(ends[:-1], ends[1:])), p[-1:]])
+
+
+def swept(pieces: list, line: np.ndarray, closed: bool, *, size=1.0, turn=0.0, up=None, crease: float = CREASE) -> Shape:
     """`outlines.nested` pieces carried along the straight pieces of `line`: the origin of their plane runs on it, their x lies to the right of one who
     goes along it and their y up."""
     line = np.vstack([line, line[:1]]) if closed else np.asarray(line, float)
@@ -126,7 +154,7 @@ def swept(pieces: list, line: np.ndarray, closed: bool, *, size=1.0, turn=0.0, u
     turns = 0.0
     if vary[1]:
         turns = np.abs(np.diff(_over(turn, np.linspace(0, 1, 257), "turn"))).sum()
-    at, comes, goes, gone = _stations(line, closed, any(vary), whole / max(_FINE, math.ceil(turns / _TURN)))
+    at, comes, goes, gone = _stations(line, closed, any(vary), whole / max(_FINE, math.ceil(turns / _TURN)), crease)
     share = gone / gone[-1]
     s, by = _over(size, share, "size"), _over(turn, share, "turn")
     if not (s >= 0).all() or not (s > 0).any():
@@ -134,23 +162,10 @@ def swept(pieces: list, line: np.ndarray, closed: bool, *, size=1.0, turn=0.0, u
     if closed and (abs(s[-1] - s[0]) > 1e-6 * s.max() or abs(math.remainder(by[-1] - by[0], shapes.TAU)) > 1e-6):
         raise ValueError("a closed way ends as it begins: its size too, and its turn, up to whole turns")
     ups = _ups(at, comes, goes, gone, closed, np.array([0.0, 0.0, 1.0]) if up is None else np.asarray(up, float), up is not None)
-    corner = (comes * goes).sum(1) < _CORNER
+    corner = (comes * goes).sum(1) < math.cos(crease) - 1e-9
     if not closed:
         corner[[0, -1]] = False
     slope = np.gradient(s, gone, edge_order=1) if vary[0] else np.zeros(len(s)), np.gradient(by, gone, edge_order=1) if vary[1] else np.zeros(len(s))
-
-    # A mitre reaches along the way on both sides of its corner: no ring stands where it is.
-    keep = np.ones(len(at), bool)
-    wide = max(float(np.linalg.norm(one.points, axis=1).max()) for piece in pieces for one in piece)
-    for i in np.nonzero(corner)[0]:
-        half = math.acos(float(np.clip(comes[i] @ goes[i], -1, 1))) / 2
-        off = np.abs(gone - gone[i])
-        if closed:
-            off = np.minimum(off, gone[-1] - off)
-        keep &= (off > 1.02 * wide * s[i] * math.tan(min(half, 1.5))) | corner
-    keep[[0, -1]] = True
-    at, comes, goes, gone, s, by, corner = (v[keep] for v in (at, comes, goes, gone, s, by, corner))
-    ups, slope = tuple(v[keep] for v in ups), tuple(v[keep] for v in slope)
 
     # Each ring once, and twice where the way has a corner: as it comes, and as it goes.
     ring = np.repeat(np.arange(len(at)), np.where(corner, 2, 1))
@@ -167,19 +182,39 @@ def swept(pieces: list, line: np.ndarray, closed: bool, *, size=1.0, turn=0.0, u
     def placed(q):  # points of the shape (m x 2) in every ring
         off = s[ring][:, None, None] * (q[None, :, :1] * right[:, None] + q[None, :, 1:] * u[:, None])
         slide = np.einsum("rmk,rk->rm", off, cut) / np.einsum("rk,rk->r", way, cut)[:, None]
-        return at[ring][:, None] + off - np.where(corner[ring][:, None], slide, 0)[..., None] * way[:, None]
+        p = at[ring][:, None] + off - np.where(corner[ring][:, None], slide, 0)[..., None] * way[:, None]
+        # What a ring near a corner has beyond its mitre is held on that.
+        held = np.zeros(p.shape[:2], int)
+        reach = 1.5 * float(np.linalg.norm(q, axis=1).max()) * float(s.max())
+        for i in np.nonzero(corner)[0]:
+            plane, half = _unit(comes[i] + goes[i]), math.acos(float(np.clip(comes[i] @ goes[i], -1, 1))) / 2
+            there = gone[i] - gone[ring]
+            for side in (1.0, -1.0):
+                d = there * side
+                if closed:
+                    d = np.where(d < -gone[-1] / 2, d + gone[-1], d)
+                near = np.nonzero((d > 0) & (d < reach * math.tan(min(half, 1.5))) & ~corner[ring])[0]
+                if len(near):
+                    over = np.maximum(side * ((p[near] - at[i]) @ plane), 0) / np.maximum(way[near] @ plane, .1)[:, None]
+                    p[near] -= side * over[..., None] * way[near][:, None]
+                    held[near] += over > 1e-9 * whole
+        if (held > 1).any() or not closed and held[[0, -1]].any():
+            raise Folds  # two corners, or one and an end, are nearer to each other than the shape is wide
+        return p, held > 0
 
     k = len(ring)
     joins = np.nonzero(ring[1:] != ring[:-1])[0]
     middle = _unit(at[ring[joins + 1]] - at[ring[joins]])
     parts, uvs = [], []
+    if vary[1]:  # a flat side that turns is no longer flat: in narrow strips its triangles lie on what it is
+        pieces = [[_divided(one) for one in piece] for piece in pieces]
     for piece in pieces:
         flat = np.vstack([one.points for one in piece])
         found = shapes._fill([one.points for one in piece], "it")
         if not closed:
             for r, sign in ((0, -1.0), (k - 1, 1.0)):
                 if s[ring[r]] > 0:
-                    parts.append((placed(flat)[r], found[:, ::-1] if sign > 0 else found, np.tile(sign * way[r], (len(flat), 1))))
+                    parts.append((placed(flat)[0][r], found[:, ::-1] if sign > 0 else found, np.tile(sign * way[r], (len(flat), 1))))
                     uvs.append(flat * s[ring[r]])
         for one in piece:
             smooth = one.smooth()
@@ -197,8 +232,8 @@ def swept(pieces: list, line: np.ndarray, closed: bool, *, size=1.0, turn=0.0, u
             of, normal, last = np.append(of, of[0]), np.vstack([normal, normal[:1]]), len(of)
             pairs = np.stack([ends, np.append(starts[1:], last)], 1)
             q = one.points[of]
-            p = placed(q)
-            if (np.einsum("rmk,rk->rm", p[joins + 1] - p[joins], middle) < -1e-6 * whole).any():
+            p, held = placed(q)
+            if ((np.einsum("rmk,rk->rm", p[joins + 1] - p[joins], middle) < -1e-6 * whole) & ~held[joins] & ~held[joins + 1]).any():
                 raise Folds
             # As it grows or turns along the way its skin leans.
             lean = slope[0][ring][:, None, None] * q[None] + (s * slope[1])[ring][:, None, None] * np.stack([-q[:, 1], q[:, 0]], 1)[None]

@@ -539,22 +539,22 @@ class Extrusion(Solid):
     the edges of both ends by that radius. The depth may follow a value where there is no bevel.
 
     `Extrusion(outline, along=way)` carries it along a way instead: a moulding round a room, a picture's frame, a gutter, a road, a ribbon, a horn.
-    `way` is a list of points, run through smoothly where they bend and with its corners mitred (`smooth=False` joins them by straight pieces),
-    or a curve, `P.Curve3D`, `P.Circle`; one that ends where it began is a ring. The origin of the shape's drawing runs on the way, its x to the right of
+    `way` is a list of points, run through smoothly, with a mitred corner where it turns by more than `crease`, 30 degrees (`crease=P.PI` has none, 0 no
+    bends), or a curve, `P.Curve3D`, `P.Circle`; one that ends where it began is a ring. The origin of the shape's drawing runs on the way, its x to the right of
     who goes along it and its y up. It turns no more than the way does; `up=P.OUT` keeps its top up all along, as of a road that climbs in
     bends. `size` and `turn`, a factor and an angle, are each a number, a list of them along the way, `size=(1, .8, 0)`, or a function of how far
     along it is, from 0 to 1. An image on it, `normal=` or `color=P.ImagePaint(...)`, lies along the way, one to a metre unless its `repeat=` says more."""
 
-    def __init__(self, outline, depth=None, bevel=0, *, along=None, size=1, turn=0, up=None, smooth: bool = True, color=None, **kwargs):
+    def __init__(self, outline, depth=None, bevel=0, *, along=None, size=1, turn=0, up=None, crease: float | None = None, color=None, **kwargs):
         from . import outlines
 
         what = type(self).__name__
         if along is not None:
             if depth is not None or bevel:
                 _refuse(f"{what}(along=...): a way in place of a depth, and no bevel; P.Rounded rounds its ends")
-            return self._along(outline, along, size, turn, up, smooth, color, kwargs)
-        if not (isinstance(size, (int, float)) and size == 1 and isinstance(turn, (int, float)) and turn == 0 and up is None):
-            _refuse(f"{what}(size=..., turn=..., up=...) go with along=, the way that it is carried along")
+            return self._along(outline, along, size, turn, up, crease, color, kwargs)
+        if not (isinstance(size, (int, float)) and size == 1 and isinstance(turn, (int, float)) and turn == 0 and up is None and crease is None):
+            _refuse(f"{what}(size=..., turn=..., up=..., crease=...) go with along=, the way that it is carried along")
         d = _size(1 if depth is None else depth, what, "depth")
         r = _number(_size(bevel, what, "bevel", least_open=False), what, "bevel", "a rounded edge changes the shape")
         runs, z, ink = _curves(outline, what, "outline")
@@ -580,11 +580,10 @@ class Extrusion(Solid):
         super().__init__(shape, place=(*middle, z), size=(1.0, 1.0, 1.0 if r else d), color=ink if color is None else color,
                          **kwargs)
 
-    def _along(self, outline, way, size, turn, up, smooth: bool, color, kwargs) -> None:
+    def _along(self, outline, way, size, turn, up, crease: float | None, color, kwargs) -> None:
         from palladion.mobject.handle import Mobject
 
-        from . import sweeps
-        from .curve import _line_between
+        from . import sweeps, tubes
         from .pace import points_of
 
         what = f"{type(self).__name__}(along=...)"
@@ -593,17 +592,23 @@ class Extrusion(Solid):
         if isinstance(way, Mobject) or callable(way):
             line = points_of(way, lambda message: _refuse(f"{what}: " + message.partition("this ")[1] + message.partition("this ")[2]))
         else:
-            way = list(way)
-            ends = [as_point(p, "a point of the way") for p in (way[0], way[-1])] if len(way) > 1 else None
-            closed = ends is not None and not is_live(*ends[0], *ends[1]) and bool(np.linalg.norm((ends[1] - ends[0]).astype(float)) < 1e-9)
-            line = _line_between(way, closed, smooth, what, .5)[0]
-            if closed:
-                line = np.vstack([line, line[:1]])
+            try:
+                line = np.array([[float(c) for c in as_point(p, "a point of the way")] for p in way])
+            except TypeError:
+                _refuse(f"{what}: a list of points, numbers all, or a curve that stands still")
+            if not np.isfinite(line).all():
+                _refuse(f"{what}: a point of the way is not finite")
+            line = line[tubes.distinct(line)] if len(line) else line
+            if len(line) < 2:
+                _refuse(f"{what}: at least two points in different places")
+            ring = len(line) > 3 and bool(np.linalg.norm(line[0] - line[-1]) < 1e-9 * np.ptp(line, 0).max())
+            line = sweeps.smoothly(line[:-1] if ring else line, ring, sweeps.CREASE if crease is None else float(crease))
         closed = len(line) > 3 and bool(np.linalg.norm(line[-1] - line[0]) <= 1e-6 * np.ptp(line, 0).max())
         if closed:
             line = line[:-1]
         try:
-            shape = sweeps.swept(pieces, line, closed, size=size, turn=turn, up=None if up is None else as_point(up, "up").astype(float))
+            shape = sweeps.swept(pieces, line, closed, size=size, turn=turn, up=None if up is None else as_point(up, "up").astype(float),
+                                 crease=sweeps.CREASE if crease is None else max(float(crease), 1e-3))
         except sweeps.Folds:
             _refuse(f"{what}: the way bends more sharply somewhere than the shape is wide, so its inner side would fold over. Give it a wider bend, "
                     "or a smaller shape there")
