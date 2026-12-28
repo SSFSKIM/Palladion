@@ -40,7 +40,7 @@ using enum sends::Param;
 using enum sends::Port;
 using sends::MirrorFrame, sends::MirrorTable, sends::kMostRecords;
 constexpr U kSet = sends::kOwnParams;
-constexpr U Told = sends::kOwnPorts, Others = Told + 1;  // the last is the view's alone
+constexpr U Hidden = sends::kOwnPorts, Told = Hidden + 1, Others = Told + 1;  // the last is the view's alone
 enum Slot : U { StepRecord, Records, Addresses, Values, Own, Rays, More, Report, Table, Means, Sides, Meshes, Tiles, Marks, Stops, Cells, News };
 enum Pass : U { WriteAddresses, Clear, ClearTiles, ClearMarks, ClearCells, ClearNew, First, Share, List, OwnRays, Join, Tell, Find, See, Mark, Light, Blend, Show, Keep, FirstLit, OwnLit, Over, Even = Over + 5, Mix = Even + 4, Spread = Mix + 3, SettleFirst, SettleOwn, SettleMark, Copy };
 constexpr char kRecordForm[] = "mirror_record.v2";
@@ -114,6 +114,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
   const auto shades = [&](const char* name) {
     PassTemplate p{name, gpu::PassKind::Compute};
     p.uses = sends::uses(n, SlotRef::own(Addresses), SlotRef::own(Values));
+    if (!n.inputs[Hidden].empty()) p.uses.push_back({SlotRef::input(Hidden, 0), Read, cs});
     p.uses.push_back({SlotRef::own(Table), Read, cs}), p.table = U(Table);
     return p;
   };
@@ -260,6 +261,7 @@ void record(RecordContext& c, bool own) {
   const auto out = [](U part) { return SlotRef::output(graph::Port::Main, part); };
   MirrorTable to = sends::table(of, view3d::sends(*sends::view_of(c.frame).source->scene3));
   to.marks = address(SlotRef::own(Marks)), to.news = address(SlotRef::own(News)), to.stops = address(SlotRef::own(Stops));
+  if (!n.inputs[Hidden].empty()) to.hidden = address(SlotRef::input(Hidden, 0));
   if (makes_record(n)) {
     to.record = address(SlotRef::output()), to.cells = address(SlotRef::output(graph::Port::Main, 1));
     if (asks_first(n)) to.of[0] = address(SlotRef::input(Told, 0));
@@ -321,6 +323,7 @@ void add_members(Registry& r, bool worn) {
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
     i.forms = {tells ? kRecordForm : view3d::kMirrorForm, "", sends::forms()};
+    i.forms.inputs.push_back({view3d::kHiddenForm});
     if (kind != kRecord) i.forms.inputs.insert(i.forms.inputs.end(), tells ? 1 : 2, {kRecordForm});
     auto& x = i.exec;
     x.modules = worn ? decltype(x.modules){addresses.module, shaders::mirror_materials(), shaders::mirror_materials_glass()} : decltype(x.modules){addresses.module, shaders::mirror(), shaders::mirror_glass()};
@@ -345,7 +348,7 @@ void add_members(Registry& r, bool worn) {
 
 std::string mirror_group(const MirrorQuality& q) { return std::to_string(q.first) + "." + std::to_string(q.own) + "." + std::to_string(q.times) + "." + std::to_string(q.steps) + "." + std::to_string(q.least) + "." + std::to_string(q.seen); }
 
-std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& sent, const std::vector<Input>& materials, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters) {
+std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& sent, const std::vector<Input>& materials, const std::vector<Input>& hidden, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters) {
   if (!all_at_) return std::nullopt;  // with nothing in the way the closed form is all
   if (!kEvery && !scene::may_mirror(*d_->scene3, !materials.empty())) return std::nullopt;
   auto [params, inputs] = sends::made(b, *d_, formulas, surfaces, all_at_, materials, step, light, whole, casters);
@@ -358,6 +361,7 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
     record.push_back(Value::u32(0));
     std::vector<std::vector<Input>> reads = inputs;
     reads[Round] = sent;
+    reads.push_back(hidden);
     if (!shared) reads[Shares] = shares, reads[Round] = lit_by, reads.push_back(std::move(asked));
     return shared ? b.add(kRecord, std::move(record), std::move(reads), kRecordPlace) : b.add(kMirrorRays, std::move(record), std::move(reads));
   };
@@ -366,7 +370,7 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
   // places ask the first view's before they send rays.
   else if (record_->second != step) told.push_back(Input::of(rays_of_it(false, {Input::of(record_->first)})));
   told.push_back(Input::of(record_->first));
-  inputs[Shares] = shares, inputs[Round] = std::move(lit_by), inputs.push_back(std::move(told)), inputs.emplace_back();
+  inputs[Shares] = shares, inputs[Round] = std::move(lit_by), inputs.push_back(hidden), inputs.push_back(std::move(told)), inputs.emplace_back();
   return b.add(kSkyMirror, std::move(params), std::move(inputs));
 }
 
@@ -375,10 +379,12 @@ void register_mirror(Registry& r) {
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_mirror: " + error); };
   if (!r.kind(kSkyLight)) throw std::logic_error("register_mirror: after register_sky");
   require(r.add_form({.id = kRecordForm, .components = {{.name = "told", .kind = gpu::SlotKind::Bytes, .record_bytes = 4}, {.name = "cells", .kind = gpu::SlotKind::Bytes, .record_bytes = 16}}, .rounding = "", .together = true}, &error));
-  PortDecl told, others;
+  PortDecl hidden, told, others;
+  hidden.name = "hidden", hidden.list = true;
   told.name = "records", told.list = true;
   others.name = "others", others.list = others.other_frames = true;
   NodeKind k = sends::kind(r);
+  k.inputs.push_back(hidden);
   k.id = kSkyMirror;
   k.reuse = Reuse::Frame;  // it has records beside its surfaces' own, as kSkyLight has
   k.inputs.push_back(told), k.inputs.push_back(others);

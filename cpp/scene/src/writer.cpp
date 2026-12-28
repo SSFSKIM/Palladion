@@ -4377,6 +4377,11 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i, bool share
   // With all the light a path asks what lets light through how much of a lamp's it takes (cpp/render/traced).
   d.casts_shadows = p.casts_shadows && (!p.lets_through || ctx_.all_light) && d.domain == S::RadiometricDomain::SceneReferred;
   d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && (p.lets_through || e_.never_opaque(i));
+  if (const auto& c = p.clear) {
+    d.clear = Clear{c->ior, c->depth, c->thin};
+    d.translucent = d.glass = true, d.double_sided = c->thin, d.layers = nullptr;
+    d.material.metalness = 0, d.material.specular = d.material.throws = 1, d.material.emission = {0, 0, 0};
+  }
   return d;
 }
 

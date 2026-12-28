@@ -71,8 +71,9 @@ struct MirrorTable {
   std::array<A, 4> lit;
   std::array<U, 4> had;
   A rows;
+  A hidden;                     // of pixels whose surfaces nobody sees, a bit each; 0: all are seen
 };
-static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 208);
+static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 216);
 
 /// A kind with those ports and params, and an output as large as the surfaces.
 graph::NodeKind kind(const graph::Registry&);

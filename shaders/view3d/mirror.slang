@@ -159,6 +159,7 @@ struct MirrorTable {
                          // moments that are the same
     uint had[4];         // and the room of each
     uint64_t* rows;      // where the values are that copies have of their own look (met.slang)
+    uint* hidden;        // a bit a pixel, view3d::kHidden's: nobody sees its surfaces, and they ask nothing; 0: all are seen
 };
 struct Mirror {
     MirrorFrame* frame;
@@ -304,6 +305,7 @@ struct Asking {
 Asking askingOfOne(uint2 p, Surface f) {
     Asking o = (Asking)0;
     if (!f.lit) return o;
+    if (uint64_t(table()->hidden) != 0u && (table()->hidden[p.y * ((size().x + 31u) / 32u) + p.x / 32u] >> (p.x & 31u) & 1u) != 0u) return o;
     const Chunk chunk = chunkOf(SHADED, f.triangle);
     Look d;
     bool leans, alone;
@@ -643,7 +645,7 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u, out
     Hit met = hitOf(m.from, to, moment, .3);
     float3 facing, unused;
     sentOn(m.s.position, m.s.normal, to, facing, unused);
-    facing += c.fill.rgb * (1.0 - c.fill.w), open = met.through;
+    facing += c.fill.rgb, open = met.through;  // none of the fill where it is among what was measured; the fourth of it is how far off things take from it
     // What stands near is lit by what comes in past it, on another of its ways: out of a gap by one or two, out of a drawer
     // by many, each time less and more of the things' own colour.
     float past = met.fill * pow(min(met.far / g.frame->reach, 1.0), g.frame->past);
