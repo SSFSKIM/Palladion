@@ -125,7 +125,7 @@ static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescrip
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
   if (!scene) throw std::invalid_argument("scene workers require an opened scene");
   std::vector<exprnodes::SurfaceKey> keys;
-  for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs)});
+  for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs), f.params});
   const auto asks = scene->row_asks();
   std::vector<Brought> all{{exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container()),
                             asks.empty() ? nullptr : rows::Package::open(asks), scene->has_world(), scene->may_finish(), scene->has_finish(), scene->may_layer(), false, {}, scene->has_planes()}};
@@ -135,7 +135,7 @@ Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
       if (std::ranges::find(seen, v.scene.get()) == seen.end()) {
         seen.push_back(v.scene.get());
         std::vector<exprnodes::SurfaceKey> theirs;
-        for (auto& f : v.scene->formulas()) theirs.push_back({f.kernel, std::move(f.outputs)});
+        for (auto& f : v.scene->formulas()) theirs.push_back({f.kernel, std::move(f.outputs), f.params});
         const auto rows = v.scene->row_asks();
         const schema::View& view = *eval::view_of(*of.container().package()->composition(), v.node);
         const auto own = view.shot() ? package::Package::open(v.scene->container()) : shaders;
@@ -260,7 +260,7 @@ static std::uint64_t changing_points(const scene::FrameDescription& d) {
     if (!(placed.run->formula || placed.run->sampled) || placed.run->steps < 2) continue;
     for (const scene::Draw3& w : placed.run->draws) {
       if (w.domain != schema::RadiometricDomain::SceneReferred) continue;
-      if (w.kind == scene::Draw3::Kind::Shape && w.shape->at.size() > 1) out += w.shape->points;
+      if (w.kind == scene::Draw3::Kind::Shape && scene::shape_steps(*w.shape) > 1) out += w.shape->points;
       if (w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1) out += std::uint64_t(w.kernel.u_samples) * w.kernel.v_samples;
     }
   }
@@ -1160,7 +1160,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (node.kind->id == view3d::kLines) data.lines = view3d::ViewLines::of(*description, settings.output_width, settings.output_height, 0, whole);
       if (node.kind->id == view3d::kCopies) data.copies = view3d::Copies::of(data.view, margin);
       if (node.kind->id == graph::kWorld2d || node.kind->id == graph::kWorld2dPlanes) data.world = world.world;
-      if (node.kind->id == graph::kExprSurface && !data.expressions)
+      if (graph::by_evaluator(node.kind->id) && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (node.kind->id == shapes::kKind && !data.shapes) data.shapes = shapes::FrameData::make(*description->scene3, samples);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);

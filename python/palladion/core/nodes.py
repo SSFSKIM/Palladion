@@ -2555,6 +2555,10 @@ class Surface(Node):
     cut = 0.0
     closed_box: tuple = ()
     sides_stated = False  # the author said how many sides it has: no look of it changes that
+    # Where what its source puts at x, y, z goes, in its own space (package.fbs Surface.bend): three expressions of param(0) to
+    # param(2). A mesh has it where its points are a `shape`'s.
+    bend: tuple = ()
+    rounder = None  # of a round thing: how it is cut finer where the camera comes near it (three_d/roundness.py)
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
     mathematics = None  # "formula", drawn from a function, or "body", one of the SDK's plain ones: a ball, an axis, an arrow (`lighting.clean_mathematics`)
@@ -2790,6 +2794,68 @@ class Camera(Node):
         self.projection = fb.Projection.Orthographic if orthographic else fb.Projection.Perspective
 
 
+@dataclass(frozen=True, eq=False)
+class LaidOn:
+    """How `on`, a surface, stood as a mark was laid on it, in the space of what holds both: `way` has the columns of its map, three
+    numbers each, the last its place (package.fbs LaidOn)."""
+
+    on: Node
+    way: tuple[float, ...]
+
+
+@dataclass(frozen=True, eq=False)
+class TakenAlong:
+    """From `start` to `end`, points of the timing, a mark goes with the surfaces `on`, by what moves them all: as it moves itself, or as
+    `by` does, a mark, or by `way` where that is at one moment (package.fbs TakenAlong)."""
+
+    start: object
+    end: object
+    on: tuple[Node, ...]
+    way: object = None  # a 4 x 4 matrix
+    by: Node | None = None
+
+
+class SurfaceMark(Node):
+    """Something painted onto surfaces, which draws nothing itself (package.fbs SurfaceMark). Its picture lies in x and y of its node,
+    `size` wide and high about the origin, and what it is painted on faces +z; without a size it has no edge and no picture. It counts
+    where z lies from `near` to `far`, whole on what leans by up to `full` radians from +z and not at all from `none` on.
+
+    `on`: the nodes whose surfaces it lies on, with what is below them; None: every surface. `laid_at`: the moment (`timing.TimePoint`)
+    from which on it goes along with them; None: the scene's start. `maps` has the image of its colour. What of its look isn't stated
+    is plain paint's, or, of one that is `sheer`, that of what is below. `goes_along`: it sticks, and what places it, the rows of a
+    Copies, goes along with what it lies on by itself, so nothing is remembered of when it was laid."""
+
+    KIND = fb.NodeKind.SurfaceMark
+    NAMES = ("maps", "on")
+    SIDES = {"front": fb.MarkSides.Front, "back": fb.MarkSides.Back, "both": fb.MarkSides.Both}
+    in_space = True
+    base_color = Prop(P.BaseColor, 3)
+    metalness = Prop(P.Metalness, 1)
+    roughness = Prop(P.Roughness, 1)
+    emission = Prop(P.Emission, 3)
+    coat = Prop(P.Coat, 1)
+    coat_roughness = Prop(P.CoatRoughness, 1)
+    maps: tuple[SurfaceMap, ...] = ()
+    shader: Node | None = None
+    goes_along: bool = False
+    by_row: tuple | None = None  # of one that says no place of its own: the line that made it (three_d/marks.py)
+    laid_at: object = None
+    laid_on: tuple[LaidOn, ...] = ()  # of those that the moment doesn't say
+    taken: tuple[TakenAlong, ...] = ()
+    # What the words on images and qualities (three_d/images.py) ask of a surface: its picture's places are the mark's own.
+    mesh, uvs, sides_stated, color_by = None, (), True, None
+
+    def __init__(self, *children: Node, on=None, size=None, near: float = -math.inf, far: float = math.inf, full: float = math.pi / 3,
+                 none: float = 4 * math.pi / 9, soft: float = 0.0, sticks: bool = True, sheer: bool = False, sides: str = "front", **kw):
+        if sides not in self.SIDES:
+            raise ValueError(f"SurfaceMark(sides={sides!r}): one of {', '.join(map(repr, self.SIDES))}")
+        super().__init__(*children, **kw)
+        self.on = _things("on", on, "SurfaceMark")
+        self.size = None if size is None else (float(size[0]), float(size[1]))
+        self.near, self.far, self.full, self.none, self.soft = map(float, (near, far, full, none, soft))
+        self.sticks, self.sheer, self.sides = bool(sticks), bool(sheer), sides
+
+
 class Cutter(Node):
     """Takes away what lies inside it from the solids whose nodes name it in `cut_by` (package.fbs Cutter), and draws nothing:
     all with z over 0, or a cube, a ball or a cylinder one unit across about its middle, wherever its node stands."""
@@ -2842,8 +2908,8 @@ def thrown(value) -> float:
     return out
 
 
-def _things(what: str, things) -> tuple[Node, ...] | None:
-    """The nodes that a lamp's `what` lists: one, or several."""
+def _things(what: str, things, of: str = "Light") -> tuple[Node, ...] | None:
+    """The nodes that `what` of an `of`, a lamp or a mark, lists: one, or several."""
     if things is None:
         return None
     try:
@@ -2851,10 +2917,10 @@ def _things(what: str, things) -> tuple[Node, ...] | None:
     except TypeError:
         nodes = (things,)
     if not nodes:
-        raise ValueError(f"Light({what}=[]) lists nothing: leave it out where it is every thing")
+        raise ValueError(f"{of}({what}=[]) lists nothing: leave it out where it is every thing")
     for n in nodes:
         if not isinstance(n, Node):
-            raise TypeError(f"Light({what}=…) lists nodes, not {type(n).__name__}")
+            raise TypeError(f"{of}({what}=…) lists nodes, not {type(n).__name__}")
     return tuple(dict.fromkeys(nodes))
 
 

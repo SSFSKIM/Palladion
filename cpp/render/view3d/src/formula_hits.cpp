@@ -73,7 +73,7 @@ FormulaHits FormulaHits::kernels(const exprnodes::Package& package) {
   h.modules_ = {shaders::formula_tiles()};
   std::set<ir::Hash> seen;
   for (const exprnodes::Surface& s : package.surfaces()) {
-    if (!s.lowered || !s.slopes || s.operations > kMostOperations || !seen.insert(s.structure).second) continue;
+    if (!s.lowered || s.lowered->params != 2 || !s.slopes || s.operations > kMostOperations || !seen.insert(s.structure).second) continue;
     auto module = exprnodes::place_module(*shaders::formula_hits(), *s.lowered);
     if (const exprnodes::PlaceCost cost = exprnodes::place_cost(*module, kMostCode); cost.held > kMostHeld || cost.instructions > kMostCode) continue;
     h.kernel_of_.emplace(s.structure, U(h.kernel_of_.size()));

@@ -15,7 +15,7 @@ import numpy as np
 from palladion.core import Surface
 from palladion.expr import call_site
 from palladion.ir import builder
-from palladion.mobject import frame, membership
+from palladion.mobject import bending, frame, membership
 
 _MOST = 600_000  # cells of a mesh that nobody said the fineness of
 _WIDE = 1.757  # how wide a seam is for each metre of its radius: so that where two walls meet squarely the hollow is as deep as the arc's
@@ -117,6 +117,13 @@ def form_of(thing, what: str) -> Form:
     held = {id(m.node): m for m in thing.get_family() if isinstance(m, SurfaceHandle) and isinstance(m.node, Surface)}
     if not held:
         raise TypeError(f"{what} is of solids, and this {type(thing).__name__} has none")
+    for m in held.values():
+        if bending.within(m):
+            refuse(f"{what}: this {type(m).__name__} bends (bent_by), and what is made of it would be of the straight one", "make it "
+                   "first, and bend what comes out")
+        if getattr(m.node, "bent", None) is not None:
+            refuse(f"{what}: a {type(m).__name__} whose shape its bones or a simulation change has no one form", "give the solids that it "
+                   "stands with, or lay a look on it as it is: `P.shader(...)`, `P.Mark(...)`")
     parts, loose = [], []
     for m in held.values():
         placed = _placed(m)

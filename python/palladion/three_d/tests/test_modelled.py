@@ -247,3 +247,35 @@ def test_a_form_from_nothing_but_points():
     p, t, n = ball.node.mesh[0].reshape(-1, 3), ball.node.mesh[1].reshape(-1, 3), ball.node.mesh[2].reshape(-1, 3)
     away, out = forms.of_triangles(p, n, t).at(np.array([[2.0, 0, 0], [.5, 0, 0]]))
     assert np.allclose(away, (1, -.5), atol=2e-3) and np.allclose(out, (1, 0, 0), atol=2e-2)
+
+
+def test_what_bends_or_is_rigged_is_refused_and_what_is_made_bends():
+    bent = P.Box(1, 1, 1).bent_by(lambda x, y, z: (x + .1 * z * z, y, z))
+    for make in (lambda b: P.Union(b, P.Sphere(radius=.4)), lambda b: P.Weathered(b, "stone"), lambda b: P.Relief(P.Group(b), "rock")):
+        with pytest.raises(DiagnosticError, match="bends"):
+            make(bent)
+    held = P.Box(1, 1, 1)
+    P.Group(held).bent_by(lambda x, y, z: (x, y, z + .1 * x))
+    with pytest.raises(DiagnosticError, match="bends"):
+        P.Rounded(held, .1)
+    figure = P.Sphere(radius=1)
+    figure.node.bent = object()
+    with pytest.raises(DiagnosticError, match="bones"):
+        P.Weathered(figure, "stone")
+    P.Weathered(P.Box(1, 1, 1), "stone").bent_by(lambda x, y, z: (x + .1 * z * z, y, z))
+
+
+def test_rows_lie_on_land_and_on_what_is_made():
+    land = P.Terrain(40, 40, 6, "hills", finest=.5)
+    rows = P.Rows.on(land, 50, up=P.OUT, where=lambda r: r.normal[2] > .5)
+    x, y, z = np.asarray(rows.stood, float).reshape(-1, 3).T
+    assert len(x) == 50 and np.abs(z - land(x, y)).max() < .1
+    rock = P.Relief(P.Sphere(radius=1), "rock", finest=.06)
+    assert len(np.asarray(P.Rows.on(rock, 30).stood).reshape(-1, 3)) == 30
+
+
+@pytest.mark.parametrize("make", (lambda: P.Cylinder(radius=.5, height=1, bevel=.1), lambda: P.Cone(base_radius=.5, height=1, bevel=.1)))
+def test_solids_with_rounded_rims_are_forms(make):
+    solid = make()
+    a = P.Rounded(solid, 0.02, finest=.03)
+    assert volume(a) == pytest.approx(volume(solid), rel=.03) and not open_edges(a)

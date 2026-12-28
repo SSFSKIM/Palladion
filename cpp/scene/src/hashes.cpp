@@ -110,18 +110,27 @@ Hash stop_list_hash(const StopList& l, Bytes* preimage) {
 
 static bool names_output(const ValueColor& c) { return c.value == schema::SurfaceValue::Formula || (c.value == schema::SurfaceValue::Vertex && c.output != 0xFFFFFFFFu); }
 
+static std::size_t bend_length(const Kernel& k) { return 32 + 8 + 4 * k.outputs.size() + 4 + 8 + 4 * k.params.size(); }
+/// Of a surface that is bent: more follows of it.
+static bool says_bent(const Draw3& d) { return d.kind == Draw3::Kind::Shape ? bent(*d.shape) : d.kind == Draw3::Kind::Kernel && !d.kernel.rest.empty(); }
+
+constexpr std::size_t kMapBytes = 1 + 32 + 5 + 4 + sizeof(Affine2);
+constexpr std::size_t kMarkBytes = 4 + 4 * (3 + 3 + 5 + 2 + 5) + 8;  // without its image and its places
+
 std::size_t draw3_length(const Draw3& d) {
   std::size_t n = 8 + kDraw3Domain.size() + 1 + 32 + 8 + sizeof(Pose) * d.model.size() + 36 + 3;
-  if (d.kind == Draw3::Kind::Shape) n += 8 + 32 * d.shape->samples.size() + 8 + (d.shape->at.size() + 1) * sizeof(Shape::At) + 4 + 1 + 4;
+  if (d.kind == Draw3::Kind::Shape) n += 8 + 32 * d.shape->samples.size() + 8 + (d.shape->at.size() + 1) * sizeof(Shape::At) + 4 + 1 + 4 + (bent(*d.shape) ? bend_length(d.shape->bend) : 0);
   if (d.kind == Draw3::Kind::Shape && d.shape->skinned()) {
     n += 32 + 8;
     for (const auto& b : d.shape->bent) n += 8 + sizeof(float) * b->size();
   }
-  if (d.kind == Draw3::Kind::Kernel) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16 + (d.kernel.texture_count ? 4 + 8 + 32 * d.kernel.textures.size() : 0);
+  if (d.kind == Draw3::Kind::Kernel) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16 + (d.kernel.texture_count ? 4 + 8 + 32 * d.kernel.textures.size() : 0) + (d.kernel.rest.empty() ? 0 : 8 + 4 * d.kernel.rest.size());
   if (d.color_by) n += 1 + 8 + 32 + 4 + (names_output(*d.color_by) ? 4 : 0) + (d.color_by->scale ? 2 + 12 + 8 + 4 * d.color_by->scale->edges.size() : 0);
   if (d.lines) n += 8 + 16 + 4 + 8;
-  if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
+  if (!d.maps.empty()) n += 8 + 4 + kMapBytes * d.maps.size();
   if (!d.cut_by.empty()) n += 8 + 4 * d.cut_by.size() + 1 + 12 + 4 + 8 + sizeof(CutterPlace) * d.exact.size() + (d.cut_shader ? 32 : 0) + (d.cut_light ? 12 : 0) + (d.in_body ? sizeof d.in_body->place + sizeof d.in_body->size : 0);
+  if (!d.marks.empty()) n += 8 + 1 + 4;
+  for (const DrawMark& m : d.marks) n += kMarkBytes + sizeof(CutterPlace) * m.into.size() + (m.mark->image ? kMapBytes : 0);
   if (d.shader) n += 32;
   if (d.inside_of) n += 4;
   if (!d.skin.is_zero()) n += 32;
@@ -143,8 +152,12 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   const auto put = [&raw](const auto& v) { raw(&v, sizeof v); };
   const auto vec = [&](const auto& v) { put(std::uint64_t(v.size())), raw(v.data(), sizeof(v[0]) * v.size()); };
   const auto byte = [&q](unsigned v) { *q++ = std::uint8_t(v); };
+  const auto image = [&](const SurfaceMap& i) {
+    byte(unsigned(i.kind)), put(i.image), byte(unsigned(i.wrap_u)), byte(unsigned(i.wrap_v)), byte(i.uv_set);
+    byte(i.pixelated), byte(i.alpha), put(i.strength), put(i.to_image);
+  };
   put(std::uint64_t(kDraw3Domain.size())), raw(kDraw3Domain.data(), kDraw3Domain.size());
-  byte(unsigned(d.kind) | (d.kernel.texture_count ? 2u : 0u));
+  byte(unsigned(d.kind) | (d.kernel.texture_count ? 2u : 0u) | (says_bent(d) ? 128u : 0u));
   if (d.kind == Draw3::Kind::Mesh) {
     put(d.mesh);
   } else if (d.kind == Draw3::Kind::Shape) {
@@ -155,9 +168,11 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
       put(s.skin), put(std::uint64_t(s.bent.size()));
       for (const auto& b : s.bent) vec(*b);
     }
+    if (bent(s)) put(s.bend.kernel), vec(s.bend.outputs), put(s.bend.leaf_count), vec(s.bend.params);
   } else {
     const Kernel& k = d.kernel;
     put(k.kernel), vec(k.outputs), put(k.leaf_count), vec(k.params), put(k.u_samples), put(k.v_samples), put(k.domain);
+    if (!k.rest.empty()) vec(k.rest);
     if (k.texture_count) {
       put(k.texture_count), put(std::uint64_t(k.textures.size()));
       for (const FrameTexture& t : k.textures) put(texture_hash(t));
@@ -166,7 +181,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   vec(d.model);
   const Material& m = d.material;
   put(m.base_color), put(m.metalness), put(m.roughness), put(m.emission);
-  byte((d.translucent ? 1u : 0u) | (m.in_air != 0 ? 2u : 0u)), byte(unsigned(d.domain) | (d.shader ? 2u : 0u) | (d.cut_by.empty() ? 0u : 4u) | (d.inside_of ? 8u : 0u) | (m.specular != 1 ? 16u : 0u) | (m.throws != 1 ? 32u : 0u) | (d.layers ? 64u : 0u) | (d.skin.is_zero() ? 0u : 128u));
+  byte((d.translucent ? 1u : 0u) | (m.in_air != 0 ? 2u : 0u) | (d.marks.empty() ? 0u : 4u)), byte(unsigned(d.domain) | (d.shader ? 2u : 0u) | (d.cut_by.empty() ? 0u : 4u) | (d.inside_of ? 8u : 0u) | (m.specular != 1 ? 16u : 0u) | (m.throws != 1 ? 32u : 0u) | (d.layers ? 64u : 0u) | (d.skin.is_zero() ? 0u : 128u));
   byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u) |
        (d.lines ? 32u : 0u) | (d.vertex_colors ? 64u : 0u) | (d.copied ? 128u : 0u));
   if (const auto& c = d.color_by) {
@@ -176,10 +191,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   }
   if (!d.maps.empty()) {
     put(std::uint64_t(d.maps.size())), put(d.cut);
-    for (const SurfaceMap& i : d.maps) {
-      byte(unsigned(i.kind)), put(i.image), byte(unsigned(i.wrap_u)), byte(unsigned(i.wrap_v)), byte(i.uv_set);
-      byte(i.pixelated), byte(i.alpha), put(i.strength), put(i.to_image);
-    }
+    for (const SurfaceMap& i : d.maps) image(i);
   }
   if (const auto& l = d.lines) put(l->u), put(l->v), put(l->color), put(l->width), put(l->part);
   if (!d.cut_by.empty()) {
@@ -188,6 +200,17 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
     if (d.cut_shader) put(d.cut_shader->hash);
     if (d.cut_light) put(*d.cut_light);
     if (d.in_body) put(d.in_body->place), put(d.in_body->size);
+  }
+  if (!d.marks.empty()) {
+    put(std::uint64_t(d.marks.size())), byte(d.sheet), put(d.shared_fade);
+    for (const DrawMark& on : d.marks) {
+      const Mark& m = *on.mark;
+      byte(m.coat_roughens), byte((m.colors ? 1u : 0u) | (m.metals ? 2u : 0u) | (m.roughens ? 4u : 0u) | (m.glows ? 8u : 0u) | (m.coats ? 16u : 0u) | (m.sheer ? 32u : 0u) | (m.multiplies ? 64u : 0u) | (m.shades ? 128u : 0u));
+      byte(unsigned(m.sides)), byte((on.from_scene ? 1u : 0u) | (m.image ? 2u : 0u));
+      put(m.color), put(m.emission), put(m.opacity), put(m.metalness), put(m.roughness), put(m.coat), put(m.coat_roughness), put(m.size);
+      put(m.near), put(m.far), put(m.soft), put(m.full), put(m.none), vec(on.into);
+      if (m.image) image(*m.image);
+    }
   }
   if (d.shader) put(d.shader->hash);
   if (d.inside_of) put(*d.inside_of);

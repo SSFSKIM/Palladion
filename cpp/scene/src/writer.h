@@ -351,6 +351,11 @@ class Writer {
   eval::Mat4 relative(const eval::Mat4& m) const;
   /// What the frame's sections read at the step whose scene `sc` is: each Tier-1 draw's and card's
   /// transform, a kernel's parameters, the camera (run(); tier1() and view() make the sections).
+  /// The box that the camera is in or not, of a closed surface (NodePrep::closed_in).
+  eval::Bounds closed_in(const Scene& sc, std::uint32_t i) const {
+    const Scene its = e_.seen_by(sc, i);
+    return prep(i).closed_in(node(sc, i), its.time, its.reads);
+  }
   void sections_at(const Scene& sc, std::size_t moment);
   void shade_at(const Scene& sc, std::size_t moment);
   /// `apart`: on a node that stands apart (FrameContext::stand), in place of all it holds.
@@ -515,6 +520,20 @@ class Writer {
   template <class T, class Holds, class Make>
   const Standing<T>* shared(Standing<T>& held, SharedStanding<T>& all, WorkerCounts::Shared& counts, std::int64_t t1, Holds&& holds, Make&& make);
   eval::Mat4 placed(const Scene& sc, std::uint32_t i) const;
+  /// What lies painted on surface i as a frame opens, the lowest first, and where at a step (DrawMark::into).
+  struct Marks3 {
+    std::uint32_t node = 0, run = 0, draw = 0;
+    std::vector<std::uint32_t> which;  // in eval's Impl::marks
+    std::vector<DrawMark> marks;       // as many
+    std::vector<std::uint32_t> rows;   // as many: of a mark that a Copies has once a row, which; kNone
+  };
+  Marks3 marks(const Scene& sc, std::uint32_t i);
+  void lay_marks(const Scene& sc, Marks3& m);
+  /// The rows of a Copies of marks at a step, for all that its marks lie on.
+  const eval::RowColumns::Kept& mark_rows(const Scene& sc, std::uint32_t copies);
+  /// The same with its places once each where they are one, on `d`; without those that lie wholly off it.
+  void put_marks(const Scene& sc, Marks3&& m, Draw3& d) const;
+  static std::shared_ptr<const SurfaceLayers> layers_over(const EvaluatedNode& n);
   Pose pose(const Scene& sc, std::uint32_t i) const;
   /// What a Copies' draws share: its rows worked out once for the frame, their looks at its instant alone.
   struct Rows3 {
@@ -661,6 +680,7 @@ class Writer {
   struct Shape3 {  // likewise of one whose points are data over time: where it stands along its samples
     std::uint32_t node = 0, run = 0, draw = 0;
     std::vector<double> along;
+    std::vector<float> bend;  // and what its bend's leaves are
     std::vector<std::shared_ptr<const std::vector<float>>> bent;  // or, of one that a rig bends, by what
   };
   std::vector<Shape3> shapes3_;
@@ -671,6 +691,8 @@ class Writer {
     std::vector<Mat4> below;
   };
   std::vector<Copied3> copied3_;
+  std::vector<Marks3> marks3_;  // of the frame's own draws
+  std::map<std::uint32_t, eval::RowColumns::Kept> mark_rows_;  // by the Copies
   struct Placed {  // a card's transform per step
     std::uint32_t node = 0;
     std::vector<Mat4> per_step;

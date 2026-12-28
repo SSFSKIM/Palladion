@@ -89,7 +89,7 @@ bool check_lines(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics
     for (const std::uint32_t c : line_columns(*l))
       if (c != kNone) columns.push_back({l->table(), c});
     if (check.sampled(std::move(columns), {}))
-      check.refuse(ir::code("NOT_DRAWN_YET"), i, "is of lines that a formula with a sampled function places or colours; work its values out in the "
+      check.refuse(ir::code("NOT_DRAWN_YET"), i, "is of lines that a formula with a sampled field places or colours; work its values out in the "
                                                  "script, as a column of constants or samples");
   }
   return check.ok();

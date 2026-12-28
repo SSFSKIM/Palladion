@@ -439,6 +439,51 @@ def test_what_a_fill_reads_of_copies_goes_by_where_they_stand():
     assert area == pytest.approx(400) and middle == pytest.approx((0, 100, 5), abs=1) and 30 < reach < 32
 
 
+def test_a_fill_reads_sizes_that_go_by_a_moment_of_the_script():
+    from palladion import expr as X
+    from palladion.core import Copies, Table
+    from palladion.core.lighting import WRITTEN, _Unknown, preorder, surfaces
+
+    table = Table(40)
+    since = X.Expr(X.SINCE, X.Type.F64, (X.time(),), 0.0, 0, "the start of a play")
+    table.formula("size", 1.0 - since * X.where(table.row() < 20, 1.0, 3.0))
+    order = preorder(Copies(table, surface(), size="size"))
+    token = WRITTEN.set(lambda e, node: e.args[0] - 2.0)  # which begins at 2 s
+    try:
+        assert surfaces(order)[1] == pytest.approx(20 * 9 + 20 * 49)
+    finally:
+        WRITTEN.reset(token)
+
+    def unknown(e, node):
+        raise _Unknown
+
+    token = WRITTEN.set(unknown)
+    try:
+        assert surfaces(order)[1] == 0
+    finally:
+        WRITTEN.reset(token)
+
+
+def test_a_fill_reads_copies_that_go_by_where_a_thing_stands():
+    from palladion.core import Copies, Table
+    from palladion.core.lighting import preorder, surfaces
+
+    thing, holds, table = surface(), Group(), Table(30)
+    holds.scale, holds.translation = 2.0, (0, 0, 7)
+    Group(holds.add(thing)).translation = (5, 0, 0)
+    table.formula("place", [thing.read_world(12 + k) + table.row() * float(k == 1) for k in range(3)], "place")
+    table.formula("size", thing.read_world(0))
+    copies = Copies(table, surface(), place="place", size="size")
+    group = Group(copies)
+    group.scale = 4.0
+    copies.scale = 1 / group.read_world(0)  # it undoes what holds it
+    _, area, middle, _ = surfaces(preorder(group))
+    assert area == pytest.approx(30 * 4) and middle == pytest.approx((6, 15.5, 7))
+    copies.scale = 1 / copies.read_world(0)  # which nothing can say
+    with pytest.raises(lighting._Unknown):
+        lighting._Start().placed(copies)
+
+
 def test_metal_sends_nothing_on_evenly_and_dark_things_as_much_as_a_grey():
     def mean(*nodes):
         ((t, _),) = written(*nodes, Light(kind="fill"))

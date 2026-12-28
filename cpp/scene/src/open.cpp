@@ -60,6 +60,51 @@ void open_cloud(OpenedScene::Impl& o, std::uint32_t i) {
   o.clouds.emplace(i, std::move(use));
 }
 
+/// Where each surface was as a mark that sticks to it was laid, and what moved both since (Impl::laid): by the scene at those moments alone,
+/// of which nothing is kept but the places asked for.
+void lay_marks(OpenedScene::Impl& o) {
+  const eval::SceneEvaluator::Impl& e = *o.e;
+  using Asked = std::pair<std::uint32_t, std::uint32_t>;  // a node, and what holds it
+  std::map<std::int64_t, std::map<Asked, eval::Mat4>> asked;
+  const auto each = [&](const auto& at) {
+    for (const std::uint32_t i : o.parts3.nodes)
+      for (const std::uint32_t k : e.nodes[i].marks) {
+        const auto& mark = e.marks[k];
+        if (!mark.sticks) continue;
+        const std::uint32_t both = detail::holds_both(e, mark.node, i);
+        // A mark that isn't in what is copied lies on the copies where the Copies' own space has them.
+        const std::int32_t copies = e.nodes[mark.node].copied == e.nodes[i].copied ? -1 : e.nodes[i].copied;
+        const auto stated = [](const std::array<double, 12>& w) { return eval::Mat4{w[0], w[1], w[2], 0, w[3], w[4], w[5], 0, w[6], w[7], w[8], 0, w[9], w[10], w[11], 1}; };
+        const auto said = std::ranges::lower_bound(mark.laid, i, {}, [](const auto& l) { return l.first; });
+        eval::Mat4 way = copies < 0 && said != mark.laid.end() && said->first == i ? stated(said->second) : at(mark.laid_at, copies >= 0 ? std::uint32_t(copies) : i, both);
+        std::vector<OpenedScene::Impl::Lain> lain{{std::numeric_limits<std::int64_t>::min(), false, way}};
+        for (const auto& t : mark.taken) {
+          if (!std::ranges::binary_search(t.on, i)) continue;
+          if (t.way) {
+            way = eval::multiply(stated(*t.way), way);
+          } else {
+            const std::uint32_t over = detail::holds_both(e, t.by, i);
+            const eval::Mat4 still = eval::inverse(at(t.since, t.by, over));
+            if (t.by == mark.node) lain.push_back({t.since, true, eval::multiply(still, way)});
+            way = eval::multiply(eval::multiply(at(std::max(t.until - 1, t.since), t.by, over), still), way);  // before what else is done at its end
+          }
+          lain.push_back({t.until, false, way});
+        }
+        std::ranges::stable_sort(lain, {}, &OpenedScene::Impl::Lain::since);
+        o.laid.insert_or_assign(std::pair{k, i}, std::move(lain));
+      }
+  };
+  each([&](std::int64_t t, std::uint32_t node, std::uint32_t above) {
+    asked[t].try_emplace({node, above});
+    return eval::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  });
+  for (auto& [t, places] : asked) {
+    const eval::EvaluatedScene then = e.evaluate(t);
+    for (auto& [of, way] : places) way = detail::among(e, [&](std::uint32_t j) -> const eval::Mat4& { return then.nodes[j].local; }, of.first, of.second);
+  }
+  each([&](std::int64_t t, std::uint32_t node, std::uint32_t above) { return asked.at(t).at({node, above}); });
+}
+
 /// The paint order's skeleton, its segments and the tables its movers are placed by (Impl::paint_list), laid out as
 /// eval::paint_in_order walks the resident scene, its `moves` nodes cut out. Beside a node no frame paints (a Source, or
 /// what stands beside a node of one) nothing is laid: a mover's list there is Impl::kNoTable.
@@ -263,7 +308,7 @@ std::vector<std::shared_ptr<const Facing>> shining(const OpenedScene::Impl& o, c
     const auto& light = o.resident.nodes[i][schema::PropertyId::Emission];
     if (!changes[i] && !(std::max({light[0], light[1], light[2]}) > 1)) continue;
     if (p.domain == schema::RadiometricDomain::DisplayReferred || p.shader >= 0 || p.copied >= 0 || std::ranges::any_of(p.maps, [](const auto& m) { return m.kind == schema::SurfaceMapKind::Emission || m.kind == schema::SurfaceMapKind::Cut; })) continue;
-    if (p.geometry.kind != eval::NodeGeometry::Kind::Mesh) {
+    if (p.geometry.kind != eval::NodeGeometry::Kind::Mesh || p.bend) {
       to[i] = round;
       continue;
     }
@@ -327,9 +372,13 @@ std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
   std::vector<Formula> out;
   std::set<Formula> seen;
   for (const auto& n : impl_->e->nodes) {
+    if (n.shape && n.bend)
+      if (Formula f{n.bend_kernel.hash, {n.bend_kernel.outputs.begin(), n.bend_kernel.outputs.end()}, 3}; seen.insert(f).second) out.push_back(std::move(f));
     if (n.geometry.kind != eval::NodeGeometry::Kind::Kernel) continue;
     Formula f{n.kernel.hash, {n.kernel.outputs.begin(), n.kernel.outputs.end()}};
     if (seen.insert(f).second) out.push_back(std::move(f));
+    if (n.kernel.rest[0] != eval::kNone)
+      if (Formula rest{n.kernel.hash, {n.kernel.rest.begin(), n.kernel.rest.end()}}; seen.insert(rest).second) out.push_back(std::move(rest));
     if (n.kernel.value == eval::kNone) continue;
     Formula number{n.kernel.hash, {n.kernel.value, n.kernel.value, n.kernel.value}};
     if (seen.insert(number).second) out.push_back(std::move(number));
@@ -489,6 +538,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (p.space_lines) o.lines.push_back(i);
     if (p.density.cloud) open_cloud(o, i);
   }
+  lay_marks(o);
   std::vector<char> ages(o.clouds.empty() ? 0 : count, 0);  // whose Age isn't 1 for good
   for (const auto& [i, cloud] : o.clouds) ages[i] = o.resident.nodes[i][schema::PropertyId::Age][0] != 1;
   for (std::uint32_t s = 0; !o.clouds.empty() && s < e.order.size(); ++s)
@@ -512,8 +562,12 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     for (std::size_t i = 0; i < count; ++i)
       if (o.shining[i]) drawn_varying[i] = 1;  // each frame's own: from far away a small one is drawn otherwise
   }
-  for (const std::uint32_t i : o.parts3.nodes)
+  for (const std::uint32_t i : o.parts3.nodes) {
     if (e.nodes[i].copied >= 0) drawn_varying[i] |= varying[std::size_t(e.nodes[i].copied)];
+    for (const std::uint32_t m : e.nodes[i].marks) {
+      for (std::int32_t up = std::int32_t(e.marks[m].node); up >= 0; up = e.nodes[std::size_t(up)].parent) drawn_varying[i] |= varying[std::size_t(up)];
+    }
+  }
   o.parts3.part(drawn_varying);
   for (const auto& p : o.parts3.parts) o.shining_parts.push_back(std::any_of(o.parts3.nodes.begin() + p.begin, o.parts3.nodes.begin() + p.end, [&](std::uint32_t i) { return o.shining[i] != nullptr; }));
   o.varies->index_presence(o.resident, &o.parts3);
