@@ -14,6 +14,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy.interpolate import RBFInterpolator
 from scipy.ndimage import distance_transform_edt, gaussian_filter
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 import paint
@@ -306,6 +308,19 @@ def main():
         by = by[:, None]
         c0 = np.where(rest[:, None], c0 * (1 - by) + theirs * by, c0)
         write("face/color", at, c0)
+    # A mouth is red inside and dark further back, whatever lamp stands before it.
+    teeth = np.concatenate([m.P for k_, m in meshes.items() if k_.startswith(("teeth", "tongue"))] or [np.zeros((0, 3))])
+    if len(teeth):
+        i, G = np.unique(T[~body], return_inverse=True)
+        balls = [(m.P, S.triangles(m)[0]) for k_, m in meshes.items() if k_.startswith("eye.")]
+        inner = np.zeros(len(F.P))
+        G, ok = G.reshape(-1, 3), ~S.outside(F.P[i], G.reshape(-1, 3), balls)
+        G = G[ok[G].all(1)]
+        of = connected_components(coo_matrix((np.ones(2 * len(G)), (G[:, [0, 1]].ravel(), G[:, [1, 2]].ravel())), (len(i),) * 2), directed=False)[1]
+        inner[i] = ok & (of == np.bincount(of[ok & (cKDTree(teeth).query(F.P[i])[0] < .06 * wide_)]).argmax())
+        inner = (inner[T[t]] * sh).sum(1)[:, None]
+        x = ease((X[:, 1] - teeth[:, 1].min()) / (.11 * wide_))[:, None]
+        write("face/color", at, c0 * (1 - inner) + inner * ((.55 * c0 + .45 * np.array([150, 66, 60])) * (1 - x) + np.array([46, 13, 12]) * x))
 
     for name in SKIN[1:]:
         if (was := L.get(f"{name}/color")) is None:
@@ -327,6 +342,7 @@ def main():
         if name == "figure":  # in the middle of an arm all is skin, the darkest shade too, unless it is of a stronger colour than a shade can have
             as_lit = lab_ * np.c_[np.ones(len(X)), np.tile((flesh[0] + 16) / (lab_[:, :1] + 16), 2)]
             far = np.minimum(far, np.linalg.norm((as_lit - flesh) / (60, 22, 26), axis=1) + 1 - ease((about(X, skin, .014 * tall) - .75) / .15))
+            far += 2 * ease((.4 - np.maximum(as_lit, lab_)[:, 1:] @ flesh[1:] / (flesh[1:] @ flesh[1:])) / .2)  # grey is no skin
         elif hairs is not None:  # and what glows pink in a white beard isn't
             lock *= ease((about(X, lock, .014 * tall, skin) - .35) / .3)
         much = skin * ease(((1.5 if name == "head" else 1.3) - far) / .4) * ease((.5 - is_[:, 1]) / .3) * lock

@@ -545,7 +545,7 @@ class Sewn:
         return self._skin_weights
 
     def _crumbs(self, T, of, n, least=250):
-        """Pieces of fewer faces than that go to what is round them."""
+        """Pieces of fewer faces than that go to what is round them, and so do larger ones that lie as an island in it: two stuffs of one colour."""
         for _ in range(3):
             E = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
             key, who = np.sort(E, 1) @ (n, 1), np.tile(np.arange(len(T)), 3)
@@ -554,7 +554,12 @@ class Sewn:
             a, b = who[i][:-1][same], who[i][1:][same]
             k = of[a] == of[b]
             _, c = connected_components(coo_matrix((np.ones(k.sum()), (a[k], b[k])), (len(T),) * 2), directed=False)
-            small = np.bincount(c)[c] < least
+            many, alone = np.bincount(c), np.ones(len(who), bool)
+            alone[i[:-1][same]] = alone[i[1:][same]] = False  # edges where the surface ends
+            most = np.zeros(of.max() + 1, int)
+            np.maximum.at(most, of, many[c])
+            ends, meets = np.bincount(c[who[alone]], minlength=len(many)), np.bincount(c[np.r_[a[~k], b[~k]]], minlength=len(many))
+            small = ((many < least) | (ends < .1 * meets) & (many < .15 * np.bincount(c, most[of]) / many))[c]
             go = np.concatenate([np.stack([a, b], 1)[~k], np.stack([b, a], 1)[~k]])
             go = go[small[go[:, 0]] & ~small[go[:, 1]]]
             if not len(go):

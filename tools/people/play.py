@@ -115,6 +115,14 @@ def cheek_shapes(P, balls):
     return out
 
 
+def _over(X, n=12):
+    """The highest places of points from the front to the back."""
+    y = np.linspace(X[:, 1].min(), X[:, 1].max(), n + 1)
+    of = np.clip(np.searchsorted(y, X[:, 1]) - 1, 0, n - 1)
+    on = np.unique(of)
+    return (y[on] + y[on + 1]) / 2, np.array([X[of == i, 2].max() for i in on])
+
+
 def tuned(P, keys, log=print):
     """The shapes of the mouth and the lids as large as this face needs, its teeth and its tongue where they belong in an open mouth."""
     L = marks(P)
@@ -134,6 +142,11 @@ def tuned(P, keys, log=print):
         for q in (n, n + "Left", n + "Right"):
             if q in keys:
                 keys[q] = keys[q] * k
+    # A jaw turns about its joint; the shape made for a small turn, drawn out for a large mouth, would go back into the neck.
+    D = OURS(keys["jawOpen"]).copy()
+    chin = marks(P + D)[152] - L[152]
+    D[:, 1] *= np.clip(.55 * abs(chin[2]) / max(chin[1], 1e-6), .3, 1)
+    keys["jawOpen"] = W.THEIRS(D)
     for s in ("Left", "Right"):
         keys["mouthNarrow" + s] = keys["mouthNarrow" + s] * float(said[1].split()[1])
     log("this face's shapes beside a plain man's: " + ", ".join(said))
@@ -185,11 +198,13 @@ def tuned(P, keys, log=print):
             T = P + D
             q = mid(low)
             D[tongue] += (0, T[q, 1].max() + .06 * length - T[tongue, 1].min(), 0)
-            # It lies behind them, its tip a little lower than theirs, and rises slowly to the back.
+            # It lies behind them, its tip a little lower than theirs, and rises to the back as their two rows do.
             Y = (P + D)[tongue]
             ys = np.linspace(Y[:, 1].min(), Y[:, 1].max(), 9)
             high = np.array([Y[np.argsort(np.abs(Y[:, 1] - y))[:24], 2].max() for y in ys])
-            bed = T[q, 2].max() - .0045 * size + .22 * (ys - ys[0])
+            row = T[low][T[low, 2] > np.interp(T[low, 1], *_over(T[low])) - .003 * size]
+            rise = np.polyfit(row[:, 1], row[:, 2], 1)[0]
+            bed = T[q, 2].max() - .0045 * size + max(.22, .9 * rise) * (ys - ys[0])
             D[tongue, 2] += np.interp(Y[:, 1], ys, bed - high)
         else:
             D[tongue] += (0, back, 0)

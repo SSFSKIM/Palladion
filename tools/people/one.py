@@ -151,7 +151,8 @@ class Bare:
             self.hairs = np.median(lab[is_[:, 1] > .7], 0)
         lit = lab * np.c_[np.ones(len(lab)), np.tile(np.minimum((self.flesh[0] + 16) / (lab[:, :1] + 16), 2.2), 2)]  # black cloth has a colour too, if one lights it enough
         far = np.minimum(np.linalg.norm((lab - self.flesh) / (45, 14, 18), axis=1), np.linalg.norm((lit - self.flesh) / (60, 18, 22), axis=1))
-        out = ease((is_[:, 2] - .3) / .3) * ease((1.5 - far) / .4)
+        full = (np.maximum(lit, lab)[:, 1:] @ self.flesh[1:]) / (self.flesh[1:] @ self.flesh[1:])
+        out = ease((is_[:, 2] - .3) / .3) * ease((1.5 - far) / .4) * ease((full - .2) / .2)  # grey is no skin, however dark that is: a watch's strap
         if self.hairs is not None:
             by = lambda c: np.linalg.norm((lab - c) / (38, 13, 16), axis=1)  # noqa: E731
             out *= ease(.5 + (by(self.hairs) - by(self.flesh)) / .4)
@@ -300,14 +301,6 @@ class One:
         band = ~self.ours & (far < .03 * self.tall) if far is not None else np.zeros(self.n, bool)
         self.X = self.X + self.spread(self.face.P - self.X[self.at], band)
 
-    def by_ear(self, X):
-        """Which places are at an ear: next to where ours lay, behind the face's edge."""
-        out = cKDTree(self.lay).query(X)[0] < .10 * self.st["wide"]
-        for q, side in ((454, 1), (234, -1)):
-            d = (X - self.st["at"][q]) / self.st["wide"]
-            out &= (d[:, 0] * side < -.3) | (d[:, 1] > -.03)
-        return out
-
     def _eared(self):
         """Ours has no ears: the generated ones are good, stand still, and go down into it. Where ours were the skin is drawn flat."""
         of = np.maximum(ears()["L"], ears()["R"])[self.used]
@@ -331,7 +324,6 @@ class One:
     def _fitted(self):
         """The rest onto the generated skin and into what is worn over it: first the large shape by the old points, as a thin plate, then the small one."""
         T = {k: S.triangles(self.meshes[k])[0] for k in ("head", "figure")}
-        self.at_ear = {k: self.by_ear(self.meshes[k].P) for k in T}
         self.skins = [some(self.meshes[k], (self.told[k][0] > .5)[T[k]].all(1)) for k in T] + self.hands
         self.others = [some(self.meshes[k], (np.maximum(self.told[k][0], self.cloth[k])[T[k]] < .5).any(1)) for k in T]
         self.skins = [m for m in self.skins if len(m.F) > 60]  # not a crumb
@@ -404,12 +396,23 @@ class One:
         for _ in range(2):
             self.X, n, most = beneath.put_under(self.X, self.G, free, np.where(self.on, 2e-3, 1e-5), covers, room, .015 * tall, down, .0009 * tall, self.A, 30)
             self.log(f"{n} points of skin go in under hair and cloth, by {most * 1000:.1f} mm at most")
-        # The ground of an ear lies deep enough for the hollow of the generated one.
-        ear = np.asarray(self.M @ self.ear.astype(float)).ravel()
-        N = relief.unit(S.normals(functools.reduce(lambda Y, _: self.A @ Y, range(30), self.X), self.T))
-        self.X = self.X - N * beneath.pressed(.007 * tall * ease((ear - .5) / .5), free, np.full(self.n, 1e-3), self.A)[:, None]
+        self.deep = functools.reduce(lambda v, _: self.A @ v, range(25), self._ears_stand().astype(float))
         self.X, folds = unfolded(self.X, self.T, self.A, free)
         self.log(f"{folds} points of folds drawn flat")
+
+    def _ears_stand(self):
+        """The points over which a generated ear stands: what is far out, and the hollow within it. The cheek before it and the jaw below lie on ours."""
+        N = relief.unit(S.normals(functools.reduce(lambda Y, _: self.A @ Y, range(30), self.X), self.T))
+        H, wide, ear = self.meshes["head"], self.st["wide"], np.asarray(self.M @ self.ear.astype(float)).ravel()
+        q, head = np.nonzero(ear > .04)[0], np.nonzero(self.of("head", "neck") > .3)[0]
+        out = q[beneath.height(H.P, S.triangles(H)[0], self.X[q], N[q], .03 * self.tall, .01 * self.tall, .0015 * self.tall, .1) > .05 * wide]
+        on = np.zeros(self.n, bool)
+        if len(out) > 20:
+            on[head] = cKDTree(self.X[out]).query(self.X[head], workers=8)[0] < .10 * wide
+            off = head[~on[head]]
+            on[head] &= cKDTree(self.X[off]).query(self.X[head], workers=8)[0] > .07 * wide
+        self.log(f"ears stand over {int(on.sum())} points of skin")
+        return on
 
     def _seen(self):
         """Which of it can come to be seen: what lies further than a hand's breadth under cloth goes, so that no cloth can show it."""
@@ -439,7 +442,8 @@ class One:
             hip = np.mean([self.st["joints"][f"upperleg01.{s}"][2] for s in "LR"])
             near |= (self.of("upperleg", "lowerleg", "pelvis", "root", "spine05") > .5) & (self.X[:, 2] < hip + .06 * self.tall)
         inner = np.asarray(self.M @ self.hidden.astype(float)).ravel() > .5
-        self.stay = (near[self.G].any(1) | (self.of("head") > .3)[self.G].all(1)) & ~inner[self.G].any(1) & self.use | self.in_face
+        self.stay = (near[self.G].any(1) | (self.of("head") > .3)[self.G].all(1)) & ~inner[self.G].any(1) & self.use
+        self.stay = self.stay & (self.deep[self.G].min(1) < .8) | self.in_face  # a generated ear is whole: ours would only come out in its hollow
         self.log(f"{self.stay.mean() * 100:.0f} % of the skin can come to be seen")
 
     def _cleared(self):
@@ -464,7 +468,12 @@ class One:
         self.log(f"{int(bad.sum())} faces of skin that came out taken away")
 
     def _made(self, face):
-        G, in_face = self.G, self.in_face
+        G, in_face, tall = self.G, self.in_face, self.tall
+        # The mouth's inside keeps under a neck that was drawn in after it.
+        bag, inner = (np.asarray(self.M @ x[self.used].astype(float)).ravel() > .5 for x in (W._bag(), W._inside()))
+        skin, back = self.T[~inner[self.T].any(1)], G[bag[G].all(1)][:, ::-1]
+        self.X, n, most = beneath.put_under(self.X, back, bag, np.full(self.n, 1e-3), [(self.X, skin)], np.full(self.n, .002 * tall), .012 * tall, .012 * tall, .001 * tall, self.A, 5)
+        self.log(f"{n} points of the mouth's inside go in under the skin, by {most * 1000:.1f} mm at most")
         # Its picture: the face as it was on the left, the rest beside it, each piece as large as it is on the body.
         q, here = np.zeros((len(G), 4, 2)), np.full(self.n, -1)
         here[self.at] = np.arange(len(self.at))
@@ -582,10 +591,11 @@ class One:
         c, s = W.nearest(skin.P, T, m.P)
         at, n = ((x[c] * s[..., None]).sum(1) for x in (skin.P, S.normals(skin.P, T)))
         up = ((m.P - at) * n).sum(1)
-        near = np.where(self.at_ear[name], .0035, .008) * tall  # an ear begins where it leaves the head
-        g, A = bare * ease((near - np.linalg.norm(m.P - at, axis=1)) / (.4 * near)), neighbours(m.F, len(m.P))
-        g = np.maximum(g, self.cloth[name])
-        for _ in range(8 if name == "head" else 14):
+        near, A = .008 * tall, neighbours(m.F, len(m.P))
+        g = np.maximum(bare * ease((near - np.linalg.norm(m.P - at, axis=1)) / (.4 * near)), self.cloth[name])
+        if name == "head":  # an ear stays whole, with its hollow
+            g = g * (1 - ease((self.deep[cKDTree(self.X).query(at, workers=8)[1]] - .2) / .6))
+        for _ in range(8 if name == "head" else 6):
             g = .5 * g + .5 * (A @ g)
         g = self._whole(m, g)
         normals = getattr(m, "normals", None)
@@ -593,6 +603,15 @@ class One:
         m, g, up, n, normals, grown = sliced(m, g - .5, up, n, normals, is_[:, 1])
         rim, k = np.abs(g) < 1e-9, m.F[:, :3]
         gone = (g[k].max(1) > 1e-9) & (g[k].min(1) >= 0)
+        if name == "head":  # what is left of a near collar lies all of it below the lobes and is no hair
+            at = np.unique(m.P.round(6), axis=0, return_inverse=True)[1].reshape(-1)
+            E = at[k[~gone]]
+            of = connected_components(coo_matrix((np.ones(2 * len(E)), (E[:, [0, 1]].ravel(), E[:, [1, 2]].ravel())), (at.max() + 1,) * 2), directed=False)[1][at]
+            high, many = np.full(of.max() + 1, -np.inf), np.bincount(of)
+            np.maximum.at(high, of, m.P[:, 2])
+            lock = np.sum([w for q, w in m.W.items() if q.startswith("lock.")] or [np.zeros(len(m.P))], 0)
+            low = (high < self.st["at"][[132, 361], 2].mean() - .03 * self.st["wide"]) & (np.bincount(of, np.maximum(grown, lock)) / many < .3)
+            gone |= low[of[k[:, 0]]]
         if rim.any():
             near = ease(1 - cKDTree(m.P[rim]).query(m.P, workers=8)[0] / (.006 * tall)) * (np.abs(up) < .009 * tall)
             ankle = max(self.st["joints"][f"foot.{s}"][2] for s in "LR") + .02 * tall
