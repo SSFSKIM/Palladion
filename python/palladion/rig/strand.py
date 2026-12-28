@@ -404,6 +404,10 @@ NARROW = 4.0
 PINCHED, DROOPS = .86, .3
 #: Over how much of its width a strand is spread again on either side of a hand that has gathered it.
 SPREAD = 1.2
+#: From how steep on, of its length, the way from an end to the hand that has the rest shows that end as broad as it is.
+LEVEL = .35
+#: As how wide at least it is taken where a hand has gathered it, when it is asked how fast it can turn there.
+LEAST_WIDE = .25
 #: How much of the way down between two joints either of its sides may lose by the strip's turning.
 SIDES = .85
 
@@ -427,7 +431,13 @@ def shown(state: Sequence, rope: Rope, loose: Sequence, ways: Sequence, point: o
     for j, p in enumerate(pos):
         more = high(p) > best + 1e-6 * whole
         top, best, which, much = _pick(more, p, top, m), m.where(more, high(p), best), m.where(more, float(j), which), m.where(more, starts[j], much)
-    gathered, sags = _gathered(state, rope, [(j, small) for j, _, small in held], pos, starts, which, m)
+    has = [(j, small, state[k + REST + GRASP * j]) for j, small in {j: small for j, _, small in held}.items()]
+    gathered = [1.0] * (n + 1)
+    for h, small, holds in has:
+        gathered = [v * (1 - holds * (1 - _spread(abs(starts[j] - starts[h]), small, rope, m)[0])) for j, v in enumerate(gathered)]
+    level = 1.0  # an end that comes down past the hand that has the rest is seen edge-on there, as it turns from face to back
+    for h, grip, _ in held:
+        level = m.where(grip, m.clip((best - high(pos[h])) / (LEVEL * abs(starts[h] - much) + 1e-9), 0.0, 1.0), level)
     turned = m.clip((whole / rope.wide - 1) / (NARROW - 1), 0.0, 1.0)
     out = []
     for up in (True, False):
@@ -466,14 +476,14 @@ def shown(state: Sequence, rope: Rope, loose: Sequence, ways: Sequence, point: o
                 goes = m.where(mine[j] & _no(here), 1.0, 0.0)
                 aside, falls = (_less(at[j], at[j_])[i] for i in (0, 1))
                 aside, falls = aside * e[0] + falls * e[1], goes * m.maximum(aside * e[1] - falls * e[0], 0.0)
-                deeper = gives * goes * m.maximum(-aside * last / (SIDES * flat) - falls, 0.0)
+                deeper = gives * goes * m.maximum(-aside * last * m.minimum(gathered[j_], 1.0) / (SIDES * flat) - falls, 0.0)
                 lower, falls = lower + deeper, falls + deeper
-                room = SIDES * falls / half
-                rise = m.where(goes > 0, last + m.clip(rise - last, -room, room), m.where(ends, rise, 0.0))
+                room = SIDES * falls / (half * m.maximum(gathered[j], LEAST_WIDE))
+                rise = m.where(goes > 0, last + m.clip(rise - last, -room, room), m.where(ends, level * rise, 0.0))
                 bound = SIDES * falls * m.maximum(across, .3) / m.maximum(abs(aside), 1e-9)
                 rise = m.where(goes > 0, m.where(aside > 0, m.maximum(rise, -bound), m.minimum(rise, bound)), rise)
             else:
-                rise = m.where(here & ends, rise, 0.0)
+                rise = m.where(here & ends, level * rise, 0.0)
             wides[j], before = (across, rise), (rise, j, m.maximum(across, .3))
             drops[j] = lower
         at = [_on(p, (e[1], -e[0], 0.0), v) for p, v in zip(at, drops)]
@@ -482,6 +492,7 @@ def shown(state: Sequence, rope: Rope, loose: Sequence, ways: Sequence, point: o
             fold_wide = _pick(m.eq(which, float(j)), wides[j], fold_wide, m)
         turn = lambda v: (v[0] * e[0] - v[1] * e[1], v[0] * e[1] + v[1] * e[0])  # noqa: E731
         wides, fold_wide = [turn(v) for v in wides], turn(fold_wide)
+        wides, fold_wide, sags, fold_sag = _in_hands(has, rope, starts, s, which, at, wides, fold_wide, up, m)
         for j, h, _ in held:  # what goes smoothly from joint to joint cuts a corner, and goes through a hand
             if 0 < j < n:
                 p, q, r = at[j - 1:j + 2]
@@ -490,8 +501,8 @@ def shown(state: Sequence, rope: Rope, loose: Sequence, ways: Sequence, point: o
         layer = []
         for j, (p, i, own, way, wide) in enumerate(zip(at, mine, loose, ways, wides)):
             fold = m.where(i & _no(m.eq(which, float(j))) | ends, 0.0, point)
-            nx, ny = (face * shows * (1 - (1 - PINCHED) * fold) * m.where(i, gathered[j] * v, gathered[-1] * o) for v, o in zip(wide, fold_wide))
-            hangs = tuple(shows * (DROOPS * fold * d + m.where(i, a, b)) for d, a, b in zip((e[1], -e[0]), sags[j], sags[-1]))
+            nx, ny = (face * shows * (1 - (1 - PINCHED) * fold) * m.where(i, v, o) for v, o in zip(wide, fold_wide))
+            hangs = tuple(shows * (DROOPS * fold * d + m.where(i, a, b)) for d, a, b in zip((e[1], -e[0]), sags[j], fold_sag))
             if up:  # which is nowhere as long as it goes by its springs
                 there = m.where(awake > 0, 1.0, 0.0)
                 layer.append((tuple(a + there * (b - a) for a, b in zip(loose[0], p)), (there * nx, there * ny), tuple(there * v for v in hangs)))
@@ -501,37 +512,55 @@ def shown(state: Sequence, rope: Rope, loose: Sequence, ways: Sequence, point: o
     return (*out, much)
 
 
-def _gathered(state: Sequence, rope: Rope, held: Sequence, pos: Sequence, starts: Sequence, which, m) -> tuple[list, list]:
-    """What hands do to a strand that they have hold of: how wide it is at each joint and, last, at its crest, of its width; and how far its sides hang from its middle there, as `sides` of a `Ribbon`.
-    A hand has it all together, and it is spread again some way on. No thread of it is longer for that: what lies aside of the hand goes away from it, along the strand on that side,
-    so the corners of an end that is held hang down beside the hand."""
-    n, half, k = len(rope.long), .5 * rope.wide, JOINT * (len(rope.long) + 1) + REST
-    wide, sags = [1.0] * (n + 2), [(0.0, 0.0)] * (n + 2)
-    done: set = set()
-    for h, small in held:
-        if h in done:
-            continue
-        done.add(h)
-        much, small = state[k + GRASP * h], m.minimum(small, 1.0)
-        share = lambda x: 1 - (1 - small) * m.maximum(1 - x / (SPREAD * rope.wide), 0.0) ** 2  # noqa: B023, E731
-        goes = [tuple((a - b) / m.maximum(abs(starts[j] - starts[h]), 1e-9) for a, b in zip(pos[j][:2], pos[h][:2])) for j in range(n + 1)]
-        beside = [goes[j] for j in (h - 1, h + 1) if 0 <= j <= n]
-        goes[h] = tuple(sum(v) / len(beside) for v in zip(*beside))
+def _spread(x, small, rope: Rope, m) -> tuple:
+    """How wide a strand is so far along from a hand that has it together, and how much farther from the hand than its middle its sides are there, both of half its width. A thread that lies aside of the hand is as
+    long as it was: it runs on from there in a fan, which is the narrower the nearer it is; and right at the hand it is crumpled, or a line across it would lie over the next ones.
+    `small`: how wide it is in the hand."""
+    half, close = .5 * rope.wide, m.arcsin(m.clip(small, .1, 1.0)) / (.5 * math.pi)
+    opens = close + (1 - close) * (1 - m.maximum(1 - x / (SPREAD * rope.wide), 0.0) ** 2)
+    far, angle = m.sqrt(x * x + half * half), opens * m.arctan2(half, x)
+    wide = far * m.sin(angle) / half
+    return wide, (far * m.cos(angle) - x) / half * wide * m.sqrt(m.sqrt(wide))
+
+
+def _in_hands(has: Sequence, rope: Rope, starts: Sequence, s, which, at: Sequence, wides: Sequence, fold: tuple, up: bool, m) -> tuple:
+    """What hands do to one layer of a strand that they have hold of (`has`: which joint, how wide it is in that hand, how much that has it together): which way and how far it is wide at each joint and at its
+    crest, and how far its sides hang from its middle there, as `sides` of a `Ribbon`. It goes out from the hand as a fan, along the strand on either side, so the corners of an end that is held hang down
+    beside the hand."""
+    n, sags, fold_sag = len(rope.long), [(0.0, 0.0)] * len(starts), (0.0, 0.0)
+    for h, small, holds in has:
+        crest, new, hangs = m.eq(which, float(h)), [], []
+        goes = []
         for j in range(n + 1):
-            x = abs(starts[j] - starts[h])
-            of = share(x)
-            if j == h:  # what goes smoothly from joint to joint is as narrow there as the hand has it
-                by = [share(abs(starts[i] - starts[h])) for i in (j - 1, j + 1) if 0 <= i <= n]
-                of = m.maximum(m.where(m.eq(which, float(h)) | (len(by) < 2), 1.2 * small - .2 * by[0], 1.5 * small - .25 * sum(by)), .1 * small)
-            hangs = (1 - small) * (m.sqrt(x * x + half * half) - x) / half * m.maximum(1 - x / (2 * SPREAD * rope.wide), 0.0)
-            wide[j] = wide[j] * (1 - much * (1 - of))
-            sags[j] = _on(sags[j], goes[j], much * hangs)
-        wide[-1] = wide[-1] * (1 - much * (1 - share(abs(state[JOINT * (n + 1) + S] - starts[h]))))
-    if done:
+            x = m.maximum(abs(starts[j] - starts[h]), 1e-9)
+            d = tuple((a - b) / x for a, b in zip(at[j][:2], at[h][:2]))
+            goes.append(tuple(v / m.maximum(m.sqrt(d[0] * d[0] + d[1] * d[1] + 1e-18), .3) for v in d))
+        on, back = (h - 1, h + 1) if up else (h + 1, h - 1)  # the side on which this layer goes on from its crest, and the other
+        on, back = (goes[j] if 0 <= j <= n else None for j in (on, back))
+        away = tuple(-v for v in back) if on is None else on if back is None else _pick(crest, on, tuple(.5 * (a - b) for a, b in zip(on, back)), m)
+        apart = (tuple(m.where(crest, 0.0, v) for v in back) if on is None else on if back is None else _pick(crest, on, tuple(.5 * (a + b) for a, b in zip(on, back)), m))
+        for j in range(n + 1):
+            wide, more = _spread(abs(starts[j] - starts[h]), small, rope, m)
+            on_ = (j < h) == up
+            o = away if j == h else goes[j] if on_ else tuple(-v for v in goes[j])
+            much = holds * m.maximum(1 - abs(starts[j] - starts[h]) / (SPREAD * rope.wide), 0.0) ** (1 if j != h else 0)
+            fan = -o[1] * wide, o[0] * wide
+            own = tuple(v * (1 - holds * (1 - wide)) for v in wides[j])
+            new.append(_mix(own, fan, much))
+            hangs.append(tuple(holds * more * v for v in (apart if j == h else goes[j])))
+        for of in (new, hangs):  # what goes smoothly from joint to joint is in the hand as that has it
+            beside = [of[j] for j in (h - 1, h + 1) if 0 <= j <= n]
+            here = beside[0 if up or h == n else -1] if len(beside) > 1 else beside[0]
+            at_crest = tuple(1.2 * a - .2 * b for a, b in zip(of[h], here))
+            of[h] = at_crest if len(beside) < 2 else _pick(crest, at_crest, tuple(1.5 * a - .25 * (b + c) for a, b, c in zip(of[h], *beside)), m)
+        wides = new
+        sags = [tuple(a + b for a, b in zip(p, q)) for p, q in zip(sags, hangs)]
+        fold = tuple(v * (1 - holds * (1 - _spread(abs(s - starts[h]), small, rope, m)[0])) for v in fold)
+    if has:
         for j in range(n + 1):
             here = m.eq(which, float(j))
-            wide[-1], sags[-1] = m.where(here, wide[j], wide[-1]), _pick(here, sags[j], sags[-1], m)
-    return wide, sags
+            fold, fold_sag = _pick(here, wides[j], fold, m), _pick(here, sags[j], fold_sag, m)
+    return wides, fold, sags, fold_sag
 
 
 class Ribbon:
@@ -624,10 +653,11 @@ class Ribbon:
     def poses(self) -> list[np.ndarray]:
         """Moves to measure a drawing's bend by: folded in the middle of each bone, either side of it laid together there, and bent aside."""
         out, n, none = [], len(self.lengths), np.zeros_like(self.joints)
+        along = np.stack([self.across[:, 1], -self.across[:, 0]], axis=1)  # as far down as the corners of an end hang that a hand has
         for i in range(n):
             top = (self.joints[i] + self.joints[i + 1]) / 2
             for mine in (np.arange(n + 1) <= i, np.arange(n + 1) > i):
-                out.append(np.concatenate([np.where(mine[:, None], none, top - self.joints), none, np.where(mine[:, None], none, DROOPS * self.across[::-1])]))
+                out.append(np.concatenate([np.where(mine[:, None], none, top - self.joints), none, np.where(mine[:, None], none, along)]))
         for by in (.5, -.5):
             s = (self.start / self.start[-1])[:, None]
             aside = self.joints + by * self.start[-1] * s * s * self.across
