@@ -585,10 +585,10 @@ class One(Shape):
             raise self._refusal(k if e.of is None else e.of, e) from None
 
     def _build(self, first, second) -> None:
-        from palladion.morph.as_one.stage import Curve, stage
+        from palladion.morph.as_one.stage import between
 
         S = self.shapes
-        curve = Curve(first.drawn, second.drawn, self._marks(first, second))
+        curve = between(first.drawn, second.drawn, self._marks(first, second), self._same(first, second), [_names(h) for h in (self.by.mobject, self.by.target_mobject)])
         if curve.weak is not None:
             self._warn(*curve.weak)
         holds = 0 if self.drawer == "source" else 1
@@ -596,7 +596,7 @@ class One(Shape):
         host = self.tops[holds][0]
         self._straight(host)
         if not S._brief(self):
-            made = stage(first.drawn, second.drawn, curve, self.at(self.moving), at=curve.middles[holds])
+            made = curve.stage(self.at(self.moving), at=curve.middles[holds])
             self.into.add(made)
             self.made, r = made, self.last(0)
             for n in _draws([made]):
@@ -686,6 +686,14 @@ class One(Shape):
             out.append(tuple(pair))
         return out
 
+    def _same(self, first, second) -> list:
+        """What `same=` names, as the nodes that draw it: a pair of sets of their ids."""
+        out = []
+        for one in self.by.same:
+            if not any(isinstance(what, tuple) for what in one):
+                out.append(tuple({id(n) for m in what._carriers() for n in _subtree(m.node)} for what in one))
+        return out
+
     def _warn(self, why: str, at) -> None:
         """Says where the two are weak as a pair, once a line."""
         import warnings
@@ -700,6 +708,18 @@ class One(Shape):
                       if why == "far" else
                       f"{what} are drawn differently inside their outlines{at}: what goes across there fades from its one place to the other. Play it over a drawing "
                       "between the two, or, where both have the same parts, leave out as_one=", WeakPairWarning, *self.item.site[:2])
+
+
+def _names(h) -> dict:
+    """What an author called the parts of a drawing, by the ids of their nodes."""
+    from palladion.mobject.names import element
+
+    out: dict = {}
+    for m in h.get_family():
+        e = element(m)
+        if e is not None and m.node is not None and (its := tuple(x for x in (e.id, e.label) if x)):
+            out[id(m.node)] = its
+    return out
 
 
 def _lay_out(outer, m: np.ndarray, inner=None):

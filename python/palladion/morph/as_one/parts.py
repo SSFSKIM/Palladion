@@ -1,0 +1,462 @@
+"""Which parts of two drawings are the same part: a head for a head, a sleeve for a sleeve, whichever way it points in the one and in the other.
+
+A drawing is taken apart into its **parts**, each a piece that it is painted with (`Part`), and it is seen which of them touch. A pair of parts, one of each drawing, costs little
+where they are alike by what a turn and a bend leave as it is: how large they are, how long their edge, how they are painted, how well the one lies on the other when it is turned, moved and
+sized. And parts that touch in the one drawing are held to touch in the other at the same place of them (`_Beside`): the hand of an arm that is raised is the one at the end of the sleeve that is raised.
+So it is asked of every part which it goes with and turned how far, all at once, by passing on along what touches what the others would have it (least sums, `_agreed`), and at last each goes with one
+at the most.
+
+`met` gives the pairs, what each of the two alone has, and how much of the two drawings the pairs are."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import NamedTuple, Sequence
+
+import numpy as np
+
+from palladion.ir import schema_fb as fb
+from palladion.morph.laid.outline import area
+from palladion.rig.bend import cubics
+
+from .drawn import Drawn, Piece, cover, stroked
+
+#: On so many squares it is looked at what is seen and what touches what; and by so many places a line is told for laying it on another.
+SQUARES, TOLD = 224, 64
+#: How far off, of all of a drawing, two parts may lie from one another and touch.
+TOUCH = .012
+#: What a pair of parts costs at the most by each thing: how they are painted, how much is there, how long the edge, how badly they lie on each other, where in the whole, in which order painted, a shape and
+#: a line; and what is taken off for one name; and from which difference on it costs all of that.
+COLOUR, MUCH, LONG, LIES, PLACE, ORDER, KIND, NAMED = (.55, .30), (.7, 1.1), (.4, .8), (.7, .30), (.45, .45), (.12, .5), .35, .5
+#: How much the parts beside it count, each at the most by so much; and what a pair may cost with that before the two are none.
+BESIDE, OTHER, ALIKE = 1.8, .6, 1.9
+#: How many of the other's parts are looked at for each, how many ways turned, how many beside it, and how often it is passed on, and all of it gone through.
+FEW, WAYS, NEAR, ROUNDS, OFTEN = 9, 4, 7, 7, 3
+
+
+@dataclass(eq=False)
+class Part:
+    """`lines`: its outline, each piece of it by places and whether it closes, the largest first; `wide`: its stroke's width, of one that is only a line. `share`: how much of it is there by what
+    holds it. `whole`: a group that shows as one, a clip and what lies in it, and no single shape."""
+
+    piece: Piece
+    leaves: list[Piece]
+    lines: list[tuple[np.ndarray, bool]]
+    wide: float
+    colour: np.ndarray
+    share: tuple
+    plain: bool
+    whole: bool = False
+    names: frozenset = frozenset()
+    much: float = 0.0
+    long: float = 0.0
+    seen: float = 0.0
+    middle: np.ndarray = field(default_factory=lambda: np.zeros(2))
+
+    @property
+    def closed(self) -> bool:
+        return self.lines[0][1]
+
+    @property
+    def line(self) -> np.ndarray:
+        return self.lines[0][0]
+
+
+def lines_of(p: Piece, cell: float, closes: bool | None = None) -> list[tuple[np.ndarray, bool]]:
+    """The outline of a piece as places so close that lines between them stand for it."""
+    out = []
+    for c, closed in cubics(p.line.verbs, p.points):
+        bent = 6 * np.maximum(np.linalg.norm(c[:, 0] - 2 * c[:, 1] + c[:, 2], axis=1), np.linalg.norm(c[:, 1] - 2 * c[:, 2] + c[:, 3], axis=1))
+        n = np.maximum(1, np.ceil(np.sqrt(bent / (8 * .05 * cell)))).astype(int)
+        k = np.repeat(np.arange(len(c)), n)
+        t = (np.arange(len(k)) - np.repeat(np.cumsum(n) - n, n)) / n[k]
+        by = np.stack([(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3], 1)
+        q = np.vstack([np.einsum("nk,nkd->nd", by, c[k]), c[-1:, 3]])
+        closed = closed if closes is None else closes
+        if closed and len(q) > 1 and np.linalg.norm(q[0] - q[-1]) < 1e-9:
+            q = q[:-1]
+        out.append((q, closed))
+    return sorted(out, key=lambda x: -(abs(area(x[0])) if x[1] else _length(x[0], False) ** 2 * 1e-3))
+
+
+def _length(q: np.ndarray, closed: bool) -> float:
+    d = np.diff(np.vstack([q, q[:1]]) if closed else q, axis=0)
+    return float(np.linalg.norm(d, axis=1).sum())
+
+
+def _whole(p: Piece) -> bool:
+    """Whether what a piece holds shows only as one."""
+    if p.line is not None and p.kids or p.clip is not None or p.mask is not None:
+        return True
+    several = sum(len(k.leaves()) for k in p.kids) > 1
+    return several and (float(p.value("layer_opacity")[0]) != 1 or p.node.blend != fb.BlendMode.Normal) or any(
+        k.node.blend != fb.BlendMode.Normal for k in p.kids)
+
+
+def tops_of(drawing: Drawn) -> tuple[list[Piece], tuple, Piece | None]:
+    """The outermost pieces of a drawing that hold several, how much of all of it is there by what holds those, and the edge of the page that it is cut at, if it is."""
+    its, share, page = drawing.tops, (1.0, 1.0, 1.0), None
+    while len(its) == 1 and its[0].line is None and its[0].mask is None and its[0].node.blend == fb.BlendMode.Normal and its[0].kids:
+        if (clip := its[0].clip) is not None:
+            if page is not None or not len(clip.points):
+                break
+            page = clip
+        share = tuple(a * float(its[0].value(k)[0]) for a, k in zip(share, _SHARES))
+        its = its[0].kids
+    return its, share, page
+
+
+_SHARES = ("opacity", "layer_opacity", "brightness")
+
+
+def parts_of(drawing: Drawn, names: dict | None = None) -> list[Part]:
+    """The parts of a drawing, from the back to the front, all that is seen of it."""
+    low, high = np.reshape(drawing.box, (2, 2))
+    size = float((high - low).max())
+    cell, out, names = size / 488, [], names or {}
+
+    def go(p: Piece, share: tuple, above: tuple) -> None:
+        above = (*above, *names.get(id(p.node), ()))
+        own = tuple(a * float(p.value(k)[0]) for a, k in zip(share, _SHARES))
+        if own[0] * own[1] <= 0:
+            return
+        if _whole(p):
+            leaves = [q for q in p.leaves() if len(q.points)]
+            of = p.clip if p.clip is not None and len(p.clip.points) else max(leaves, key=lambda q: float(np.prod(np.ptp(q.points, 0) + 1e-9)), default=None)
+            if of is not None:
+                out.append(_part(p, leaves, of, share, above, True))
+            return
+        if p.line is not None and len(p.points):
+            if part := _part(p, [p], p, share, above, False):
+                out.append(part)
+        for k in p.kids:
+            go(k, own, above)
+
+    def _part(p, leaves, of, share, above, whole):
+        value = lambda k: float(of.value(k)[0])  # noqa: E731
+        fill, stroke = value("fill_opacity") > 0, value("stroke_opacity") > 0 and of.wide > 0
+        if not whole and not fill and not stroke:
+            return None
+        closes = True if fill or whole else None
+        its = [(q, c) for q, c in lines_of(of, cell, closes) if len(q) > (2 if c else 1) and np.ptp(q, 0).max() > 1e-6 * size]
+        if not its:
+            return None
+        colour = np.array(of.value("fill_color" if fill else "stroke_color"), float)
+        plain = not whole and of.node.dash is None and (not fill or of.node.fill_paint is None) and (not stroke or of.node.stroke_paint is None)
+        if not plain and (use := getattr(of.node, "fill_paint" if fill else "stroke_paint", None)) is not None:
+            colour = _mean(of, use, fill, colour)
+        part = Part(p, leaves, its, 0.0 if fill or whole else of.wide, colour, share, plain, whole, frozenset(above))
+        if part.wide:
+            part.long = 2 * sum(_length(q, c) for q, c in its)
+            part.much = part.long * part.wide / 2
+        else:
+            part.long, part.much = sum(_length(q, True) for q, _ in its), abs(sum(area(q) for q, _ in its))
+            part.much = max(part.much, abs(area(its[0][0])) * .2, 1e-12)
+        part.middle = (its[0][0].min(0) + its[0][0].max(0)) / 2
+        return part
+
+    tops, *_ = tops_of(drawing)
+    for t in tops:
+        go(t, (1.0, 1.0, 1.0), ())
+    return out
+
+
+def _mean(p: Piece, use, fill: bool, own: np.ndarray) -> np.ndarray:
+    """What colour a paint has on the mean."""
+    q = p.points
+    t = np.linspace(.1, .9, 7)
+    low, high = q.min(0), q.max(0)
+    at = low + np.stack(np.meshgrid(t, t), 2).reshape(-1, 2) * (high - low)
+    try:
+        got = p._paint(use, at, float((high - low).max()) / 64, "fill" if fill else "stroke")
+    except (ValueError, IndexError):
+        return own
+    much = got[:, 3].sum()
+    return got[:, :3].sum(0) / much if much > 1e-6 else own
+
+
+class Looks(NamedTuple):
+    """What of a drawing's parts is seen, and which touch: `touch[i, k]` how much of the two lies on or beside one another, in squares; `at[i, k]` the middle of that place."""
+
+    parts: list[Part]
+    touch: np.ndarray
+    at: np.ndarray
+    size: float
+    masks: np.ndarray
+    low: np.ndarray
+    cell: float
+
+
+def looked(drawing: Drawn, names: dict | None = None) -> Looks:
+    from scipy import ndimage
+
+    parts = parts_of(drawing, names)
+    low, high = np.reshape(drawing.box, (2, 2))
+    size = float((high - low).max())
+    cell = size / (SQUARES - 8)
+    low = (low + high) / 2 - SQUARES / 2 * cell
+    n, k = SQUARES, int(math.ceil(TOUCH * SQUARES))
+    masks = np.zeros((len(parts), n, n), np.float32)
+    top = np.full((n, n), -1)
+    for i, p in enumerate(parts):
+        a = np.zeros((n, n), np.float32)
+        for q in p.leaves if not p.whole else (p.piece.clip,) if p.piece.clip is not None else p.leaves:
+            if q.line is None or not len(q.points):
+                continue
+            if float(q.value("fill_opacity")[0]) > 0 or p.whole:
+                a = np.maximum(a, cover(q.line.verbs, q.points, low, cell, (n, n), q.node.fill_rule))
+            if float(q.value("stroke_opacity")[0]) > 0 and q.wide > .5 * cell:
+                a = np.maximum(a, stroked(q.line, q.points, q.wide, low, cell, (n, n)))
+        if p.wide and a.max() < .5:
+            a = np.maximum(a, stroked(p.leaves[0].line, p.leaves[0].points, max(p.wide, 1.5 * cell), low, cell, (n, n)))
+        a[tuple(np.clip(((p.middle - low) / cell).astype(int), 0, n - 1)[::-1])] = max(a.max(), .5) if a.max() < .3 else a[tuple(np.clip(((p.middle - low) / cell).astype(int), 0, n - 1)[::-1])]
+        there = a >= min(.5, .8 * float(a.max()))
+        if float(p.leaves[0].value("fill_opacity")[0] if not p.whole else 1.0) * p.share[0] * p.share[1] > .4 or p.wide:
+            top[there] = i
+        masks[i] = there
+    seen = np.bincount(top[top >= 0], minlength=len(parts))
+    disc = np.hypot(*np.mgrid[-k:k + 1, -k:k + 1]) <= k + .3
+    wide = np.stack([ndimage.binary_dilation(m > 0, disc) for m in masks]).astype(np.float32) if len(parts) else masks
+    y, x = np.mgrid[:n, :n].astype(np.float32)
+    flat, more = masks.reshape(len(parts), -1), wide.reshape(len(parts), -1)
+    touch = more @ flat.T
+    touch = touch + touch.T
+    at = np.stack([(more * v.ravel()) @ flat.T + ((more * v.ravel()) @ flat.T).T for v in (x, y)], 2) / np.maximum(touch, 1)[..., None]
+    np.fill_diagonal(touch, 0)
+    for i, p in enumerate(parts):
+        p.seen = float(seen[i]) * cell * cell
+    return Looks(parts, touch, low + (at + .5) * cell, size, masks > 0, low, cell)
+
+
+# -- how one lies on another ------------------------------------------------------------------------------------
+def even(line: np.ndarray, closed: bool, n: int = TOLD) -> np.ndarray:
+    """A line as complex numbers, evenly told."""
+    q = np.vstack([line, line[:1]]) if closed else line
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
+    u = np.arange(n) / n * s[-1] if closed else np.linspace(0, s[-1], n)
+    return np.interp(u, s, q[:, 0]) + 1j * np.interp(u, s, q[:, 1])
+
+
+class Turned(NamedTuple):
+    """How a line lies on another: `turn` and `grows` one complex number, `about` its middle and `to` where that goes; `off` how badly, of its size; `begins`: how far along the other its beginning lies."""
+
+    turn: np.ndarray
+    about: np.ndarray
+    to: np.ndarray
+    off: np.ndarray
+    begins: np.ndarray
+
+
+def lies(a: np.ndarray, b: np.ndarray, closed: bool, ways: int = WAYS) -> Turned:
+    """All lines `a` (n x TOLD, complex) laid on all lines `b`, the best few ways of each two: arrays n x m x ways."""
+    p, q = a.mean(1), b.mean(1)
+    a, b = a - p[:, None], b - q[:, None]
+    much, more = (np.abs(a) ** 2).sum(1), (np.abs(b) ** 2).sum(1)
+    n = a.shape[1]
+    if closed:
+        c = np.fft.ifft(np.conj(np.fft.fft(a, axis=1))[:, None] * np.fft.fft(b, axis=1)[None], axis=2)
+    else:
+        c = np.stack([np.conj(a) @ b.T, np.conj(a) @ b[:, ::-1].T], 2)
+    good = np.abs(c) / np.sqrt(np.maximum(much[:, None] * more[None], 1e-30))[..., None]
+    if closed:
+        peak = (good >= np.roll(good, 1, 2)) & (good >= np.roll(good, -1, 2))
+        rank = np.where(peak, good, good - 2.0)
+        k = np.argsort(-rank, axis=2)[:, :, :ways]
+    else:
+        k = np.broadcast_to(np.arange(2), (*c.shape[:2], 2))
+    got = np.take_along_axis(good, k, 2)
+    peaks = np.take_along_axis(rank, k, 2) > 0 if closed else np.ones_like(got, bool)
+    off = np.sqrt(np.maximum(1 - got ** 2, 0))
+    return Turned(np.take_along_axis(c, k, 2) / np.maximum(much, 1e-30)[:, None, None], p, q, np.where(peaks, off, 9.0), k / n if closed else k.astype(float))
+
+
+# -- which goes with which ----------------------------------------------------------------------------------------
+class Met(NamedTuple):
+    """`pairs`: numbers of the parts that are one; `turns`: how each of them turns and grows, a complex number; `alone`: what each of the two has besides; `much`: how much of what is seen of each
+    the pairs are, by how alike they are; `costs`: what each pair costs."""
+
+    pairs: list[tuple[int, int]]
+    turns: list[complex]
+    alone: tuple[list[int], list[int]]
+    much: tuple[float, float]
+    costs: list[float]
+
+
+def met(first: Looks, second: Looks, same: Sequence[tuple[set, set]] = (), marks: Sequence[tuple] = ()) -> Met:
+    """`same`: numbers of parts of the one and of the other known to be the same, taken together; `marks`: places likewise."""
+    if not first.parts or not second.parts:
+        return Met([], [], (list(range(len(first.parts))), list(range(len(second.parts)))), (0.0, 0.0), [])
+    alike = _Alike(first, second, same, marks)
+    best = None
+    for mirrored in (False, True):
+        got = _agreed(alike, mirrored)
+        if best is None or got[0] < best[0] - 1e-6:
+            best = got
+    _, pairs, turns, costs = best
+    alone = tuple([k for k in range(len(x.parts)) if k not in {p[of] for p in pairs}] for of, x in enumerate((first, second)))
+    much = []
+    for of, x in enumerate((first, second)):
+        seen = np.array([p.seen for p in x.parts])
+        sure = sum(seen[p[of]] * max(0.0, 1 - (c / ALIKE) ** 2) for p, c in zip(pairs, costs))
+        much.append(float(sure / max(seen.sum(), 1e-12)))
+    return Met(pairs, turns, alone, tuple(much), costs)
+
+
+class _Alike:
+    """What every two parts cost by themselves, but for where they lie, and the ways each lies on each."""
+
+    def __init__(self, first: Looks, second: Looks, same, marks):
+        self.sides, n, m = (first, second), len(first.parts), len(second.parts)
+        value = lambda f: (np.array([f(p) for p in x.parts], float) for x in self.sides)  # noqa: E731
+        self.middles = tuple(value(lambda p: p.middle))
+        (a, b), (c, d) = value(lambda p: p.much), value(lambda p: p.long)
+        self.much, self.closed = (a, b), tuple(value(lambda p: p.closed and not p.wide))
+        col = list(value(lambda p: p.colour))
+        cost = COLOUR[0] * np.minimum(1, np.abs(col[0][:, None] - col[1][None]).max(2) / COLOUR[1])
+        #: How much larger the second is: by what is alike in colour, on the mean.
+        self.ratio, self.longer = np.log(b[None] / a[:, None]) / 2, np.log(d[None] / c[:, None])
+        near = np.exp(-(cost / COLOUR[0] / .15) ** 2) * np.sqrt(a[:, None] * b[None])
+        self.grows = _middle(self.ratio.ravel(), near.ravel()) if near.sum() > 1e-9 * a.sum() else .5 * math.log(b.sum() / a.sum())
+        rank = [np.arange(k) / max(1, k - 1) for k in (n, m)]
+        cost = cost + ORDER[0] * np.minimum(1, np.abs(rank[0][:, None] - rank[1][None]) / ORDER[1])
+        both = self.closed[0][:, None] == self.closed[1][None]
+        self.painted = cost + KIND * ~both
+        lines = [[np.stack([even(p.line, closed) for p in x.parts]) for closed in (True, False)] for x in self.sides]
+        round_ = lies(lines[0][0], lines[1][0], True)
+        open_ = lies(lines[0][1], lines[1][1], False)
+        neither = (self.closed[0][:, None] == 0) & (self.closed[1][None] == 0)
+        pad = lambda x, v: np.concatenate([x, np.full((n, m, round_.turn.shape[2] - 2), v)], 2)  # noqa: E731
+        self.turn = np.where(neither[..., None], pad(open_.turn, 0), round_.turn)
+        self.off = np.where(neither[..., None], pad(open_.off, 9.0), round_.off)
+        self.about = [np.where(c[:, None] == 0, np.stack([o.real, o.imag], 1), np.stack([r.real, r.imag], 1)) for c, o, r in
+                      ((self.closed[0], open_.about, round_.about), (self.closed[1], open_.to, round_.to))]
+        names = np.array([[bool(p.names & q.names) for q in second.parts] for p in first.parts])
+        self.painted -= NAMED * names
+        for one, two in same:
+            i, j = (np.isin(np.arange(k), list(x)) for k, x in ((n, one), (m, two)))
+            self.painted[i[:, None] != j[None]] += 9.0
+            self.painted[i[:, None] & j[None]] -= 1.0
+        for x, y in marks:
+            near = [np.exp(-.5 * (np.array([_from(p, at) for p in s.parts]) / (.05 * s.size)) ** 2) for s, at in zip(self.sides, (x, y))]
+            self.painted += .8 * np.abs(near[0][:, None] - near[1][None]) - .5 * near[0][:, None] * near[1][None]
+        self.beside = [_Beside(x) for x in self.sides]
+
+    def cost(self, grows: float) -> np.ndarray:
+        """What each pair of parts costs, for each of the ways turned."""
+        by = self.painted + MUCH[0] * np.minimum(1, np.abs(self.ratio - grows) / MUCH[1]) + LONG[0] * np.minimum(1, np.abs(self.longer - grows) / LONG[1])
+        return by[..., None] + LIES[0] * np.minimum(self.off / LIES[1], 1 + (self.off > 8) * 9)
+
+
+def _middle(x: np.ndarray, w: np.ndarray) -> float:
+    k = np.argsort(x)
+    s = np.cumsum(w[k])
+    return float(x[k][np.searchsorted(s, s[-1] / 2)])
+
+
+def _from(p: Part, at) -> float:
+    """How far a place lies from a part, 0 in it."""
+    from .contour import _within
+
+    if p.closed and _within(p.line, np.asarray(at, float)[None])[0]:
+        return 0.0
+    return float(np.linalg.norm(p.line - at, axis=1).min()) - p.wide / 2
+
+
+class _Beside:
+    """What touches each part of a drawing: `of[i]` the numbers of those, `how[i]` how much each counts, `at[i]` where."""
+
+    def __init__(self, looks: Looks):
+        n = len(looks.parts)
+        much = np.array([max(p.much, 1e-12) for p in looks.parts])
+        own = looks.masks.reshape(n, -1).sum(1)
+        k = min(NEAR, max(0, n - 1))
+        how = looks.touch / (looks.touch + .5 * np.minimum(own[:, None], own[None]) + 1e-9) * (much / much.max())[None] ** .3
+        self.of = np.argsort(-how, axis=1)[:, :k]
+        self.how = np.take_along_axis(how, self.of, 1)
+        self.how = self.how / np.maximum(self.how.sum(1), .35)[:, None] if k else self.how
+        self.at = np.take_along_axis(looks.at, self.of[..., None], 1)
+
+
+def _agreed(alike: _Alike, mirrored: bool) -> tuple:
+    """The pairs that cost least with all that touches: what all of it costs, the pairs, how each is turned, and what each costs."""
+    from scipy.optimize import linear_sum_assignment
+
+    first, second = alike.sides
+    n, m = len(first.parts), len(second.parts)
+    beside, how = alike.beside[0], alike.beside[0].how
+    few, grows = min(FEW, m), alike.grows
+    middles = [np.average(x, axis=0, weights=w) for x, w in zip(alike.middles, alike.much)]
+    flip = np.array([-1.0 if mirrored else 1.0, 1.0])
+    to = middles[1] + (alike.middles[0] - middles[0]) * flip * math.exp(grows)
+    known = np.zeros(n, bool)
+    much = np.sqrt([p.seen for p in first.parts]), np.sqrt([p.seen for p in second.parts])
+    best = None
+    for again in range(OFTEN):
+        cost = alike.cost(grows)
+        far = np.linalg.norm(to[:, None] - alike.middles[1][None], axis=2) / second.size
+        cost = cost + (PLACE[0] * np.minimum(1, far / np.where(known, .5 * PLACE[1], PLACE[1])[:, None]))[..., None]
+        ways = cost.shape[2]
+        its = np.argsort(cost.min(2), axis=1)[:, :few]  # the few for each
+        labels = np.take_along_axis(cost, its[..., None], 1).reshape(n, -1)
+        which, way = np.repeat(its, ways, 1), np.tile(np.arange(ways), (n, few))
+        rows = np.arange(n)[:, None]
+        turn, about, there = alike.turn[rows, which, way], alike.about[0], alike.about[1][which]
+
+        def sent(i, at):
+            """Where every label of a part puts places."""
+            d = (at - about[i])[..., 0] + 1j * (at - about[i])[..., 1]
+            z = turn[i] * d[..., None]
+            return there[i] + np.stack([z.real, z.imag], -1)
+
+        size = np.sqrt([max(p.much, 1e-12) for p in second.parts])[which]
+        k, near = beside.of.shape[1], []
+        for c in range(k):
+            o = beside.of[:, c]
+            a, b = sent(np.arange(n), beside.at[:, c]), sent(o, beside.at[:, c])  # n x labels x 2, both at the place where the two touch
+            off = np.linalg.norm(a[:, :, None] - b[:, None], axis=3) / (.35 * (size[:, :, None] + size[o][:, None]) + .05 * second.size)
+            same = which[:, :, None] == which[o][:, None]
+            touch = second.touch[which[:, :, None], which[o][:, None]] > 0
+            twist = np.abs(np.angle(turn[:, :, None] * np.conj(turn[o][:, None]))) / math.pi
+            near.append(np.minimum(1, .7 * np.minimum(off, 1) + .2 * ~touch + .25 * twist) + 2.0 * same)
+        # passed on from what touches, over and over: what the others would have a part be
+        say = labels.copy()
+        for _ in range(ROUNDS):
+            on = labels.copy()
+            for c in range(k):
+                o = beside.of[:, c]
+                on += BESIDE * how[:, c, None] * np.minimum((say[o][:, None] + near[c]).min(2) - say[o].min(1)[:, None], OTHER)
+            say = .5 * say + .5 * on
+        total = np.full((n, m, ways), np.inf)
+        total[rows, which, way] = on
+        least = total.min(2)
+        full = np.minimum(least, ALIKE)
+        weight = np.maximum(much[0][:, None], 1e-3 * much[0].max()) * np.maximum(much[1][None], 1e-3 * much[1].max())
+        weight = np.sqrt(weight)
+        i, j = linear_sum_assignment((full - ALIKE) * weight)
+        good = least[i, j] < ALIKE
+        pairs = list(zip(i[good].tolist(), j[good].tolist()))
+        turns = [complex(alike.turn[a, b, total[a, b].argmin()]) for a, b in pairs]
+        costs = [float(least[a, b]) for a, b in pairs]
+        whole = float(sum((c - ALIKE) * weight[a, b] for (a, b), c in zip(pairs, costs)))
+        if best is None or whole < best[0]:
+            best = whole, pairs, turns, costs
+        if not pairs:
+            break
+        # where all would lie by those of its neighbours that have found their own
+        grows = _middle(np.array([alike.ratio[a, b] for a, b in pairs]), np.array([max(1e-12, first.parts[a].much) for a, _ in pairs]))
+        its = dict(zip([a for a, _ in pairs], zip(turns, [b for _, b in pairs])))
+        for a in range(n):
+            here = [(w, *its[o]) + (o,) for o, w in zip(beside.of[a], how[a]) if o in its and w > .05]
+            if here:
+                sure = []
+                for w, z, b, o in here:
+                    d = alike.middles[0][a] - alike.about[0][o]
+                    z = z * (d[0] + 1j * d[1])
+                    sure.append((w, alike.about[1][b] + (z.real, z.imag)))
+                w = np.array([x[0] for x in sure])
+                to[a], known[a] = (np.array([x[1] for x in sure]) * w[:, None]).sum(0) / w.sum(), True
+    return best
+
+
+__all__ = ["Looks", "Met", "Part", "looked", "met"]

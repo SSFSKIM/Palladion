@@ -483,7 +483,8 @@ def _together(a: _Round, b: _Round, marks: Sequence[tuple] = (), costs: tuple = 
     e = apart * ((p[:, None] - q[None]) ** 2).sum(2) + turned * (1 - ways(p) @ ways(q).T)
     if like:
         e += like * ((a.round(u)[:, None] - b.round(u)[None]) ** 2).sum(2)
-        e += painted * np.minimum(((a.colours(u)[:, None] - b.colours(u)[None]) ** 2).sum(2), .5)
+        if painted:
+            e += painted * np.minimum(((a.colours(u)[:, None] - b.colours(u)[None]) ** 2).sum(2), .5)
     for x, y in marks:  # what is near the one is as near the other
         near = [np.exp(-.5 * ((z - c) ** 2).sum(1) / ROUND ** 2) for z, c in ((p, x), (q, y))]
         e += KNOWN * np.abs(near[0][:, None] - near[1][None]) - apart * ((p[:, None] - q[None]) ** 2).sum(2) * np.minimum(near[0][:, None], near[1][None])
