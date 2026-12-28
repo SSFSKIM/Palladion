@@ -48,6 +48,7 @@ struct Shot {
   double sky = 0;    // white, from all sides alike
   D3 sun{};          // the way that it shines
   double lux = 0;
+  bool shades = true;  // whether it throws shadows
   double eye = 9, turns = 0;  // how far the camera is, and how far aside it goes in a frame
   U width = 320, height = 180;
 };
@@ -75,7 +76,7 @@ struct Drawing : eval::test::Rows {
     }
     if (s.lux > 0) {
       const U n = light();
-      pkg->composition->nodes[n]->kind.AsLight()->casts_shadows = true;
+      pkg->composition->nodes[n]->kind.AsLight()->casts_shadows = s.shades;
       base(n, P::Illuminance, constant({s.lux}));
       const double size = std::sqrt(s.sun[0] * s.sun[0] + s.sun[1] * s.sun[1] + s.sun[2] * s.sun[2]);  // it shines along its -z
       const D3 d{s.sun[0] / size, s.sun[1] / size, s.sun[2] / size};
@@ -257,6 +258,20 @@ TEST_F(StrandsOnTheGpu, ALampIsAsDarkBehindThemAsTheyCover) {
   ASSERT_NO_FATAL_FAILURE(draw(s, plain));
   EXPECT_NEAR(about(s, got, behind, 8) / about(s, plain, behind, 8), 1, .06) << "of which " << through << " is to come through";
   EXPECT_GT(about(s, got, beside, 4), about(s, plain, beside, 4));
+}
+
+TEST_F(StrandsOnTheGpu, ALampThatThrowsNoShadowsLightsThemToo) {
+  // And it is the frame's only one, so nothing has a shade.
+  Shot s;
+  s.coats = {ball(60000, .008)}, s.lux = 1, s.sun = {1, 0, -.6};
+  std::vector<std::uint8_t> with, without;
+  ASSERT_NO_FATAL_FAILURE(draw(s, with));
+  s.shades = false;
+  ASSERT_NO_FATAL_FAILURE(draw(s, without));
+  const D3 lit{-.9, 0, .9}, dark{.9, 0, .9};
+  EXPECT_GT(about(s, with, lit, 5), .01);
+  EXPECT_GT(about(s, without, lit, 5), about(s, with, lit, 5));
+  EXPECT_GT(about(s, without, dark, 5), 2 * about(s, with, dark, 5));
 }
 
 /// Curls of six rows each; or the curves that go through these (Catmull and Rom's) by so many places between a row and the next.

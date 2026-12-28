@@ -18,7 +18,7 @@ struct Push {
     uint2* lists;                 // kListed for each body
     uint body, lamp;
     uint casts, which;            // whether anything stands in light's way; and 1 + the part of the shades' picture that is the lamp's, or 0: it casts none
-    StrandShade* shades;          // engine.strands.shade's
+    [MayBeNull] StrandShade* shades;  // engine.strands.shade's: none where no lamp casts
     float2 perTexel;              // of its picture
     DescriptorHandle<SamplerState> smooth;
     CastScene scene;
@@ -27,7 +27,7 @@ struct Push {
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
 
-static const float kFills = 8.0;   // so many times what strands cover in a cell's length: where that is little they send next to nothing
+static const float kFills = 24.0;   // so many times what strands cover in a cell's length: where that is little they send next to nothing
 static const float kSeen = 0.004;  // of the light that a cell sends: where less of it comes to the eye nobody sees it
 BodyOf bodyIn(StrandsBody* b) { return bodyOf(b->head, b->look, b->cells, g.smooth); }
 

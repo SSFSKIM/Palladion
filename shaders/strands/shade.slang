@@ -64,10 +64,11 @@ void csShade(uint3 t : SV_DispatchThreadID) {
         if (slice >= kShadeDeep) return;
         const float depth = shadeDepth(s, float(slice)), step = (depth - was) * stretch;
         if (slice < kShadeIn) {
-            const uint looks = clamp(uint(0.5 * step * many + 0.999), 1u, 8u);  // each two cells on, or nearly
+            const uint looks = clamp(uint(step * many + 0.999), 1u, 12u);  // each a cell on, or nearly
             const float by = step / float(looks);
             [loop] for (uint q = 0; q < looks; ++q) {
-                const Cell its = cellAt(c, (start + on * lerp(was, depth, (float(q) + 0.5) / float(looks))) * c.per, 1u);
+                // In the finest: coarser ones lay a thin coat out over what is open above it, and light that comes along it is lost there.
+                const Cell its = cellAt(c, (start + on * lerp(was, depth, (float(q) + 0.5) / float(looks))) * c.per, 0u);
                 sum += by * float2(covers(its, way), its.solid * many);
             }
         }
