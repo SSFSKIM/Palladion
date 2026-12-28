@@ -27,6 +27,7 @@
 import palladion.gpu.push;
 #include "../tier1/half16.slang"
 #include "trace.slang"
+#include "arrives.slang"
 
 struct Push<Lights, Edges> {
     ShadowFrame* frame;
@@ -242,7 +243,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
         bool through = false;
         for (uint k = 0; k < x.count; ++k) {
             const Surface s = surfaceIn(x, p, k);
-            float3 light = 1.0, width = 0.0;
+            float3 light = s.lit ? kNotAsked : 1.0, width = 0.0;
             if (s.lit) {
                 const Spot spot = spotOf(f, id.xy, s);
                 const uint mine = lightsOf(f, s.triangle);
@@ -446,7 +447,7 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
             const uint asks = lamps & lightsOf(f, s.triangle);
             const float3 light0 = lightOf(ownLight(p, s.index));
             const float3 width0 = widthOf(k == 0u ? readBack(width, p) : roomFor(s.index) ? g.spare[2u * s.index + 1u] : 0u);
-            float3 light = 1.0, width = 0.0, weight = kUnknown;
+            float3 light = kNotAsked, width = 0.0, weight = kUnknown;
             const float3 lets = letsPast(p, s.index, some);
             for (uint j = 0; j < f->lamps; ++j) {
                 if (!everFaces(f, j, spot)) continue;
@@ -771,7 +772,7 @@ void ownRays<let behind : bool>() {
             if (asked == asks && o.arrived == 0.0) asked = all;  // nothing for the glass to take from
             if (asked < all) continue;
             if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
-            light[j] = o.sent > 0.0 ? o.arrived / o.sent * lets[j] : 1.0;
+            light[j] = o.sent > 0.0 ? o.arrived / o.sent * lets[j] : kNotAsked;
             left &= left - 1u, j = firstbitlow(left), asked = 0u, o = {}, by = {};
             if (left != 0u) continue;
         }
@@ -835,7 +836,7 @@ void gather<let down : bool>(uint group, uint2 lane) {
                 sum += lightOf(down ? keptBetween(q, near) : keptLight(q, near)) * f;
                 all += f;
             }
-            result = packLight(select(shared, sum / all, lightOf(kept)), goes);
+            result = packLight(select(shared && !notAsked(kept), sum / all, lightOf(kept)), goes);
         }
         if (down) keepLight(p, index, result);
         else keepBetween(p, index, result);
