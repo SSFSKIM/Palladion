@@ -5,7 +5,8 @@ changes its side. Where a hand passes near the shoulder the arm is folded meanwh
 
 **So an act looks at each move of a hand whole** (`_Moves._move`): the poses are as they are, and what is looked for is the best way between them. Where the elbow goes well by itself nothing is
 said. Else it keeps the side it had, or changes it where the two places it can be at are nearest to each other, or evenly all the way, the hand going as it is told; or the two bones turn evenly
-from the one pose into the other, the lower one seen shorter as it comes through toward us, and the hand goes a little beside its way. The best is the one whose elbow never goes fast.
+from the one pose into the other, the lower one seen shorter as it comes through toward us, and the hand goes a little beside its way: not one that has hold of cloth, which may be no longer
+than to where the hand is told to be. The best is the one whose elbow never goes fast.
 
 `{"right elbow": "down"}` says the side in words, for as long as the hand is at that place: the elbow lies as far that way as the two bones let it."""
 
@@ -199,6 +200,12 @@ class _Moves:
     def _now(self, t: float) -> list:
         return self.ahead.now(self.goes, "where a hand goes", t).tolist()
 
+    def _grips(self, a: float, b: float) -> bool:
+        """Whether it has hold of cloth or of a strip at some time between two moments."""
+        if (way := self.ways.get((self.hand, "grips"))) is None:
+            return (self.hand, "grips") in (said := self.figure._said) and float(now([said[self.hand, "grips"].node.read("value", 0)], "whether a hand has hold of cloth")[0]) > .5
+        return any(float(v) > .5 for v in way(np.unique([a, b, *(t for t in way.times if a < t < b)])))
+
     def _side(self, word: float, t: float) -> float:
         return toward(word, *self._now(t)[:4])
 
@@ -298,6 +305,8 @@ class _Moves:
             yield _Arm(np.where(pick[:, None], sides[first].elbow, sides[last].elbow), sides[first].hand, long), (.5 * (t[k] + t[k + 1]), STEP), None
             yield _Arm.at(v, from_there(first + (last - first) * _even(t, t[0], t[-1])), long), (float(t[0]), float(t[-1] - t[0])), None
         chord = v[-1] - v[0]
+        if self._grips(float(t[0]), float(t[-1])):
+            return
         if (size := float(chord @ chord)) < 1e-6 * sum(long) ** 2:
             return
         goes = ((v - v[0]) @ chord) / size
