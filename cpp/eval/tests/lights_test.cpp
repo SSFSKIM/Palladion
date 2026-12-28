@@ -1135,6 +1135,10 @@ TEST(SentLight, EachCopyShinesOnByItsOwnRow) {
       const auto one = sheet(s.add(std::move(k), 0, "Copies"), small, {.2, .2, .2});
       s.base(one, P::Emission, expr({s.b.column(s.reads(rows, 1, 0)).id, s.b.column(s.reads(rows, 1, 1)).id, s.b.column(s.reads(rows, 1, 2)).id}));
       if (!opacity.empty()) s.base(one, P::Opacity, expr({s.b.column(s.reads(rows, 2, 0)).id}));
+      // Roughness alone is unknown on the processor. The glow and the places are still known.
+      const auto field = s.made_grid();
+      const E x = s.b.column(s.reads(rows, 0));
+      s.base(one, P::Roughness, expr({s.b.field(nullptr, s.reads(field, 0), std::array{x, s.b.constant(0)}).id}));
     } else {
       for (std::size_t k = 0; k < 2; ++k) {
         const auto one = sheet(0, small, {.2, .2, .2});
@@ -1142,11 +1146,12 @@ TEST(SentLight, EachCopyShinesOnByItsOwnRow) {
         if (!opacity.empty()) s.base(one, P::Opacity, constant({opacity[k]}));
       }
     }
-    const auto b = build(s);
+    const auto b = copies ? build(s, [](ir::PackageBuild& pb) { add_shaders(pb, {{"Maker", {}}}); }) : build(s);
     ir::Diagnostics d;
     const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
     auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1}) : std::nullopt;
     EXPECT_TRUE(out) << messages(d);
+    EXPECT_EQ(messages(d).find("SHADER_NOT_SENT_ON") != std::string::npos, copies) << messages(d);
     return out;
   };
   for (const std::vector<float>& opacity : {std::vector<float>{}, {1, 0}, {1, .5f}}) {

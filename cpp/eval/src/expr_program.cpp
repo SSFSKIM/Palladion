@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "node_marks.h"
+#include "palladion/eval/fields.h"
 
 namespace palladion::eval {
 
@@ -486,6 +487,7 @@ struct Run {
   const Point* point = nullptr;
   const Box* box = nullptr;
   Decisions* decisions = nullptr;
+  double trial = -1;
   std::vector<T> main;
   std::vector<std::vector<T>> scratch, results;
   std::vector<std::uint32_t> occurrence;
@@ -547,6 +549,18 @@ struct Run {
     }
     T x[kMostOperands]{};
     for (std::uint32_t k = 0; k < n.count; ++k) x[k] = slot(p.operands_[n.first + k], f);
+    if constexpr (std::is_same_v<D, ValueD>) {
+      if (trial >= 0 && n.op == ExprOp::Field && n.field->field->made(n.field->column)) {
+        Interval at[kMostOperands];
+        for (std::uint32_t k = 0; k < n.count; ++k) {
+          if (std::isnan(x[k])) return void(out = NAN);
+          at[k] = Interval::point(x[k]);
+        }
+        const Interval range = n.field->over(at);
+        out = std::lerp(range.lo, range.hi, trial);
+        return;
+      }
+    }
     if ((row.flags & kDecision) && decisions != nullptr) ctx.side = decide(n, row, x);
     out = apply(row, x, ctx);
   }
@@ -754,8 +768,13 @@ void Program::evaluate(const Point& pt, std::span<double> out) const {
     for (std::size_t i = 0; i < outputs_.size(); ++i) out[i] = places[outputs_[i]];
     return;
   }
+  trial(pt, -1, out);
+}
+
+void Program::trial(const Point& pt, double share, std::span<double> out) const {
   Run<ValueD> r(*this);
   r.point = &pt;
+  r.trial = share;
   r.top();
   for (std::size_t i = 0; i < outputs_.size(); ++i) out[i] = r.main[outputs_[i]];
 }

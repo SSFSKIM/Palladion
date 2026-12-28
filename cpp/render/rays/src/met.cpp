@@ -77,7 +77,7 @@ std::vector<U> things(const void* frame, const view3d::FrameData& view, const Ca
 
 std::vector<graph::Input> add_looks(graph::GraphBuilder& b, const scene::Scene3& s) {
   std::vector<graph::Input> out;
-  for (const auto& w : looks_of(s)) out.push_back(graph::Input::of(b.add(rows::kKind, {graph::Value::of(w->hash)})));
+  for (const auto& w : looks_of(s)) out.push_back(graph::Input::of(rows::add(b, *w)));
   return out;
 }
 std::size_t looks(const scene::Scene3& s) { return looks_of(s).size(); }

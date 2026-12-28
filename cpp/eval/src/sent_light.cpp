@@ -246,6 +246,7 @@ struct Pose {
 struct Instant {
   std::int64_t frame = 0;
   std::vector<Look> looks;
+  std::map<std::uint32_t, ir::Hash> card_rows;  // only when watching: inputs can move even where the bake has no body
   std::vector<Body> bodies;
   BoxTree tree;
   std::vector<Cut> cutters;
@@ -332,6 +333,7 @@ class Gatherer {
   const std::array<double, 3>& origin() const { return origin_; }
   /// The Shader nodes of what bodies are made of that could not be asked.
   const std::set<std::uint32_t>& untold() const { return untold_; }
+  const auto& untold_rows() const { return untold_rows_; }
 
   /// Every frame beside the one before it (watch.h). No shape is made for it, and every thread does some of the frames.
   SceneWatch watch(std::int64_t frames) const {
@@ -568,7 +570,7 @@ class Gatherer {
  private:
   /// How much each thing of a scene changes from one frame to the next, about as a share of what is seen of it.
   struct Change {
-    enum Kind : std::uint8_t { kEye, kStrength, kLamp, kBody, kCutter };
+    enum Kind : std::uint8_t { kEye, kStrength, kLamp, kBody, kCutter, kRows };
     std::map<std::pair<Kind, std::uint32_t>, std::vector<float>> by;  // the bodies by their node, where there are as many of them
     float moved = 0;                                                  // of all that the numbers follow
     static constexpr float kSeen = 1e-3f, kJump = 4;
@@ -649,6 +651,12 @@ class Gatherer {
     else
       for (std::size_t c = 0; c < b.cutters.size(); ++c) put(Change::kCutter, std::uint32_t(c), moves(a.cutters[c].to_own, b.cutters[c].to_own), true);
     out.moved = a.stamp == b.stamp ? 0 : std::max(out.moved, 1e-6f);
+    for (const auto& [node, key] : b.card_rows) {
+      const auto was = a.card_rows.find(node);
+      if (was == a.card_rows.end() || was->second != key) put(Change::kRows, node, .02f, true);
+    }
+    for (const auto& [node, key] : a.card_rows)
+      if (!b.card_rows.contains(node)) put(Change::kRows, node, .02f, true);
     return out;
   }
   struct Watching {};
@@ -1189,9 +1197,17 @@ class Gatherer {
   void copies(std::uint32_t node, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& of, const std::map<std::uint32_t, Shape*>& worn,
               const EvaluatedScene& now, Instant& out, Wear&& wear) {
     const auto* c = package_.package()->composition()->nodes()->Get(node)->kind_as_Copies();
-    const RowTables::Instant at{now.time, now.reads};
+    const auto [time, reads] = e_.taken_by(node, now);
+    const auto at = rows_at(time, reads, now.nodes[node].along);
     const RowTable* table = e_.rows ? e_.rows->table(c->table()) : nullptr;
     if (!table) return;
+    const auto& copies = *e_.nodes[node].copies;
+    const bool unplaced = copies.places && copies.places->plan.made;
+    if (watching_ && (unplaced || (copies.looks && copies.looks->plan.made))) out.card_rows.emplace(node, evaluator_.copied_rows(node, now));
+    if (unplaced) {
+      untold_rows_[node] = true;
+      return;
+    }
     struct Part {
       std::uint32_t surface, look, child, color, glow, metal, rough, opacity;
       Mat4 below;
@@ -1203,11 +1219,17 @@ class Gatherer {
       for (std::uint32_t j = i; j != node; j = std::uint32_t(e_.nodes[j].parent)) below = multiply(now.nodes[j].local, below);
       const bool shader = out.looks[l].shader;
       const Left left = shader ? left_by(std::uint32_t(e_.nodes[i].shader)) : Left{};
-      const auto own = [&](P p, bool read) { return read ? e_.rows->own(i, p) : kNone; };
+      // Keep each of the known contributions, e.g. a copy still emits light when its roughness is unknown.
+      const auto known = [&](std::uint32_t column) {
+        if (!copies.looks || !copies.looks->plan.needs_card(c->table(), column)) return column;
+        untold_rows_[node] = false;
+        return kNone;
+      };
+      const auto own = [&](P p, bool read) { return read ? known(e_.rows->own(i, p)) : kNone; };
       parts.push_back({i, l, e_.nodes[i].child, own(P::BaseColor, true), own(P::Emission, !shader || left.light), own(P::Metalness, !shader || left.matter), own(P::Roughness, !shader || left.matter), own(P::Opacity, true), below, {}});
       if (out.looks[l].worn >= 0)
         for (const std::uint32_t v : e_.nodes[std::size_t(e_.nodes[i].shader)].children)
-          if (const std::uint32_t column = e_.rows->own(v, P::ShaderElement); column != kNone) parts.back().own.push_back({v, column});
+          if (const std::uint32_t column = known(e_.rows->own(v, P::ShaderElement)); column != kNone) parts.back().own.push_back({v, column});
     }
     for (std::uint32_t row = 0; row < table->rows(); ++row) {
       const auto value = [&](std::uint32_t column, std::span<double> to) { return column == kNone || e_.rows->value(c->table(), column, row, at, to); };
@@ -1310,6 +1332,7 @@ class Gatherer {
   std::vector<float> strong_;  // by node: the most that it shone so far
   std::map<ir::Hash, std::shared_ptr<const SentInside>> sends_;  // by all that one is made of
   std::set<std::uint32_t> untold_;
+  std::map<std::uint32_t, bool> untold_rows_;  // by Copies node: true if the placement, false if only the look
   std::map<const void*, HashOnce> held_;  // of its shapes and pictures
   std::map<std::uint32_t, std::size_t> bounding_;  // by the first Surface of a body that is cut: how many bound it
   std::vector<std::unique_ptr<Shape>> shapes_;  // all of them stay: an instant's bodies name them
@@ -2637,6 +2660,14 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
       const S::Node& n = *package.package()->composition()->nodes()->Get(i);
       ir::Diagnostic& said = diagnostics.add(ir::code("SHADER_NOT_SENT_ON"), "what node " + std::to_string(i) + " (Shader " + n.kind_as_Shader()->type_name()->str() +
                                                                                  ") draws can't be asked where light is measured: what stands round it gets the light of its plain color=, without the colour");
+      said.node_id = n.id();
+      if (const auto* p = n.provenance()) said.file = p->file() ? p->file()->str() : "", said.line = p->line();
+    }
+    for (const auto& [i, unplaced] : gather.untold_rows()) {
+      const S::Node& n = *package.package()->composition()->nodes()->Get(i);
+      ir::Diagnostic& said = diagnostics.add(ir::code("SHADER_NOT_SENT_ON"), "Copies node " + std::to_string(i) + " reads a field made on the card; " +
+          (unplaced ? "where the copies stand or which are shown is unknown, so the light bake leaves them out" :
+                      "the light bake uses the prototype's values for the parts of their look that depend on that field"));
       said.node_id = n.id();
       if (const auto* p = n.provenance()) said.file = p->file() ? p->file()->str() : "", said.line = p->line();
     }

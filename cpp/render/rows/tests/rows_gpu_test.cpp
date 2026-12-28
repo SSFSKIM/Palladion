@@ -5,7 +5,10 @@
 #include <cmath>
 #include <random>
 
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/gpu/testkit.h"
+#include "palladion/render/package/node.h"
+#include "palladion/scene/frame_program.h"
 #include "palladion/graph/graph.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/plan.h"
@@ -102,14 +105,27 @@ class RowsOnTheGpu : public ::testing::Test {
   /// same film asks, whose kernels are registered with this one's.
   std::vector<std::uint32_t> run(const Open& o, std::shared_ptr<const RowAsk> ask, std::span<const RowTables::Instant> at, RowWork* work = nullptr,
                                  std::uint64_t dispatch_ns = 0, std::shared_ptr<const RowAsk> before = nullptr) {
-    std::string error;
-    const auto fail = [&](const std::string& why) { return ADD_FAILURE() << why, std::vector<std::uint32_t>(); };
     auto w = std::make_shared<const RowWork>(RowTables::work(o.tables, ask, at));
     if (work) *work = *w;
+    return run_work(w, std::uint32_t(at.size()), dispatch_ns, before);
+  }
+
+  std::vector<std::uint32_t> run_work(std::shared_ptr<const RowWork> w, std::uint32_t steps, std::uint64_t dispatch_ns,
+                                      std::shared_ptr<const RowAsk> before, const scene::OpenedScene* scene = nullptr,
+                                      std::shared_ptr<const scene::FrameDescription> frame = nullptr) {
+    std::string error;
+    const auto fail = [&](const std::string& why) { return ADD_FAILURE() << why, std::vector<std::uint32_t>(); };
     graph::Registry r;
     graph::register_graph_tuning(r);
+    std::shared_ptr<const package::Package> shaders;
+    if (scene) {
+      shaders = package::Package::open(scene->container());
+      if (!shaders) shaders = std::make_shared<const package::Package>();
+      package::register_kinds(r);
+      package::add_shaders(r, shaders);
+    }
     register_kind(r);
-    const auto package = Package::open({&ask, 1});
+    const auto package = Package::open({&w->ask, 1});
     const std::shared_ptr<const Package> shots[] = {before ? Package::open({&before, 1}) : nullptr, package};
     add_rows(r, before ? Package::join(shots) : package);
     register_reader(r);
@@ -118,7 +134,7 @@ class RowsOnTheGpu : public ::testing::Test {
     if (!pipelines) return fail(error);
     auto p = graph::builtin_preset("master-1080p", *reg);
     if (!p) return fail("no preset");
-    p->settings->shutter_steps = std::uint32_t(at.size()), p->settings->output_width = 16, p->settings->output_height = 8;
+    p->settings->shutter_steps = steps, p->settings->output_width = 16, p->settings->output_height = 8;
     if (dispatch_ns) {
       if (!p->tuning) p->tuning = std::make_unique<schema::TuningT>();
       auto t = std::make_unique<schema::TuningEntryT>();
@@ -139,10 +155,14 @@ class RowsOnTheGpu : public ::testing::Test {
     db.view(v);
     regions::Producers producers;
     producers.rows = data;
-    const regions::FrameContext ctx(db.finish(), *p->settings, {}, producers);
+    if (scene) {
+      const auto asked = package::pictures(*frame, *shaders, [&](const ir::Hash& h) { return scene->evaluator().resource(h).value_or(std::span<const std::uint8_t>()); });
+      producers.shaders = std::make_shared<const package::FrameData>(*frame, shaders, asked.empty() ? nullptr : store.request(asked), 0, store, std::array{16u, 8u});
+    }
+    const regions::FrameContext ctx(frame ? frame : db.finish(), *p->settings, {}, producers);
     const Layout layout = layout_of(*w);
     graph::GraphBuilder b(*reg);
-    const auto node = b.add(kKind, {graph::Value::of(w->hash)});
+    const auto node = rows::add(b, *w);
     b.picture(b.add(kRead, {graph::Value::u32(std::uint32_t(layout.words))}, {{graph::Input::of(node)}}));
     auto built = b.build();
     if (!built.graph) return fail(built.errors.at(0).to_string());
@@ -486,6 +506,138 @@ TEST_F(RowsOnTheGpu, FarFromTheOriginAPlaceKeepsItsBits) {
   EXPECT_EQ(std::bit_cast<float>(places[l.kept[1] + 6]), 1.f);
   EXPECT_EQ(std::bit_cast<float>(places[l.kept[0]]), 1e6f);
   EXPECT_NE(w.hash, RowTables::work(o.tables, std::make_shared<const RowAsk>(o.tables->keeping(t, std::array{1u, 0u})), instants({.5})).hash);
+}
+
+TEST_F(RowsOnTheGpu, LinesReadAStoredFieldAtItsOwnMomentWithoutAnyShader) {
+  Rows s;
+  s.camera();
+  auto& b = s.b;
+  const auto g = s.grid({axis(3)}, kStep * 4);
+  s.grid_column(g, "z", 1);
+  s.grid_column(g, "label", 1, {}, Kind::Whole);
+  s.grid_samples(g, 2, {numbers({}, {1, 3, 2, 4, 0, 1}), numbers({2, 5, 8, 1, 4, 7})});
+  s.base(g, S::PropertyId::SampleTime, eval::test::expr({(.5 * b.time()).id}));
+  auto read = std::make_unique<S::ReadT>();
+  read->node = g, read->channel = S::ReadChannel::Property, read->property = S::PropertyId::SampleTime;
+  s.pkg->composition->reads.push_back(std::move(read));
+  const auto t = s.table(5);
+  const auto x = b.param(0) * .5;
+  // The nearest neighbour of no place, or at no moment, is no number, not the first texel or sample.
+  const auto zero = b.constant(0);
+  const auto label = s.reads(g, 1);
+  const auto here = b.field(nullptr, label, std::array{x / x, b.read(0)});
+  const auto then = b.field(nullptr, label, std::array{x, zero / zero});
+  s.formula(t, "place", {here, then, b.field(nullptr, s.reads(g, 0), std::array{x, b.read(0)})}, Kind::Place);
+  const auto line = s.lines(t, 0);
+  s.base(line, S::PropertyId::Emission, constant({4, 2, 1}));
+  s.base(line, S::PropertyId::StrokeWidth, constant({.02}));
+  ir::Diagnostics d;
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto scene = scene::OpenedScene::open(built->file, d);
+  ASSERT_TRUE(scene) << messages(d);
+  const auto frame = scene::Worker(scene).describe(3, {2, 180}, d);
+  ASSERT_TRUE(frame && frame->scene3) << messages(d);
+  const auto works = works_of(*frame->scene3);
+  ASSERT_EQ(works.size(), 1u);
+  const auto got = run_work(works[0], 2, 0, nullptr, scene.get(), frame);
+  ASSERT_EQ(got.size(), 30u);
+  const auto at = scene->evaluator().step_times(3, {2, 180});
+  for (std::uint32_t j = 0; j < 2; ++j) {
+    const double moment = .5 * eval::FrameGrid::seconds(at[j]);
+    for (std::uint32_t row = 0; row < 5; ++row) {
+      double want[3];
+      ASSERT_TRUE(works[0]->tables->value(t, 0, row, {at[j], {&moment, 1}, {}}, want));
+      for (int k = 0; k < 3; ++k) {
+        const auto value = std::bit_cast<float>(got[3 * (j * 5 + row) + k]);
+        if (std::isnan(want[k])) EXPECT_TRUE(std::isnan(value)) << row << " " << k;
+        else EXPECT_NEAR(value, want[k], 1e-5);
+      }
+    }
+  }
+}
+
+TEST_F(RowsOnTheGpu, FieldsAtEachRowsPlaceAtEachShutterStep) {
+  Rows s;
+  s.camera();
+  auto& b = s.b;
+  const auto g = s.grid({axis(4)}, kStep * 4);
+  s.grid_column(g, "level", 1);
+  s.grid_samples(g, 2, {numbers({1, 3, 2, 0, 4, 0, 1, 2})});
+  const auto f = s.grid({axis(4), axis(4)});
+  const auto shader = s.shader(S::ShaderPoint::DataTexel, "Grid", R"(import palladion.shader;
+struct Grid : IDataTexel {
+    struct Params { float t; };
+    typealias Texel = float4;
+    static float4 eval(Params p, uint2 xy, uint2 extent, uint seed) {
+        return float4(float(xy.x) + p.t, float(xy.y) - p.t, 0, 1);
+    }
+};
+)");
+  s.shader_of(shader).width = s.shader_of(shader).height = 4;
+  s.shader_of(shader).format = S::TexelFormat::Float4;
+  const auto time = s.shader_value(shader, "t", {0});
+  s.pkg->composition->nodes[time]->properties.clear();
+  const auto zero = b.constant(0);
+  s.base(time, S::PropertyId::ShaderElement, eval::test::expr({b.time().id, zero.id, zero.id, zero.id}));
+  auto& made = s.grid_column(f, "made", 4);
+  made.source = Column::Made, made.maker = shader, made.least.assign(4, -8), made.greatest.assign(4, 8);
+  const auto t = s.table(3);
+  s.constants(t, "x", Kind::Number, 1, {.5f, 1.5f, 2.5f});
+  const auto x = b.column(s.reads(t, 0));
+  s.formula(t, "level", {b.field(nullptr, s.reads(g, 0), std::array{x, b.time()})});
+  const auto a = b.field(nullptr, s.reads(f, 0), std::array{x, x, zero});
+  const auto mean = b.field(nullptr, s.reads(f, 0, 1), std::array{x, x, zero, b.constant(4)});
+  s.formula(t, "place", {a, mean, b.column(s.reads(t, 1)) + b.time()}, Kind::Place);
+  S::CopiesT copies;
+  copies.table = t, copies.place = 2;
+  S::NodeKindUnion k;
+  k.Set(std::move(copies));
+  const auto copies_node = s.add(std::move(k), 0, "Copies");
+  const auto mesh = s.mesh(copies_node);
+  s.base(mesh, S::PropertyId::Roughness, eval::test::expr({(a * .2).id}));
+  ir::Diagnostics d;
+  auto built = daemon::jobs::build_package(s.wire(), d);
+  ASSERT_TRUE(built) << messages(d);
+  const auto scene = scene::OpenedScene::open(std::move(built->file), d);
+  ASSERT_TRUE(scene) << messages(d);
+  scene::Worker worker(scene);
+  const auto frame = worker.describe(3, {2, 180}, d);
+  ASSERT_TRUE(frame && frame->scene3) << messages(d);
+  const auto works = works_of(*frame->scene3);
+  ASSERT_EQ(works.size(), 2u);
+  const auto got = run_work(works[0], 2, 0, nullptr, scene.get(), frame);
+  ASSERT_FALSE(got.empty());
+  ASSERT_EQ(works[0]->steps, 2u);
+  const auto at = scene->evaluator().step_times(3, {2, 180});
+  for (std::uint32_t j = 0; j < 2; ++j) {
+    const double seconds = eval::FrameGrid::seconds(at[j]);
+    for (std::uint32_t row = 0; row < 3; ++row) {
+      double level;
+      ASSERT_TRUE(works[0]->tables->value(t, 1, row, {at[j], {}, {}}, {&level, 1}));
+      const auto word = [&](int n) { return std::bit_cast<float>(got[12 * (j * 3 + row) + n]); };
+      EXPECT_NEAR(word(3), row + .5 + seconds, 1e-5);
+      EXPECT_NEAR(word(7), 1.5 - seconds, 1e-5);
+      EXPECT_NEAR(word(11), level + seconds, 1e-5);
+    }
+  }
+  const auto next = worker.describe(4, {2, 180}, d);
+  ASSERT_TRUE(next && next->scene3) << messages(d);
+  // The roughness reads no time itself: only the field's maker does.
+  EXPECT_NE(works[1]->hash, works_of(*next->scene3).at(1)->hash);
+  const auto looks = run_work(works[1], 2, 0, nullptr, scene.get(), frame);
+  ASSERT_EQ(looks.size(), 3u);
+  for (std::uint32_t row = 0; row < 3; ++row)
+    EXPECT_NEAR(std::bit_cast<float>(looks[row]), .2 * (row + .5 + eval::FrameGrid::seconds(scene->evaluator().step_times(3, {})[0])), 1e-5);
+
+  // The processor cannot answer where the copies are, even through a box of them.
+  auto read = std::make_unique<S::ReadT>();
+  read->node = copies_node, read->channel = S::ReadChannel::PointsBox;
+  s.pkg->composition->reads.push_back(std::move(read));
+  s.base(s.group(), S::PropertyId::Translation, eval::test::expr({b.read(0).id, zero.id, zero.id}));
+  auto asked = daemon::jobs::build_package(s.wire(), d);
+  if (asked) EXPECT_FALSE(scene::OpenedScene::open(std::move(asked->file), d));
+  EXPECT_NE(messages(d).find("card's alone"), std::string::npos) << messages(d);
 }
 
 TEST_F(RowsOnTheGpu, ItsHashSaysWhatChanges) {

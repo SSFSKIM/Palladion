@@ -511,7 +511,7 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
     }
   }
   std::vector<Input> rows;
-  for (const auto& w : c.works) rows.push_back(Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
+  for (const auto& w : c.works) rows.push_back(Input::of(rows::add(b, *w)));
   return b.add(kSceneRays, {Value::of(c.key), Value::u32(c.instances)}, {std::move(parts), std::move(rows)});
 }
 

@@ -1224,8 +1224,8 @@ struct ShaderCall {
 
 /// The calls that give a frame's surfaces their material (Draw3::shader), each once, in the order of the first draw that wears it.
 std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3&);
-/// What its formula surfaces read of fields, at whichever step, each once, in the order of the first that reads it.
-std::vector<FrameTexture> surface_fields(const Scene3&);
+/// What its formula surfaces and rows read of fields, at whichever step, each once, in the order of the first that reads it.
+std::vector<FrameTexture> kernel_fields(const Scene3&);
 /// And of what shaders draw in space.
 std::vector<std::shared_ptr<const ShaderCall>> space_calls(const Scene3&);
 struct FrameDescription;

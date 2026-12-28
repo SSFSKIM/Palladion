@@ -169,6 +169,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
         return ask && std::ranges::any_of(ask->plan.values, [](const eval::RowPlan::Value& v) { return std::ranges::count(v.leaves, eval::kNone) > 0; });
       };
       const eval::NodePrep::RowsPrep* made = p.by_rows();
+      if (made && ((made->places && made->places->plan.made) || (made->looks && made->looks->plan.made))) continue;
       if (!own.of(rows->outputs) || (!(made && (by_time(made->places) || by_time(made->looks))) && times.of(rows->outputs, changes)))
         keep(geometry_at(i), changes);
     }

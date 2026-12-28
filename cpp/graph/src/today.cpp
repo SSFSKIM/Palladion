@@ -146,7 +146,7 @@ Params package_params(const scene::ShaderCall& c, const ShaderPasses& passes) {
 }
 
 /// What the frame makes for a texture that no resource holds.
-static Input made_texture(GraphBuilder& b, const scene::FrameTexture& t) {
+Input made_texture(GraphBuilder& b, const scene::FrameTexture& t) {
   const scene::ShaderCall& maker = *t.maker();
   NodeRef n = b.add(package_texel_kind(maker.format), package_params(maker, b.passes ? b.passes(maker) : ShaderPasses{}), {made_textures(b, maker)});
   if (t.field)

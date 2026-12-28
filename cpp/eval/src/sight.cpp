@@ -260,6 +260,7 @@ Seeing::Seeing(const SceneEvaluator& evaluator, Takes takes, const Each& each)
     else if (p.surface && !p.surface_varies) t.still = std::make_shared<names::Solid>(of_formula(e_, t.node, *start));
     if (p.copied < 0) return;
     const NodePrep& copies = e_.nodes[std::size_t(p.copied)];
+    if (evaluator_.places_on_card(std::uint32_t(p.copied))) return void(t.too_many = true);
     const std::uint32_t rows = e_.rows->table(copies.copies->table)->rows();
     std::vector<ir::Hash> key = rows_key(std::uint32_t(p.copied), *start);
     const Mat4 at = below_copies(std::uint32_t(i), *start);

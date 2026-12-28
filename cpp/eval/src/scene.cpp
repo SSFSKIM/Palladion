@@ -302,7 +302,7 @@ class Preparer {
                                          const Named& what, std::int32_t node, bool drawn = false) {
     // `drawn`: the frame's own programs work it out, and this one only what bounds it.
     if (!drawn && made(outputs)) {
-      unsupported(what() + ": it reads a column that a shader makes, whose numbers only a frame's own shaders and surfaces know", node);
+      unsupported(what() + ": it reads a column that a shader makes, whose numbers only a frame's own shaders, surfaces and rows know; they are the card's alone", node);
       return nullptr;
     }
     // A package's clips share many expressions, a rate above all: each is compiled once.
@@ -416,6 +416,7 @@ class Preparer {
   void groups();
   void lamp_reach();
   bool rows();
+  void note_fields(std::uint32_t i, std::span<const KernelField> fields);
   void layers(const S::ScenePackage& pkg);
   void shared_curves();
   void timed_curves();
@@ -1381,17 +1382,7 @@ bool Preparer::paints(std::uint32_t i) {
     p.shader_values.erase(std::unique(p.shader_values.begin(), p.shader_values.end()), p.shader_values.end());
     if (scale != 0xFFFFFFFFu) p.scale_value = p.value_at(scale);
   }
-  if (KernelInfo& k = e_.nodes[i].kernel; !k.fields.empty()) {
-    e_.materials = true;
-    for (const KernelInfo::Field& f : k.fields) {
-      if (!f.field->made(f.column)) continue;
-      const std::uint32_t maker = comp_->nodes()->Get(f.node)->kind_as_SampledField()->columns()->Get(f.column)->maker();
-      for (const std::uint32_t s : shaders_of(*comp_, maker))
-        for (const std::uint32_t c : e_.nodes[s].children)
-          if (e_.nodes[c].kind == S::NodeKind::ShaderValue) k.given.push_back(c);
-      for (const std::uint32_t g : fields_of(*comp_, maker)) k.given.push_back(g);
-    }
-  }
+  if (!e_.nodes[i].kernel.fields.empty()) note_fields(i, e_.nodes[i].kernel.fields);
   if (!path && !(surface && surface->maps())) return true;
   bool ok = true;
   const auto grained = [&](const S::PaintUse* use, EvaluatedPaint::Grain& to) {
@@ -1645,11 +1636,43 @@ bool Preparer::paints(std::uint32_t i) {
   return ok;
 }
 
+/// The maker's own inputs have to be present at every step where a kernel reads the field.
+void Preparer::note_fields(std::uint32_t i, std::span<const KernelField> fields) {
+  e_.materials = true;
+  auto& given = e_.nodes[i].kernel.given;
+  for (const KernelField& f : fields) {
+    if (!f.field->made(f.column)) continue;
+    const std::uint32_t maker = comp_->nodes()->Get(f.node)->kind_as_SampledField()->columns()->Get(f.column)->maker();
+    for (const std::uint32_t s : shaders_of(*comp_, maker))
+      for (const std::uint32_t c : e_.nodes[s].children)
+        if (e_.nodes[c].kind == S::NodeKind::ShaderValue) given.push_back(c);
+    for (const std::uint32_t g : fields_of(*comp_, maker)) given.push_back(g);
+  }
+}
+
 /// What each Copies, each Lines and each Cloud asks of its table's rows, once every node is there.
 bool Preparer::rows() {
+  const auto reader = [&](std::uint32_t i, const char* what) {
+    return unsupported(node_name(i) + ": " + what + " needs a row whose value depends on a field made by a shader. Its numbers are the card's alone; use a stored field or a formula instead", std::int32_t(i));
+  };
+  const auto kernels = [&](std::uint32_t i, const NodePrep::RowsPrep& use) {
+    for (const auto& ask : {use.places, use.looks}) {
+      if (!ask) continue;
+      if (!ask->plan.error.empty()) return unsupported(node_name(i) + ": its row formula " + ask->plan.error, std::int32_t(i));
+      if (!ask->plan.textures) continue;
+      for (const auto& v : ask->plan.values)
+        if (v.fields) {
+          for (const auto& f : v.fields->reads)
+            if (!GridTexture::of(*comp_->nodes()->Get(f.node)->kind_as_SampledField()))
+              return unsupported(node_name(i) + ": its row formula reads a grid larger than one texture", std::int32_t(i));
+          note_fields(i, v.fields->reads);
+        }
+    }
+    return true;
+  };
   const auto follows = [&](std::uint32_t i, NodePrep::RowsUse& made) {
     RowSources from = row_sources(*comp_, e_.graph, i);
-    made.time = timed(from.outputs);
+    made.time = timed(from.outputs) || this->made(from.outputs);
     made.outputs = std::move(from.outputs);
     for (const std::uint32_t t : from.tables)
       if (e_.rows->table(t)->samples()) made.tables.push_back(t);
@@ -1673,21 +1696,37 @@ bool Preparer::rows() {
     made->origin = made->places->origin;
     if (color != kNone) made->color_width = std::uint8_t(e_.rows->width(made->table, color)), made->color_encoded = e_.rows->kind(made->table, color) == S::ColumnKind::Color;
     follows(i, *made);
+    if (!kernels(i, *made)) return false;
     e_.nodes[i].space_lines = std::move(made);
   }
   std::set<std::uint32_t> asked;  // the nodes whose box something reads
   if (const auto* reads = comp_->reads(); reads && e_.rows)
     for (const S::Read* r : *reads)
       if (r->channel() == S::ReadChannel::AnchorBox || r->channel() == S::ReadChannel::PointsBox) asked.insert(r->node());
+  std::set<std::uint32_t> labelled;
+  if (const auto* groups = comp_->names(); groups && e_.rows)
+    for (const auto* group : *groups)
+      if (group->names())
+        for (const auto* name : *group->names())
+          if (name->places())
+            for (const auto* place : *name->places())
+              if (!place->point() && place->node() != kNone) labelled.insert(place->node());
   const auto boxed = [&](std::uint32_t node) {
     for (std::int64_t up = node; up >= 0; up = e_.nodes[std::size_t(up)].parent)
       if (asked.contains(std::uint32_t(up))) return true;
     return false;
   };
   for (std::uint32_t i = 0; e_.rows && i < e_.nodes.size(); ++i) {
+    if (const auto& lines = e_.nodes[i].space_lines; lines && boxed(i)) {
+      const auto& l = *lines->lines;
+      // line_points follows only the geometry, including the groups and distances held with the looks.
+      if (lines->places->plan.made || (lines->looks && (lines->looks->plan.needs_card(l.table(), l.line()) || lines->looks->plan.needs_card(l.table(), l.along()))))
+        return reader(i, "the box of these lines");
+    }
     if (auto& cloud = e_.nodes[i].density.cloud) {
       auto made = std::make_shared<std::remove_cvref_t<decltype(*cloud)>>(*cloud);
       follows(i, *made);
+      if (this->made(made->outputs)) return reader(i, "a cloud, worked out on the processor,");
       cloud = std::move(made);
     }
     if (!e_.nodes[i].copies) continue;
@@ -1725,14 +1764,20 @@ bool Preparer::rows() {
         if (k != kNone) columns.push_back(k);
       made->columns = std::move(columns);
     }
+    follows(i, *made);
+    if (!kernels(i, *made)) return false;
+    if (made->places && made->places->plan.made && !labelled.empty())
+      for (std::int64_t up = i; up >= 0; up = e_.nodes[std::size_t(up)].parent)
+        if (labelled.contains(std::uint32_t(up))) return reader(i, "a label on these copies");
     if (worked) {
+      if (made->flat && this->made(made->outputs)) return reader(i, "copying a drawing in 2D");
+      if (made->places && made->places->plan.made) return reader(i, "the box of these copies");
       const bool absent = e_.rows->table(made->table)->ever_absent() || wanted.empty();
       if (absent) made->itself = std::uint32_t(wanted.size());
       std::string error;
       made->rows = RowColumns::make(e_.rows, e_.graph, wanted, absent ? made->table : kNone, error);
       if (!made->rows) return invalid(node_name(i) + "'s rows: " + error, std::int32_t(i));
     }
-    follows(i, *made);
     e_.nodes[i].copies = std::move(made);
   }
   return true;
@@ -5122,6 +5167,12 @@ ir::Hash SceneEvaluator::copied_rows(std::uint32_t node, const EvaluatedScene& s
   const RowTables::Instant at{time, reads, along ? std::span<const double>(*along) : std::span<const double>{}};
   take(impl_->rows->rows_key(p.copies->table, at));
   for (const std::uint32_t column : p.copies->columns) take(impl_->rows->key(p.copies->table, column, at));
+  // The processor has no texels for what the card makes. Its inputs can change even when every column key stands still.
+  for (const std::uint32_t v : p.kernel.given) {
+    const auto& values = scene.nodes[v][given_by(impl_->nodes[v].kind)];
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(values.data());
+    all.insert(all.end(), bytes, bytes + sizeof(values));
+  }
   return ir::blake3(all);
 }
 

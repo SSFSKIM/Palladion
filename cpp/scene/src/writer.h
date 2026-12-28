@@ -519,14 +519,14 @@ class Writer {
   /// What a Copies' draws share: its rows worked out once for the frame, their looks at its instant alone.
   struct Rows3 {
     std::uint32_t node = 0;
-    eval::RowWorking places;
+    WorkingRows places;
     std::shared_ptr<const eval::RowWork> looks;
   };
   Rows3 rows3(const Scene& sc, std::uint32_t copies) const;
   /// The place in rows3_ of those that node i is copied for, put there at its first.
   std::uint32_t rows_over(const Scene& s0, std::uint32_t i);
   /// `rows`, of node i, a Copies or a Lines, at the scene's instant as that node sees it, each table where it then stands along its samples.
-  void step(eval::RowWorking& rows, const Scene& sc, std::uint32_t i) const;
+  void step(WorkingRows& rows, const Scene& sc, std::uint32_t i) const;
   /// The scene's instant as node `user` of a table's rows sees it, each table where it then stands along its samples.
   eval::RowTables::Instant rows_at(const Scene& sc, std::uint32_t user) const;
   /// Node i's transform in the space of `above`, one of its ancestors or itself: the locals between, never an inverse.
@@ -680,7 +680,7 @@ class Writer {
   std::vector<std::uint32_t> airs3_;  // the nodes of scene3_'s densities, whose poses are taken step by step
   struct Lines3 {
     std::uint32_t node = 0;
-    eval::RowWorking places;
+    WorkingRows places;
   };
   std::vector<Lines3> lines3_;  // parallel to scene3_'s lines
   bool cards_finite_ = true;
