@@ -42,6 +42,6 @@ struct FollowPush {
 void csFollow(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= gFollow.extent)) return;
     const uint i = t.y * gFollow.extent.x + t.x;
-    const float4* first = (float4*)gFollow.table[0];
+    float4* first = (float4*)gFollow.table[0];
     gFollow.output[t.xy] = gFollow.input.Load(int3(int2(t.xy), 0)) + first[i] + gFollow.second[i];
 }
