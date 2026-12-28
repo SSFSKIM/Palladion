@@ -7,11 +7,12 @@ stands in, so nothing of the scene moves when it is there.
 
 from __future__ import annotations
 
+from decimal import Decimal
 from fractions import Fraction
 
 from palladion.expr import call_site
 
-from .generation import RequestRefused, _extend, _Generated
+from .generation import RequestRefused, _extend, _Generated, _status
 
 PROVIDER = "elevenlabs"
 EFFECT_MODEL = "eleven_text_to_sound_v3"
@@ -59,7 +60,7 @@ class GeneratedSound(_Generated):
         if loop:
             spec["loop"] = True
         if influence is not None:
-            spec["influence"] = f"{influence:.6g}" if isinstance(influence, (int, float)) and not isinstance(influence, bool) else influence
+            spec["influence"] = format(Decimal(str(influence)), "f") if isinstance(influence, (int, float)) and not isinstance(influence, bool) else influence
         _extend(spec, extra)
         file, line = self._request(scene, asset_id, "sound", spec, tier=None, conditioning=None, renditions=None, attempt_cap=attempt_cap,
                                    takes=takes)
@@ -73,14 +74,12 @@ class GeneratedSound(_Generated):
         return Fraction(self.media["samples"], self.media["sample_rate"])
 
     def _stand_in(self, store) -> None:
-        from palladion_materializer.plates import silence
-
-        self.silence = None if self.bound else silence(self.request, store)
+        self._found_in = store  # what is declared above the scenes is read before a run says which store is its own
 
     @property
     def name(self) -> str:
         """As a storyboard and a film's report call it."""
-        return self.asset_id.replace("/", "-") + ("" if self.bound else " (silence until it is there)")
+        return self.asset_id.replace("/", "-") + (" (silence until it is there)" if self.status.status == "PLACEHOLDER" else "")
 
     def used(self) -> GeneratedSound:
         """Notes that the scene that runs now plays it, where it is the project's."""
@@ -89,11 +88,22 @@ class GeneratedSound(_Generated):
         return self
 
     def as_sound(self, store) -> str:
-        """The digest of the file that is played, in `store`: its own, or the silence's until one is bound."""
-        blob = self.blob or self.silence
-        if not store.has(blob):
-            store.put_file(self.scene._lock_sources()[1].get(blob))
-        return blob
+        """The digest of the file that is played, in `store`: its own, or silence as long until one is bound. MaterializerError for a lock entry
+        that can't be used, wherever its file was looked for."""
+        from palladion_materializer.codes import LOCK_INVALID, MaterializerError
+        from palladion_materializer.formats.status import REJECTED
+        from palladion_materializer.plates import silence
+
+        if self.malformed is not None:
+            raise MaterializerError(LOCK_INVALID, self.malformed)
+        for there in (store, self._found_in):
+            status = _status(self.request, self._read, self.scene.lock_dir, there)
+            if status.bound:
+                blob = status.entry["blob"]
+                return blob if store.has(blob) else store.put_file(there.get(blob), expect=blob)
+        if status.status in REJECTED:
+            raise MaterializerError(status.status, f"{self.asset_id}: {status.reason}")
+        return silence(self.request, store)
 
     def __repr__(self) -> str:
         return f"GeneratedSound({self.asset_id!r}, {self.status.status})"

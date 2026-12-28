@@ -423,6 +423,7 @@ class _Generated:
         lock_dir, store = scene._lock_sources()
         # An entry of another kind at the id is C6's binding status's (LOCK_KIND_MISMATCH).
         entry, self.malformed = read_lock_entry(scene, self.asset_id, lock_dir)
+        self._read = entry
         if self.malformed is not None:
             self.status, self.entry = Malformed(self.malformed), None
         else:

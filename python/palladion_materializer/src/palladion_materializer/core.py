@@ -553,7 +553,8 @@ class Materializer:
             if isinstance(rec, NotCreated):
                 self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, note=f"recovery proved nothing was created: {rec}", not_created=1)
                 return False, ""
-            return False, f"{adapter.lost(view)}. As it is typed: {self.command} resolve {row.asset} --found <its task_id> --by <who found it> --note <where>" if hasattr(adapter, "lost") else ""
+            typed = f". As it is typed: {self.command} resolve {row.asset} --found <its task_id> --by <who found it> --note <where>" if hasattr(adapter, "named") else ""
+            return False, adapter.lost(view) + typed if hasattr(adapter, "lost") else ""
         raise AssertionError(s)
 
     def _contest(self, row: L.Row, job: str, why: str) -> L.Row:

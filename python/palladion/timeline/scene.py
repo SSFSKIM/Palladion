@@ -1009,6 +1009,8 @@ class Scene:
         self.blob_store  # selected here, as by a narration, so the run looks for the file where this puts it
         self._sounds.append(Sound(path, at, time_offset, float(gain), call_site(), until, loop, (fade_in, fade_out), level,
                                   under, speech, hit))
+        if not isinstance(path, str):
+            path.used()
 
     def claim(self, says: str, kind: str, *, about=None, source=None, model=None, valid_for=None, outside=None, value=None,
               unit=None, checked=None, changed=None) -> None:

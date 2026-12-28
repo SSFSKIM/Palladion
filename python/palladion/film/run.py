@@ -377,17 +377,14 @@ def _music_blobs(music: tuple[Music, ...], script: Path, store) -> tuple[list[st
     files = SoundFiles(script.parent, find_project(script).root, LockDirectory(lock_dir_for(script)), store)
     found, wrong = [], []
     for m in music:
-        if not isinstance(m.path, str) and (m.path.rejected or m.path.malformed):  # no scene is asked for it, so nobody else says it
-            found.append(None)
-            wrong.append(f"{m.site[0]}:{m.site[1]}: music {m.name}: its lock entry can't be used: {m.path.status.reason or m.path.status.status}")
-            continue
         try:
             found.append(files.digest(m.path))
         except (OSError, MaterializerError) as e:
-            if isinstance(e, MaterializerError) and e.code != ASSET_NOT_IMPORTED:
+            named = isinstance(m.path, str)
+            if isinstance(e, MaterializerError) and e.code != ASSET_NOT_IMPORTED and named:
                 raise
             found.append(None)
-            wrong.append(f"{m.site[0]}:{m.site[1]}: music {m.name}: {why(os.path.join(script.parent, m.path), e)}")
+            wrong.append(f"{m.site[0]}:{m.site[1]}: music {m.name}: {why(os.path.join(script.parent, m.path) if named else m.path.asset_id, e)}")
     return found, wrong
 
 

@@ -237,6 +237,8 @@ class Film:
                     raise ValueError(f"music {m.name}: {point!r} is a place of " + (
                         "a shot that stands more than once in this film: give each place a P.Shot of its own" if n else
                         "a shot this film doesn't list: list the same P.Shot"))
+            if not isinstance(m.path, str):
+                m.path.used()
         self.scenes: dict[str, Shot] = {}  # by name, each once, in order
         self.places: list[str] = []  # a name for each shot: the scene's, and `-2`, `-3` after it when it comes again
         times: dict[str, int] = {}

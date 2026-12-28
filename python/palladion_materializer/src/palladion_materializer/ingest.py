@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+import tempfile
 from fractions import Fraction
 from pathlib import Path
 
@@ -85,11 +86,13 @@ def probe_sound(path: str | Path) -> dict:
         raise ValueError("it holds no sound")
     s = info["streams"][0]
     rate, channels, size = int(s["sample_rate"]), int(s["channels"]), 0
-    with subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", "-i", f"file:{path}", "-map", "0:a:0", "-f", "s16le", "-"],
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
-        while got := p.stdout.read(1 << 20):
-            size += len(got)
-        wrong = p.stderr.read().decode("utf-8", "replace").strip()
+    with tempfile.TemporaryFile() as said:  # not a pipe, which a damaged file's many complaints would fill
+        with subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", "-i", f"file:{path}", "-map", "0:a:0", "-f", "s16le", "-"],
+                              stdout=subprocess.PIPE, stderr=said) as p:
+            while got := p.stdout.read(1 << 20):
+                size += len(got)
+        said.seek(0)
+        wrong = said.read(500).decode("utf-8", "replace").strip()
     if p.returncode or not size:
         raise ValueError(f"it can't be decoded: {wrong or 'no sample in it'}")
     samples = size // (2 * channels)

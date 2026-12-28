@@ -486,7 +486,7 @@ class ElevenLabsSpeech(_ElevenLabs):
         return Found(ids, rival=rival)
 
     def _same_call(self, call: Call, h: Mapping[str, Any]) -> bool:
-        return (h.get("text") == call.spec["text"] and h.get("voice_id") == call.spec["voice"]
+        return (call.kind == "speech" and h.get("text") == call.spec["text"] and h.get("voice_id") == call.spec["voice"]
                 and h.get("model_id") == call.model and h.get("output_format") == call.rendition["output_format"]
                 and h.get("state") != "deleted" and self._settings_match(call, h.get("settings") or {}))
 
@@ -570,8 +570,8 @@ class ElevenLabsSound(_ElevenLabs):
         return None
 
     def lost(self, view: View) -> str:
-        return ("ElevenLabs keeps no list of its sounds and music that can be asked for: compare the credits used on its page before and after, then "
-                "`resolve` it as not created, or as charged and lost with the cost")
+        return ("ElevenLabs keeps no list of its sounds and music that can be asked for: its page says how many credits were used, and when. "
+                "`resolve --not-created` if they weren't, or `resolve --charged-lost --cost <credits>`, and then ask for it again")
 
 
 def forced_alignment_reply(key_file: str | os.PathLike[str], audio: bytes, filename: str, text: str, timeout: float = 600) -> Response:

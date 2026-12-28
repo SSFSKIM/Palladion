@@ -37,14 +37,14 @@ class SoundFiles:
         return self._lock_directory.load()
 
 
-def why(path: str, e: Exception) -> str:
+def why(path, e: Exception) -> str:
     return f"{path}: {e.strerror or e}" if isinstance(e, OSError) else str(e)
 
 
 def sound_path(file, what: str):
     """A sound file's path, or what `scene.sound` and `scene.music` give, as it is."""
     if hasattr(file, "as_sound"):
-        return file.used()
+        return file
     if not isinstance(file, (str, os.PathLike)):
         raise TypeError(f"{what} is a sound file's path, or a sound of scene.sound or scene.music, not {file!r}")
     return os.path.normpath(os.path.expanduser(os.fspath(file)))

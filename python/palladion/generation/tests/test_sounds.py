@@ -113,7 +113,8 @@ def test_silence_stands_in_until_one_is_there_and_nothing_moves(make, home):
     assert not door.bound and door.seconds == 2
     rows, blobs = played(s)
     assert rows == [("sfx-door (silence until it is there)", -1), ("theme (silence until it is there)", 12), ("theme (silence until it is there)", -1)]
-    assert door.silence in blobs
+    quiet = s.blob_store.get(next(iter(blobs))).read_bytes()
+    assert len(blobs) == 2 and not any(quiet[44:])
     got = bind(s.blob_store, s.lock_dir, door.request, 2)
     s = make()
     door = script(s)
@@ -138,18 +139,35 @@ def test_another_scenes_sound_is_refused_and_the_projects_is_shown(make, home, m
     with pytest.raises(ValueError, match="another scene"):
         b.add_sound(a.sound("door", "a door", seconds=2))
     script = home / "scene.py"
-    script.write_text("import palladion as P\nbell, theme = P.project['bell'], P.project['theme']\nmusic = P.Music(theme)\n")
+    script.write_text("import palladion as P\nbell, theme = P.project['bell'], P.project['theme']\nmusic = P.Music(theme)\n"
+                      "film = lambda: P.Film(P.Shot('a.py'), music=music)\n")
     told: dict = {}
     exec(compile(script.read_text(), str(script), "exec"), told)
+    shown = sys.modules["palladion.assets"].project.shown_in
+    with pytest.raises(ValueError):
+        b.add_sound(told["bell"], gain=70)
+    assert not shown(script)  # what was refused isn't bought
     b.add_sound(told["bell"])
     b.wait(1)
+    told["film"]()
     assert [n for n, _ in played(b)[0]] == ["bell (silence until it is there)"]
-    ((book, ids),) = sys.modules["palladion.assets"].project.shown_in(script)
+    ((book, ids),) = shown(script)
     assert ids == ["bell", "theme"] and [r["kind"] for r in book.manifest("scene")["requests"]] == ["sound", "sound"]
     # of the film: the silence in its store, whatever store that is, and then the music
     other = BlobStore(home / "others")
     (found,), wrong = _music_blobs((told["music"],), script, other)
     assert not wrong and other.has("sha256:" + found) and told["music"].name.startswith("theme (") and told["music"].under_speech == 12
+    # its own, where only the film's store has it, and where only the store has it that was the user's when the script ran
+    theme = next(r for r in book.manifest("scene")["requests"] if r["id"] == "theme")
+    blob = bind(other, home / "cast.lock", theme, 30)
+    monkeypatch.setattr(P.project, "_books", {})
+    exec(compile(script.read_text(), str(script), "exec"), told)
+    assert told["theme"].status.status == "LOCK_BLOB_MISSING" and told["music"].name == "theme"
+    assert _music_blobs((told["music"],), script, other) == ([blob[7:]], [])
+    (none,), (line,) = _music_blobs((told["music"],), script, BlobStore(home / "third"))
+    assert none is None and "music theme: " in line and "theme" in line
+    told["theme"]._found_in = other
+    assert _music_blobs((told["music"],), script, third := BlobStore(home / "third")) == ([blob[7:]], []) and third.has(blob)
 
 
 def test_a_file_that_is_no_sound_is_told_what_is(make):

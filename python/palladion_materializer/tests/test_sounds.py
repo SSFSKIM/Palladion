@@ -174,7 +174,7 @@ def test_a_cost_that_the_reply_does_not_say_is_booked_by_the_list(bought, fake):
 
 @pytest.mark.parametrize("fault, state, says", [
     ({"submit_status": 422}, "FAILED", "It offers instead: a rock song of the sixties"),
-    ({"drop": True}, "UNKNOWN_PENDING_RECONCILE", "credits used on its page"),
+    ({"drop": True}, "UNKNOWN_PENDING_RECONCILE", "resolve --charged-lost --cost <credits>"),
     ({"bad_audio": True}, "UNKNOWN_PENDING_RECONCILE", "holds no sound"),
 ])
 def test_what_goes_wrong_is_said_and_never_paid_twice(bought, fake, fault, state, says):
@@ -182,10 +182,22 @@ def test_what_goes_wrong_is_said_and_never_paid_twice(bought, fake, fault, state
     m, lock = bought.checkout("a", manifest(effect()))
     p = bought.materialize(m, lock)
     assert bought.states() == [state] and says in p.stdout + p.stderr, p.stdout + p.stderr
+    assert "--found" not in p.stdout + p.stderr
     fake.faults = {}
     if state != "FAILED":
         bought.materialize(m, lock)
         assert len(fake.submits) == 1
+
+
+def test_a_lost_utterance_is_found_again_beside_sounds_of_the_same_account(bought, fake):
+    from test_elevenlabs import narr
+
+    fake.faults = {"drop": True}
+    m, lock = bought.checkout("a", manifest(effect()))
+    bought.materialize(m, lock)
+    m, _ = bought.checkout("a", manifest(effect(), narr()))
+    o = outcomes(bought.materialize(m, lock, "narr/intro"))["narr/intro"]
+    assert o["outcome"] == "locked" and len(fake.submits) == 2 and fake.queries, o
 
 
 def test_a_file_of_sound_is_measured_by_decoding_it(tmp_path):
