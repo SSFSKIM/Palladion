@@ -2586,7 +2586,7 @@ class Surface(Node):
     emission = Prop(P.Emission, 3)
     translucency = Prop(P.Translucency, 1)  # the share of what it scatters that goes on through it, a thin sheet
     translucent_color = Prop(P.TranslucentColor, 3)  # and its colour: times the surface's own, or `own_through` False alone
-    own_through, _spread_said = True, None  # `_spread_said`: the `translucent_spread=` that the next two are of
+    own_through, spread_said = True, None  # `spread_said`: the `translucent_spread=` that the next two are of
     translucent_straight = Prop(P.TranslucentStraight, 1)  # of that light, the share that keeps its way
     translucent_roughness = Prop(P.TranslucentRoughness, 1)  # and how wide the lobe is that spreads it
     cut_color = Prop(P.CutColor, 3)  # linear, of its cut faces where it is a `body`
@@ -2690,7 +2690,7 @@ class Surface(Node):
     def no_sheet(self) -> None:
         """States nothing of the light that goes through it any more, as for a shader's surface, which is no sheet."""
         self.own_through = True
-        self._spread_said = None
+        self.spread_said = None
         for gone in (P.Translucency, P.TranslucentColor, P.TranslucentStraight, P.TranslucentRoughness):
             self._props.pop(gone, None)
 
