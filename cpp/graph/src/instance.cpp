@@ -3153,6 +3153,7 @@ class Build {
         return at;
       };
       std::vector<Holder> holders;  // the products of other works among what a use names
+      std::vector<std::pair<Holder, std::uint32_t>> held;
       const auto follow = [&](std::uint32_t stages) {
         if (!holders.empty())
           for (const std::uint32_t slot : read_through(a, w, std::exchange(holders, {}))) read_too(slot, stages, {});
@@ -3226,9 +3227,17 @@ class Build {
           }
           at_uses.push_back(at);
         }
-        follow(ut.stages & kFollows);
+        // A structure's own come beside it; what another holds, once all of the template's uses have their places.
+        std::vector<Holder> structures;
+        for (const Holder& h : std::exchange(holders, {})) {
+          const Form* const form = ctx_.registry->form(P.products[h.product].form);
+          if (form && form->names_inputs) structures.push_back(h);
+          else held.emplace_back(h, ut.stages & kFollows);
+        }
+        holders = std::move(structures), follow(ut.stages & kFollows);
         (ui < pt.uses.size() ? pd.site.uses : pd.site.late).push_back(std::move(at_uses));
       }
+      for (const auto& [h, stages] : held) holders = {h}, follow(stages);
       for (const PassTemplate::Through& t : pt.through) {
         std::vector<std::uint32_t>& at_uses = pd.site.through.emplace_back();
         if ((t.by < pt.uses.size() ? pd.site.uses[t.by] : pd.site.through[t.by - pt.uses.size()]).empty()) continue;  // no such holder this frame

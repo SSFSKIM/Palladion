@@ -1689,12 +1689,16 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     return {};
   };
   if (held_outside) {
-    for (std::uint32_t i = 0; i < N; ++i)
+    for (std::uint32_t i = 0; i < N; ++i) {
       for (const SharedList<Fragment>* made : {&P.nodes[i].fragments, &P.nodes[i].ids_fragments})
         for (const Fragment& f : *made)
           if (std::string e = copied(f, {&i, 1}); !e.empty()) return fail(who(i) + ": " + e, i);
+      for (const auto& f : P.nodes[i].published_fragments)
+        if (std::string e = f ? copied(*f, {&i, 1}) : std::string(); !e.empty()) return fail(who(i) + ": " + e, i);
+    }
     for (const PlanChain& c : P.chains)
-      if (std::string e = copied(c.fragment, c.nodes); !e.empty()) return fail("fused form '" + c.id + "': " + e, c.nodes.back());
+      for (const Fragment* f : {&c.fragment, &c.ids_fragment})
+        if (std::string e = copied(*f, c.nodes); !e.empty()) return fail("fused form '" + c.id + "': " + e, c.nodes.back());
   }
   // A regional declaration that cannot take effect is named beside its node: a node that writes Records has no rows,
   // whichever member of its group declares itself regional.

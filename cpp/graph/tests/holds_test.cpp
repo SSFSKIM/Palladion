@@ -36,7 +36,8 @@ struct Follows : World {
   std::vector<std::uint32_t> absent;                            // of t.follow
   bool stored_input = false;                                    // what t.points reads is of a kind that is stored
 
-  explicit Follows(Edit points, Edit follow = {}, Reuse reuse = Reuse::Frame) {
+  /// `published`: t.follow's fragment where its product is stored is another, with that edit.
+  explicit Follows(Edit points, Edit follow = {}, Reuse reuse = Reuse::Frame, Edit published = {}) {
     std::string e;
     const auto component = [](const char* name) {
       Component c;
@@ -59,15 +60,17 @@ struct Follows : World {
           return f;
         }));
     line(r, "t.points", {"t.points"});
-    Implementation i = impl("t.follow", "t.follow", "", {"t.rgba16", "", {{"t.led"}}}, [follow](std::span<const NodeShape>, const PlanContext&) {
+    const auto planned = [](const Edit& edit) {
       Fragment f;
       f.slots = {bytes("table"), bytes("other")};
       f.passes = {pass("note", gpu::PassKind::Compute, {use(SlotRef::input(0, 0, 0), R, kC), use(SlotRef::own(Table), W, kC)}),
                   pass("between", gpu::PassKind::Compute, {use(SlotRef::own(Other), W, kC)}),
                   pass("last", gpu::PassKind::Compute, {use(SlotRef::own(Table), R, kC | kIndirect), use(SlotRef::own(Other), R, kC), use(SlotRef::output(), W, kC)})};
-      if (follow) follow(f);
+      if (edit) edit(f);
       return f;
-    });
+    };
+    Implementation i = impl("t.follow", "t.follow", "", {"t.rgba16", "", {{"t.led"}}}, [=](std::span<const NodeShape>, const PlanContext&) { return planned(follow); });
+    if (published) i.exec.plan_published = [=](std::span<const NodeShape>, const PlanContext&) { return planned(published); };
     i.exec.sizes = [this](const SizeContext& c) {
       Sizes s;
       s.slots.assign(c.fragment.slots.size(), 256);
@@ -290,6 +293,24 @@ TEST(Holds, WhoReadsAProductThatHoldsReadsWhatItLeadsTo) {
     }
 }
 
+// Such a use comes after all that the pass names, whose places its callback knows.
+TEST(Holds, WhatAProductLeadsToComesAfterThePassesOwn) {
+  Follows w(kPointsAtInput, [](Fragment& f) { f.passes[0].uses.push_back(use(SlotRef::own(Follows::Other), W, kC)); });
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const Case c(w, res);
+  std::size_t seen = 0;
+  for (const Unit& u : c.in.instance->units)
+    for (std::size_t p = 0; p < u.graph.passes.size(); ++p) {
+      if (!u.labels.passes[p].ends_with(".note")) continue;
+      ASSERT_EQ(u.graph.passes[p].useCount, 4u);
+      const auto name = [&](std::uint32_t k) { return u.labels.slots[u.graph.uses[u.graph.passes[p].firstUse + k].slot]; };
+      EXPECT_TRUE(name(2).ends_with(".other")) << name(2);
+      EXPECT_TRUE(name(3).starts_with("t.fill")) << name(3);
+      ++seen;
+    }
+  EXPECT_EQ(seen, 1u);
+}
+
 // So the memory of what lies there goes to no other slot until the last who follows is done. t.follow writes slots like `far`,
 // one of which takes its memory without the declaration, while "last" still reads through the table.
 TEST(Holds, ItsMemoryIsItsOwnUntilTheLastWhoFollows) {
@@ -446,6 +467,11 @@ TEST(Holds, ACopyOfAHolderSaysTheSame) {
       defect_at(p, node_of(p, "t.follow"), want);
       EXPECT_NE(p.error.find(want), std::string::npos) << p.error;
     }
+  // Nor in the fragment that a stored product is made by.
+  Follows w(kPointsAtInput, {}, Reuse::Shared, copied(true, 0));
+  w.stored_input = true;
+  const Planned p = plan_of(w.graph(), w.preset(), w.r);
+  defect_at(p, node_of(p, "t.follow"), "pass 'copy' copies input 0 (component 0), which holds where others lie (Fragment::holds), to own slot 2 'copy', which isn't said to hold it");
 }
 
 TEST(Holds, ThePassThatFillsAHolderSaysWhatItLeadsTo) {
