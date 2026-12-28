@@ -233,6 +233,38 @@ TEST(Casters, SmallSurfacesOfOneNodeAreOneStructure) {
   EXPECT_EQ(c->parts[2].before, 1u);
 }
 
+// Meshes whose points are data over time are refitted from their shapes at rest, however small: each distinct one is there once,
+// whoever poses it. One that rests nowhere is of another node, which each frame builds, and so is a large one.
+TEST(Casters, PosedMeshesAreRefittedFromTheirShapesAtRest) {
+  constexpr std::uint8_t kBody = 1, kCoat = 2, kRobe = 3, kRag = 4, kSea = 5;
+  const auto posed = [](std::uint8_t mesh, std::uint8_t now, float x, bool rests = true, U triangles = 500) {
+    scene::Shape s;
+    s.mesh = named(mesh), s.samples = {named(now)}, s.at = {{0, 0, 0}};
+    if (rests) s.rest = named(std::uint8_t(100 + mesh));
+    s.points = s.vertices = 300, s.triangles = triangles;
+    scene::Draw3 d = draw(mesh, {at(x)});
+    d.kind = scene::Draw3::Kind::Shape, d.shape = std::make_shared<const scene::Shape>(s);
+    return d;
+  };
+  // Three figures of a body and a coat, the third in another coat, one thing without a rest, and a large one.
+  const auto c = Casters::of(frame({posed(kBody, 11, 1), posed(kCoat, 12, 1), posed(kBody, 13, 2), posed(kCoat, 14, 2), posed(kBody, 15, 3), posed(kRobe, 16, 3),
+                                    posed(kRag, 17, 4, false), posed(kSea, 18, 5, true, shapes::kRestFrom)}), 1);
+  ASSERT_EQ(c->parts.size(), 5u);
+  ASSERT_EQ(c->nodes.size(), 3u);
+  const Casters::Node &small = c->nodes[0], &built = c->nodes[1], &large = c->nodes[2];
+  EXPECT_EQ(small.parts, (std::vector<U>{0, 1, 2}));
+  EXPECT_EQ(small.rest.of, (std::vector<U>{0, 0, 1}));
+  ASSERT_EQ(small.rest.sets.size(), 2u);
+  EXPECT_EQ(small.rest.points.size(), 3u);  // the body's is in both
+  EXPECT_EQ(small.rest.sets[1][0].offset, small.rest.sets[0][0].offset);
+  EXPECT_EQ(small.rest.sets[1][1].faces, named(kRobe));
+  EXPECT_TRUE(built.rest.sets.empty());
+  EXPECT_EQ(large.rest.sets.size(), 1u);
+  // What they are refitted from is the same in a frame that poses them otherwise.
+  const auto later = Casters::of(frame({posed(kBody, 21, 1), posed(kCoat, 22, 1), posed(kBody, 23, 2), posed(kRobe, 24, 2)}), 1);
+  EXPECT_EQ(later->nodes[0].rest.hash, small.rest.hash);
+}
+
 TEST(Casters, WhatIsFlattenedCastsAndWhatIsNothingDoesNot) {
   const float nan = std::numeric_limits<float>::quiet_NaN();
   const auto c = Casters::of(frame({draw(1, {at(0, 1, 0)}), draw(1, {at(0, 0, 0)}), draw(1, {at(0, 0, 1)}), draw(1, {at(nan)}),
