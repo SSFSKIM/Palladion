@@ -17,6 +17,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/eval/sent_light_kept.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/ir/container.h"
 #include "scene_build.h"
 #include "shader_stage.h"
@@ -659,6 +660,48 @@ struct Asked {
   decltype(std::declval<ir::PackageBuild&>().closed_so_far(std::declval<ir::Diagnostics&>())) built;  // the package's own bytes
   decltype(ir::parse_container({}, ir::Verify::Structure, std::declval<ir::Diagnostics&>())) package;
 };
+
+TEST(ShaderLight, WhatIsPaintedHasNoLightOfItsOwnByHoweverItGoesByALamp) {
+  // By both together, by how much arrives and an angle that it works out itself; and past all shadows by the angle alone, the one that is told or its own,
+  // and by the light's colour, which in the dark is no number.
+  const std::vector<std::string> ways{"light * l.lit.value", "light * l.arrives.value * saturate(dot(at.normal, l.toLamp))", "light * l.facing.value", "light * saturate(dot(at.normal, l.toLamp))",
+                                      "light / l.light.x * 1000.0 * l.lit.value"};
+  std::array<float, 3> red{float(kRed[0]), float(kRed[1]), float(kRed[2])};
+  ir::turn_to_light(red);  // as light has its colours
+  for (std::size_t k = 0; k < ways.size(); ++k) {
+    const std::string& by = ways[k];
+    SCOPED_TRACE(by);
+    Room worn(kGrey);
+    const auto n = worn.wear(At::PaintedSurface, "By", R"(import palladion.shader;
+struct By : IPaintedSurface {
+    struct Params { float3 colour; };
+    static const uint reads = 0u, lamps = 1u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const ArrivingLamp l = light.lamps[0];
+        return asLight(p.colour * l.)" + by + R"();
+    }
+};
+)");
+    worn.colour(n, "colour", kRed);
+    Asked of(worn.s.wire());
+    ASSERT_TRUE(of.package) << said(of.d);
+    const auto scene = ev::SceneEvaluator::create(*of.package, of.d);
+    ASSERT_TRUE(scene);
+    const auto answers = of.shaders->answers()(*of.package, *scene);
+    ASSERT_TRUE(answers);
+    const auto call = answers->call(worn.wall, scene->evaluate(scene->grid().frame_start(0)));
+    ASSERT_TRUE(call);
+    ev::SurfacePoint point;
+    point.x = {1, 0, 0}, point.y = {0, 1, 0}, point.normal = {0, 0, 1};
+    ev::SurfaceAnswer a;
+    call->at({&point, 1}, {&a, 1});
+    ASSERT_TRUE(a.known);
+    for (std::size_t c = 0; c < 3; ++c) {
+      EXPECT_EQ(a.glow[c], 0);
+      EXPECT_NEAR(a.matte[c], red[c] * (k == 2 || k == 3 ? 4 / 3.f : 1), 1e-3) << c;  // those two no shadow darkens
+    }
+  }
+}
 
 TEST(ShaderLight, APointHasOneAllowanceWhoeverAskedBefore) {
   // The surface reads a picture made in six passes, each of whose texels stands on three.
