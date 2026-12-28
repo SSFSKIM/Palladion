@@ -226,3 +226,33 @@ by pixel, 2         2.081    6.559    0.663    9.292       2300   29947     0.07
 by pixel, 1         3.334    7.803    0.662   11.802       1150   20201     0.07    6.8   0.00
 clocks.current.graphics [MHz], clocks.current.memory [MHz]
 1200 MHz, 6251 MHz
+== tz1080
+the tiles' counts, whatever the colours: found in 0.201 ms from 16112 pieces; 208 tiles of 8 80 tiles of 16 468 tiles of 32 2214 tiles of 64 5190 tiles of 128
+the tiles' counts, 4 codes a moment: found in 0.201 ms from 16112 pieces; 5041 tiles of 8 23 tiles of 16 645 tiles of 32 813 tiles of 64 1638 tiles of 128
+the tiles' counts, 2 codes a moment: found in 0.202 ms from 16112 pieces; 208 tiles of 8 4856 tiles of 16 645 tiles of 32 813 tiles of 64 1638 tiles of 128
+                     bins    cover     fold  all, ms     pieces   edged   from the exact: rms / largest / % over 4
+8 moments           0.556    1.989    0.056    2.601      16112   43679     9.77   78.6  31.65
+to 128             10.256   27.814    0.128   38.205     291187  547152     0.09    2.8   0.00
+to 64               4.745   16.868    0.112   21.728     139659  329685     0.31    7.2   0.03
+to 128, 4 codes     9.723   11.050    0.112   20.884     454139  216424     0.43    6.2   0.00
+to 128, 2 codes     9.788   12.392    0.117   22.297     467893  242323     0.20    4.0   0.00
+by pixel, 8         0.787    8.661    0.070    9.516      16112   49624     0.09    2.8   0.00
+by pixel, 4         0.666    6.822    0.052    7.541       8056   26909     0.09    4.4   0.00
+by pixel, 2         0.681    6.260    0.047    6.990       4028   14696     0.07    5.5   0.00
+by pixel, 1         0.790    7.933    0.046    8.769       2014    7617     0.05    5.5   0.00
+== tz2160
+the tiles' counts, whatever the colours: found in 0.419 ms from 16112 pieces; 1670 tiles of 8 253 tiles of 16 282 tiles of 32 1699 tiles of 64 28496 tiles of 128
+the tiles' counts, 4 codes a moment: found in 0.376 ms from 16112 pieces; 21571 tiles of 8 46 tiles of 16 62 tiles of 32 2109 tiles of 64 8612 tiles of 128
+the tiles' counts, 2 codes a moment: found in 0.420 ms from 16112 pieces; 1670 tiles of 8 19947 tiles of 16 62 tiles of 32 2109 tiles of 64 8612 tiles of 128
+                     bins    cover     fold  all, ms     pieces   edged   from the exact: rms / largest / % over 4
+8 moments           1.190    5.470    0.673    7.336      16112  105358    10.42   80.0  34.73
+to 128             31.747   54.675    0.759   87.265     286248 1566922    12.27  158.9  16.77   REFUSED 1
+to 64              15.879   42.382    0.721   58.981     143286  818557     0.55   13.5   0.18
+to 128, 4 codes    29.575   29.842    0.727   60.183     400272  605551     0.66    5.4   0.01
+to 128, 2 codes    30.029   33.201    0.723   63.956     415188  670374     0.38    4.6   0.00
+by pixel, 8         2.043   24.150    0.678   26.883      16112  138303     0.06    3.3   0.00
+by pixel, 4         1.782   18.988    0.673   21.433       8056   82188     0.07    4.5   0.00
+by pixel, 2         2.012   18.278    0.679   20.896       4028   51244     0.05    5.9   0.00
+by pixel, 1         2.545   26.045    0.654   29.136       2014   29111     0.04    6.4   0.00
+clocks.current.graphics [MHz], clocks.current.memory [MHz]
+1200 MHz, 6251 MHz

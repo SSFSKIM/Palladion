@@ -68,7 +68,8 @@ Every look is a whole picture, but what the looks don't bracket stands still bet
 | `shear`, frame 41 | .40 ms, .83 / 30 | **.44 ms, .17 / 3.6** (8 parts: .58, .08 / 2.8) | 4 |
 | a zoom of 7 % in the frame, over a grid, axes, thick curves | 1.4 ms, 6.8 / 61 | **2.9 ms, .11 / 4.7** | 2 |
 | the same at 3840x2160 | 4.0 ms, 7.6 / 66 | **9.3 ms, .07 / 6.8** | 2 |
-| `tangent_zoom` itself, frame 40 | 9.8 / 79 | **.08 / 5.5** (8 parts: .09 / 2.8) | 2 |
+| `tangent_zoom` itself, frame 40 | 2.6 ms, 9.8 / 79 | **7.0 ms, .07 / 5.5** (8 parts: 9.5 ms, .09 / 2.8) | 2 |
+| the same at 3840x2160 | 7.3 ms, 10 / 80 | **20.9 ms, .05 / 5.9** | 2 |
 | a figure of five limbs, fast | .21 ms, 5.6 / 57 | **1.8 ms, .04 / 2.0** | 8 |
 | the same, light on dark | .20 ms, 19 / 84 | **1.8 ms, .05 / 1.8** | 8 |
 | the same, slow | .17 ms, 1.8 / 23 | **.17 ms, .26 / 3.6** | 2 |
@@ -76,7 +77,7 @@ Every look is a whole picture, but what the looks don't bracket stands still bet
 | a page of 2,300 letters, the same zoom | 4.6 ms, 27 / 119 | **16.9 ms, .23 / 2.6** | 8 |
 | the page, 70 px sideways | 4.9 ms, 38 / 106 | **16.6 ms, .38 / 1.5** | 8 |
 
-- **The zoom adds 1.5 ms at 1080p and 5.3 at 2160p,** within the 2 and 8 asked for. The page adds 12: the second step below is for it.
+- **The zoom adds 1.5 ms at 1080p and 5.3 at 2160p,** within the 2 and 8 asked for. `tangent_zoom` adds 4.4 and 13.6: an edge that moves lies in two of five of its tiles. The page adds 12: the second step below is for it.
 - **What is still over 4 codes** in the zoom is one spot where two edges that hardly move cross in a pixel: there the 64 places say it, as in a still picture.
 - **`tangent_zoom` against C9's own exact picture** (without its letters, which the trial has not): today 10.4 / 79, by pixel .37 / 8.9. The trial's exact picture is as far from C9's, .36 / 8.5, where the thick curve goes 1.1 px between two of the 64 instants that both are made of. Against the trial's own, of 1,024 instants: .09 / 2.8.
 - **The time that is left** goes less into looks than into finding the times: every pixel of a tile tests the tile's pieces. Fewer looks (one instead of two where nothing passes) made the processor's Vulkan a quarter faster and the card not at all. That is where the engine's kernel has room: the pieces are known by row already.
