@@ -36,12 +36,14 @@ bool has(const scene::Scene3& s, schema::LightKind kind) {
 bool has_panel(const scene::Scene3& s) {
   return std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return l.kind != schema::LightKind::Directional || l.window(); });
 }
-bool needs_lit(const scene::Scene3& s) {
+bool needs_whole(const scene::Scene3& s) {
   return s.lamps.size() > kMaxLights || has_panel(s) || reach_bytes(s) || lit_apart(s) || has_layers(s) || std::ranges::any_of(s.lamps, [](const scene::Lamp& l) {
            return (l.kind == schema::LightKind::Directional && l.angular_size != 0 && l.angular_size != float(ir::kSunAngularSize)) ||
                   std::ranges::any_of(l.value.values, [](const scene::LampValue& v) { return v.specular != 1 || v.diffuse != 1; });
          });
 }
+// engine.view3d has a sky by its mean and its slopes, and mirrors what it has in the direction of a surface's normal.
+bool needs_lit(const scene::Scene3& s) { return needs_whole(s) || sky_by_side(s); }
 
 namespace {
 // Whether a draw is in a lamp's way, by its row; what the lamp stands in is in it, and its rays go on through that.
@@ -337,7 +339,7 @@ Bytes bytes(const FrameData& f) { return sheets_at(f) + (f.sheets() ? f.sheets()
 Bytes glints_at(const FrameData& f) { return f.view3d.glints.empty() ? sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord) : with_lobes(f); }
 Bytes reach_at(const FrameData& f) { return reach_bytes(*f.source->scene3) ? plain_bytes(f) : 0; }
 
-bool whole(const FrameData& f) { return needs_lit(*f.source->scene3); }
+bool whole(const FrameData& f) { return needs_whole(*f.source->scene3); }
 WholeAt whole_at(const FrameData& f, Bytes records) {
   WholeAt out;
   out.lamps = U(records + sizeof(SurfaceCamera)) | (f.view3d.glints.empty() ? 0u : 1u);

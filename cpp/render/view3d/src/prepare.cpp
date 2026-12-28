@@ -448,7 +448,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   // So is a card in the light that surfaces send on, where nothing is there to darken: the level that stands for all of that light tells
   // nothing of the ways it comes.
   const bool lit_cards = sends(s) && std::ranges::any_of(s.cards, [](const scene::Card& c) { return c.domain == schema::RadiometricDomain::SceneReferred; });
-  const bool around = darkened || apart || lit_cards || has_layers(s) || std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
+  const bool around = darkened || apart || lit_cards || has_layers(s) || sky_by_side(s);
   const double exposure = exposure_of(view);
   const double aspect = double(width) / height;
   p.steps.reserve(p.steps3d);
@@ -903,6 +903,9 @@ bool drawn_out(const scene::Scene3& s) {
   return std::ranges::any_of(s.runs, [](const auto& placed) {
     return placed.run->layers && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& d) { return d.layers && d.layers->anisotropy > 0; });
   });
+}
+bool sky_by_side(const scene::Scene3& s) {
+  return std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
 }
 bool mirrors_picture(const scene::Scene3& s) {
   return s.picture && std::ranges::any_of(s.picture->value.values, [](const ir::PictureValue& v) { return v.mirrored != std::array<float, 3>{}; });

@@ -395,7 +395,8 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   if (blur.middle && !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
   if (!still && !blur.lit && view3d::has_lines(*two)) return nullptr;  // engine.shutter alone draws none
   const bool changes = !still && scene::light_steps(*two->scene3).value_or(2) > 1;  // the light
-  if (changes || (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3) || clears(*two)))) {
+  if (!still && !blur.lit && view3d::needs_lit(*two->scene3)) return nullptr;
+  if (changes || (!still && (two->around || shadows::shadowed(*two) || view3d::needs_whole(*two->scene3) || clears(*two)))) {
     const std::uint64_t points = changing_points(*two);
     if (!blur.lit || (points ? points < kDense : changes)) return nullptr;
     if (points) {
