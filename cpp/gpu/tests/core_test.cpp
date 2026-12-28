@@ -2953,13 +2953,14 @@ void closeWithARecordingAlive() {
 // its delivery, alone or pinned with three more spinning threads to one CPU (Linux), where its threads wait to run
 // about three quarters of the interval. Each line names its case, what the process did over the stall (from its CPU
 // time and its threads' run-queue wait) and delivery's rate.
-enum class Stall { Parked, NeverEnded, Spinning, SpinningPinned };
+enum class Stall { Parked, NeverEnded, NotBegun, Begun, Spinning, SpinningPinned };
 [[noreturn]] void spin() {
     for (volatile uint64_t i = 0;; i = i + 1) {
     }
 }
 void stallDelivery(Stall how) {
-    auto t = TraceDevice::create(DeviceClass::VulkanCore);
+    const bool metal = how == Stall::NotBegun || how == Stall::Begun;
+    auto t = TraceDevice::create(metal ? DeviceClass::AppleTile : DeviceClass::VulkanCore);
     t->watchDelivery(std::chrono::milliseconds(1000));
     Device& d = t->device();
     Builder b;
@@ -2986,9 +2987,10 @@ void stallDelivery(Stall how) {
 #endif
     Fixture::recordAll(*r, g);
     const SegmentRef ref{r, 0};
+    if (how == Stall::NotBegun) detail::coreOf(d).armPark(detail::Core::ParkPoint::Submission);
     d.submit({&ref, 1});
     if (how == Stall::Parked) detail::coreOf(d).armPark(detail::Core::ParkPoint::Delivery);
-    if (how != Stall::NeverEnded)
+    if (!metal && how != Stall::NeverEnded)
         std::thread([&t] { t->complete(); }).detach();  // the device ends it; its delivery is held, parked or spinning
     std::this_thread::sleep_for(std::chrono::seconds(30));  // the watchdog ends the process long before
     std::fprintf(stderr, "the watchdog did not fire\n");
@@ -3015,6 +3017,37 @@ TEST(DeviceDeathTest, AStalledDeliveryEndsTheProcessByNameWithinTheBound) {
     EXPECT_DEATH(stallDelivery(Stall::Parked), stallLine("finished on the device and not delivered", 1));
     EXPECT_DEATH(stallDelivery(Stall::NeverEnded), stallLine("outstanding on the device", 0));
     EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(20)) << "not within the bound";
+}
+
+TEST(DeviceDeathTest, MetalCountsAWaitForServiceApartFromAStallAfterServiceBegan) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(stallDelivery(Stall::Begun), ::testing::KilledBySignal(SIGABRT),
+                stallLine("begun on the device and not finished", 0));
+    EXPECT_EXIT(stallDelivery(Stall::NotBegun), ::testing::KilledBySignal(SIGABRT),
+                "submission 1 is waiting for the device to begin, with no delivery progress for 6\\.[0-9] s .*bound 6 s;");
+}
+
+// A mark reaches no GPU. The callback of the serial before it holds delivery after that serial was published.
+void stallBeforeMark() {
+    auto t = TraceDevice::create(DeviceClass::AppleTile);
+    t->watchDelivery(std::chrono::seconds(1));
+    Device& d = t->device();
+    Builder b;
+    b.fill(b.scratch());
+    const PassGraph g = b.build();
+    auto f = d.admit(d.frameBudget(), d.need(g)).frame;
+    auto r = d.record(f, g);
+    Fixture::recordAll(*r, g);
+    const SegmentRef ref{r, 0};
+    const Serial s = d.submit({&ref, 1});
+    d.onComplete(s, [](const Completion&) { std::this_thread::sleep_for(std::chrono::seconds(10)); });
+    d.mark();
+    t->complete();
+}
+TEST(DeviceDeathTest, AMarkBehindAHeldCallbackIsNotWaitingForTheGpu) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(stallBeforeMark(), ::testing::KilledBySignal(SIGABRT),
+                "submission 2 is a mark awaiting delivery, with no delivery progress for (1|4)\\.[0-9] s");
 }
 
 // The spinning forms spin a CPU for seconds: they run only where asked (PALLADION_GPU_SCHED_TESTS=1), on a host whose
@@ -4744,6 +4777,53 @@ TEST(Watchdog, TheDeliveryLineNamesItsCaseTheCpuTimeOverTheStallAndDeliverysRate
     EXPECT_NE(std::string(line).find("submission 7 is finished on the device and not delivered"), std::string::npos)
         << line;
     EXPECT_GT(detail::processCpuNs(), 0u);
+}
+
+// A start after the ordinary bound buys one fresh interval. Later submissions' starts buy nothing, nor does
+// learning that the oldest finished while its delivery is still held.
+TEST(Watchdog, AFirstSignOfServiceStartsTheDeliveryBoundOnce) {
+    detail::DeliveryProgress p;
+    p.made = 3;
+    detail::DeliveryWatch w(nullptr);
+    char line[1024]{};
+    const auto observe = [&](int seconds, uint64_t begun, uint64_t ended) {
+        return w.observe(p, ended, detail::DeliveryWatch::Clock::time_point{} + std::chrono::seconds(seconds),
+                         line, sizeof line, "metal", detail::kStallBound, 0, detail::DeliveryWatch::Service{begun});
+    };
+    const int bound = int(detail::kStallBound.count());
+    for (int i = 0; i < 2 * bound; ++i) ASSERT_FALSE(observe(i, 0, 0));
+    for (int i = 0; i < bound; ++i) ASSERT_FALSE(observe(2 * bound + i, i ? 2 : 1, i > 1 ? 1 : 0));
+    EXPECT_TRUE(observe(3 * bound, 3, 1));
+    EXPECT_NE(std::string(line).find("finished on the device and not delivered"), std::string::npos) << line;
+}
+
+TEST(Watchdog, ServiceIsReportedWhileLateAndOnlyTheOldestSubmissionsCommitsBuyTime) {
+    detail::DeliveryProgress p;
+    p.made = 3;
+    detail::DeliveryWatch w(nullptr);
+    char line[1024]{};
+    const auto observe = [&](int seconds, uint64_t begun, uint64_t moved) {
+        return w.observe(p, 0, detail::DeliveryWatch::Clock::time_point{} + std::chrono::seconds(seconds),
+                         line, sizeof line, "metal", detail::kStallBound, 0, detail::DeliveryWatch::Service{begun, moved});
+    };
+    const int bound = int(detail::kStallBound.count());
+    for (int i = 0; i <= 4 * bound; ++i) {
+        ASSERT_FALSE(observe(i, 0, 0));
+        const auto report = w.serviceNotice();
+        const bool due = i == bound || i == 2 * bound || i == 4 * bound;
+        ASSERT_EQ(bool(report), due) << i;
+        if (due) {
+            EXPECT_EQ(report->serial, 1u);
+            EXPECT_EQ(report->seconds, i);
+            EXPECT_FALSE(w.serviceNotice());
+        }
+    }
+    for (int i = 1; i < 2 * bound; ++i) {
+        ASSERT_FALSE(observe(4 * bound + i, 1, i == bound ? 1 : 2));
+        EXPECT_FALSE(w.serviceNotice());
+    }
+    EXPECT_TRUE(observe(6 * bound, 2, 2));
+    EXPECT_NE(std::string(line).find("begun on the device and not finished"), std::string::npos) << line;
 }
 
 // The lines a stall prints of a submission's marks (PALLADION_MARKS=1): the totals, and the work around the first mark

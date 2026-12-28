@@ -312,7 +312,9 @@ TEST(Hooks, ALostCompletionSignalEndsInTheWatchdog) {
     ASSERT_NE(status, -1) << "the watchdog did not end the child within its bound and 40 s\n" << out;
     EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << "status " << status << "\n" << out;
     EXPECT_NE(out.find("watchdog"), std::string::npos) << out;
-    EXPECT_GE(seconds, 19.0);
+    EXPECT_GE(seconds, detail::kStallBound.count() - 1.0);
+    if (testkit::executor() == "metal")
+        EXPECT_NE(out.find("begun on the device and not finished"), std::string::npos) << out;
     // Its work ended, though the signal was lost, so its one mark is done (Vulkan's where a timestamp follows its work:
     // watchdog.h, marksAsked).
     const size_t marks = out.find("] marks: submission 1: 1 of 1 done\n");

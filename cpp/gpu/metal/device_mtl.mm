@@ -60,7 +60,7 @@
 //    MTLSharedEvent with the serial. A completion thread waits for each serial in order, then for the commit feedback
 //    of every commit of it (MTL4CommitFeedback: its error and GPU interval), up to kFeedbackBound; a feedback that does
 //    not arrive within it fails the submission (cpp/rhi K2.g). A watchdog thread aborts when nothing moves with work
-//    outstanding (kStallBound).
+//    outstanding (watch): the wait for Metal to begin and the stall after it begins have separate bounds.
 //  * Autorelease pools: every entry point that reaches Metal drains a pool of its own (cpp/rhi's finding: Metal and the
 //    driver autorelease objects on the recording thread, and with no pool they are never released).
 #import <Foundation/Foundation.h>
@@ -503,6 +503,23 @@ public:
         c.archiveLookups = archiveLookups.load(), c.archiveLookupNs = archiveLookupNs.load();
         return c;
     }
+    std::shared_ptr<void> holdBuildQueue() override {
+        // MTLCommandBuffer.h, enqueue: reserves the place before the next builds without a wait on the GPU.
+        Pool pool;
+        if (!builds) return {};
+        struct Hold {
+            id<MTLCommandBuffer> first;
+            ~Hold() {
+                Pool pool;
+                [first commit];
+            }
+        };
+        auto hold = std::make_shared<Hold>();
+        hold->first = [builds commandBuffer];
+        if (!hold->first) return {};
+        [hold->first enqueue];
+        return hold;
+    }
     std::vector<std::pair<double, double>> commitTimes(Serial s) const override {
         std::lock_guard<std::mutex> l(m);
         auto it = recentTimes.find(s);
@@ -601,7 +618,9 @@ private:
             std::vector<uint8_t> built;                    // per commit, whether it is one of builds
         };
         std::map<Serial, Commits> pending;
-        uint64_t commitsIn = 0;
+        // The watchdog names the serial it is watching. Only the end of one of that submission's commits counts
+        // as progress for it, even if a later submission's feedback gets here first. Neither side takes a lock.
+        std::atomic<Serial> watching{0}, moved{0};
     };
     std::shared_ptr<Feedback> feedback = std::make_shared<Feedback>();
 
@@ -747,7 +766,7 @@ private:
         }
         return at;
     }
-    id<MTLSharedEvent> event;
+    id<MTLSharedEvent> event, began;
     id<MTL4Archive> archive;
     id<MTL4PipelineDataSetSerializer> serializer;
     MTL4CompilerTaskOptions* taskOptions;
@@ -832,7 +851,7 @@ private:
         Inject inject = Inject::None;  // testing: the error its feedback is taken to carry (armNext)
         bool allocatorFirst = false;   // testing: its gives in the order before the allocator's rule (armNext)
     };
-    void commit(Serial, const std::vector<Commit>&, bool lose);
+    void commit(Serial, const std::vector<Commit>&, id<MTL4CommandBuffer> first, bool lose);
     bool keepsBack(const std::vector<Commit>&) const;  // under m
     void retire(Flight&&);   // gives a finished flight's pieces back; no lock held
     std::deque<Flight> flights;
@@ -870,6 +889,7 @@ private:
     EndStamps<4096> endStamps;
     std::atomic<bool> observerOn{false}, obsStop{false};
     // The system's memory pressure (watchSystemMemory): the source, on a queue of its own, and its end's signal.
+    std::atomic<unsigned long> pressure{0};  // the last report, for the watchdog, which takes no lock of the core
     dispatch_source_t memorySource;
     dispatch_semaphore_t memorySourceEnded;
     std::mutex obsM;  // starting and joining it
@@ -957,6 +977,8 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
                     (err ? err.localizedDescription.UTF8String : "failed"));
     [queue addResidencySet:residency];
     event = [device newSharedEvent];
+    began = [device newSharedEvent];
+    if (!event || !began) return fail("no events for submission progress");
     tsEvent = [device newEvent];
     resourceTable = [device newBufferWithLength:kResourceTable * 8 options:MTLResourceStorageModeShared];
     freeEntries.limit(0, kResourceTable);
@@ -1145,7 +1167,7 @@ MtlBackend::~MtlBackend() {
         freeChunks.clear();
         for (auto& h : tsHeaps) h = nil;
         archive = nil, serializer = nil, taskOptions = nil;
-        fill32 = nil, tsWait = nil, tsEvent = nil, event = nil, resourceTable = nil;
+        fill32 = nil, tsWait = nil, tsEvent = nil, event = nil, began = nil, resourceTable = nil;
         for (size_t k = 0; k < std::size(samplers); ++k) samplers[k] = nil;
         stepEvent = nil, builds = nil;
         residency = nil, compiler = nil, queue = nil, device = nil;
@@ -1190,6 +1212,7 @@ void MtlBackend::watchSystemMemory() {
         DISPATCH_MEMORYPRESSURE_NORMAL | DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL, q);
     if (!s) return;
     const auto report = [this](unsigned long level) {
+        pressure.store(level);
         core->systemMemory(level & DISPATCH_MEMORYPRESSURE_CRITICAL ? SystemMemory::Critical
                            : level & DISPATCH_MEMORYPRESSURE_WARN   ? SystemMemory::Warning
                                                                     : SystemMemory::Normal);
@@ -2653,6 +2676,20 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         if (auto at = std::adjacent_find(commitCheck.begin(), commitCheck.end()); at != commitCheck.end())
             poolFatal("metal commit", "committed at two places of one commit", *at);
     }
+    // MTL4CommitFeedback.h: GPUStartTime comes only after the commit ends. A single long commit gives the
+    // watchdog nothing meanwhile. A one-thread dispatch on this queue, with the same residency set, gives it
+    // a sign of service before that end. Its allocator and command buffer go back with the head's.
+    id<MTL4CommandBuffer> first = nil;
+    if (!commits.empty()) {
+        if (!f.headAllocator) f.headAllocator = takeAllocator();
+        first = beginCommandBuffer(f.headAllocator);
+        id<MTL4ComputeCommandEncoder> e = [first computeCommandEncoder];
+        [e setComputePipelineState:tsWait];
+        [e dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+        [e endEncoding];
+        [first endCommandBuffer];
+        f.head.push_back({first, false, false, true});
+    }
     bool lose, drop;
     Throw throwAt;
     const double committedAt = hostSeconds();
@@ -2673,7 +2710,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     {
         std::lock_guard<std::mutex> l(feedback->m);
         auto& c = feedback->pending[rec->serial];
-        c.left = uint32_t(commits.size());
+        c.left = uint32_t(commits.size()) + (first ? 1 : 0);
         c.dropped = drop;
         c.times.assign(commits.size(), {0.0, 0.0});
         for (const Commit& x : commits) c.built.push_back(x.built != nil);
@@ -2697,12 +2734,14 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         std::lock_guard<std::mutex> l(m);
         f.kept = kept = keepsBack(commits);
         if (kept) {
+            first = nil;  // the head holds it until completion
             f.commits = std::move(commits), f.lose = lose;
             flights.push_back(std::move(f));
         }
     }
     if (!kept) {
-        commit(serial, commits, lose);
+        commit(serial, commits, first, lose);
+        first = nil;
         if (throwAt == Throw::AfterCommit)
             throw std::runtime_error("the Metal submit threw after its commit (testing: ThrowSubmissionAfterCommit)");
         commits.clear();  // this submit's references to the command buffers, gone before the completion can give them back
@@ -2722,7 +2761,7 @@ bool MtlBackend::keepsBack(const std::vector<Commit>& commits) const {
     return std::any_of(commits.begin(), commits.end(), [](const Commit& c) { return c.built != nil; });
 }
 
-void MtlBackend::commit(Serial serial, const std::vector<Commit>& commits, bool lose) {
+void MtlBackend::commit(Serial serial, const std::vector<Commit>& commits, id<MTL4CommandBuffer> first, bool lose) {
     const bool timing = submissionTiming;
     const std::shared_ptr<Feedback> fb = feedback;
     // What a commit's end says, on Metal's thread: its error, if it has one, and its GPU start and end.
@@ -2738,6 +2777,7 @@ void MtlBackend::commit(Serial serial, const std::vector<Commit>& commits, bool 
         if (e)
             if (const FeedbackClass k = classifyFeedback(domainOf(), long(e.code)); k.lost)
                 metalLost(k.name, domainOf(), long(e.code), serial, "a commit's feedback reported a loss");
+        if (fb->watching.load() == serial) fb->moved.store(serial);
         std::lock_guard<std::mutex> l(fb->m);
         auto it = fb->pending.find(serial);
         if (it == fb->pending.end() || it->second.dropped) return;
@@ -2753,14 +2793,23 @@ void MtlBackend::commit(Serial serial, const std::vector<Commit>& commits, bool 
             it->second.errors.push_back(std::move(x));
         }
         if (i < it->second.times.size()) it->second.times[i] = {start, end};
-        if (timing) {  // the submission's interval (DeviceOptions::submissionTiming); per-commit times always
+        if (timing && i < it->second.times.size()) {  // the submission's interval (DeviceOptions::submissionTiming); per-commit times always
             if (start > 0 && (it->second.start == 0 || start < it->second.start)) it->second.start = start;
             it->second.end = std::max(it->second.end, end);
         }
         if (it->second.left) --it->second.left;
-        ++fb->commitsIn;
         fb->cv.notify_all();
     };
+    if (first) {
+        // MTL4CommandQueue.h, signalEvent: the signal follows the dispatch. Nothing on the GPU waits for it.
+        // Its feedback still reports any error, but the marker is not part of the caller's timed work.
+        MTL4CommitOptions* options = [MTL4CommitOptions new];
+        [options addFeedbackHandler:^(id<MTL4CommitFeedback> r) {
+          @autoreleasepool { ended(size_t(-1), r.error, r.GPUStartTime, r.GPUEndTime); }
+        }];
+        [queue commit:&first count:1 options:options];
+        [queue signalEvent:began value:serial];
+    }
     // Whether work of the Metal 4 queue may still run: what was committed before this submission, where the caller is
     // not the completion thread with all of it ended, and this submission's own commits there.
     bool working = true;
@@ -2865,7 +2914,7 @@ void MtlBackend::complete() {
                 std::lock_guard<std::mutex> l(feedback->m);
                 feedback->pending[serial].committedAt = now;
             }
-            commit(serial, f->commits, f->lose);
+            commit(serial, f->commits, f->commits.empty() ? nil : f->head.back().cmd, f->lose);
             f->commits.clear();
             std::lock_guard<std::mutex> l(m);
             f->kept = false;  // what is submitted from here on follows it in the queue
@@ -3053,18 +3102,34 @@ void MtlBackend::retire(Flight&& done) {
 }
 
 void MtlBackend::watch() {
-    // The bound is on delivery (DeliveryWatch). What the device has ended is the shared event's value, read with no lock.
+    // The two events say what the queue has begun and ended. The feedback says which submission moved between
+    // them, including builds on the older queue. A wait for the device to serve us is reported at 20, 40 and 80 s;
+    // once it serves us, the ordinary delivery bound runs (DeliveryWatch). No lock of a submitter or completer.
     DeliveryWatch watch;
     const bool lines = deliveryLinesAsked();
     std::unique_lock<std::mutex> l(watchM);
     while (!watchCv.wait_for(l, std::chrono::milliseconds(250), [&] { return watchStop; })) {
         uint64_t ended = 0;
+        DeliveryWatch::Service service;
+        feedback->watching.store(delivery.delivered.load() + 1);
         @autoreleasepool {
+            service = {began.signaledValue, feedback->moved.exchange(0)};
             ended = std::max<uint64_t>(event.signaledValue, doneSerial.load());
         }
         char line[1024];
         const auto now = DeliveryWatch::Clock::now();
-        if (watch.observe(delivery, ended, now, line, sizeof line, "metal")) stallAbort("%s", line);
+        if (watch.observe(delivery, ended, now, line, sizeof line, "metal", kStallBound, processCpuNs(), service))
+            stallAbort("%s", line);
+        if (const auto notice = watch.serviceNotice()) {
+            const unsigned long level = pressure.load();
+            const char* state = level & DISPATCH_MEMORYPRESSURE_CRITICAL ? "critical"
+                                : level & DISPATCH_MEMORYPRESSURE_WARN   ? "warning"
+                                : level & DISPATCH_MEMORYPRESSURE_NORMAL ? "normal" : "unknown";
+            std::snprintf(line, sizeof line, "[gpu][metal] submission %llu: not begun for %.1f s; %.2f GB allocated, "
+                          "system memory pressure %s\n", (unsigned long long)notice->serial, notice->seconds,
+                          double(device.currentAllocatedSize) / 1e9, state);
+            watchdogWrite(line, std::strlen(line));
+        }
         if (lines && watch.periodic(delivery, now, line, sizeof line, "metal")) watchdogWrite(line, std::strlen(line));
     }
 }

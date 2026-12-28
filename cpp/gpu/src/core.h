@@ -1269,6 +1269,7 @@ public:
     }
     // Metal: a recent completed submission's commits, each its GPU start and end in host seconds (its feedback).
     virtual std::vector<std::pair<double, double>> commitTimes(Serial) const { return {}; }
+    virtual std::shared_ptr<void> holdBuildQueue() { return {}; }
     // The submissions it has recorded timing work for (Vulkan: a submission's own timestamp writes; testkit.h).
     virtual uint64_t submissionTimingWork() const { return 0; }
     // Objects removed from the residency set and still held by the backend (Metal, item G; testkit.h).

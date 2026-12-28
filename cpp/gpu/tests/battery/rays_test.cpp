@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <random>
+#include <thread>
 
 namespace palladion::gpu::battery {
 namespace {
@@ -748,6 +749,63 @@ TEST(Rays, ACompactedStructureIsKeptOverFramesInFlight) {
 
 // ---- Refusals and faults --------------------------------------------------------------------------------------------
 
+// Metal's older queue is held before the builds for longer than Metal 4 honours a queued wait. The fills on the
+// other queue touch none of their memory: if one runs out of turn the GPU times show it without a bad read.
+TEST(Rays, SmallBuildsKeepTheirTurnsWhenMetalIsLate) {
+    PLD_GPU_OPEN(d, withRays());
+    PLD_NEEDS_RAYS(d);
+    if (d->facts().backend != Backend::Metal) GTEST_SKIP() << "two queues are Metal's";
+    const Mesh m = triangle();
+    auto range = upload(*d, m);
+    const Built b = describe(*d, {.triangles = {m.desc()}});
+    Builder g;
+    const uint32_t scratch = g.scratch(b.size.build), plain = g.scratch(256);
+    g.fill(plain);
+    for (int i = 0; i < 2; ++i) {
+        g.build({{g.structure(b.size.structure), W, kStageStructure}, {scratch, W, kStageStructure}}, kPassBuildPinned);
+        g.fill(plain);
+    }
+    const PassGraph graph = g.build();
+    auto f = testkit::admit(*d, graph);
+    ASSERT_TRUE(f);
+    auto r = d->record(f, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    const Pin p = r->pin(range);
+    auto hold = testkit::holdBuildQueue(*d);
+    ASSERT_TRUE(hold);
+    using Clock = std::chrono::steady_clock;
+    const Serial s = recordAndSubmit(*d, r, graph, 0, *f, [&](List& l, uint32_t pass, Frame&) {
+        if (graph.passes[pass].kind == PassKind::Fill) return l.fill(pass, 0, 256, pass);
+        PassEncoder* e = l.build(pass);
+        if (!e) return false;
+        const TriangleData from[1] = {pinned(p, m)};
+        const BottomBuild one[1] = {{&b.desc, from, {0, 0, b.size.structure}, {}, 1, 0}};
+        e->buildBottom(one);
+        e->end();
+        return true;
+    });
+    ASSERT_NE(s, 0u) << r->refusal();
+    const auto submitted = Clock::now();
+    std::this_thread::sleep_for(std::chrono::milliseconds(7500));
+    const double held = std::chrono::duration<double>(Clock::now() - submitted).count();
+    hold.reset();
+    EXPECT_EQ(outcomeSaying(*d, s, "two late builds"), Outcome::Completed);
+    f->release();
+    const auto times = testkit::commitTimes(*d, s);
+    ASSERT_EQ(times.size(), 5u);
+    const double gap = times[1].first - times[0].second;
+    std::printf("[gpu-battery] build queue held %.3f s after submit; first build began %.3f s after the first fill ended\n",
+                held, gap);
+    EXPECT_GT(gap, 6.0);
+    for (size_t i = 0; i < times.size(); ++i) {
+        const auto [a, z] = times[i];
+        EXPECT_GT(a, 0);
+        EXPECT_GE(z, a);
+        if (i) EXPECT_GE(a, times[i - 1].second) << "commit " << i << " began before its predecessor ended";
+    }
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
 // A Build pass is timed as any other: every timestamp beside one is given, and none is before the one ahead of it, also
 // where nothing at all lies between two of them.
 TEST(Rays, TimestampsBesideBuildsAreGivenInTheirOrder) {
@@ -806,6 +864,7 @@ TEST(Rays, TimestampsBesideBuildsAreGivenInTheirOrder) {
 
 TEST(Rays, ADeviceNotOpenedForThemRefusesByName) {
     PLD_GPU_OPEN(d, testkit::options());
+    EXPECT_FALSE(testkit::holdBuildQueue(*d));
     const DeviceFacts f = d->facts();
     EXPECT_FALSE(f.rays.enabled);
     EXPECT_EQ(f.rays.instanceBytes, 0u);

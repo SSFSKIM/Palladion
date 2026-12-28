@@ -141,12 +141,22 @@ const char* stallKindName(StallKind k) {
 }
 
 bool DeliveryWatch::observe(const DeliveryProgress& p, uint64_t deviceEnded, Clock::time_point now, char* line,
-                            size_t size, const char* api, Clock::duration bound, uint64_t cpuNs) {
+                            size_t size, const char* api, Clock::duration bound, uint64_t cpuNs,
+                            std::optional<Service> service) {
     const uint64_t delivered = p.delivered.load(std::memory_order_acquire);
     const uint64_t made = p.made.load(std::memory_order_acquire);
     const uint64_t count = p.count.load(std::memory_order_relaxed);
     if (!marked_) marked_ = true, markAt_ = now, markCount_ = count;
     if (now - markAt_ >= kRateWindow) lastWindow_ = count - markCount_, markAt_ = now, markCount_ = count;
+    // An end is evidence of a start too: the counters are read separately, and a mark has no work to start.
+    // The first sign of service restarts the clock, including the CPU and run-queue samples it judges a stall by.
+    if (service) served_ = std::max({served_, service->began, service->moved, deviceEnded});
+    const bool mark = service && p.firstMark.load(std::memory_order_relaxed) == delivered + 1;
+    const bool waiting = made > delivered && service && !mark && served_ <= delivered;
+    if ((waiting_ && !waiting) || (service && service->moved == delivered + 1)) stall_ = {};
+    if (!waiting_ || delivered != lastDelivered_) reportAt_ = bound;
+    waiting_ = waiting;
+    if (waiting) bound *= kServiceBoundFactor;
     // The run-queue wait is read only while a stall runs (work outstanding, nothing delivered since the last wake).
     const bool stalling = made > delivered && delivered == lastDelivered_;
     lastDelivered_ = delivered;
@@ -156,10 +166,24 @@ bool DeliveryWatch::observe(const DeliveryProgress& p, uint64_t deviceEnded, Clo
     // neither starved nor blocked, and the bound is not lengthened.
     const StallClock::Judged j = stall_.judged();
     const StallKind kind = judgeStall(j.wallNs, j.cpuNs, runWait_ ? j.waitNs : kNoRunWait);
-    if (kind == StallKind::Starved && stall_.stalled() < bound * kStarvedBoundFactor) return false;
+    if (!waiting && kind == StallKind::Starved) {
+        bound *= kStarvedBoundFactor;
+        if (stall_.stalled() < bound) return false;
+    }
+    const char* state = mark                    ? "a mark awaiting delivery"
+                        : deviceEnded > delivered ? "finished on the device and not delivered"
+                        : waiting              ? "waiting for the device to begin"
+                        : service              ? "begun on the device and not finished"
+                                               : "outstanding on the device";
     deliveryStallLine(line, size, api, stall_, delivered, made, deviceEnded, lastWindow_, count - markCount_,
-                      kind == StallKind::Starved ? bound * kStarvedBoundFactor : bound, kind);
+                      bound, kind, state);
     return true;
+}
+
+std::optional<DeliveryWatch::Notice> DeliveryWatch::serviceNotice() {
+    if (!waiting_ || stall_.stalled() < reportAt_) return {};
+    reportAt_ *= 2;
+    return Notice{lastDelivered_ + 1, std::chrono::duration<double>(stall_.stalled()).count()};
 }
 
 bool DeliveryWatch::periodic(const DeliveryProgress& p, Clock::time_point now, char* line, size_t size,
@@ -227,7 +251,7 @@ std::string marksReport(const char* api, uint64_t serial, std::span<const MarkSt
 
 int deliveryStallLine(char* out, size_t size, const char* api, const StallClock& stall, uint64_t delivered,
                       uint64_t made, uint64_t deviceEnded, uint64_t lastWindow, uint64_t sinceWindow,
-                      StallClock::Clock::duration bound, StallKind kind) {
+                      StallClock::Clock::duration bound, StallKind kind, const char* state) {
     const uint64_t oldest = delivered + 1;
     char waited[96];
     const uint64_t wait = stall.judged().waitNs;
@@ -238,8 +262,7 @@ int deliveryStallLine(char* out, size_t size, const char* api, const StallClock&
         "[gpu][%s] watchdog: submission %llu is %s, with no delivery progress for %.1f s (delivered through %llu, made "
         "through %llu, the device ended through %llu; %llu delivered in the last minute, %llu since; bound %.0f s%s; the "
         "process used %.1f s of CPU over the stall and %s: %s): aborting (crash-only)\n",
-        api, (unsigned long long)oldest,
-        deviceEnded >= oldest ? "finished on the device and not delivered" : "outstanding on the device",
+        api, (unsigned long long)oldest, state,
         std::chrono::duration<double>(stall.stalled()).count(), (unsigned long long)delivered,
         (unsigned long long)made, (unsigned long long)deviceEnded, (unsigned long long)lastWindow,
         (unsigned long long)sinceWindow, std::chrono::duration<double>(bound).count(),
