@@ -79,11 +79,11 @@ def test_curvature_follows_a_sampled_sheet(tmp_path, monkeypatch):
     places = np.stack([r*normal + np.c_[0*v.ravel(), 0*v.ravel(), v.ravel()] for r in (1, 1.5)])
     host = P.Mesh.from_samples(1, dict(place=places, normal=np.stack([normal]*2)), faces, exact=True, time=0.)
     rows = P.Rows.on(host, 15)
-    for radius in (1., 1.5):
+    for radius in (1., 1.25, 1.5):
         host.node.sample_time = (radius - 1)*2
-        x, y, _ = points(rows, (.45, .25, .03)).T
+        x, y, _ = points(rows, (.8, .25, .03)).T
         # The centres lie on the triangles, and even an exact sample packs normals into two 16-bit numbers.
-        np.testing.assert_allclose(np.hypot(x, y), radius + .03, atol=.0004)
+        np.testing.assert_allclose(np.hypot(x, y), radius + .03, atol=.0007)
 
 
 def test_host_bends_each_point_not_just_the_origin(monkeypatch):
@@ -109,6 +109,24 @@ def test_host_bends_each_point_not_just_the_origin(monkeypatch):
             drawn = value("place", 3) + turn(value("turn", 4)) @ (local * value("size", 3))
             x, y = (p[0] + .1)*.6, p[1]*.75
             np.testing.assert_allclose(drawn, [x, y + .3*x, x*y + t*np.cos(4*x)], atol=1e-7)
+
+
+def test_a_changed_place_no_longer_names_a_point_on_the_surface():
+    hill = P.ParametricSurface(lambda u, v: (u, v, u*u), u_range=(-2, 2), v_range=(-1, 1))
+    rows = P.Rows.on(hill, uv=[(0, 0)], place=lambda r: r.place + P.RIGHT)
+    with pytest.raises(DiagnosticError, match="r.on.*place=.*uv=.*at=.*offset="):
+        P.Copies(lambda r: P.Box(.2, .2, .01).bent_by(r.on), rows)
+
+
+@pytest.mark.parametrize("lay", [True, False])
+def test_an_inner_set_on_its_own_host_cannot_silently_drop_the_outer_bend(lay):
+    scene = P.Scene()
+    host, other = P.Sphere(), P.Cube()
+    inner = P.Copies(P.Box(.1, .1, .01), P.Rows.on(other, 3))
+    outer = P.Copies(lambda r: inner.bent_by(r.on if lay else lambda x, y, z: (x, y, z + r.chance*x*x)), P.Rows.on(host, 2))
+    scene.add(host, other, outer)
+    with pytest.raises(DiagnosticError, match=r"Copies inside Copies.*" + ("r.on" if lay else "bent_by")):
+        scene.to_wire()
 
 
 def test_one_warning_if_the_pieces_still_cut_across_the_curve():

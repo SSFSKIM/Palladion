@@ -446,6 +446,12 @@ class _Placing:
             if (own := self.on.get(id(n))) is not None:
                 acts = tuple(sorted({*acts, *own}))
             if isinstance(n, Copies) and n.lies_on:  # which go by what they lie on
+                for k in acts:
+                    reads = [e for e in _reads(self.acts[k].map) if e.op == Op.Column and not e.args]
+                    if reads:
+                        word = "r.on" if any(_chart_read(e) for e in reads) else "bent_by"
+                        _refuse(f"Copies inside Copies: {word} by an outer row cannot bend the inner copies that follow a host of their own. "
+                                "Give the outer Copies one mesh to bend, or place all the copies by one table", self.acts[k].site)
                 lying.append(n)
                 # The rows ride the host, but what stands at a row may itself be bent in the copy's space.
                 stack.extend((c, ()) for c in n.children)
@@ -913,10 +919,14 @@ def _cut(points, corners, more, most: float, many: int):
     return meshes.divided(points, corners, more, math.inf) if longest < most * _FINE / 4 else got
 
 
+def _chart_read(e):
+    """Only r.on writes the private chart columns."""
+    return e.op == Op.Column and not e.args and e.owner.table.columns[e.owner.column].name.startswith("_lay ")
+
+
 def _laid_on(leaf):
-    """Which table's surface a bend follows. Only r.on writes the private chart columns."""
-    return next((e.owner.table for e in _reads(leaf.bend) if e.op == Op.Column and not e.args
-                 and e.owner.table.columns[e.owner.column].name.startswith("_lay ")), None)
+    """Which table's surface a bend follows."""
+    return next((e.owner.table for e in _reads(leaf.bend) if _chart_read(e)), None)
 
 
 def _reads(exprs) -> list:

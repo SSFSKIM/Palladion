@@ -200,7 +200,9 @@ class Row:
 
         On a formula's surface the steps are along its u and v at the rates there. On a mesh the bend is by how the
         normals turn there: a circle on a ball or across a cylinder, an approximation on a changing curve. Use short
-        pieces where the curvature changes quickly. The thing's own `bent_by` then bends the laid copy point by point.
+        pieces where the curvature changes quickly. Between samples it mixes the edges and how their normals turn:
+        give closely spaced samples where the shape changes quickly. The host's own `bent_by` then bends each point.
+        Choose where it stands with `uv=`, `at=` or `offset=`, not `place=`, which moves it off the surface.
         Of `P.Rows.on`; an explicit column named `on` keeps that name instead."""
         return self.__getattr__("on") if "on" in self._rows.columns() else self._on
 

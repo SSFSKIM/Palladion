@@ -93,9 +93,8 @@ def _smooth(q, normals):
     return smooth
 
 
-def _curve(q, normals, t, shares, way):
-    """Entries xx, xy, yy of the change of unit normal per metre in the part's own tangent frame.
-    Fit the two normal differences to the two edges projected into that plane; keep the symmetric part."""
+def _differences(q, normals, t, shares, way):
+    """The two edges and the changes of normal over them, in the part's own tangent plane."""
     normals = _unit(_smooth(q, normals)[t].astype(float))
     n = _unit(np.einsum("ni,nij->nj", shares, normals))
     y = _unit(np.cross(n, way))
@@ -103,15 +102,23 @@ def _curve(q, normals, t, shares, way):
     project = lambda v: np.stack([(v * axis[:, None]).sum(2) for axis in (x, y)], 2)  # noqa: E731
     edges = project(q[t, 1:] - q[t, :1])
     dn = project(normals[:, 1:] - normals[:, :1])
-    good = abs(np.linalg.det(edges)) > 1e-10 * (edges**2).sum((1, 2))
-    shape = np.zeros_like(edges)
-    shape[good] = np.linalg.solve(edges[good], dn[good])
-    return np.stack([shape[:, 0, 0], .5 * (shape[:, 0, 1] + shape[:, 1, 0]), shape[:, 1, 1]], 1), n
+    return edges.reshape(-1, 4), dn.reshape(-1, 4), n
+
+
+def _curvature(edges, change):
+    """Fit change of normal per metre from the two edges. Keep the symmetric part (xx, xy, yy).
+    With samples do the division live: a cylinder grows in radius, not reciprocal radius."""
+    a, b, c, d = edges
+    p, q, r, s = change
+    det = a*d - b*c
+    good = abs(det) > 1e-10 * (a*a + b*b + c*c + d*d)
+    over = X.where(good, 1 / det, 0.) if isinstance(det, X.Expr) else np.divide(1., det, out=np.zeros_like(det), where=good)
+    return (d*p-b*r)*over, .5*(d*q-b*s+a*r-c*p)*over, (a*s-c*q)*over
 
 
 def _measured(rows, order):
     table = rows.table
-    if any(c.name == "_lay curvature" for c in table.columns):
+    if any(c.name in ("_lay curvature", "_lay edges") for c in table.columns):
         return
     first = np.cumsum([0] + [len(p.corners) for p in rows._parts])
     columns = {c.name: c.values for c in table.columns}
@@ -121,7 +128,8 @@ def _measured(rows, order):
         count = block.count
         columns.update(block.values)
     ways, normals = (columns[n].reshape(count, len(rows), 3) for n in ("its way", "its normal"))
-    curve = np.zeros_like(ways, dtype=np.float32)
+    names = ("_lay edges", "_lay change") if table.samples else ("_lay curvature",)
+    more = {name: np.zeros((count, len(rows), 4 if table.samples else 3), np.float32) for name in names}
     smooth = normals.copy()
     for k in order:
         part = rows._parts[k]
@@ -129,21 +137,24 @@ def _measured(rows, order):
         if not len(mine):
             continue
         t, shares = rows._triangle[mine] - first[k], rows._shares[mine]
-        if (shape := part.node.shape) is None:
-            curve[:, mine], smooth[:, mine] = _curve(part.corners, part.normals, t, shares, ways[0, mine])
-        else:
-            constant = shape.constant
-            for i, sample in enumerate(shape.samples):
-                m = shapes.moment(sample)
-                q = m["place"].astype(float)[constant.vertices[constant.indices]]
-                curve[i, mine], smooth[i, mine] = _curve(q, S._corner_normals(constant, m), t, shares, ways[i, mine])
-    more = {"_lay curvature": curve}
+        shape = part.node.shape
+        for i, sample in enumerate(shape.samples if shape else (None,)):
+            if sample is None:
+                q, n, at = part.corners, part.normals, slice(None)
+            else:
+                c, m = shape.constant, shapes.moment(sample)
+                q, n, at = m["place"].astype(float)[c.vertices[c.indices]], S._corner_normals(c, m), i
+            edges, change, smooth[at, mine] = _differences(q, n, t, shares, ways[i, mine])
+            if table.samples:
+                more["_lay edges"][at, mine], more["_lay change"][at, mine] = edges, change
+            else:
+                more["_lay curvature"][0, mine] = np.stack(_curvature(edges.T, change.T), 1)
     if not np.allclose(smooth, _unit(normals), atol=1e-6):
         more["_lay smooth"] = smooth
     if table.samples:
         table.samples = ()
-        for name in more:
-            table.sampled(name, 3)
+        for name, values in more.items():
+            table.sampled(name, values.shape[2])
         table.sample({**block.values, **more}, count=count)
     else:
         for name, values in more.items():
@@ -166,7 +177,7 @@ def _shape(rows, order, axes, normal):
     aligned = not smooth and rows._up is None and "turn" not in rows._stated
     basis = axes[:2] if aligned else _chart(normal, axes)
     a, b, c, d = _inverse(S._linear(A, _cross(across, local)), S._linear(A, across), *basis)
-    xx, xy, yy = rows._read("_lay curvature")
+    xx, xy, yy = _curvature(rows._read("_lay edges"), rows._read("_lay change")) if rows.table.samples else rows._read("_lay curvature")
     h = _dot(normal, S._linear(A, local))
 
     def form(i, j, k, l):
@@ -229,6 +240,9 @@ def laid(row, x, y, z):
     if who != "Rows.on":
         S._refuse("ROWS_ON_INVALID", f"r.on(x, y, z) of {who}: these rows have no surface to lay a copy along.",
                   "Use P.Rows.on(surface, ...), or give the copy a bend of its own.")
+    if "place" in rows._stated:
+        S._refuse("ROWS_ON_INVALID", "r.on of Rows.on(place=...): changing the row's place leaves its surface chart behind.",
+                  "Give the places on the surface by uv= or at=, or lift them along its normals with offset=.")
     r = Row(rows)
     axes, normal = _axes(r.turn), rows._read("normal on it")
     size = rows._read("size")
@@ -249,6 +263,7 @@ def laid(row, x, y, z):
         off = tuple(a - b for a, b in zip(rows._read("place on it"), rows._own()[0], strict=True))
         offset, = _column(rows, "_lay offset", (_dot(off, normal),))
     order = [k for k, p in enumerate(rows._parts) if not p.formula]
+
     def back(delta):
         return tuple(_dot(axis, delta) for axis in axes)
 
