@@ -30,7 +30,7 @@ std::vector<OverlayPart> overlay_parts(std::span<const std::shared_ptr<const Ove
 
 /// Three outlines of one thing at different times, in pixels, all their contours closed: cut into lines, the first and the last as the
 /// one in the middle is, by the shares of their lengths. Nothing where they can't be told from each other. `picture`: its size in
-/// pixels, from the corner; what lies outside counts for next to nothing.
-std::optional<std::array<Path32, 3>> cut_alike(const std::array<Path32, 3>& outlines, const Vec2& picture);
+/// pixels, from the corner; what lies outside counts for next to nothing. `stroked`: they are a stroke's.
+std::optional<std::array<Path32, 3>> cut_alike(const std::array<Path32, 3>& outlines, const Vec2& picture, bool stroked = false);
 
 }  // namespace palladion::scene

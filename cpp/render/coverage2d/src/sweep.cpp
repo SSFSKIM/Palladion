@@ -304,7 +304,7 @@ Swept sweep(const scene::FrameDescription& frame, std::span<const scene::Overlay
       const auto paths = placed.paths(d);
       if (alike(*paths[0],*paths[1]) && alike(*paths[2],*paths[1])) continue;
       const std::array<scene::Path32,3> were{outline_of(*paths[0],of_[0]->map),outline_of(*paths[1],of_[1]->map),outline_of(*paths[2],of_[2]->map)};
-      const auto cut = scene::cut_alike(were,picture);
+      const auto cut = scene::cut_alike(were,picture,parts[p].pose[1]->draws[mid.draws[d].original]->stroke.has_value());
       std::array<const PathWords*,3> now{};
       if (cut) {
         static constexpr std::array<U,1> kNoName{};

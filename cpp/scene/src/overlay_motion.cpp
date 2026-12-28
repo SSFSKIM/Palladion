@@ -115,7 +115,28 @@ std::vector<V> held_in(const std::vector<V>& line, const Box& box) {
   }
   return out;
 }
-std::vector<Contour> contours_of(const Path32& path, double tolerance, const Box& box) {
+/// A stroke's outline without its ways to the middle of the line and back, which it goes on the inner side of each corner: where the line
+/// turns by little that side's two edges meet instead. On which side that is changes from moment to moment, and an outline that goes in
+/// at one of three and at the others doesn't has no points alike there.
+void drop_ways_in(std::vector<V>& line) {
+  std::vector<V> out;
+  const std::size_t n = line.size();
+  for (std::size_t i = 0; i < n; ++i) {
+    if (!out.empty() && i > 0 && i + 2 < n) {
+      const V &p = out.back(), &a = line[i], &c = line[i + 1], &b = line[i + 2], &q = line[i + 3 < n ? i + 3 : 1];
+      const double base = apart(a, b), in = apart(a, c), before = apart(p, a);
+      const double along = (a[0] - p[0]) * (c[0] - a[0]) + (a[1] - p[1]) * (c[1] - a[1]);
+      if (base < .25 * in && base < before && base < apart(b, q) && std::fabs(along) < .3 * before * in) {
+        out.push_back({(a[0] + b[0]) / 2, (a[1] + b[1]) / 2});
+        i += 2;
+        continue;
+      }
+    }
+    out.push_back(line[i]);
+  }
+  line = std::move(out);
+}
+std::vector<Contour> contours_of(const Path32& path, double tolerance, const Box& box, bool stroked = false) {
   std::vector<Contour> out;
   std::size_t k = 0;
   for (const std::uint8_t byte : path.verbs) {
@@ -144,6 +165,7 @@ std::vector<Contour> contours_of(const Path32& path, double tolerance, const Box
     k += points_of(verb);
   }
   for (Contour& c : out) {
+    if (stroked) drop_ways_in(c.points);
     c.points = held_in(c.points, box);
     c.share.push_back(0);
     for (std::size_t i = 1; i < c.points.size(); ++i) {
@@ -700,11 +722,11 @@ std::vector<OverlayPart> overlay_parts(std::span<const Step> steps, double pixel
   return Motion(steps, pixels_per_unit, frame, extent).parts();
 }
 
-std::optional<std::array<Path32, 3>> cut_alike(const std::array<Path32, 3>& outlines, const Vec2& picture) {
+std::optional<std::array<Path32, 3>> cut_alike(const std::array<Path32, 3>& outlines, const Vec2& picture, bool stroked) {
   const double x = .125 * double(picture[0]), y = .125 * double(picture[1]);
   const Box box{-x, -y, double(picture[0]) + x, double(picture[1]) + y};
   std::array<std::vector<Contour>, 3> cut;
-  for (std::size_t k = 0; k < 3; ++k) cut[k] = contours_of(outlines[k], 1. / 32, box);
+  for (std::size_t k = 0; k < 3; ++k) cut[k] = contours_of(outlines[k], 1. / 32, box, stroked);
   const auto here = [](const V& v) { return v; };
   const auto as = [&](const std::vector<Contour>& other) {
     // Poses of one part have their contours in one order.
