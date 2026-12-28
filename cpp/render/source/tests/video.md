@@ -121,6 +121,7 @@ python3 -u cpp/render/source/tests/steps.py build/steps --films recap_native pai
 
 It builds the packages itself, unless `--packages DIR` holds them. It begins nothing that would end after its minutes, and
 writes `steps.json` (everything) and `steps.txt` (the tables) again after every film; `left_out` names what had no time.
+Its programs share the pipelines that they make (`PLD_PIPELINE_CACHE`), as a daemon's jobs do, so only the first ones compile.
 
 - **In flight** (`fps`, `cpu ms`, `2D gpu ms`): `pld-source-2d` with the daemon's threads and window, held frames drawn once, each
   executor twice in the order A B B A. A film whose frames are heavy is cut to those that take about five seconds, the same
