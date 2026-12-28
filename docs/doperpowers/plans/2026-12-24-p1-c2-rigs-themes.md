@@ -315,6 +315,7 @@ Found while drawn figures took over feelings and the walks of the solid ones (20
 | `figure.remove(part)` of what a joint carries, and `add` again on the back of what was taken off | The one does nothing, the other is refused by name; so on figures of one side too, and before the 55th | It is taken off with `part.visible = False` or a fade |
 | A head in the world whose camera goes by what only the film knows, a thing that an updater moves | A line of the script reads it as if the camera hadn't gone; `.live` is right | The script doesn't know where such a camera is; of any other it reads the head as it is seen from there |
 | Two stiff pieces of which the one is less than a third as high as the other, though they are the same thing | Each goes with the head, and the one takes the other's place | Told apart from a pin beside glasses by that alone |
+| Solid figures that creep (`mood="sneaky"`; Rain and Seed on a card, looked at by `PC-characters-3d`) | It reads as creeping, but chest and head are nearly upright, and the hands hang limp from the wrists | To look better, not wrong: the trunk bows farther over the front foot and the head leads; the fingers are lifted and a little spread |
 
 ### Hands and what they hold, as the work was paused (2026-12-28)
 
