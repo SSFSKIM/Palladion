@@ -1,0 +1,81 @@
+past the cap: moments, and moments whose cover is averaged along the way left. rms / largest / % over 4
+                             to 64                  to 64, averaged        to 128                 to 128, averaged      
+bar, 60 px a step             4.79 / 13.7 / 71.1    3.84 /  8.0 / 39.4    2.16 /  7.4 /  0.8    1.71 /  4.6 /  0.4  
+the same, 4 px wide          13.18 / 17.9 / 93.9    8.46 / 11.5 / 99.7    0.81 /  8.3 /  1.2    4.28 /  6.4 / 50.9  
+a spoke, to 100 px a step     9.48 / 30.2 / 56.5    9.21 / 30.1 / 84.0    5.18 / 30.1 / 28.9    5.48 / 30.1 / 35.0  
+figure                        1.38 / 14.0 /  1.8    1.25 / 14.5 /  1.2    0.59 / 14.1 /  0.3    0.63 / 14.1 /  0.4  
+two that touch, on dark       1.29 / 11.5 /  1.3    1.11 /  6.5 /  1.0    0.49 /  2.3 /  0.0    0.46 /  3.4 /  0.0  
+an edge that turns, faster from frame to frame. rms / largest from the truth in the edge's pixels; across the borders of tiles of different counts, how much the error differs between the two pixels there, and between neighbours inside a tile; and by how much a pixel's error changes to the next frame
+frame  px a step   counts            error          at such borders   inside tiles     from the frame before
+   0   0.17     16                0.26 /  1.2     0.00 /  0.0     0.29 /  1.2    
+   1   0.23     16                0.34 /  1.7     0.64 /  0.8     0.34 /  1.5    
+   2   0.35     16 32             0.18 /  0.8     0.04 /  0.1     0.14 /  0.7    
+   3   0.54     16 32             0.25 /  1.4     0.05 /  0.1     0.20 /  1.2    
+   4   0.78     32 64             0.14 /  0.7     0.03 /  0.1     0.09 /  0.6    
+   5   1.08     32 64             0.16 /  1.0     0.36 /  0.8     0.11 /  0.9    
+   6   1.45     64 128            0.10 /  0.5     0.01 /  0.1     0.05 /  0.3    
+   7   1.87     64 128            0.10 /  0.6     0.00 /  0.0     0.05 /  0.4    
+   8   2.36     64 128            0.10 /  0.7     0.24 /  0.5     0.06 /  0.5    
+   9   2.90     128               0.07 /  0.5     0.00 /  0.0     0.04 /  0.7    
+  10   3.51     128               0.07 /  0.6     0.00 /  0.0     0.04 /  0.9    
+  11   4.17     128               0.07 /  0.4     0.00 /  0.0     0.04 /  0.6    
+  12   4.90     128               0.08 /  0.4     0.00 /  0.0     0.05 /  0.5    
+  13   5.69     128               0.08 /  0.5     0.00 /  0.0     0.06 /  0.5    
+  14   6.54     128               0.07 /  0.7     0.00 /  0.0     0.05 /  0.8    
+  15   7.45     128               0.07 /  0.8     0.00 /  0.0     0.04 /  1.0    
+
+an edge at a slant, its speed up by a twentieth from frame to frame: mean error (signed, codes) and rms in the edge's pixels
+  0.20 px a step,   8 moments:  -0.28   0.54 /  1.2
+  0.22 px a step,   8 moments:  -0.31   0.60 /  1.4
+  0.24 px a step,   8 moments:  -0.33   0.68 /  1.7
+  0.27 px a step,   8 moments:  -0.36   0.76 /  1.9
+  0.30 px a step,   8 moments:  -0.39   0.85 /  2.3
+  0.33 px a step,   8 moments:  -0.43   0.94 /  2.6
+  0.36 px a step,   8 moments:  -0.46   1.06 /  3.0
+  0.40 px a step,   8 moments:  -0.50   1.19 /  3.5
+  0.44 px a step,   8 moments:  -0.53   1.34 /  4.1
+  0.48 px a step,   8 moments:  -0.57   1.52 /  4.8
+  0.53 px a step,  16 moments:  -0.15   0.39 /  1.2
+  0.59 px a step,  16 moments:  -0.16   0.43 /  1.4
+  0.65 px a step,  16 moments:  -0.17   0.47 /  1.6
+  0.71 px a step,  16 moments:  -0.18   0.52 /  1.9
+  0.78 px a step,  16 moments:  -0.19   0.58 /  2.2
+  0.86 px a step,  16 moments:  -0.20   0.66 /  2.6
+  0.95 px a step,  16 moments:  -0.21   0.74 /  3.0
+  1.05 px a step,  32 moments:  -0.05   0.19 /  0.8
+  1.16 px a step,  32 moments:  -0.06   0.20 /  0.9
+  1.28 px a step,  32 moments:  -0.06   0.22 /  1.0
+  1.41 px a step,  32 moments:  -0.06   0.25 /  1.1
+  1.55 px a step,  32 moments:  -0.06   0.27 /  1.3
+  1.71 px a step,  32 moments:  -0.07   0.30 /  1.5
+  1.89 px a step,  32 moments:  -0.07   0.35 /  1.7
+  2.08 px a step,  64 moments:  -0.02   0.09 /  0.5
+  2.29 px a step,  64 moments:  -0.02   0.09 /  0.6
+  2.53 px a step,  64 moments:  -0.02   0.10 /  0.7
+  2.79 px a step,  64 moments:  -0.02   0.11 /  0.8
+  3.07 px a step,  64 moments:  -0.02   0.12 /  0.9
+  3.39 px a step,  64 moments:  -0.02   0.13 /  1.0
+  3.74 px a step,  64 moments:  -0.02   0.15 /  1.1
+  4.12 px a step, 128 moments:  -0.01   0.04 /  0.3
+  4.54 px a step, 128 moments:  -0.01   0.04 /  0.4
+  5.01 px a step, 128 moments:  -0.01   0.04 /  0.4
+  5.52 px a step, 128 moments:  -0.01   0.05 /  0.5
+  6.09 px a step, 128 moments:  -0.01   0.05 /  0.6
+  6.71 px a step, 128 moments:  -0.01   0.06 /  0.6
+  7.40 px a step, 128 moments:  -0.01   0.07 /  0.7
+  8.15 px a step, 128 moments:  -0.01   0.08 /  0.8
+  8.99 px a step, 128 moments:  -0.01   0.09 /  0.9
+what a step of 16 moments hands on, over a background known later: rms / largest / % over 4
+                         behind     1 pair                 2 and a share of 8ths  3                      all 16                
+limb                     bright      3.62 / 18.7 / 30.7    0.75 /  5.0 /  0.0    0.24 /  4.1 /  0.0    0.25 /  4.2 /  0.0  
+                         dark        2.56 /  5.9 / 11.3    0.62 /  4.2 /  0.0    0.24 /  3.6 /  0.0    0.23 /  3.6 /  0.0  
+                         green       1.26 /  4.5 /  0.0    0.39 /  1.9 /  0.0    0.12 /  1.9 /  0.0    0.12 /  1.9 /  0.0  
+two limbs that cross     bright      4.61 / 14.8 / 45.9    0.96 /  6.1 /  0.2    0.35 /  6.1 /  0.2    0.36 /  6.1 /  0.2  
+                         dark       14.05 / 31.3 / 71.0    2.84 / 24.2 / 11.0    1.27 / 22.3 /  1.1    1.26 / 22.3 /  1.0  
+                         green       4.65 / 11.1 / 47.0    1.54 /  8.3 /  2.8    0.45 /  5.8 /  0.2    0.44 /  5.8 /  0.2  
+figure                   bright      3.71 / 18.8 / 29.4    0.82 /  7.0 /  0.1    0.26 /  6.2 /  0.0    0.27 /  6.6 /  0.0  
+                         dark        7.86 / 29.8 / 49.2    1.65 / 16.3 /  3.4    0.27 / 10.7 /  0.0    0.23 /  5.6 /  0.0  
+                         green       3.63 / 17.9 / 17.5    1.00 / 10.9 /  0.8    0.18 /  5.6 /  0.0    0.16 /  5.1 /  0.0  
+thin line turning        bright      2.20 /  5.6 /  2.9    0.64 /  2.1 /  0.0    0.10 /  1.1 /  0.0    0.09 /  1.1 /  0.0  
+                         dark        0.36 /  0.8 /  0.0    0.23 /  0.6 /  0.0    0.03 /  0.3 /  0.0    0.03 /  0.3 /  0.0  
+                         green       1.06 /  2.7 /  0.0    0.37 /  1.2 /  0.0    0.05 /  0.6 /  0.0    0.05 /  0.6 /  0.0  
