@@ -306,11 +306,12 @@ TEST(PlaneDraw, APaintInThePicturesPlaneIsAsFlat) {
       const std::string is = std::to_string(k) + "." + std::to_string(&d - scene.frame->overlay[0]->draws.data()) + ", paint " + std::to_string(int(d->paint));
       // Where a form's lights cut hard, a place that is off by a thousandth of a pixel shows. One through a net has its strokes
       // or its image as fine as the net squeezes them here, and the flat one as the net does on the whole.
+      const bool grows = d->picture && d->picture->soft && !d->picture->soft->growth.even();  // two such steps, mixed
       // So it does where grain breaks a hard stop beside a field's pictures.
       const bool grained = d->field && !d->field->grain.is_zero();
       if (d->form && d->rest) EXPECT_LT(rms, 25) << is;
-      else EXPECT_LT(rms, grained ? 1.2 : d->form ? .8 : d->picture ? (d->rest ? 2 : .5) : .3) << is;
-      if (!d->form && !grained) EXPECT_LT(most, d->picture ? 20 : 12) << is;  // a blur of hardly a pixel is read from cells about as large
+      else EXPECT_LT(rms, grained ? 1.2 : d->form ? .8 : d->picture ? (d->rest ? 2 : grows ? .7 : .5) : .3) << is;
+      if (!d->form && !grained) EXPECT_LT(most, grows ? 25 : d->picture ? 20 : 12) << is;  // a blur of hardly a pixel is read from cells about as large
     }
   }
   EXPECT_GT(shown, 200);
@@ -338,15 +339,19 @@ struct Leaning {
     content = over_ground(draws);
     flat = draw_cells({as.empty() ? content : over_ground(as), {double(kFine), 0, 0, -double(kFine), .5 * kFlat * kFine, .5 * kFlat * kFine}, kFlat * kFine, kFlat * kFine, {true, false, 0}, {}, {}}, images, soft);
   }
-  // How far it is, rms in 255ths, from many places of each pixel looked up in the flat drawing; `far`: the share of the pixels that
-  // are off by more than 6. Values are of encoded colours here; the kernels mix what a pixel's edges part in light.
-  double off(double pitch, const std::string& name, double& far) {
-    // The plane goes through the eye's axis at a distance where it is seen at its own size there.
+  // The plane goes through the eye's axis at a distance where it is seen at its own size there.
+  static PlaneMap map_of(double pitch) {
     const double f = 1.2 * W, c = std::cos(pitch), s = std::sin(pitch), turn = .3;
     const PlaneMap::Row X{std::cos(turn), -std::sin(turn), 0}, Y{c * std::sin(turn), c * std::cos(turn), 0}, Z{-s * std::sin(turn), -s * std::cos(turn), -f};
     PlaneMap map;
     for (size_t i = 0; i < 3; ++i) map.w[i] = -Z[i], map.x[i] = f * X[i] - .5 * W * Z[i], map.y[i] = -f * Y[i] - .5 * H * Z[i];
     map.keep = {{map.w[0], map.w[1], map.w[2] - 1}};
+    return map;
+  }
+  // How far it is, rms in 255ths, from many places of each pixel looked up in the flat drawing; `far`: the share of the pixels that
+  // are off by more than 6. Values are of encoded colours here; the kernels mix what a pixel's edges part in light.
+  double off(double pitch, const std::string& name, double& far) {
+    const PlaneMap map = map_of(pitch);
     const auto drawing = plane_drawing(*content, map, {0, 0, W, H}, images);
     EXPECT_TRUE(drawing);
     if (!drawing) return INFINITY;
@@ -506,6 +511,47 @@ TEST(PlaneDraw, AFieldAtItsPicturesEdgeHasTheMeanOfItsPixels) {
       }
   EXPECT_LT(fair, 1);  // both colours are seen in every one
   std::printf("a field at its picture's edge: %.2f of 255 at most\n", most);
+}
+
+// The tiles that a net names (CREASES_*) hold every pixel that shows more than one place of the drawing, on a plane too, and not many others.
+TEST(PlaneDraw, APixelOfSeveralPlacesLiesInATileThatItsNetNames) {
+  constexpr uint32_t W = Leaning::W, H = Leaning::H;
+  for (const double pitch : {-1., 0., .8, 1.15}) {  // below 0: on no plane
+    int several = 0, creased = 0, tiles = 0, beside = 0;
+    for (uint32_t k = 0; k < 40; ++k) {
+      testing::PaintScenes make(300 + k);
+      const auto scene = make.scene("", W, H, 8, false, false, false, true, true, true, k % 2, false);
+      scene::PictureContent content;
+      for (const scene::Draw2* d : scene.frame->overlay[0]->draws) content.draws.push_back(*d);
+      content.hash = scene::card_content_hash(content.draws, {});
+      const auto drawing = pitch < 0 ? std::nullopt : plane_drawing(content, Leaning::map_of(pitch), {0, 0, W, H}, Leaning::images);
+      SoftStore soft;
+      for (const scene::Draw2& d : drawing ? drawing->content->draws : content.draws) {
+        Placed placed;
+        const Paint p = paint_draw(d, pitch < 0 ? scene::Affine2d{1, 0, 0, -1, .5 * W, .5 * H} : scene::Affine2d{1, 0, 0, 1, 0, 0}, W, H, Leaning::images, soft, placed);
+        if (!p.net) continue;
+        const PlacedNet& net = placed.nets.placed.at(p.net - 1);
+        ASSERT_EQ(net.leans, pitch >= 0);
+        if (net.leans && !net.within) continue;
+        std::array<bool, (W + 15) / 16 * ((H + 15) / 16)> some{};
+        for (uint32_t y = 0; y < H; ++y)
+          for (uint32_t x = 0; x < W; ++x) {
+            const RestPlaces at = net.leans ? RestPlaces(plane_at(net.words, float(x), float(y)), true, placed.nets.placed.at(net.within - 1).words) : RestPlaces({float(x), float(y)}, false, net.words);
+            if (at.parts() == 1 && at.size(0) == 1) continue;
+            ++several, some[y / 16 * ((W + 15) / 16) + x / 16] = true;
+            ASSERT_TRUE(net.creased_in(net.creases, x / 16, y / 16, x / 16, y / 16)) << k << " at " << x << " " << y;
+          }
+        for (uint32_t t = 0; t < some.size(); ++t) {
+          const uint32_t x = t % ((W + 15) / 16), y = t / ((W + 15) / 16);
+          const bool named = net.creased_in(net.creases, x, y, x, y);
+          creased += named, beside += named && !some[t], ++tiles;
+        }
+      }
+    }
+    std::printf("[creases] at %.2f: %d pixels of several places; %d of %d tiles are named, %d of them without such a pixel\n", pitch, several, creased, tiles, beside);
+    EXPECT_GT(several, 5000);
+    EXPECT_LT(creased, tiles / 2);
+  }
 }
 
 // A shadow's edge is as wide as the root of what a pixel covers of the drawing, however much that is, and whole.

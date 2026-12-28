@@ -130,5 +130,6 @@
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
 # 87: light that drawn things give: FormPaint.wide and WideLight.
+#     And a blur whose width grows over the picture: BlurGrowth, BlurHorizon.
 version = 87
-fingerprint = "a0eed37d83186a0380149719a76d5dc97cdd5face864d69767362d1b168c0670"
+fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"

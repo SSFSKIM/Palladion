@@ -347,6 +347,8 @@ void outline_targets(const schema::Composition& comp, std::uint32_t node, const 
 inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::GradientFrom, schema::PropertyId::GradientTo, schema::PropertyId::Grain};
 /// An ImagePaint's and a SoftPicture's, which move it before a use's place.
 inline constexpr schema::PropertyId kImageProps[] = {schema::PropertyId::Translation, schema::PropertyId::Angle, schema::PropertyId::Scale};
+/// The same of a SoftPicture alone: its blur.
+inline constexpr schema::PropertyId kBlurProps[] = {schema::PropertyId::BlurSigma, schema::PropertyId::BlurGrowth, schema::PropertyId::BlurHorizon};
 inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffset, schema::PropertyId::FillColor,
                                                     schema::PropertyId::Opacity};
 /// The same of a FieldPaint, and of each FieldSet under it.

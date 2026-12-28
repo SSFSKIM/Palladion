@@ -143,7 +143,7 @@ std::shared_ptr<const scene::PictureContent> returned(const scene::PictureConten
         auto use = std::make_shared<scene::PictureUse>(*d.picture);
         auto soft = *use->soft;
         soft.content = std::move(made);
-        use->soft = scene::with_blur(std::move(soft), d.picture->soft->sigma, d.picture->soft->light);
+        use->soft = scene::with_blur(std::move(soft), d.picture->soft->sigma, d.picture->soft->light, d.picture->soft->growth);
         d.picture = std::move(use);
         lit = true;
         continue;

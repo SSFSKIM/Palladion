@@ -167,6 +167,7 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # for what the forms in it cover and not for their lights, and has its own Content step for that; a caster waits for each blur of its
 # picture, for its own size, and for the marks of the sheet it stands in. All of them are waits of a Gradient or a Content step, which
 # PictureWaits carries to varies.cpp and still.cpp as it does the rest.
+# C2 read (schema 87): a blur's growth and horizon are read where its width is, and vary with it (reads.cpp, varies.cpp).
 # P3 (schemas 87 to 89; N1's read of it is owed): a scene with loose things has a read graph even where no node reads another, for whether
 # anything that a run reads is seen by the steps (check_bake_reads); a property may have a value of a table's named row, which changes as the
 # time goes (validate.cpp rows_that_move), and its step waits for where the table stands. A mesh of samples that a run gives is a mesh of samples.
@@ -175,6 +176,7 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # still.cpp follow those PictureWaits, presence.cpp also keeps the paints needed when writing those pictures.
 # WideSelection also includes the possible host chains of an ordered giver and their masks. Their waits use the
 # same PictureWaits in varies.cpp and still.cpp, including after the join with schema 86.
+# And after the join with a blur that grows: its growth and horizon are reads of the SoftPicture itself, beside its width.
 read_graph	cfb84a20f5456619ccc1c58d4ed09999
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422

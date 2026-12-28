@@ -742,6 +742,44 @@ std::array<float, 4> read(const PlacedPicture& p, uint32_t what, float x, float 
       out[i] = what & PICTURE_KEPT ? share * out[i] + (1.f - share) * own : own;
     }
   }
+  return out;
+}
+
+// Of a picture whose blur grows: the step that a pixel reads, and how much of the next one. None: it is past the horizon.
+struct Steps {
+  uint32_t step = 0;
+  float next = 0;
+  bool any = false;
+};
+Steps steps_at(std::span<const uint32_t> head, float x, float y) {
+  const auto real = [&](size_t at) { return std::bit_cast<float>(head[at]); };
+  const float over = (real(GROWN_OVER) * x + real(GROWN_OVER + 1) * y) + real(GROWN_OVER + 2);
+  const float under = (real(GROWN_UNDER) * x + real(GROWN_UNDER + 1) * y) + real(GROWN_UNDER + 2);
+  if (!(under > 0.f)) return {};
+  const float q = std::clamp(std::max(over, 0.f) * inverse(under), 0.f, 0x1p30f), square = q * q;
+  const uint32_t sharp = head[GROWN_SHARP], last = head[GROWN_COUNT] - 1;
+  if (square < 1.f) return {0, sharp && last ? square : 0.f, true};
+  // The steps' squares are the powers of two, so the exponent says which, and the rest how far from it.
+  const uint32_t bits = std::bit_cast<uint32_t>(square), step = sharp + (bits >> 23) - 127;
+  const float x1 = std::bit_cast<float>((bits & 0x7fffffu) | 0x3f800000u) - 1.f;
+  if (step >= last) return {last, 0, true};
+  return {step, x1 * (1.f + GROWN_BEND * (1.f - x1)), true};
+}
+
+// `one` gives a step's values by its place and its bits.
+std::array<float, 4> picture_shown(std::span<const PlacedPicture> at, uint32_t what, float x, float y, auto&& one) {
+  std::array<float, 4> out{};
+  if (what & PICTURE_GROWN) {
+    const Steps of = steps_at(at[0].place, x, y);
+    const auto step = [&](uint32_t k) { return one(at[1 + k], (what & ~PICTURE_GROWN) | at[1 + k].place[PICTURE_WHAT]); };
+    if (of.any) out = step(of.step);
+    if (of.next > 0.f) {
+      const auto more = step(of.step + 1);
+      for (size_t i = 0; i < 4; ++i) out[i] = (1.f - of.next) * out[i] + of.next * more[i];
+    }
+  } else {
+    out = one(at[0], what);
+  }
   for (float& c : out) c = std::clamp(c * kWhole, 0.f, 1.f);
   return out;
 }
@@ -775,7 +813,7 @@ std::array<float, 4> read_lean(const PlacedPicture& p, uint32_t what, const Rest
     for (uint32_t c = colour ? 0 : 3; c < 4; ++c) out[c] = out[c] + spline(cells, first[0], first[1], part[0], part[1], spread, c);
   }
   const float per = inverse(n * m);
-  for (float& c : out) c = std::clamp((c * per) * kWhole, 0.f, 1.f);
+  for (float& c : out) c = c * per;
   return out;
 }
 
@@ -826,7 +864,6 @@ std::array<float, 4> alphas(const PlacedPicture& p, uint32_t what, float x, floa
       out[j] = what & PICTURE_KEPT ? share * out[j] + (1.f - share) * own : own;
     }
   }
-  for (float& c : out) c = std::clamp(c * kWhole, 0.f, 1.f);
   return out;
 }
 
@@ -928,31 +965,46 @@ C4 list_colour(const ColourList& l, float at) {
 C4 to_linear(const C4& c) { return straight(c, [](uint32_t v) { return light_of(v); }); }
 C4 to_encoded(const C4& c) { return straight(c, [](uint32_t v) { return code_of(v); }); }
 
-// Where a pixel's number lies for the draw's paint.
-static PixelPlace place_of(const Paint& p, const Paints& of, int x, int y) {
-  PixelPlace r;
-  r.on = r.at = {float(x), float(y)};
-  if (!(p.what & PAINT_BENT)) return r;
-  const PlacedNet& net = of.nets[p.net - 1];
-  r.at = rest_at(net.words, float(x), float(y));
-  if (net.leans) {
-    r.leans = true, r.on = r.at;
-    if (!net.within) return r;
-    r.at = rest_at(of.nets[net.within - 1].words, r.on.x, r.on.y);
+// The mean of `at(place)` over the places that a pixel's paint is read at in a part of a bent drawing.
+static C4 over_places(const RestPlaces& places, uint32_t part, auto&& at) {
+  C4 sum{32, 32, 32, 32};
+  for (uint32_t i = 0; i < places.size(part); ++i) {
+    uint32_t counts;
+    const PixelPlace lies = places.at(part, i, counts);
+    const C4 c = at(lies);
+    for (size_t k = 0; k < 4; ++k) sum[k] += counts * c[k];
   }
-  r.bent = r.at.turn;
-  if (net.leans) r.at.turn = through(r.on.turn, r.bent);
-  return r;
+  for (uint32_t& v : sum) v >>= 6;
+  return sum;
+}
+// And of `at(part)` over the parts that the pixel shows, by how much of it each has.
+static C4 over_parts(const RestPlaces& places, auto&& at) {
+  C4 sum{32, 32, 32, 32};
+  for (uint32_t part = 0; part < places.parts(); ++part) {
+    const C4 c = at(part);
+    for (size_t k = 0; k < 4; ++k) sum[k] += places.share(part) * c[k];
+  }
+  for (uint32_t& v : sum) v >>= 6;
+  return sum;
+}
+// Where a pixel's number lies for the draw's paint.
+static RestPlaces places_of(const Paint& p, const Paints& of, int x, int y) {
+  RestPlace on{float(x), float(y)};
+  if (!(p.what & PAINT_BENT)) return {on, false, {}};
+  const PlacedNet& net = of.nets[p.net - 1];
+  if (!net.leans) return {on, false, net.words};
+  on = plane_at(net.words, on.x, on.y);
+  if (!net.within) return {on, true, {}};
+  return {on, true, of.nets[net.within - 1].words};
 }
 
 static C4 paint_at(const Paint& p, const Paints& of, int px, int py, const PixelPlace& place) {
   C4 c;
   const auto [x, y, turn] = place.at;
   if (p.kind() == PAINT_PICTURE) {
-    const PlacedPicture& at = of.pictures[p.gradient];
-    auto v = place.leans ? read_lean(at, p.what, place.at)
-             : p.what & PICTURE_SHEET ? sheet_at(of.pictures.subspan(p.gradient), p.what & PICTURE_COLOUR, place.at)
-                                      : read(at, p.what, x, y);
+    auto v = p.what & PICTURE_SHEET && !place.leans
+                 ? sheet_at(of.pictures.subspan(p.gradient), p.what & PICTURE_COLOUR, place.at)
+                 : picture_shown(of.pictures.subspan(p.gradient), p.what, x, y, [&](const PlacedPicture& at, uint32_t what) { return place.leans ? read_lean(at, what, place.at) : read(at, what, x, y); });
     if (p.what & PICTURE_INVERSE) v[3] = 1.f - v[3];
     for (size_t k = 0; k < 4; ++k) c[k] = fixed(v[p.what & PICTURE_COLOUR ? k : 3] * p.color[k]);
     return c;
@@ -964,11 +1016,6 @@ static C4 paint_at(const Paint& p, const Paints& of, int px, int py, const Pixel
   }
   if (p.kind() == PAINT_VIEW) throw std::invalid_argument("coverage2d: a view is drawn on the GPU alone");
   if (p.kind() == PAINT_FIELD) return field_at(p.what, of.pictures.subspan(p.gradient), of.pictures, p.color, place);
-  if (p.kind() == PAINT_FORM) {
-    const PlacedForm& f = of.forms[p.gradient];
-    const C4 under = f.under ? colour_at(*f.under, of, px, py) : C4{};
-    return form_at(f, of.pictures, p.what, p.color, place, f.under ? &under : nullptr);
-  }
   if (p.kind() == PAINT_SHADER) throw std::invalid_argument("coverage2d: a shape is painted by a shader of the package, which only the frame loop draws, on a GPU");
   if (p.kind() == PAINT_IMAGE) return image_at(of.pictures[p.gradient], p.color, place);
   const auto gradients = of.gradients;
@@ -979,14 +1026,32 @@ static C4 paint_at(const Paint& p, const Paints& of, int px, int py, const Pixel
   return gradient_at(p.what, gradients[p.gradient], of.pictures, p.color[3], place);
 }
 
+// As coverage2d_paint.slang's drawnBy: the paint, or what lies under a form's lights, is read first; then those lights and the soft edge.
 C4 colour_at(const Paint& p, const Paints& of, int px, int py) {
-  const PixelPlace place = place_of(p, of, px, py);
-  C4 c = paint_at(p, of, px, py, place);
-  if (p.what & PAINT_EDGE) {
-    const C4 by = edge_at(of.edges[p.edge - 1], of.pictures, place.leans ? float(of.nets[p.net - 1].fine) : 1.f, place);
-    for (size_t k = 0; k < 4; ++k) c[k] = mul_fixed(c[k], by[k]);
+  const PlacedForm* form = p.kind() == PAINT_FORM ? &of.forms[p.gradient] : nullptr;
+  const Paint* read = !form ? &p : form->under ? &*form->under : nullptr;
+  const auto rest = [&](C4 c, const PixelPlace& at) {
+    if (form) c = form_at(*form, of.pictures, p.what, p.color, at, read ? &c : nullptr);
+    if (p.what & PAINT_EDGE) {
+      const C4 by = edge_at(of.edges[p.edge - 1], of.pictures, at.leans ? float(of.nets[p.net - 1].fine) : 1.f, at);
+      for (size_t k = 0; k < 4; ++k) c[k] = mul_fixed(c[k], by[k]);
+    }
+    return c;
+  };
+  if (!(p.what & PAINT_BENT)) {
+    const RestPlace on{float(px), float(py)};
+    return rest(read ? paint_at(*read, of, px, py, {on, on}) : C4{}, {on, on});
   }
-  return c;
+  const RestPlaces places = places_of(p, of, px, py);
+  // What lies under a form's lights is at rest by the same net, or by none.
+  const std::optional<RestPlaces> own = form && read ? std::optional(places_of(*read, of, px, py)) : std::nullopt;
+  const RestPlaces& reads = own && !own->bent() ? *own : places;
+  return over_parts(places, [&](uint32_t part) {
+    C4 c{};
+    if (read && SHEET_READ(read->what)) c = paint_at(*read, of, px, py, reads.middle(reads.bent() ? part : 0));
+    else if (read) c = over_places(reads, reads.bent() ? part : 0, [&](const PixelPlace& at) { return paint_at(*read, of, px, py, at); });
+    return form || p.what & PAINT_EDGE ? rest(c, places.middle(part)) : c;
+  });
 }
 
 std::array<float, 4> keep_of(const Paint& p, const Paints& of, const C4& c, int px, int py) {
@@ -995,10 +1060,17 @@ std::array<float, 4> keep_of(const Paint& p, const Paints& of, const C4& c, int 
   if (BLEND_KEEPS(p.blend())) return all(1);
   const auto rest = [](uint32_t alpha) { return float(kOne - alpha) * 0x1p-24f; };
   if (p.kind() != PAINT_PICTURE || !(p.what & PICTURE_POINTS)) return all(rest(c[3]));
-  const auto [x, y, turn] = place_of(p, of, px, py).at;
-  auto r = alphas(of.pictures[p.gradient], p.what, x, y);
-  for (float& v : r) v = rest(fixed((p.what & PICTURE_INVERSE ? 1.f - v : v) * p.color[3]));
-  return r;
+  const RestPlaces places = places_of(p, of, px, py);
+  const C4 through = over_parts(places, [&](uint32_t part) {
+    return over_places(places, part, [&](const PixelPlace& place) {
+      const float x = place.at.x, y = place.at.y;
+      const auto a = picture_shown(of.pictures.subspan(p.gradient), p.what, x, y, [&](const PlacedPicture& at, uint32_t what) { return alphas(at, what, x, y); });
+      C4 r;
+      for (size_t k = 0; k < 4; ++k) r[k] = fixed((p.what & PICTURE_INVERSE ? 1.f - a[k] : a[k]) * p.color[3]);
+      return r;
+    });
+  });
+  return {rest(through[0]), rest(through[1]), rest(through[2]), rest(through[3])};
 }
 
 namespace {

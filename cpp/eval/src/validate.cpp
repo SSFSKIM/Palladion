@@ -503,7 +503,9 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     }
     case schema::PropertyId::LayerOpacity:
     case schema::PropertyId::Brightness: return !shows_in_2d(kind);
-    case schema::PropertyId::BlurSigma: return kind != schema::NodeKind::SoftPicture;
+    case schema::PropertyId::BlurSigma:
+    case schema::PropertyId::BlurGrowth:
+    case schema::PropertyId::BlurHorizon: return kind != schema::NodeKind::SoftPicture;
     case schema::PropertyId::ShaderElement: return kind != schema::NodeKind::ShaderValue;
     case schema::PropertyId::ShaderReach: return kind != schema::NodeKind::Shader;
     case schema::PropertyId::SampleTime: {
@@ -626,8 +628,8 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): inside_share", " is of a surface, whose skin it tells from the rest", "");
       continue;
     }
-    if (id == P::BlurSigma) {
-      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): blur_sigma", " is a SoftPicture's", "");
+    if (id == P::BlurSigma || id == P::BlurGrowth || id == P::BlurHorizon) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), " is a SoftPicture's", "");
       continue;
     }
     if (id == P::Age) {
@@ -790,6 +792,13 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   std::vector<std::int64_t> solid_in(count, -1), drawn_in(count, -1), apart_in(count, -1), clip(count, -1), mask(count, -1);
   std::vector<char> alone(count, 0), inside(count, 0), layered(count, 0);
   const std::vector<char> skewed = skewed_nodes(*comp);
+  std::vector<char> grows(count, 0);  // a blur that may grow (BlurGrowth, BlurHorizon)
+  const auto growing = [](schema::PropertyId p) { return p == schema::PropertyId::BlurGrowth || p == schema::PropertyId::BlurHorizon; };
+  if (comp->tracks())
+    for (const schema::Track* t : *comp->tracks())
+      if (t->node() < count && growing(t->property())) grows[t->node()] = 1;
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (const auto* own = nodes->Get(i)->properties()) grows[i] |= std::any_of(own->begin(), own->end(), [&](const schema::Property* q) { return growing(q->id()); });
   for (std::uint32_t i = count; i-- > 0;) {
     const std::int32_t up = parent(i);
     if (shows_in_3d(kind(i)) || (card[i] && draws(i))) solid_in[i] = i;
@@ -1119,6 +1128,8 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           else if (!soft->tinted() && !(c.lamp() != kNone && (c.inverse() || c.stands() != kNone)))
             bad(by + " with " + named(c.picture()) + ", whose colours are not tinted, and that no one lamp shines through as an inverse or on a sheet");
           else if (c.form() != kNone) bad(by + " with a form and with a picture");
+          else if (grows[c.picture()])
+            refuse(ir::code("PAINT_UNSUPPORTED"), i, name(i) + " is shadowed by " + named(c.node()) + " with " + named(c.picture()) + ", whose blur grows, which no form is shaded by yet");
           else if (c.filled()) bad(by + " by a picture as far as its fill is there, and that is in the picture");
           else if (!(c.far() >= 0)) bad(by + " no farther than a length below 0");
           else if (c.lamp() != kNone && (c.lamp() >= count || kind(c.lamp()) != K::FormLamp)) bad(by + " from " + named(c.lamp()) + ", which is no FormLamp");

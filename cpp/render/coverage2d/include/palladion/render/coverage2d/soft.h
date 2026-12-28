@@ -39,6 +39,7 @@ struct Tap {
 std::vector<Tap> bell_pass(double variance, bool down, double slope = 0);
 
 // All that a picture's cells depend on.
+constexpr uint32_t kMostHalvings = 5;
 struct CellsJob {
   std::shared_ptr<const scene::PictureContent> content;
   scene::Affine2d to{};  // the content's space (y up) to cells, y down, from the first one's corner
@@ -52,8 +53,25 @@ struct CellsJob {
   };
   std::optional<Points> points;  // instead of the picture, its alphas at the four positions of 3D samples (points_of)
   bool keep_linear = false;  // the exchange needs linear radiance, not an encoded picture
+  // The cells that its content is drawn on where several pictures share them, as the steps of a blur that grows do: a
+  // window that holds all of the content that any of them shows, with nothing outside. A cell of this one is the mean of
+  // 2^halvings by as many of its, the first one's from its cell `from` on. None: the content is drawn on the picture's own
+  // cells.
+  struct Drawn {
+    scene::Affine2d to{};
+    uint32_t width = 0, height = 0;
+    std::array<int32_t, 2> from{};
+    uint32_t halvings = 0;  // at most kMostHalvings
+  };
+  std::optional<Drawn> drawn;
   ir::Hash name() const;
+  // The content on those cells, without a blur.
+  CellsJob content_alone() const;
 };
+// Whether the passes of drawn_soft.h have kernels for it: both its blur's are symmetric and of at most kMostTaps weights
+// from the middle on, it isn't blurred in linear light, and it isn't of points.
+constexpr size_t kMostTaps = 17;
+bool passes_blur(const CellsJob& job);
 
 // A picture's cells when they are asked for, and what they are made from.
 class LaterCells final : public Later<Cells> {
@@ -76,9 +94,9 @@ class SoftStore {
   std::shared_ptr<const Later<Cells>> later(CellsJob job, const CpuResources& resources);
   // content_box, kept by the content's hash.
   std::optional<std::array<double, 4>> box(const scene::PictureContent& content, const CpuResources& resources);
-  // How the alphas of the pictures that such a paint reads lie, into them. Of a kept one it is where its draws can show, so
-  // that it needn't be drawn for this, wherever its cells are made (drawn_soft.h). Of a narrow one it is what its pixels
-  // have, and is kept long after the picture, which is made where it isn't known: what a tile is told (paint_tiles.h) is the same whatever is kept.
+  // How the alphas of the pictures that such a paint reads lie, into them. Of one that the passes blur (passes_blur) and of
+  // any kept one it is where its draws can show, so that it needn't be drawn for this, wherever its cells are made. Of
+  // another it is what its pixels have, and is kept long after the picture, which is made where it isn't known: what a tile is told (paint_tiles.h) is the same whatever is kept.
   void look(const Paint& paint, std::vector<PlacedPicture>& pictures);
   size_t bytes() const;    // held now
   uint64_t made() const;   // pictures drawn and blurred
@@ -103,6 +121,8 @@ std::shared_ptr<const scene::FrameDescription> cells_frame(const CellsJob& job, 
 // A content's cells, unblurred, then blurred.
 Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& inner);
 Cells blurred(Cells cells, std::span<const Tap> along, std::span<const Tap> across);
+// Of the cells that `job.drawn` names, the job's own.
+Cells taken(const Cells& drawn, const CellsJob& job);
 // Colours in linear light to encoded ones; of a kept picture so that its spline has what the cells had.
 Cells encoded(Cells cells, bool kept);
 

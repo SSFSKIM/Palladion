@@ -194,7 +194,7 @@ bool finite_draws(std::span<const Draw2> draws) {
     if (d.picture) {
       const PictureUse& u = *d.picture;
       if (!std::all_of(u.place.begin(), u.place.end(), within)) return false;
-      if (u.soft && (!within(u.soft->sigma[0]) || !within(u.soft->sigma[1]) || !finite_draws(u.soft->content->draws))) return false;
+      if (u.soft && (!within(u.soft->sigma[0]) || !within(u.soft->sigma[1]) || !std::ranges::all_of(u.soft->growth.by, within) || !std::ranges::all_of(u.soft->growth.horizon, within) || !finite_draws(u.soft->content->draws))) return false;
     }
     if (d.field) {
       const FieldUse& f = *d.field;
@@ -1416,20 +1416,30 @@ void Writer::blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, c
   if (g.tinted) tint = held(color, alpha);
   const float fade = g.tinted ? f32(g.alpha) : f32(alpha * g.alpha);
   if (!kept || kept->content != content) {  // the oracle's
-    paint_with(d, make_soft_picture(std::move(content), g.sigma, g.interpolation, g.tinted, g.inverse, g.shades != eval::EvaluatedPaint::kNone), place, tint, fade, g.inverse);
+    paint_with(d, make_soft_picture(std::move(content), g.sigma, g.interpolation, g.tinted, g.inverse, g.shades != eval::EvaluatedPaint::kNone, g.growth), place, tint, fade, g.inverse);
     return;
   }
   const auto same = [&](const KeptPicture::Blurred& b) {
-    return b.sigma == g.sigma && b.light == g.interpolation && b.tinted == g.tinted && b.inverse == g.inverse;
+    return b.sigma == g.sigma && b.growth == g.growth && b.light == g.interpolation && b.tinted == g.tinted && b.inverse == g.inverse;
   };
   auto it = std::find_if(kept->blurred.begin(), kept->blurred.end(), same);
   if (it == kept->blurred.end()) {
     if (kept->blurred.size() >= KeptPicture::kBlurred) kept->blurred.erase(kept->blurred.begin());
     kept->blurred.push_back(
-        {g.sigma, g.interpolation, g.tinted, g.inverse, make_soft_picture(content, g.sigma, g.interpolation, g.tinted, g.inverse, g.shades != eval::EvaluatedPaint::kNone)});
+        {g.sigma, g.growth, g.interpolation, g.tinted, g.inverse, make_soft_picture(content, g.sigma, g.interpolation, g.tinted, g.inverse, g.shades != eval::EvaluatedPaint::kNone, g.growth)});
     it = kept->blurred.end() - 1;
   }
   paint_with(d, it->paint, place, tint, fade, g.inverse);
+}
+
+void Writer::filled(Draw2&& d, const EvaluatedNode& n, std::vector<Draw2>& out) const {
+  if (d.blend == S::BlendMode::Atop && d.picture && d.geometry.kind == GeometryRef::Kind::Whole) {
+    KeptPicture* const kept = kept_picture(*n.paints->fill);
+    std::optional<bool> once;
+    const auto resource = [&](const ir::Hash& h) { return o_.evaluator->resource(h).value_or(std::span<const std::uint8_t>{}); };
+    if (as_draws(d, resource, kept ? kept->apart : once, out)) return;
+  }
+  out.push_back(std::move(d));
 }
 
 void Writer::describe_view(Shown& s) const {
@@ -1658,6 +1668,7 @@ std::shared_ptr<const PictureContent> Writer::content_of(const eval::EvaluatedPa
   if (kept->content && kept->content->hash == made->hash && kept->content->loose == made->loose)
     return kept->content;  // a step ran and changed nothing
   kept->blurred.clear();
+  kept->apart.reset();
   kept->content = made;
   return made;
 }
@@ -1852,7 +1863,8 @@ void Writer::content_draws(std::uint32_t i, const Content& in, const Passed& fro
     d.fill_rule = stroke ? S::FillRule::NonZero : p.drawn(n).fill_rule;
     d.stroke = stroke;
     d.opacity = clip ? 1.0f : f32(clamp01(from.opacity));
-    out.push_back(std::move(d));
+    if (in.copies) out.push_back(std::move(d));  // whose places and widths are said by the shape
+    else filled(std::move(d), n, out);
   };
   if (fills) add(P::FillColor, clip ? 1.0f : f32(clamp01(fill_alpha)), std::nullopt);
   if (strokes) add(P::StrokeColor, f32(clamp01(stroke_alpha)), stroke_of(f32(width), p.drawn(n)));
@@ -2380,7 +2392,7 @@ void Writer::drawn_by(const R& r, std::int64_t time, std::vector<Draw2>& out, co
   };
   if (auto d = fills ? make(P::FillColor, fill) : std::nullopt) {
     d->fill_rule = prep(i).drawn(n).fill_rule;
-    out.push_back(std::move(*d));
+    filled(std::move(*d), n, out);
   }
   if (auto made = strokes ? make(P::StrokeColor, stroke) : std::nullopt) {
     Draw2& d = *made;

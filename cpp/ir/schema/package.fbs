@@ -190,6 +190,10 @@ enum PropertyId : ushort {
   Slack = 98,         // 1: of a Pin, metres that a point may be from its place before the pin pulls. Below 0 counts as 0. Base 0
   Heat = 99,          // 1: of a Vent, how much hotter than the air what comes out of it is, kelvin. Base 0
   Outward = 100,      // 1: of a Vent, metres a second at which it comes out on all sides, away from the skin. Base 0
+  BlurGrowth = 105,   // 3: a, gx and gy, and
+  BlurHorizon = 106,  // 2: hx and hy of a SoftPicture, which make its blur grow over the picture: at a place (x, y) of its source's
+                      // own space it is BlurSigma times (a + gx x + gy y) / (1 + hx x + hy y), none where that is below 0, and
+                      // where the lower part is not above 0 the picture is empty. A BlurSigma of 0, 0 has neither. Base 1, 0, 0 and 0, 0: one width all over
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -798,11 +802,16 @@ table RadialGradient {
 /// nearest node, multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a blend mode
 /// above the source does not act on it.
 ///
+/// With BlurGrowth and BlurHorizon every place gathers from as far as the blur is wide there: a shadow that is crisp where its
+/// caster stands and soft where it ends, on a wall (the first alone) or on a floor in perspective (both), a reflection, a title
+/// that comes into focus from one side.
+///
 /// On a Path2D without a source, as the fill, one that is not inverse is painted whole, as far as it reaches. Such a path
 /// has no box and takes no part in a layout.
 ///
 /// Refused: a source that holds the user, directly or through other pictures; one with 3D content or LatticeLines, or
-/// that is a clip; the interpolation OkLab; a Skew but a constant 0.
+/// that is a clip; the interpolation OkLab; a Skew but a constant 0; a blur that grows on a picture
+/// that shades a form (FormCaster.picture).
 table SoftPicture {
   source:uint = 4294967295 (id: 0);
   tinted:bool (id: 1);   // the user's own FillColor or StrokeColor, times the picture's alpha, in place of its colours; its
