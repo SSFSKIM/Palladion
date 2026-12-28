@@ -2003,6 +2003,14 @@ TEST(PlanMemo, TellsApartRegistriesByWhatTheirFragmentsRead) {
   ir::set_self_check(true);
   EXPECT_TRUE(memo.get(leveled(*of_c), pr, *of_c).plan);
   EXPECT_THROW((void)memo.get(leveled(*of_d), pr, *of_d), std::logic_error);
+  // Each registry's first ask is compared, by the built graph's order and by the shape alone, and a second ask of one is not.
+  const auto same = c.r.freeze();
+  const std::uint64_t before = memo.compared();
+  EXPECT_TRUE(memo.get(leveled(*same), pr, *same).plan);
+  EXPECT_TRUE(memo.get(leveled(*same), pr, *same).plan);
+  EXPECT_EQ(memo.compared(), before + 1);
+  EXPECT_TRUE(memo.get(canonical(leveled(*of_c)).shape, pr, *of_c).plan);
+  EXPECT_EQ(memo.compared(), before + 2);
   ir::set_self_check(was);
 }
 

@@ -313,22 +313,26 @@ class PlanMemo {
   std::size_t size() const;
   std::uint64_t hits() const { return hits_; }  // by the shape's hash
   std::uint64_t misses() const { return misses_; }
-  std::uint64_t checked() const { return checked_; }  // lowered again and compared
   std::uint64_t order_hits() const { return order_hits_; }  // by the order key, with no walk
+  std::uint64_t compared() const { return compared_; }      // lowered again under ir::self_check()
 
  private:
+  // Under ir::self_check(), of a plan that the memo held: lowered again where `registry` is another than asked last.
+  void compare(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry);
   mutable std::mutex m_;
-  std::map<PlanKey, std::shared_ptr<const Plan>> plans_;
+  struct Held {
+    std::shared_ptr<const Plan> plan;
+    const RegistrySnapshot* by = nullptr;  // that asked last, never read through: it may be gone
+  };
+  std::map<PlanKey, Held> plans_;
   struct Ordered {
     ShapedPlan plan;
-    const RegistrySnapshot* by = nullptr;  // that it was lowered under, never read through: it may be gone
     std::uint64_t asked = 0;  // when it was last, by asked_
   };
   std::map<PlanKey, Ordered> ordered_;  // PlanKey::shape holds the order key here
   const std::size_t most_;
   std::uint64_t asked_ = 0;
-  std::atomic<std::uint64_t> checked_ = 0;
-  std::uint64_t hits_ = 0, misses_ = 0, order_hits_ = 0;
+  std::uint64_t hits_ = 0, misses_ = 0, order_hits_ = 0, compared_ = 0;
 };
 
 }  // namespace palladion::graph
