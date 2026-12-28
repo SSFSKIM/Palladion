@@ -71,6 +71,9 @@ inline constexpr std::uint32_t kStatesPlace = 1u << 23;
 /// And there, of a Matter: its code looks at `at.depth`, so that whoever asks works it out; and it can say a way, so that light may get
 /// into it. Without the second it is opaque everywhere, unless the body states a way.
 inline constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27;
+/// Of an AlongRay: its code looks neither at `ray.near` nor at `ray.far`, so each part of a ray answers as the whole does and nothing tells where
+/// along it the light lies. Then another view's walk can't stand for one of its own (view3d's served_by_one).
+inline constexpr std::uint32_t kWithoutPlace = 1u << 26;
 /// Of either kind of a surface's and of a Matter: its code looks at the surface's own colour (MaterialPoint.base; of a Matter: it may leave
 /// its colour unsaid somewhere, which is then BaseColor). Without it BaseColor is only what indirect light goes by.
 inline constexpr std::uint32_t kUsesBase = 1u << 25;
