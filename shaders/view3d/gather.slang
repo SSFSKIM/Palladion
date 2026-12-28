@@ -178,8 +178,9 @@ void csJoinAsked(uint3 id : SV_DispatchThreadID) {
 // ---- for a view's pixels ------------------------------------------------------------------------------------------------------------
 // What each surface of a pixel has of the places about it, by its own normal and eye: two words, `matte` and `gloss` (packRadiance), of
 // the pixels' first surfaces by rows and then of the others by Surface::index. One that no place stands for, an edge's or a thin thing's,
-// sends rays of its own.
-static const uint kOwnRays = 16u;
+// takes those that nearly do; and where none does, kNotCome: it has the light that the build measured, which is a little wrong and smooth.
+// Rays of its own would be right in the mean, and a speck.
+static const float kNearly = .9;  // kArrivedApart of those: a wall never lends to one that stands square to it
 groupshared uint groupRest;
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -210,11 +211,11 @@ void csSeen(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             const float3 here = surfacePoint(camera(), int2(p), f);
             float3 matte = 0.0, gloss = 0.0;
             float sum = 0.0;
-            // Of the four cells about it, and where none of these stands for it of the ring about them.
-            for (int i = 0; i < 16; ++i) {
+            // Of the four cells about it; where none of these stands for it, of the ring about them; and then of all those that nearly do.
+            for (int i = 0; i < 32; ++i) {
                 static const int kTurn[16] = { 5, 6, 9, 10, 1, 2, 4, 7, 8, 11, 13, 14, 0, 3, 12, 15 };
-                if (i == 4 && sum > 1e-3) break;
-                const int2 q = low - 1 + int2(kTurn[i] % 4, kTurn[i] / 4);
+                if ((i == 4 && sum > 1e-3) || (i == 16 && sum > 1e-7)) break;
+                const int2 q = low - 1 + int2(kTurn[i % 16] % 4, kTurn[i % 16] / 4);
                 if (any(q < 0) || any(q >= int2(places()))) continue;
                 uint pixel;
                 const Arrived a = of.one(uint2(q), pixel);
@@ -222,14 +223,13 @@ void csSeen(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                 const int2 there = pixelIn(uint2(q), pixel);
                 const Surface other = surfaceAt(surfaces(), there, 0u);
                 const float2 part = saturate(1.0 - abs(middle - float2(q)));
-                const float by = max(part.x * part.y, 1e-3) * standsFor(a, surfacePoint(camera(), there, other) - here, f.normal, other.normal, kArrivedApart);
+                const float by = max(part.x * part.y, 1e-3) * standsFor(a, surfacePoint(camera(), there, other) - here, f.normal, other.normal, i < 16 ? kArrivedApart : kNearly);
                 if (by <= 0.0) continue;
                 sum += by, matte += by * matteAt(a, other.normal, s.normal), gloss += by * glossAt(a, other.normal, float4(lobe.way, lobe.sharp));
             }
-            if (sum <= 1e-4) {
-                const uint turn = spreadBits(p.x) | spreadBits(p.y) << 1;
-                const Arrived a = nearBy(askerOf(p, f), kOwnRays, turn * kOwnRays, seedOf(g.frame->set, 0xbb67u));
-                matte = matteAt(a, f.normal, s.normal), gloss = glossAt(a, f.normal, float4(lobe.way, lobe.sharp)), sum = 1.0;
+            if (sum <= 1e-7) {
+                to[into] = kNotCome;
+                continue;
             }
             to[into] = uint2(packRadiance(matte / sum), packRadiance(gloss / sum));
         }
