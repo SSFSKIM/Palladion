@@ -18,6 +18,7 @@
 #include <system_error>
 #include <thread>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -323,6 +324,7 @@ std::shared_ptr<Pipelines> Pipelines::collect(const RegistrySnapshot& registry, 
   auto out = std::make_shared<Pipelines>();
   out->device_ = &device;
   std::vector<std::shared_ptr<Slot>> all;  // each once
+  std::unordered_set<const Slot*> among;   // them
   // What `base` made is shared only for the same registered item: an implementation or fused form is immutable once
   // registered and shared by pointer between every snapshot made from the builder that registered it, so the item is
   // the executable's identity (its modules, entries, render state and pipeline order included). A set holds its items,
@@ -349,7 +351,7 @@ std::shared_ptr<Pipelines> Pipelines::collect(const RegistrySnapshot& registry, 
           todo.push_back(slot);
         }
       }
-      if (std::ranges::find(all, slot) == all.end()) all.push_back(slot);
+      if (among.insert(slot.get()).second) all.push_back(slot);
       gpu::Pipeline* const made = slot->pipeline();
       entry.early.push_back(made ? made : slot.get());
       entry.slots.push_back(std::move(slot));
