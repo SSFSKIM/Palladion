@@ -185,7 +185,7 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     for (const FrameData::Entry& e : g->entries) {
       s.error = refusal(im, fd, e, std::max<std::uint32_t>(1, ctx.settings.shutter_steps));
       if (!s.error.empty()) return s;
-      if (e.step) continue;  // counted with its first
+      if (im.patches && e.step) continue;  // counted with its first
       work.push_back({e.layout, im.evaluator == Evaluator::Tape ? e.surface->tape_operations : e.surface->operations, e.side});
     }
     const std::uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
