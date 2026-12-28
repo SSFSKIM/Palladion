@@ -148,7 +148,7 @@ class ParametricSurface(SurfaceHandle):
 
     `color=` gives it one colour, or an `ImagePaint` over its domain, as `roughness=`, `metalness=`, `specular=`, `normal=` and
     `occlusion=` take one. `translucent=` and `translucent_color=` say how much light goes through it, and in what colour, as
-    a solid's do: a curtain, a sail, a leaf. `color_by=` names the number a point is coloured by: "height" (its
+    a solid's do, and `translucent_spread=` how widely it scatters that: a curtain, a sail, a leaf. `color_by=` names the number a point is coloured by: "height" (its
     own z), "x" or "y", before the surface is moved, turned or stretched; or it is a function of u and v, which gives that number.
     `palette=` is a name of `palladion.theme.palettes.PALETTES`, a list of colours spread evenly, or a
     list of (colour, value) pairs. `color_range=(low, high)` is what its ends mean; not given, the build

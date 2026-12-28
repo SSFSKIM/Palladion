@@ -146,7 +146,8 @@ class Solid(_Closed):
     `translucent`, from 0 to 1, a number or an image, is for a thin sheet, of paper, cloth or a leaf: how much of the light
     that falls on it goes on through it and lights its other side, in `translucent_color`, the solid's own colour unless one
     is given. Of a solid it is the wall that is thin, and a lamp inside lights it from behind, a paper lantern:
-    `P.Sphere(translucent=.6)` with a `Light(kind="ball")` in it. It is as opaque as before and throws its shadow;
+    `P.Sphere(translucent=.6)` with a `Light(kind="ball")` in it. `translucent_spread` is how widely the sheet scatters that light: evenly
+    to all sides unless stated, or straight on, "stained glass" or 0, or any number between. Without it it is as opaque as before and throws its shadow;
     `opacity` is what lets things be seen through it. `material` is a `ShaderMaterial` in place of them all, and so is `clear`: `clear="glass"`, "water", "ice" or "ruby", or a `P.Clear`, makes it
     a clear solid that bends what is seen through it. Where such solids lie in one another the smaller one rules: water in a
     glass is a body that reaches a hair into the glass, and `clear="air"` is a bubble. A matte thing in water is a little

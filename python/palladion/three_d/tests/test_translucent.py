@@ -81,6 +81,42 @@ def test_both_are_animated_and_written():
         lamp.animate.set(translucent=picture())
 
 
+def test_how_widely_it_scatters_is_a_number_or_a_name():
+    glass = P.Box(translucent=1, translucent_spread="stained glass")
+    assert glass.translucent_spread == "stained glass" and (glass.node.translucent_straight, glass.node.translucent_roughness) == (1, 0)
+    ways = []
+    for v in (0, .25, .5, .75, 1):
+        glass.translucent_spread = v
+        ways.append((glass.node.translucent_straight, glass.node.translucent_roughness))
+    assert ways[0] == (1, 0) and ways[-1] == (0, .8) and all(a[0] > b[0] and a[1] < b[1] for a, b in zip(ways, ways[1:]))
+    copy = glass.copy()
+    assert copy.translucent_spread == 1
+    glass.set(translucent_spread=None)
+    assert glass.translucent_spread is None and "translucent_straight" not in glass.node.stated_properties()
+    points, faces = [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)]
+    for it in (P.Mesh(points, faces, translucent=.5, translucent_spread="leaf"), P.ParametricSurface(lambda u, v: (u, v, 0), translucent=.5, translucent_spread="leaf"),
+               P.Mesh.from_samples(24, np.zeros((2, 3, 3)) + points, faces, translucent=.5, translucent_spread="leaf")):
+        assert it.translucent_spread == "leaf" and 0 < it.node.translucent_straight < .5
+    for wrong, says in ((1.5, "from 0, straight on"), ("wax paper", "tracing paper"), (picture(), "one number holds")):
+        with pytest.raises(DiagnosticError, match=says):
+            P.Sphere(translucent=.5, translucent_spread=wrong)
+    with pytest.raises(DiagnosticError, match="without translucent="):
+        P.Sphere(translucent_spread=.5)
+    ball = P.Sphere(translucent=.5, translucent_spread=.5)
+    ball.material = P.PaintedMaterial("#c79db4")
+    assert ball.translucent_spread is None and "translucent_straight" not in ball.node.stated_properties()
+
+
+def test_how_widely_it_scatters_is_animated():
+    pane = P.Box(translucent=1, translucent_spread=0)
+    scene = P.Scene()
+    scene.add(pane)
+    scene.play(pane.animate.set(translucent_spread="frosted glass"))
+    whole = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir).Composition()
+    assert {whole.Tracks(i).Property() for i in range(whole.TracksLength())} == {fb.PropertyId.TranslucentRoughness}
+    assert pane.translucent_spread == "frosted glass"
+
+
 def test_a_files_thin_material_comes_with_it(tmp_path, monkeypatch):
     monkeypatch.setattr("palladion.files.beside", lambda site: tmp_path / "scene.py")
     monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
