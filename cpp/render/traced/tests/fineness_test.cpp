@@ -14,6 +14,7 @@ namespace palladion::render::traced {
 namespace {
 
 using namespace eval::test;
+using eval::E;
 S::ValueUnion said(std::vector<std::uint32_t> of) { return eval::test::expr(std::move(of)); }  // render::expr is a namespace
 using P = schema::PropertyId;
 using U = std::uint32_t;

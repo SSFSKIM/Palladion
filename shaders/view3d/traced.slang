@@ -64,7 +64,7 @@ struct TracedFrame {
     uint has;              // 1: `casters`, 2: `veils`, 4: something is shown as written, for which the sum has a place
     uint reach;            // which lamps light what, and what is in their way (light/reach.slang); 0: every one all
     uint casting;          // for `casters`, by the first draw of a structure where the others of it are, both counted from here
-    uint steps;            // how many of `moment` there are, each for as many samples: it is on that that no place has some of them alone, so every node has all
+    uint steps;            // how many of `moment` there are, each for as many samples; all of them, so that no place ends on some of them alone
     float cell;            // how wide the cells are that paths learn by, in pixels at their distance
     uint still;            // how many meshes have one shape for all moments
     uint says;             // for each draw how much of its glow lights others, with the sign set where it keeps no light out; 0: all of all, and each does
