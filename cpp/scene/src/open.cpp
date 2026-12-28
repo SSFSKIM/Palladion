@@ -877,6 +877,21 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
         place = std::int32_t(o.layer_owned.size()), o.layer_owned.push_back(e.order[s].node);
     detail::check_place(o.layer_place, o.layer_owned.size());
   }
+  if (!o.lights.empty() || e.sent) {
+    std::vector<char> shines(count, 0);
+    for (std::size_t k = 0; e.sent && k < e.sent->lights.size(); ++k)
+      if (e.sent->lights[k].of == eval::SentLight::Of::Shine) shines[e.sent->lights[k].node] = 1;
+    using Kind = detail::EvalStep::Kind;
+    o.light_steps = o.varies->waited_for([&](const detail::EvalStep& s) {
+      if (e.nodes[s.node].kind == schema::NodeKind::Light) return s.kind == Kind::Property || s.kind == Kind::Transform || s.kind == Kind::Paint;
+      return shines[s.node] && (s.kind == Kind::Paint || (s.kind == Kind::Property && s.property == schema::PropertyId::Emission));
+    });
+    o.light_place.assign(count, -1);
+    for (const std::uint32_t s : o.light_steps)
+      if (std::int32_t& place = o.light_place[e.order[s].node]; place < 0)
+        place = std::int32_t(o.light_owned.size()), o.light_owned.push_back(e.order[s].node);
+    detail::check_place(o.light_place, o.light_owned.size());
+  }
   o.resident.in_frame.clear();  // the scene maps' framed products: published empty (D6)
   o.resident_set = o.empty_generation();
   o.stages.records_ms = ms_since(t);

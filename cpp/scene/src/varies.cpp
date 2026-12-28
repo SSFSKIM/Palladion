@@ -604,11 +604,15 @@ std::vector<std::uint32_t> Varies::led_by(std::uint32_t node) const {
 }
 
 std::vector<std::uint32_t> Varies::placing(std::uint32_t node) const {
+  return waited_for([node](const EvalStep& s) { return s.node == node && (s.kind == Kind::Transform || s.kind == Kind::Property); });
+}
+
+std::vector<std::uint32_t> Varies::waited_for(const std::function<bool(const EvalStep&)>& asked) const {
   const auto after = waits();
   std::vector<char> seen(e_.order.size(), 0);
   std::vector<std::uint32_t> stack, out;
   for (std::uint32_t s : ever_)
-    if (e_.order[s].node == node && (e_.order[s].kind == Kind::Transform || e_.order[s].kind == Kind::Property)) stack.push_back(s);
+    if (asked(e_.order[s])) stack.push_back(s);
   while (!stack.empty()) {
     const std::uint32_t s = stack.back();
     stack.pop_back();

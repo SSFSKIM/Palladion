@@ -29,6 +29,7 @@
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/frame_program.h"
+#include "palladion/scene/moments.h"
 #include "around.h"
 #include "compare.h"
 #include "layers.h"
@@ -486,6 +487,30 @@ class LayersKept final : public eval::LayerScenes {
   std::vector<std::uint32_t> run_;
 };
 
+/// The scene that a worker reads the lights alone from (OpenedScene::Impl::light_steps).
+class LightsKept {
+ public:
+  explicit LightsKept(const OpenedScene::Impl& o) : o_(o) {
+    o_.e->shell_of(o_.resident, own_);
+    own_.waited = false;
+    for (const std::uint32_t i : o_.light_owned) own_.nodes.push_back(o_.resident.nodes[i]);
+    view_ = std::make_unique<Scene>(own_, std::span<const eval::EvaluatedNode>(o_.resident.nodes), std::span<const std::int32_t>(o_.light_place));
+  }
+  const Scene& at(std::int64_t t) {
+    o_.e->stand_at(own_, t);
+    std::ranges::fill(own_.has_read, 0);
+    own_.in_frame.clear();
+    for (const std::uint32_t step : o_.light_steps) o_.e->run_step(*view_, step, t, {});
+    return *view_;
+  }
+  void release() { own_.views.reset(); }
+
+ private:
+  const OpenedScene::Impl& o_;
+  EvaluatedScene own_;
+  std::unique_ptr<Scene> view_;
+};
+
 }  // namespace
 
 struct Worker::State {
@@ -507,6 +532,7 @@ struct Worker::State {
   const OpenedScene::Impl& o;
   detail::Varies::Scratch scratch;
   LayersKept layers_kept{o, scratch};
+  std::optional<LightsKept> lights_kept;
   // The one scene (D6, M3d): its own nodes (OpenedScene::Impl::owned), reads and time, and its view
   // over the resident scene's nodes; what its advances changed; and per shutter step the records
   // kept (made at first need, by index).
@@ -1135,6 +1161,42 @@ bool Worker::shading_varies(std::int64_t frame, const eval::Shutter& shutter) {
   std::vector<std::uint32_t> changed;
   o.varies->steps(o.e->grid.frame_start(frame), eval::last_instant(*o.e, frame, shutter), s_->scratch, changed);
   return std::ranges::any_of(o.shading_steps, [&](std::uint32_t step) { return std::ranges::binary_search(changed, step); });
+}
+
+std::shared_ptr<const FrameDescription> Worker::lights(const FrameDescription& of, std::int64_t frame, const eval::Shutter& shutter) {
+  State& s = *s_;
+  const OpenedScene::Impl& o = s.o;
+  const eval::SceneEvaluator& ev = *o.evaluator;
+  if (!of.scene3 || !shutter.fault().empty() || !ev.grid().frame_in_range(frame)) return nullptr;
+  auto out = std::make_shared<FrameDescription>();
+  auto scene = std::make_shared<Scene3>();
+  scene->runs = of.scene3->runs;  // whether light falls on any
+  if (detail::shows_light(*of.scene3)) {
+    if (!s.lights_kept) s.lights_kept.emplace(o);
+    eval::LightSteps steps(*o.e, o.lights, s.all_light);
+    const auto add = [&](const Scene& at, const auto& to) {
+      to([&](std::uint32_t i) -> const eval::EvaluatedNode& { return at.node(i); },
+         [&](std::uint32_t i) -> const eval::Mat4& { return detail::world(detail::NodeRef{at.node(i), i}, detail::Reader::W9); });
+    };
+    add(s.lights_kept->at(ev.grid().frame_start(frame)), [&](const auto& node, const auto&) { steps.open(node); });
+    const std::array<double, 3> origin{of.scene3->origin[0], of.scene3->origin[1], of.scene3->origin[2]};
+    for (const std::int64_t t : ev.step_times(frame, shutter))
+      add(s.lights_kept->at(t), [&](const auto& node, const auto& world) { steps.add(t, origin, node, world); });
+    s.lights_kept->release();
+    eval::FrameLight light = steps.done();
+    for (eval::FrameLight::Lamp& l : light.lamps) scene->lamps.push_back(detail::lamp_of(o, std::move(l)));
+    scene->sky = std::move(light.sky), scene->fill = std::move(light.fill), scene->sent = std::move(light.sent);
+    if (o.e->sky_picture >= 0 && !light.picture.dark()) scene->picture.emplace(SkyPicture{{}, true, {}, std::move(light.picture)});
+  }
+  if (!s.bare && lit_around(o, *scene)) out->around = std::make_shared<Around>();
+  out->scene3 = std::move(scene);
+  if (ir::self_check() && light_steps(*of.scene3).value_or(3) <= 2)
+    if (const auto whole = s.oracle(frame, shutter, false)) {
+      const bool same = same_lights(of, *whole);
+      if (same != same_lights(of, *out) || (same && with_still_light(of, *whole)->digest != with_still_light(of, *out)->digest))
+        defect(frame, shutter.steps, "its lights, worked out alone, differ from the full evaluation's");
+    }
+  return out;
 }
 
 std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, const eval::Shutter& shutter,

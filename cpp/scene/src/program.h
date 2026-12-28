@@ -251,6 +251,9 @@ class Varies {
   /// The steps that can vary and that a node's transform and its own properties wait for, theirs among them, ascending:
   /// run again at an instant in any scene, they place the node there.
   std::vector<std::uint32_t> placing(std::uint32_t node) const;
+  /// The steps that can vary of those asked for, and all that these wait for, ascending: run again at an instant in any scene, they
+  /// give what they give there.
+  std::vector<std::uint32_t> waited_for(const std::function<bool(const eval::EvalStep&)>& asked) const;
   /// The steps of `node` that can vary, and those that wait for them, one through another, ascending.
   std::vector<std::uint32_t> led_by(std::uint32_t node) const;
 
@@ -811,6 +814,11 @@ struct OpenedScene::Impl {
   /// The same two of the scenes that a worker reads a frame's layers from (Varies::layer_steps).
   std::vector<std::int32_t> layer_place;
   std::vector<std::uint32_t> layer_owned;
+  /// And of the scene that it reads the lights alone from (Worker::lights), with the steps that say how they shine, and how the
+  /// things do whose light is sent on.
+  std::vector<std::uint32_t> light_steps;
+  std::vector<std::int32_t> light_place;
+  std::vector<std::uint32_t> light_owned;
 
   /// Per node: its place among the Screen 2D nodes that can vary, whose records a worker keeps
   /// between frames (D17), or -1.

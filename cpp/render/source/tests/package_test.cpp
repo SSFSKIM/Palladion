@@ -41,6 +41,7 @@
 #include "palladion/render/view3d/meter.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
+#include "palladion/scene/moments.h"
 #include "scene_build.h"
 
 namespace palladion::render::source::test {
@@ -1317,6 +1318,47 @@ TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
       // The mean over the shutter, which is what the lamp gives in its middle, a quarter of a frame after its opening.
       if (!small && flickers) EXPECT_NEAR(d->scene3->lamps[0].value.at(0).strength, 325, 1e-2);
     }
+}
+
+// The lights at every step, worked out without the things that they shine on: a lamp that something carries and that changes, one that
+// flashes between the two moments, a sky that dims and a fill. What a frame keeps of them is what the whole description at every step gives.
+TEST_F(PackageTest, TheLightsAloneAreThoseOfTheWholeFrame) {
+  using schema::LightKind;
+  using schema::PropertyId;
+  using eval::test::constant;
+  for (const bool flash : {false, true}) {
+    eval::test::Package p;
+    p.t().root = p.frames(10);
+    p.camera();
+    const auto u = p.b.param(0), v = p.b.param(1), late = p.b.time() * 60;
+    p.surface(0, u, v, u * v * p.b.time(), 24);
+    const auto held = p.group(0);
+    p.tween(held, PropertyId::Translation, p.t().root, constant({0, 0, 0}), constant({3, 1, 2}));
+    const auto carried = p.light(held, LightKind::Ball);
+    p.tween(carried, PropertyId::Power, p.t().root, constant({0}), constant({1000}));
+    p.tween(carried, PropertyId::LightColor, p.t().root, constant({1, .5, .2}), constant({.1, .9, 1}));
+    const auto sun = p.light(0, LightKind::Directional);
+    p.base(sun, PropertyId::Illuminance, flash ? eval::test::expr({(1000 * eval::max(p.b.constant(0), 1 - eval::abs(late - 3.25) * 10)).id}) : constant({100}));
+    p.tween(p.light(0, LightKind::Sky), PropertyId::Illuminance, p.t().root, constant({500}), constant({0}));
+    p.base(p.light(0, LightKind::Fill), PropertyId::Illuminance, constant({3}));
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    scene::Worker worker(scene);
+    for (const std::int64_t frame : {3, 7, 3}) {
+      const auto two = worker.describe(frame, {2, 180}, diag);
+      ASSERT_TRUE(two) << eval::test::messages(diag);
+      const auto alone = worker.lights(*two, frame, {8, 180});
+      const auto every = scene::Worker(scene).describe(frame, {8, 180}, diag);
+      ASSERT_TRUE(alone && every) << eval::test::messages(diag);
+      EXPECT_GE(scene::light_steps(*alone->scene3).value_or(0), 8u);
+      ASSERT_EQ(scene::same_lights(*two, *alone), scene::same_lights(*two, *every)) << frame;
+      EXPECT_EQ(scene::same_lights(*two, *alone), !(flash && frame == 3)) << frame;
+      if (scene::same_lights(*two, *alone)) EXPECT_EQ(scene::with_still_light(*two, *alone)->digest, scene::with_still_light(*two, *every)->digest) << frame;
+    }
+  }
 }
 
 // Light that shines between the two moments alone is in neither of their descriptions, nor what stands in its way: a frame that has
