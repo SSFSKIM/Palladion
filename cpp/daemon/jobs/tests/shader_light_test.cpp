@@ -239,7 +239,8 @@ struct Room {
   ev::KeptSentLight* kept = nullptr;
 };
 
-/// What of a light, red, green and blue, comes back to the floor where `there` says so: the nearer places' most (sent_weight).
+/// What of a light, red, green and blue, comes back to the floor where `there` says so: the nearer places' most (sent_weight). Of Glow also what comes
+/// straight, which has columns of its own where a frame's own rays may find it.
 V3 back(const Light& light, Light::Of of, const std::function<bool(V3)>& there = [](V3) { return true; }, std::size_t moment = 0) {
   V3 out{};
   int many = 0;
@@ -255,7 +256,7 @@ V3 back(const Light& light, Light::Of of, const std::function<bool(V3)>& there =
         const double w = p * std::pow(std::max(1 - square * p, 0.), 3);
         all += w;
         for (std::size_t l = 0; l < light.lights.size(); ++l)
-          for (std::size_t c = 0; c < 3 && light.lights[l].of == of; ++c) sum[c] += w * double(light.at(moment, l, k)[c][0] + light.at(moment, l, k)[c][3]);
+          for (std::size_t c = 0; c < 3 && (light.lights[l].of == of || (of == Light::Of::Glow && light.lights[l].of == Light::Of::GlowStraight)); ++c) sum[c] += w * double(light.at(moment, l, k)[c][0] + light.at(moment, l, k)[c][3]);
       }
       for (std::size_t c = 0; c < 3; ++c) out[c] += sum[c] / all;
     }

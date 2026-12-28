@@ -384,7 +384,7 @@ TEST(Lights, WhatComesStraightOfAGlowIsApartFromWhatIsSentOn) {
     s.base(panel, P::Emission, constant({1, 1, 1}));
     const auto time = s.frames(4);
     s.t().root = time;
-    if (changes) s.tween(panel, P::Emission, time, constant({1, 1, 1}), constant({1, 1, 1}));
+    if (changes) s.tween(panel, P::Emission, time, constant({1, 1, 1}), constant({2, 2, 2}));
     ir::Diagnostics said;
     const auto b = ir::build_package(s.wire(), said);
     ASSERT_TRUE(b) << messages(said);
@@ -1408,11 +1408,16 @@ TEST(SentLight, EachCopyShinesOnByItsOwnRow) {
     ASSERT_TRUE(own && rows);
     ASSERT_EQ(rows->lights.size(), own->lights.size());
     ASSERT_EQ(rows->places.size(), 1u);
-    const auto glow = std::size_t(std::ranges::find(own->lights, SentLight::Of::Glow, &SentLight::Light::of) - own->lights.begin());
+    const auto glow = [](const SentLight& of, std::size_t c) {  // with what comes straight, which is apart
+      double sum = 0;
+      for (std::size_t l = 0; l < of.lights.size(); ++l)
+        if (of.lights[l].of == SentLight::Of::Glow || of.lights[l].of == SentLight::Of::GlowStraight) sum += of.numbers.at(l)[c][0];
+      return sum;
+    };
     double most = 0;
-    for (const auto& c : own->numbers.at(glow)) most = std::max(most, double(c[0]));
+    for (std::size_t c = 0; c < 3; ++c) most = std::max(most, glow(*own, c));
     ASSERT_GT(most, 0);
-    for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(rows->numbers.at(glow)[c][0], own->numbers.at(glow)[c][0], .02 * most) << c;
+    for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(glow(*rows, c), glow(*own, c), .02 * most) << c;
   }
 }
 
