@@ -20,7 +20,7 @@ A shot is built so that `--light all`, the engine's own path tracer, takes the s
 | Fault or gap | Where it was seen | Owner | Stands |
 |---|---|---|---|
 | Her arm jumps on its way to the ear, by some 350 pixels between two neighbouring eighths of one exposure | hands, 4.08 s, on `pc/keeps-clear`; not on `pc/gives` | PC-characters-3d | mended on `pc/on-55` a9ba5b62e2 (#1206): the side an elbow goes to was worked out for a straight arm, which has none. Measured 192 times a second, no act of four scenes jumps now |
-| Blur spreads such a jump into a sweep that never happened, cut off in steps of 16 pixels | the same frame | incremental-animation | being mended: the smear is to follow only what the poses pass through. `c12/sleeve-tiles` takes only the steps away and isn't used; for a final film now `--shutter-steps 8`, at 3 to 8 times the time |
+| Blur spreads such a jump into a sweep that never happened, cut off in steps of 16 pixels | the same frame | incremental-animation | mended on `c12/for-55` 4154457fde, for the 55th: the wash over the shelf is gone (14.51 there, 14.53 in 64 moments drawn one by one, 55.3 before) |
 | Pupils, the look that throws the head round, the way to the ear over the eye, elbows before the face | hands | PC-characters-3d | mended on `pc/lies-on` 431c02402b; the film on it is in the line |
 | Seams at the neck and wrists, ragged ends of sleeves and hair | hands, linen | people by words | a second make with one closed skin |
 | The camera's finish oversaturates warm skin by lamp light | hands | `C4` | the owner chose .35 for the finish's `contrast_color`; when a head has it, `finish` goes on again in such shots |
