@@ -167,8 +167,10 @@ def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]], wings: M
         rows = {n: row(bones, n) for n in ("spine", "neck", "tail", *(f"{s} {k} leg" for s in _SIDES for k in ("front", "hind")))}
         if skin and all(len(rows[f"{s} {k} leg"]) > 2 for s in _SIDES for k in ("front", "hind")):
             its = resting.Body(bones, skin, spots.get("ground", (0, 0, 0))[2], rows, spots.get("tail's end"))
-            if not its.sprawls:
-                own.pop("sits")
+            own.pop("sits")
+            if its.sprawls:
+                out["never"] = {"sits": resting.SPRAWLS_NOT}
+            else:
                 own |= resting.words(its, hooves)
                 if its.over and "mouth" in spots:
                     own["eats"], food = resting.eats(its, hooves, spots["mouth"], end)

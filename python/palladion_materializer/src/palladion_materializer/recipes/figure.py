@@ -212,6 +212,8 @@ def _tidied(its: bones.Named, pieces: list[Piece], body: str) -> int:
         soft = 0.5 * bones.thickness(its, points)
     weights, lost = bones.tidy(its.weights[first], its.parents, points[first], one[faces], soft=soft)
     its.weights = weights[one]
+    if body == "four-legged":
+        bones.toed(its, points)
     return lost
 
 

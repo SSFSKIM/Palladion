@@ -601,6 +601,19 @@ class Plan:
 
 
     # -- the way there --
+    def clear(self, trunk, k: int, foot: Foot, least: float) -> Foot:
+        """A foot on its way ahead that is as far from where its leg hangs as that is when folded as tight as flesh lets it, or as at the end of its way,
+        ``least``: a breast that comes down before it is out drives it on."""
+        longs = self.b.legs[k].longs
+        if len(longs) != 2:
+            return foot
+        a, b = longs
+        near, hang = min(math.sqrt(a * a + b * b - 2 * a * b * math.cos(math.radians(36))), .97 * least), self.hung(trunk, k)
+        x, y, z = _sub(foot.to, hang)
+        if x * x + y * y + z * z >= near * near:
+            return foot
+        return foot._replace(to=(foot.to[0], hang[1] - math.sqrt(max(near * near - x * x - z * z, 0.0)), foot.to[2]))
+
     def pivot(self, k: int) -> Vec:
         """What of a foot stays where it is as that is raised behind: where its toes begin, or the foremost of it that is on the ground."""
         if (toe := self.b.legs[k].toe) in self.b.bones and not self.hooves:
@@ -751,7 +764,7 @@ def _paws(plan: Plan, lies: bool):
             room = min(math.sqrt(max((.985 * leg.long) ** 2 - (plan.hung(trunk, k)[1] - leg.rest[-1][1]) ** 2, 0.0)) + leg.rest[-1][2] - plan.hung(trunk, k)[2] for k, leg in enumerate(b.front))
             end = (end[0], end[1] + min(room, 0.0), end[2] + back, *end[3:])
         feet = plan.down(plan.trunk(*end), legs(plan.trunk(*end)))
-    moments = []
+    moments, last = [], plan.trunk(*end)
     for i in range(1, STEPS + 1):
         t = i / STEPS
         if lies:
@@ -766,7 +779,8 @@ def _paws(plan: Plan, lies: bool):
         for k, to in enumerate(feet):
             goes = _eased(t, *steps[k])
             if k < 2:
-                legs.append(plan.between(k, to, goes, goes, goes if lies else before, .10 * high if lies else 0.0))
+                foot = plan.between(k, to, goes, goes, goes if lies else before, .10 * high if lies else 0.0)
+                legs.append(plan.clear(plan.trunk(*now), k, foot, _long(_sub(to.to, plan.hung(last, k)))) if goes else foot)
             else:
                 legs.append(plan.between(k, to, goes, behind, behind, .05 * high))
         moments.append((now, legs))
@@ -827,6 +841,9 @@ def _eats(plan: Plan, mouth: Vec, by: str):
         if helps and lowest(it[2], plan.trunk_skin) < .015 * b.high:  # its breast is on the ground
             break
         helps += .05
+    while 1 <= helps < 1.4 and lowest((it := made(helps, most))[2], snout) > 0 and lowest(it[2], plan.trunk_skin) > .1 * b.high:
+        # Half of its neck may be in its chest, as a generated skeleton has it: what bones it has there bend more, and it goes deeper on its forelegs.
+        helps, most = helps + .05, min(most + .1, 1.6)
     lo, hi = 0.0, most
     for _ in range(24):
         mid = (lo + hi) / 2
@@ -885,6 +902,8 @@ def lines(b: Body, course) -> list[str]:
 
 #: What one on hooves answers to the word that it hasn't.
 SITS_NOT = 'one on hooves doesn\'t sit on its haunches: it lies down, {"lies": 1}, or stands'
+#: And one whose legs go out to its sides.
+SPRAWLS_NOT = 'one whose legs go out to its sides doesn\'t sit: it is all but down as it stands; it lies down, {"lies": 1}'
 
 
 def words(b: Body, on_hooves: bool) -> dict[str, list[str]]:

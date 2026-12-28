@@ -22,7 +22,7 @@ from palladion.rig.spring import Spring
 from . import arms, draft, files, going, laid, leaning, limbs, riding, sheet, standing, walking
 from . import turns as T
 from .card import Card, add
-from .tape import np
+from .tape import np, plainly
 from .words import BODY, CURLS, HANDS, HANGING, RAISED, SIDED, WHOLE, Follows, Goal, SolidControls, face_of, look_anew
 
 _D = math.pi / 180
@@ -1520,9 +1520,10 @@ class Figure:
             stands = stands * (1.0 - v)
         word = np.clip(full(said("eats")), 0.0, 1.0)
         much = word * stands
-        food = self.own_places["food"](self._at_rest)[0]
+        with plainly():  # what it is at rest is kept, and worked out as it is asked for
+            food, parts = self.own_places["food"](self._at_rest)[0], {part: self.own_places[part](self._at_rest)[0] for _, part, _ in goals}
         for g, part, v in goals:
-            mouth, S = self.own_places[part](self._at_rest)[0], self.rig({}, n)
+            mouth, S = parts[part], self.rig({}, n)
             at = self.where(g, S, values) + np.stack([full(values.get(("head", ("by", g, i)), 0.0)) for i in range(3)], 1)
             low = np.clip((mouth[2] - at[:, 2]) / max(mouth[2] - food[2], 1e-6), 0.0, 1.0)
             off = np.sqrt(((at - food) ** 2 * np.array([1.0, 1.0, 0.0])).sum(-1) + 1e-12) / max(float(np.linalg.norm(mouth - food)), 1e-6)

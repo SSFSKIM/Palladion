@@ -12,6 +12,8 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.figures import walking as W
+from palladion.figures.figure import WITHIN
+from palladion.figures.limbs import Chain, Limb
 from palladion.figures.tests.test_stage import spots
 from palladion.rig import walk as G
 from palladion.rig.paces import PACES
@@ -311,6 +313,19 @@ def test_a_large_one_takes_longer_to_lie_down(scene):  # noqa: F811
     assert 5 - halfway[1] > 1.5 * (5 - halfway[0])
 
 
+def test_a_leg_folded_as_tight_as_it_goes_keeps_to_its_place():
+    """A foot nearer to its shoulder than its two bones let it is as near as they do, and not flung out."""
+    limb = Limb("paw", ("a", "b", "c"))
+    at = lambda *p: {"rest": [[1, 0, 0, p[0]], [0, 1, 0, p[1]], [0, 0, 1, p[2]], [0, 0, 0, 1]]}  # noqa: E731
+    chain = Chain(limb, {"a": at(0, 0, .18), "b": at(0, .02, .1), "c": at(0, 0, 0)})
+    eye, a = np.eye(3)[None], np.array([[0, 0, .18]])
+    folds = [np.array([2.48]), np.array([-.49])]
+    for far in (.05, .022, .012):
+        turns = chain.bent(a, a - [[0, 0, far]], eye, np.zeros((1, 3)), folds, np.ones(1))
+        end = a[0] + sum(R[0] @ v for R, v in zip(turns, ([0, .02, -.08], [0, -.02, -.1])))
+        assert np.linalg.norm(end - a[0]) == pytest.approx(max(far, chain.near), abs=2e-3)
+
+
 def test_its_words_that_go_by_steps_are_the_same_in_the_package(scene, pld_ir, tmp_path):  # noqa: F811
     act = {.2: {"lies": 1}, .5: {"lies": 0, "eats": 1}, .8: {"eats": 0, "head": {"at": "food", "with": "mouth"}}}
     beast = P.Figure(asked(scene, "four-legged", hooves=True), alive=0, loose=False)
@@ -320,7 +335,7 @@ def test_its_words_that_go_by_steps_are_the_same_in_the_package(scene, pld_ir, t
         beast[n]
     scene.play(play := P.Act(beast, act))
     rows = values(scene, tmp_path, pld_ir)
-    S = beast.act(act, alive=0).state(np.arange(len(rows)) / round(play.seconds * scene.fps) * play.seconds)
+    S = beast.act(act, alive=0, within=WITHIN).state(np.arange(len(rows)) / round(play.seconds * float(scene.core.frame_rate)) * play.seconds)
     for name in parts:
         bone, M = beast._goes_with(name)
         assert np.allclose(spots(rows, beast, name), (S.matrix(bone) @ M)[:, :3, 3], atol=2e-5), name

@@ -194,14 +194,15 @@ class Chain:
         back = self.frame.T
         if self.segments == 1:
             return [np.stack([d, up, h], -1) @ back]
-        s = self.folded(np.clip(far, self.near * 1.0001 + 1e-6, self.long * (1 - 1e-7)))
+        within = np.clip(far, self.near * 1.0001 + 1e-6, self.long * (1 - 1e-7))
+        s = self.folded(within)
         L, a = self.longs, self.angles
         if folds is not None:
             x, y = sum(l * np.cos(b) for l, b in zip(L, folds)), sum(l * np.sin(b) for l, b in zip(L, folds))
             off = np.clip((np.abs(np.sqrt(x * x + y * y + 1e-12) - far) / self.long - .08) * 4, 0.0, 1.0)
             much = much * (1.0 - off * off * (3 - 2 * off))
             a = [b * s * (1.0 - much) + f * much for b, f in zip(a, folds)]
-            s = self.fitted(a, np.minimum(far, self.long * (1 - 1e-7)))
+            s = self.fitted(a, within if self.segments == 2 else np.minimum(far, self.long * (1 - 1e-7)))  # of two, none comes nearer; more may be folded nearer than as built
         x, y = sum(l * np.cos(b * s) for l, b in zip(L, a)), sum(l * np.sin(b * s) for l, b in zip(L, a))
         aside, out = np.arctan2(y, x), []
         for i in range(self.segments):

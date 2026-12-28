@@ -116,6 +116,23 @@ def test_one_whose_legs_go_out_to_its_sides_sinks_between_them():
             b.bones[n] = up, (p[0] + math.copysign(1.4 * max(.55 - p[2], 0), p[0]), p[1], p[2])
     card = bodies.card(FOUR, b.bones, b.spots, None, standin_figures.some(b))
     assert "takes" not in card and not any(" leg " in line or " paw " in line for line in card["own"]["lies"])
+    assert "sits" not in card["own"] and "lies down" in card["never"]["sits"]  # it is all but down as it stands
+
+
+def test_toes_hold_the_skin_of_their_feet():
+    its, points, _ = _drawn(standin_figures.standing(form(FOUR)))
+    kept = its.weights.copy()
+    toe = its.names.index("left hind toes 1")
+    leg = its.parents[toe]
+    if not bones.toed(its, points):  # they do already
+        assert (its.weights == kept).all()
+    its.weights[:, leg] += .7 * its.weights[:, toe]
+    its.weights[:, toe] *= .3
+    whole = its.weights[:, [leg, toe]].sum(1)
+    assert "left hind toes" in bones.toed(its, points)
+    front = (whole > .5) & (points[:, 1] < its.places[toe, 1] - .5 * np.linalg.norm(its.places[toe] - its.places[leg]))
+    assert front.any() and (its.weights[front, toe] / whole[front]).min() > .95
+    assert its.weights[:, [leg, toe]].sum(1) == pytest.approx(whole)
 
 
 # -- the recipe --------------------------------------------------------------------------------------------------
