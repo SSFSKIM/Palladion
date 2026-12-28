@@ -151,8 +151,8 @@ void lqThin(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     }
     G.push[slot * 192 + 64 * (P.a & 1) + li] = int(round(v * 65536));
 }
-/// How far a place of the surface sinks, metres.
-float sunkAt(uint slot, int3 c) {
+/// How far a place of the surface sinks, metres, where it is thin.
+float sinksAt(uint slot, int3 c) {
     const float3 q = .5 * float3(c) - .25, f = q - floor(q);
     const int3 n = int3(floor(q));
     float v = 0;
@@ -162,12 +162,14 @@ float sunkAt(uint slot, int3 c) {
     }
     return 3 * G.h * smoothstep(.42, .28, v);
 }
+/// And how far it is drawn below the clear one: a little more, or the two would show by turns where they are all but one.
+float apartAt(uint slot, int3 c) { const float by = sinksAt(slot, c); return by + .2 * G.h * smoothstep(0, .06 * G.h, by); }
 [shader("compute")]
 [numthreads(4, 4, 4)]
 void lqSink(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
     uint slot;
     int3 c;
-    if (anEighth(gid.xy, l, slot, c)) G.work[slot * 512 + in8(c)] += sunkAt(slot, c);
+    if (anEighth(gid.xy, l, slot, c)) G.work[slot * 512 + in8(c)] += apartAt(slot, c);
 }
 
 /// The liquid's shape at the surface's places: in its surface, and no further into a wall than a hair. At the rim of all bricks there is none, so
@@ -202,7 +204,7 @@ void readIn(uint slot, uint li) {
     for (uint i = li; i < 729; i += 256) {
         const int3 c = int3(i % 9, i / 9 % 9, i / 81);
         if (shapeAt(slot, c) < 0) InterlockedOr(gIn[i >> 5], 1u << (i & 31));
-        if (P.a == 1 && sunkAt(slot, c) > .1 * G.h) InterlockedOr(gThin[i >> 5], 1u << (i & 31));
+        if (P.a == 1 && sinksAt(slot, c) > .03 * G.h) InterlockedOr(gThin[i >> 5], 1u << (i & 31));
     }
     GroupMemoryBarrierWithGroupSync();
 }
