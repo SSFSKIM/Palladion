@@ -68,23 +68,32 @@ inline bool same_shape(const scene::Shape& a, const scene::Shape& b) {
 inline std::vector<Group> groups_of(const scene::Scene3& s) {
   std::vector<Group> out;
   std::size_t open = ~std::size_t(0);  // the group that still takes small ones
+  // Those so far that no other was the same as, by their mesh: only one of the same can be.
+  struct First {
+    const scene::Shape* shape;
+    std::uint32_t value;
+    std::size_t group;
+    std::uint64_t offset;
+  };
+  std::map<ir::Hash, std::vector<First>> known;
   const auto put = [&](std::uint32_t i, const scene::Draw3& d) {
     Member m{i, layout_of(*d.shape, value_of(d)), 0, false};
-    for (Group& g : out)
-      for (const Member& o : g.members) {
-        const scene::Draw3& other = s.draw(o.draw);
-        if (value_of(other) != value_of(d) || !same_shape(*other.shape, *d.shape)) continue;
+    std::vector<First>& like = known[d.shape->mesh];
+    for (const First& o : like)
+      if (o.value == value_of(d) && same_shape(*o.shape, *d.shape)) {
         m.offset = o.offset, m.again = true;
-        g.members.push_back(m);
+        out[o.group].members.push_back(m);
         return;
       }
     const std::uint64_t bytes = m.layout.bytes();
     if (bytes >= kAloneBytes) {
+      like.push_back({d.shape.get(), value_of(d), out.size(), 0});
       out.push_back({{m}, bytes});
       return;
     }
     if (open == ~std::size_t(0) || out[open].bytes + bytes > kGroupBytes) open = out.size(), out.emplace_back();
     m.offset = out[open].bytes;
+    like.push_back({d.shape.get(), value_of(d), open, m.offset});
     out[open].members.push_back(m), out[open].bytes += bytes;
   };
   for (const auto& [run, first] : s.runs)

@@ -49,7 +49,8 @@ struct FramesMade {
   double seconds = 0;             // from the job's start to its end
   std::vector<ir::Hash> bytes;    // of each frame
   std::uint32_t key_lights = 0;   // key views lit
-  std::uint64_t retries = 0, lost = 0;  // frames whose own pools were too small; lost with what they read of another's
+  std::uint64_t retries = 0;               // frames whose own pools were too small
+  std::vector<loop::AttemptId> lost;       // attempts lost with what they read of another's
   std::uint64_t room = 0;         // bytes of the frame pool that the largest of the frames took, all of its units
   std::uint64_t shared = 0;       // and of the queue's memory, which frames in flight share
   std::uint64_t least = ~0ull;    // of both together, what the frame took that took the least
@@ -167,7 +168,8 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   lent.request_stop(), lent.join();
   engine.read([&](const loop::Core& c) {
-    for (const auto& [id, a] : c.attemptRecords()) out.lost += a.cause == loop::Cause::LostSource;
+    for (const auto& [id, a] : c.attemptRecords())
+      if (a.cause == loop::Cause::LostSource) out.lost.push_back(id);
     out.retries = loop::counters(c).retries;
   });
   if (engine.failure(1) != loop::Failure::None) out.failure = engine.failureText(1);

@@ -9,6 +9,7 @@
 #include <memory>
 #include <set>
 #include <string_view>
+#include <unordered_map>
 
 #include "palladion/eval/reads.h"
 
@@ -158,50 +159,112 @@ std::string skin_data_problem(std::span<const std::uint8_t> bytes) {
 }
 
 namespace {
+bool same(double a, double b) { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); }
+
 struct Row {
-  std::uint64_t rig = 0, used = 0;
+  std::weak_ptr<const void> here;  // RigPrep::here
+  std::uint64_t used = 0;
   std::vector<double> row;
   std::vector<char> done, given;  // by step, by input told
+  // What it is told, and by what: many ask for the numbers of one rig at an instant, a mesh each and every node that follows a bone.
+  std::vector<double> now;
+  struct Told {
+    bool any = false;
+    std::int64_t time = 0;
+    std::vector<double> by;  // its reads
+  };
+  std::vector<Told> told;  // by RigPrep::values
+  double as_far = 1;
+  std::uint64_t change = 1;  // of `now` and of what the row holds
+  struct Part {
+    const RigPartOf* of = nullptr;
+    std::vector<std::uint32_t> told;  // which of those it goes by
+    std::uint64_t stands = 0;         // the change since when its numbers are in the row
+  };
+  std::vector<Part> parts;
+  Part& part(const RigPrep& of, const RigPartOf& p) {
+    if (const auto at = std::ranges::find(parts, &p, &Part::of); at != parts.end()) return *at;
+    Part& out = parts.emplace_back();
+    out.of = &p;
+    for (std::uint32_t k = 0; k < of.values.size(); ++k)
+      if (std::ranges::any_of(of.values[k].of, [&](std::uint32_t t) { return std::ranges::binary_search(p.inputs, of.told[t]); })) out.told.push_back(k);
+    return out;
+  }
 };
 Row& row_of(const RigPrep& rig) {
-  static constexpr std::size_t kKept = 8;  // rigs a thread
-  static thread_local std::vector<std::unique_ptr<Row>> rows;
+  // Of so many rigs a thread at least, and of a crowd's all: figures have some 8,000 numbers.
+  static constexpr std::size_t kKept = 8, kKeptNumbers = std::size_t(4) << 20;
+  static thread_local std::unordered_map<std::uint64_t, Row> rows;
   static thread_local std::uint64_t uses = 0;
-  auto at = std::ranges::find_if(rows, [&](const auto& r) { return r->rig == rig.id; });
+  static thread_local std::size_t numbers = 0;
+  auto at = rows.find(rig.id);
   if (at == rows.end()) {
-    if (rows.size() < kKept) at = rows.insert(rows.end(), std::make_unique<Row>());
-    else at = std::ranges::min_element(rows, {}, [](const auto& r) { return r->used; });
-    Row& r = **at;
-    r.rig = rig.id;
+    const auto gone = [&](auto it) { return numbers -= it->second.row.size(), rows.erase(it); };
+    for (auto it = rows.begin(); it != rows.end();) it = it->second.here.expired() ? gone(it) : std::next(it);  // of scenes that are closed
+    while (rows.size() >= kKept && numbers + rig.program.size > kKeptNumbers)
+      gone(std::ranges::min_element(rows, {}, [](const auto& r) { return r.second.used; }));
+    Row& r = (at = rows.try_emplace(rig.id).first)->second;
+    r.here = rig.here, numbers += rig.program.size;
     r.row.assign(rig.program.size, 0), std::ranges::copy(rig.program.numbers, r.row.begin());
     r.done.assign(rig.program.steps.size(), 0), r.given.assign(rig.program.inputs, 0);
+    r.now.assign(rig.told.size(), 0), r.told.resize(rig.values.size());
   }
-  (*at)->used = ++uses;
-  return **at;
+  at->second.used = ++uses;
+  return at->second;
 }
 }  // namespace
 
 std::span<const double> rig_row(const RigPrep& rig, const RigPartOf& part, std::int64_t time, std::span<const double> reads, double told) {
   Row& r = row_of(rig);
-  static thread_local std::vector<double> now;
-  static thread_local std::vector<std::uint32_t> which;
-  now.resize(rig.told.size());
-  if (rig.values && rig.rows) rig.rows->evaluate(*rig.values, {time, reads}, now);
-  else if (rig.values) rig.values->evaluate(Point{FrameGrid::seconds(time), {}, reads}, now);
+  if (!same(told, r.as_far)) {
+    r.as_far = told;
+    for (Row::Told& t : r.told) t.any = false;
+  }
+  Row::Part& its = r.part(rig, part);
+  for (const std::uint32_t k : its.told) {
+    const RigPrep::Told& from = rig.values[k];
+    Row::Told& was = r.told[k];
+    const auto stands = [&] {
+      if (!was.any || from.rows || (from.timed && was.time != time)) return false;
+      for (std::size_t i = 0; i < from.reads.size(); ++i)
+        if (!same(was.by[i], reads[from.reads[i]])) return false;
+      return true;
+    };
+    if (stands()) continue;
+    static thread_local std::vector<double> now;
+    now.resize(from.of.size());
+    if (from.rows) from.rows->evaluate(*from.values, {time, reads}, now);
+    else from.values->evaluate(Point{FrameGrid::seconds(time), {}, reads}, now);
+    was.any = true, was.time = time, was.by.clear();
+    for (const std::uint32_t i : from.reads) was.by.push_back(reads[i]);
+    for (std::size_t i = 0; i < now.size(); ++i) {
+      const std::uint32_t t = from.of[i];
+      const double v = t == rig.rest && told != 1 ? now[i] * told : now[i];
+      if (!same(r.now[t], v)) r.now[t] = v, ++r.change;
+    }
+  }
+  if (its.stands == r.change) return r.row;
   const std::uint32_t known = rig.program.known();
-  if (told != 1 && rig.rest != ~0u) now[rig.rest] *= told;
-  // Of an input that nobody tells the number at rest stands there from the start.
-  const auto asked = [&](std::uint32_t input) { return std::ranges::binary_search(part.inputs, input); };
-  const auto same = [](double a, double b) { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); };
+  // Those of the inputs that are told and that the part goes by; both are in order. Of an input that nobody tells the number at
+  // rest stands in the row from the start.
+  const auto each_asked = [&](auto f) {
+    auto in = part.inputs.begin();
+    for (std::size_t k = 0; k < rig.told.size(); ++k) {
+      while (in != part.inputs.end() && *in < rig.told[k]) ++in;
+      if (in == part.inputs.end()) return;
+      if (*in == rig.told[k]) f(k, rig.told[k]);
+    }
+  };
   bool other = false;
-  for (std::size_t k = 0; k < rig.told.size(); ++k) other |= r.given[rig.told[k]] && asked(rig.told[k]) && !same(r.row[known + rig.told[k]], now[k]);
-  if (other) std::ranges::fill(r.done, 0), std::ranges::fill(r.given, 0);
-  for (std::size_t k = 0; k < rig.told.size(); ++k)
-    if (asked(rig.told[k])) r.row[known + rig.told[k]] = now[k], r.given[rig.told[k]] = 1;
+  each_asked([&](std::size_t k, std::uint32_t input) { other |= r.given[input] && !same(r.row[known + input], r.now[k]); });
+  if (other) std::ranges::fill(r.done, 0), std::ranges::fill(r.given, 0), ++r.change;
+  each_asked([&](std::size_t k, std::uint32_t input) { r.row[known + input] = r.now[k], r.given[input] = 1; });
+  static thread_local std::vector<std::uint32_t> which;
   which.clear();
   for (const std::uint32_t k : part.steps)
     if (!r.done[k]) which.push_back(k), r.done[k] = 1;
   if (!which.empty()) run_rig(rig.program, r.row, which);
+  its.stands = r.change;
   return r.row;
 }
 
