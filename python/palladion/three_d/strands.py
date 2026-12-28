@@ -56,8 +56,8 @@ class Strands(SurfaceHandle):
     A picture draws only so many of them as it can show, the first ones, each wider by as much. So they are put in an even random
     order, by `seed`; `shuffled=True` says that they come in one.
 
-    It is moved, turned, copied and animated as every thing of the scene, and `Create` grows each from its root. They are the same
-    all through the film but for that: what blows in the wind has to be said by what it is a part of."""
+    It is moved, turned, sized, faded and animated as every thing of the scene, and keeps its shape: what bends its skin, or blows,
+    does not take its strands along yet."""
 
     def __init__(self, points, radius=.00004, color=None, *, tip_color=None, ground=None, roughness=.3, specular=1.0, scale_tilt=.035,
                  seed: int = 0, shuffled: bool = False, opacity=None, motion_blur=None, casts_shadows: bool = True, key: str | None = None):
@@ -161,7 +161,8 @@ class Strands(SurfaceHandle):
         return next(c for c in self.node.table.columns if c.name == "place").values
 
     def _uncovers(self, start, end) -> None:
-        self.node.trim_start, self.node.trim_end = start, end
+        raise DiagnosticError("NOT_DRAWN_YET", "Create of Strands: a part of each of them is not drawn yet", *call_site(),
+                              fix="Let them come by P.FadeIn, or be there from the start.")
 
 
 # -- what an author gives --------------------------------------------------------------------------------------------------------

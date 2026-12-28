@@ -651,10 +651,10 @@ P.run(scene)
 
 - **Say how it grows:** `many`, `length`, `lean` from upright and `bend` towards the tip, `comb` the way it is combed, `droop` its weight, `clump` and `tufts`, `curls`; a `color` at the root and a `tip_color`. `where`, `length`, `lean`, `comb` and the colours may differ from place to place, by a function of the roots or by a picture laid by the mesh's `uvs`: a coat takes the colours of the skin that was painted for it by `color=P.ImagePaint("skin.png")`.
 - **How many, how thick:** as many as there are, up to some millions of points in all; a picture draws those that it can show and no more, each wider by as much, so a head of hair costs little from afar. A hair is .00004 of a metre in `radius`, a rabbit's coat has some hundred thousand, a square metre of lawn some ten thousand blades. Fewer and thicker ones than in life look like bristles.
-- **The colour** is that of the whole coat in even light and not that of one hair, which alone is paler.
+- **The colour** is that of the whole coat in even light and not that of one hair, which alone is paler. What they grow on shows where they stand thin: give it about their own colour, or a coat looks slit.
 - **`P.Strands(points, radius=...)`** takes strands by points, n by k by 3, each from its root: a groom from another tool (`P.Strands.load("coat.npz")`), fibres, wires, the barbs of a feather, a fir twig's needles. `ground=` is what they grow out of, so that no light comes from below.
 - **What a strand is not:** a leaf, a ribbon, a blade of grass near enough to show its face. Those are `P.Copies` of a mesh; from about two pixels in width down nobody tells them from strands.
-- So far they keep their shape as they move and turn with what they are a part of: what bends its skin, as a figure that acts, or blows in the wind, does not take them along. They cannot be copied by `P.Copies`, throw no shadow by light that a transparent thing stands in, and are drawn on Linux alone.
+- So far they keep their shape as they move and turn with what they are a part of: what bends its skin, as a figure that acts, or blows in the wind, does not take them along. Two of them do not shade each other, so what grows together is one object. They cannot be copied by `P.Copies`, throw no shadow by light that a transparent thing stands in, and are drawn on Linux alone.
 
 ### Cloth and wind
 
@@ -2236,6 +2236,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | light a 3D scene as by day, in the evening, from behind, at night, or evenly | `P.Scene(light="evening")`, `P.Film(..., light="night")`: [a scene in 3D](#a-scene-in-3d) |
 | dim a light, bring it up, switch it off | `lamp.strength = .4`, `scene.play(lamp.animate.set(strength=0))`, over time `lamp.strength = P.where(P.time() < 2, 0, 1)`; the same of `scene.sky`: [above](#a-lamp-of-your-own) |
 | put a scene under the open sky, or on the sea | `P.Scene(sky=P.ClearSky(elevation=8*P.DEGREES, clouds=.4))`: [a scene in 3D](#a-scene-in-3d); `P.Sea(wind=(5, 6))`: [above](#water) |
+| grow hair, fur, grass, moss, a carpet's pile on something | `P.Fur(ground, many=600_000, length=.34, color="#5c7a2a")`; strands of your own: `P.Strands(points, radius=.00004)`: [above](#hair-fur-grass-a-carpet) |
 | put up a star, a spark, a far lamp, a supernova | `P.PointSource`: [glow, colour and grain](#glow-colour-and-grain-of-the-whole-picture) |
 | let a lamp glow in 3D, show its cone of light or the sun's through a window, fill the air with mist, put clouds in the sky | `glow=True`, `P.Halo`, `P.LightCone`, `P.LightShaft`, `P.Haze`, `P.Cloud`: [a scene in 3D](#a-scene-in-3d) |
 | lift a thing off the page, let it glow, blur it | `shadow=True`, `glow=True`, `.set_blur(.2)`: [above](#shadows-glows-focus) |

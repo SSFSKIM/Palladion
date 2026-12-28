@@ -195,17 +195,19 @@ def test_they_are_written_with_every_column_where_it_belongs():
     assert any(n.KindType() == fb.NodeKind.Light for n in nodes_of(s)), "light falls on them, so the scene has some"
 
 
-def test_their_look_changes_and_they_grow(film):  # noqa: F811
+def test_their_look_changes(film):  # noqa: F811
     s = P.Strands(coat(), .01, P.RED, key="coat")
-    film.scene.play(P.Create(s, rate_func=P.linear), run_time=1)
+    film.scene.play(P.FadeIn(s, rate_func=P.linear), run_time=1)
     film.scene.play(s.animate.set(roughness=.8, specular=.5), rate_func=P.linear, run_time=1)
     film.scene.play(s.animate.set_color(P.BLUE).shift(P.RIGHT), run_time=1)
     film.scene.play(P.FadeOut(s), run_time=1)
-    got = film.look("coat", "trim_end", "roughness", "specular", "opacity", "base_color")
+    got = film.look("coat", "opacity", "roughness", "specular", "opacity", "base_color")
     assert got[0, 0] == pytest.approx(0, abs=.11) and got[5, 0] == pytest.approx(.5, abs=.06) and got[11, 0] == pytest.approx(1)
     assert got[10, 1:3] == pytest.approx((.3, 1)) and got[15, 1:3] == pytest.approx((.55, .75)) and got[21, 1:3] == pytest.approx((.8, .5))
     assert got[31, 4:7] == pytest.approx(tuple(srgb_to_linear(color(P.BLUE))), abs=1e-6)
     assert got[35, 3] == pytest.approx(.5, abs=.15)
+    with refused("FadeIn"):
+        film.scene.play(P.Create(P.Strands(coat(), .01)), run_time=1)
 
 
 def test_a_value_is_followed_and_a_copy_is_its_own(film):  # noqa: F811
