@@ -50,6 +50,11 @@ from . import in_frame
 # other): an owner lives exactly as long as something reaches it, a member that is still
 # held included, and an unreferenced owner and its subtree are collected together.
 _OWNER = "_palladion_owner"
+# A node a compile makes in an owner's for what takes the place of a part of it, which stands there where the scene had
+# it (`timeline.seats`): what it holds is in the scene's own coordinates, as something no owner holds.
+SEAT = "_palladion_seat"
+# A node a compile makes above what goes along with something (`timeline.carried`), which is held by what held it before.
+CARRIER = "_palladion_carrier"
 
 
 def everything(handles):
@@ -66,8 +71,8 @@ def everything(handles):
             stack.extend(m._placed_members()[::-1])
 
 
-def register_owner(owner) -> None:
-    setattr(owner.node, _OWNER, owner)
+def register_owner(owner, node: Node | None = None) -> None:
+    setattr(owner.node if node is None else node, _OWNER, owner)
 
 
 def owner_of(handle):
@@ -77,7 +82,9 @@ def owner_of(handle):
     if HELD[0] and n is not None and (worn := n.__dict__.get("_worn")) is not None:  # what lay on a part of a figure and is taken from there (`rig.holding.Worn`)
         return worn.worn
     p = None if n is None else n.parent
-    return None if p is None else getattr(p, _OWNER, None)
+    while p is not None and hasattr(p, CARRIER):
+        p = p.parent
+    return None if p is None or hasattr(p, SEAT) else getattr(p, _OWNER, None)
 
 
 def placed_by_layout(handle) -> bool:

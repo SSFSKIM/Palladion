@@ -101,6 +101,9 @@ requirements and never relaxes a plan.
     set it for a diagnosis, never for a timed run. `cpp/gpu/src/watchdog.h` (`marksAsked`) says more.
   - `PALLADION_GPU_FIGURES=1`, for a slow kernel on Vulkan: a line for each pipeline built, with its registers
     and what the driver spilled. `docs/gpu-figures.md` says how to read them and what to try.
+  - A pointer that a kernel moves by a wrong index reads 0 and writes nothing on an NVIDIA GPU, and nobody is told
+    (`DeviceFacts::strayReach`), so something missing in a picture may be one. The guard (`DeviceOptions::guard`) on the
+    software driver names it. `PALLADION_GPU_MOAT=0` makes it lose the device again, and hold the card for all who share it.
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
   sanitizer builds have it always): every snapshot is checked in full where it is produced,
   and every canonical encoding the frame key's plan writes is compared with the reflective
