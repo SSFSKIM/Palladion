@@ -44,17 +44,16 @@ std::vector<std::uint8_t> moves_and_rests(int beats, std::int64_t length, double
   return std::move(built->file);
 }
 
-// A triangle in 3D at `x` of each frame, and with `lit` a sun that throws its shadow.
-std::vector<std::uint8_t> placed_3d(const std::vector<double>& x, bool lit = false) {
+// A triangle in 3D at `x` of each frame, or the camera, and with `lit` a sky that things keep off one another.
+std::vector<std::uint8_t> placed_3d(const std::vector<double>& x, bool camera = false, bool lit = false) {
   et::Package p;
   std::vector<std::uint32_t> each;
   for (std::size_t f = 0; f < x.size(); ++f) each.push_back(p.frames(1));
   p.t().root = p.seq(each);
-  p.camera();
-  const std::uint32_t mesh = p.mesh(0);
-  if (lit) p.light();
+  const std::uint32_t eye = p.camera(), mesh = p.mesh(0);
+  if (lit) p.light(0, S::LightKind::Sky);
   for (std::size_t f = 0; f < x.size(); ++f)
-    p.tween(mesh, S::PropertyId::Translation, each[f], et::constant({x[f], 0, 0}), et::constant({x[f], 0, 0}));
+    p.tween(camera ? eye : mesh, S::PropertyId::Translation, each[f], et::constant({x[f], 0, 0}), et::constant({x[f], 0, 0}));
   ir::Diagnostics d;
   std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
   if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));
@@ -265,7 +264,7 @@ TEST_F(Film, NoThreadIsLeftWithTheRest) {
 TEST_F(Film, AFrameIsNamedByTheKeysOfItsLight) {
   std::vector<double> x(96);
   for (std::size_t f = 0; f < x.size(); ++f) x[f] = .01 * double(f * f);
-  const std::uint32_t a = add(placed_3d(x, true));
+  const std::uint32_t a = add(placed_3d(x, false, true));
   const std::vector<ir::Hash> own = keys_of(a);
   blur.arriving_keys = true;
   const std::vector<ir::Hash> names = keys_of(a);
@@ -276,13 +275,13 @@ TEST_F(Film, AFrameIsNamedByTheKeysOfItsLight) {
     EXPECT_EQ(describe_frames(opened_scene(packages[a].file), std::span(&f, 1), blur, d, loose).value()[0].key, names[std::size_t(f)]) << f;
 
   x[40] += 3;  // no key, and in nobody's way but between two of them
-  const std::uint32_t b = add(placed_3d(x, true));
+  const std::uint32_t b = add(placed_3d(x, false, true));
   const std::vector<ir::Hash> edited = keys_of(b);
   EXPECT_NE(names[40], edited[40]);
   for (const std::size_t f : {0, 10, 20, 70, 95}) EXPECT_EQ(names[f], edited[f]) << f;
 
   x[41] += 3;
-  const std::uint32_t c = add(placed_3d(x, true));
+  const std::uint32_t c = add(placed_3d(x, false, true));
   PlanAhead plan(with({shot(c)}));
   all_of(plan);
   EXPECT_FALSE(plan.failed(d));
@@ -338,12 +337,12 @@ TEST_F(Film, AFrameIsNamedByTheFramesItIsMadeFrom) {
   EXPECT_NE(names, themselves);
 }
 
-// A jump ends what a frame is named by, as it ends what its picture is made from: two stills with one between them have two
+// A cut ends what a frame is named by, as it ends what its picture is made from: two stills with one between them have two
 // names, by whichever way a frame is named.
 TEST_F(Film, AFrameIsNamedByNothingAcrossAJump) {
   std::vector<double> x(30, -1);
   x.resize(60, 1);
-  const std::uint32_t a = add(placed_3d(x));
+  const std::uint32_t a = add(placed_3d(x, true));
   blur.beside = true;
   const std::vector<ir::Hash> names = keys_of(a);
   for (std::size_t f = 0; f < names.size(); ++f) EXPECT_EQ(names[f], names[f < 30 ? 0 : 59]) << f;
@@ -354,7 +353,7 @@ TEST_F(Film, AFrameIsNamedByNothingAcrossAJump) {
     EXPECT_EQ(describe_frames(opened_scene(packages[a].file), std::span(&f, 1), blur, d, loose).value()[0].key, names[std::size_t(f)]) << f;
   // One that nobody has planned, whose parts begin and end beside the jump.
   x[0] += .01;
-  const std::uint32_t fresh = add(placed_3d(x));
+  const std::uint32_t fresh = add(placed_3d(x, true));
   const std::vector<PlanAhead::Part> parts{shot(fresh, 5, 29), shot(fresh, 29, 32), shot(fresh, 31, 60)};
   PlanAhead plan(with(parts));
   all_of(plan);
@@ -365,7 +364,7 @@ TEST_F(Film, AFrameIsNamedByNothingAcrossAJump) {
     x[0] += .01;
     std::atomic<int> described{0};
     before_a_frame = [&] { ++described; };
-    PlanAhead half(with({shot(add(placed_3d(x)), first, first + 30)}));
+    PlanAhead half(with({shot(add(placed_3d(x, true)), first, first + 30)}));
     all_of(half);
     EXPECT_FALSE(half.failed(d));
     EXPECT_EQ(described, 30) << first;
