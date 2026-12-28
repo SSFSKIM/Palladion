@@ -19,6 +19,7 @@
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shapes/groups.h"
+#include "palladion/render/sheets/sheets.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/sent_grid.h"
@@ -56,7 +57,7 @@ struct MirrorFrame {
   U patches;
   float alike;
   U alone, moves, sets, throws;
-  U grid, begins, none[2];
+  U grid, begins, sheets, none;
 };
 static_assert(sizeof(MirrorFrame) == 160);
 struct MirrorTable {
@@ -221,7 +222,7 @@ U set_of(const scene::CameraStep& c) {
 }
 // Where what follows a MirrorFrame begins, in bytes.
 struct Places {
-  std::size_t takes = 0, stands = 0, sets = 0, moves = 0, throws = 0, begins = 0, things = 0, bytes = 0;  // the first five: 0 for none
+  std::size_t takes = 0, stands = 0, sets = 0, moves = 0, throws = 0, sheets = 0, begins = 0, things = 0, bytes = 0;  // the first six: 0 for none
 };
 // Whether a draw is elsewhere, or of another shape, from one step of the shutter to another.
 bool moves(const scene::Draw3& d) {
@@ -237,10 +238,11 @@ Places places(const Node& n, const view3d::FrameData& view) {
   if (n.params[kThrough].hash != ir::Hash{}) p.takes = p.bytes, p.bytes = even(p.bytes + taken_by(s).bytes());
   if (std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); })) p.stands = p.bytes, p.bytes = even(p.bytes + (view3d::many_lamps(s) ? 2 : 1) * sizeof(U) * s.draw_count);
   if (view3d::many_lamps(s)) p.sets = p.bytes, p.bytes = even(p.bytes + kManySetBytes);
-  bool some = false, throws = false;
-  s.each_draw([&](U, const scene::Draw3& d) { some = some || moves(d), throws = throws || d.material.throws != 1; });
+  bool some = false, throws = false, straight = false;
+  s.each_draw([&](U, const scene::Draw3& d) { some = some || moves(d), throws = throws || d.material.throws != 1, straight = straight || scene::lets_straight(d); });
   if (some) p.moves = p.bytes, p.bytes = even(p.bytes + sizeof(U) * ((s.draw_count + 31) / 32));
   if (throws) p.throws = p.bytes, p.bytes = even(p.bytes + sizeof(float) * s.draw_count);
+  if (straight) p.sheets = p.bytes, p.bytes = even(p.bytes + 3 * sizeof(U) * s.draw_count);
   p.begins = p.bytes, p.bytes = even(p.bytes + sizeof(float) * s.draw_count);
   p.things = p.bytes, p.bytes += rays::met::bytes(view);
   return p;
@@ -318,6 +320,10 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   if (at.throws) {
     f.throws = U(at.throws / 4);
     s.each_draw([&](U i, const scene::Draw3& d) { std::memcpy(to + at.throws + 4 * std::size_t(i), &d.material.throws, 4); });
+  }
+  if (at.sheets) {
+    const std::vector<U> by = sheets::let_by(s);
+    std::memcpy(to + at.sheets, by.data(), by.size() * sizeof(U)), f.sheets = U(at.sheets / 4);
   }
   f.things = U(at.things / 4);
   const std::vector<U> things = rays::met::things(c.frame, view, *regions::FrameContext::from(c.frame).producers.around->scenes.at(0));
