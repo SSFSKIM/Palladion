@@ -872,7 +872,7 @@ class Job {
   bool without_place(const Module& m, const Given& with) {
     const std::vector<bool> used = pushed_leaves_read(m, with);
     if (used[kRayNear] || used[kRayFar]) return false;
-    say("looks at neither `ray.near` nor `ray.far`, so all of its light lies before every solid, and motion blur works it out anew at each step of the shutter: what is met at a "
+    say("looks at neither `ray.near` nor `ray.far`, so all of its light lies before every solid, and motion blur works it out up to eight times a frame where the camera moves in its box or near it: what is met at a "
         "distance `s` counts where `s >= ray.near && s < ray.far`",
         {}, 0, false);
     return true;

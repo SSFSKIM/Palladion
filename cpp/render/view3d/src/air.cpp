@@ -460,9 +460,32 @@ bool lit_evenly(const scene::Scene3& s, std::span<const Density* const> of, U fi
       if (std::fabs(mean[n][j] - middle[n][j]) > kUneven * most) return false;
   return true;
 }
+// From where to where before the eye of a step these may lie. What a shader draws round the eye may be as near as one of its own units, however wide its box:
+// its author measures by them.
+Slabs reaches(const scene::FrameDescription& d, std::span<const Density* const> of, std::span<const Marks> marks, double size, const Sight& e, U step) {
+  Slabs all{.deep = e.perspective, .least = least_of(of)};
+  bool inside = false;
+  for (const Marks& one : marks) {
+    const Map m = placed(*one.of, d.scene3->origin, step);
+    if (one.of->shader) all.least = std::min(all.least, std::sqrt(std::max({dot(m.x, m.x), dot(m.y, m.y), dot(m.z, m.z)})) / size);
+    for (const V3& c : one.at) {
+      const double s = seen_at(m.turn(c) + m.at, e)[2];
+      if (s > 1e-3 * size) all.met(s, size);
+      else inside = true;
+    }
+    inside = inside || (one.of->shader && !one.of->boxed);
+  }
+  if (inside) all.met(0, size);
+  return all;
+}
+// Of a formula that doesn't say where along a ray its light lies no walk knows how far that goes in the picture. It is somewhere between the nearest and the
+// farthest place where it may be, and read as if it stood where the two are as far off as each other in the picture: halfway in 1/s. So it is off by no more than
+// they are, and one walk stands for as many steps as keep that below a pixel: all that a camera only turns in, or whose box is far away.
+constexpr double kNowhere = 2. / 1080;  // of a picture 2 high
+bool says_nothing(std::span<const Density* const> of) {
+  return std::ranges::any_of(of, [](const Density* a) { return a->shader && a->shader->without_place; });
+}
 std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<const Density* const> of, U first, U last) {
-  // Of a formula that doesn't say where along a ray its light lies nobody knows how far that goes in the picture.
-  if (first < last && std::ranges::any_of(of, [](const Density* a) { return a->shader && a->shader->without_place; })) return {};
   // A change of coordinates can carry a walk to another view, not to another shader input. Half the shutter has one walk all the
   // same, by its middle's inputs, a fourth of the shutter off at the most: a volume that time drives would be walked at every step.
   for (const Density* a : of)
@@ -479,6 +502,7 @@ std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<
   const double tall = std::sqrt(dot(b.across, b.across) / dot(b.up, b.up));
   double wide = 1;
   U slabs = 1;
+  const auto apart = [&](const V3& v, const V3& y) { return std::max(tall * std::fabs(v[0] - y[0]), std::fabs(v[1] - y[1])); };
   for (U k = first; k <= last; ++k) {
     if (k == to) continue;
     const Sight a = sight(at_step(d.view->steps, k), p);
@@ -489,6 +513,21 @@ std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<
       const V3 q = lines.at(x - a.moved[0], y - a.moved[1], s, a.perspective);
       return V3{q[0] + b.moved[0], q[1] + b.moved[1], q[2]};
     };
+    if (says_nothing(of)) {
+      for (const Marks& one : marks)
+        for (const U at : {k, to})
+          if (Map in; !inverse(placed(*one.of, d.scene3->origin, at), in)) return {};  // flat at one of them, and nothing there
+      const Slabs all = reaches(d, of, marks, size, a, k);
+      for (int i = 0; i < 9; ++i) {
+        const double x = i % 3 - 1, y = i / 3 - 1;
+        const V3 q = shown(x, y, all.at(.5));
+        if (!(q[2] > 0)) return {};
+        for (const double s : {all.near, all.far})
+          if (const V3 other = shown(x, y, s); !(other[2] > 0 && apart(q, other) < kNowhere)) return {};
+        wide = std::max({wide, std::fabs(q[0]), std::fabs(q[1])});
+      }
+      continue;
+    }
     const double s = middle_of(marks, d, a, k);
     const V3 stands = there.turn(a.eye) + there.at, looks = there.turn(a.ahead);
     double along = 1;
@@ -508,7 +547,6 @@ std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<
     };
     std::vector<Corner> corners;
     std::vector<bool> past(marks.size());  // which go past the picture's edges
-    const auto apart = [&](const V3& v, const V3& y) { return std::max(tall * std::fabs(v[0] - y[0]), std::fabs(v[1] - y[1])); };
     for (std::size_t nth = 0; nth < marks.size(); ++nth) {
       const Marks& one = marks[nth];
       const Map from = placed(*one.of, d.scene3->origin, k), into = placed(*one.of, d.scene3->origin, to);
@@ -732,21 +770,9 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
   }
   const Across way(own, e, relative(*marks.front().of, d.scene3->origin, read, step), 1);
   a.middle = middle_of(marks, d, own, read);
-  {
-    Slabs all{.deep = own.perspective, .least = least_of(of)};
-    bool inside = false;
-    for (const Marks& one : marks) {
-      const Map m = placed(*one.of, d.scene3->origin, read);
-      for (const V3& c : one.at) {
-        const double s = seen_at(m.turn(c) + m.at, own)[2];
-        if (s > 1e-3 * size) all.met(s, size);
-        else inside = true;
-      }
-      inside = inside || (one.of->shader && !one.of->boxed);
-    }
-    if (inside) all.met(0, size);
-    a.slabs = by.slabs, a.from = all.near, a.to = all.far;
-  }
+  const Slabs all = reaches(d, of, marks, size, own, read);
+  a.slabs = by.slabs, a.from = all.near, a.to = all.far;
+  if (says_nothing(of)) a.slabs = 0, a.middle = all.at(.5);
   for (std::size_t j = 0; j < 3; ++j)
     for (std::size_t k = 0; k < 4; ++k) a.way[j][k] = way.row[j][k];
   // A reader takes its own lens' shift away from the place that this gives (AirHead::first), and the walk's texels lie by the walk's.
@@ -864,6 +890,11 @@ auto with_frame(const scene::FrameDescription& d, F&& use) {
 }  // namespace
 U walk_of(const scene::FrameDescription& d, U body, U step) {
   return with_frame(d, [&](const Kept::Frame& f) { return f.steps.at(body).at(std::min<std::size_t>(step, f.steps[body].size() - 1)).step; });
+}
+bool one_walk(const scene::FrameDescription& d) {
+  return !d.scene3 || with_frame(d, [](const Kept::Frame& f) {
+    return std::ranges::all_of(f.steps, [](const auto& of) { return std::ranges::all_of(of, [&](const Served& k) { return k.step == of.front().step; }); });
+  });
 }
 std::shared_ptr<const std::vector<BodyArea>> body_areas(const scene::FrameDescription& d, const AirPicture& p, U step) {
   if (!d.scene3) return nullptr;
