@@ -501,8 +501,9 @@ TEST(CoverageCompose, ListsDrawnInPartsGiveTheSameBytes) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
-// Without Options::exact a paint that is even in a tile is taken from 25 of its points: what that changes no eye sees, no
-// alpha at a point, and no id but where such a paint begins, a few pixels off; and it is the same to the bit whether ids are asked for or not.
+// Without Options::exact a paint that is even in a tile is taken from 25 of its points, and what is dear is made before its tile
+// is laid, in sixteen bits a channel (paint_layout.h, MADE_BY). What that changes no eye sees, no alpha at a point, and no id but
+// where such a paint begins, a few pixels off; and it is the same to the bit whether ids are asked for or not.
 TEST(CoverageCompose, PaintsFromAFewPointsAreTheSamePicture) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
@@ -518,11 +519,13 @@ TEST(CoverageCompose, PaintsFromAFewPointsAreTheSamePicture) {
     arm.ids = false;
     Bench without(*d, arm);
     size_t differ = 0, all = 0;
+    uint64_t dear = 0;
     double most = 0;
     for (const Input& in : made())
       bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) {
         const auto want = finished(f);
         ASSERT_EQ(got.y5.size(), want.y5.size()) << in.name;
+        dear += got.dear;
         double off = 0;
         for (size_t i = 0; i < got.y5.size(); ++i)
           for (const uint32_t at : {0u, 16u}) {
@@ -533,11 +536,12 @@ TEST(CoverageCompose, PaintsFromAFewPointsAreTheSamePicture) {
         most = std::max(most, off);
         size_t others = 0;
         for (size_t i = 0; i < got.ids.size(); ++i) others += got.ids[i] != want.ids[i];
-        EXPECT_LE(others, in.name == "groups, pools of light" ? got.ids.size() / 50 : 0) << in.name;
+        EXPECT_LE(others, got.ids.size() / (in.name == "groups, pools of light" ? 50 : 500)) << in.name;
         without.frame(in, [&](const NodeFrame&, const graph::Instance&, const Pixels& other) { EXPECT_TRUE(other.y5 == got.y5) << in.name << ", without ids"; });
       });
-    std::printf("{\"arm\": \"%s\", \"values\": %zu, \"differ\": %zu, \"most\": %.6f}\n", options.members == Options::Members::Both ? "front" : "records", all, differ, most);
+    std::printf("{\"arm\": \"%s\", \"values\": %zu, \"differ\": %zu, \"most\": %.6f, \"made\": %llu}\n", options.members == Options::Members::Both ? "front" : "records", all, differ, most, (unsigned long long)dear);
     if (!std::getenv("PLD_N5_ONLY")) EXPECT_GT(differ, 1000u);  // it was tried
+    if (!std::getenv("PLD_N5_ONLY") && options.members == Options::Members::Both && d->deviceClass() == gpu::DeviceClass::VulkanCore) EXPECT_GT(dear, 1000u);
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }
@@ -624,7 +628,7 @@ TEST(CoverageCompose, TheBlurredPicturesDrawnHereAreTheCpus) {
     arm.resident = arm.soft = true;
     Bench bench(*d, arm);
     Differences diff;
-    size_t frames = 0, pictures = 0, colours = 0, alphas = 0, inside = 0;
+    size_t frames = 0, pictures = 0, colours = 0, alphas = 0, inside = 0, narrow = 0, shared = 0, halved = 0;
     for (const Input& in : made())
       if (std::ranges::any_of(in.frame->overlay, [](const auto& o) { return o && std::ranges::any_of(o->draws, [](const auto& x) { return scene::needs_pictures(*x); }); }))
         bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) {
@@ -632,14 +636,22 @@ TEST(CoverageCompose, TheBlurredPicturesDrawnHereAreTheCpus) {
           if (const auto& soft = f.data->soft()) {
             ++frames, pictures += soft->pictures().size();
             for (const auto& m : soft->makers()) inside += m.reads ? m.pictures.size() : 0;
-            for (const auto& p : soft->pictures()) ++(p.of->job.mean.colour ? colours : alphas);
+            for (const auto& p : soft->pictures())
+              for (const auto& made : p.made) {
+                const CellsJob& job = made.of->job;
+                ++(job.mean.colour ? colours : alphas), narrow += !job.kept, shared += p.made.size() > 1, halved += job.drawn && job.drawn->halvings;
+              }
           }
         });
-    std::cout << pictures << " pictures in " << frames << " frames, " << colours << " in colour, " << inside << " painted by others\n";
+    std::cout << pictures << " pictures in " << frames << " frames, " << colours << " in colour, " << inside << " painted by others, " << narrow << " on the frame's pixels, " << shared << " that share a drawing, "
+              << halved << " of means of its cells\n";
     EXPECT_GT(frames, 20u);
     EXPECT_GT(colours, 20u);
     EXPECT_GT(alphas, 20u);
     EXPECT_GT(inside, 5u);
+    EXPECT_GT(narrow, 20u);
+    EXPECT_GT(shared, 20u);
+    EXPECT_GT(halved, 5u);
     EXPECT_EQ(diff.all(), 0u) << diff.first;
   }
   EXPECT_TRUE(tk::noErrors(*d));

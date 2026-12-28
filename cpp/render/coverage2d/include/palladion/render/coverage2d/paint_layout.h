@@ -45,7 +45,10 @@
 // form, a soft edge, and a gradient with a light of its own or a grain. And of any draw a blend that few have (BLEND_FURTHER).
 #define PAINT_DRAWN(what) (((what) & 15u) >= PAINT_FIELD || ((what) & (PAINT_BENT | PAINT_EDGE | PAINT_PLACED)) != 0u || BLEND_FURTHER(PAINT_BLEND(what)))
 // Those that `coverage_few` knows, which draws the tiles that have no other: a solid, a gradient or a blurred picture that is
-// not PAINT_RARE, and an image with IMAGE_ROWS.
+// not PAINT_RARE, and an image with IMAGE_ROWS. A picture whose blur grows (PICTURE_GROWN) is one of them, and PAINT_RARE where
+// a step of it isn't one of one read; `coverage_many` doesn't know it, so a tile that has it beside other rare paints is a
+// PAINT_DRAWN one's.
+#define PAINT_GROWS(what) (((what) & (15u | PAINT_PLACED | PAINT_RARE | PAINT_BENT | PAINT_EDGE)) == (PAINT_PICTURE | PAINT_PLACED) && !BLEND_FURTHER(PAINT_BLEND(what)))
 #define PAINT_LEAN(what) (((what) & PAINT_RARE) == 0u || (((what) & 15u) == PAINT_IMAGE && ((what) & (IMAGE_ROWS | PAINT_BENT | PAINT_EDGE)) == IMAGE_ROWS))
 // A PAINT_RARE gradient may be as one that is not, all over a tile: with EVEN_NEEDS and none of EVEN_BUT, where the cells are
 // plain that lie within EVEN_REACH times its reach of the tile's middle, as every pixel's centre does: EVEN_CELLS at most.
@@ -60,6 +63,19 @@
 #define FORM_EVEN 0x40000u    // an unshadowed plane under far lamps: a single colour over its entire extent
 #define EVEN_PAINT(what) (((what) & 15u) == PAINT_SOLID || ((what) & (15u | FORM_EVEN | PAINT_EDGE)) == (PAINT_FORM | FORM_EVEN))
 #define DIRECT_FORM(what) (((what) & (15u | PAINT_OPAQUE)) == (PAINT_FORM | PAINT_OPAQUE) ? (what) & (FORM_SIMPLE | FORM_BRUSH | FORM_EVEN) : 0u)
+// What stands in a loop costs, whether or not it runs: so no kernel that lays a tile's levels holds the code of a dear paint where it need
+// not. A pass before it makes the colours of these, one paint of one tile at a time, by a kernel for each class (MADE_BY), and the tile's
+// record names them in place of their rows. A tile that has a draw that is PAINT_HERE is drawn by the kernels that know all paints.
+#define PAINT_DEAR(what) (((what) & PAINT_RARE) != 0u || PAINT_DRAWN(what))
+#define PAINT_HERE(what) (((what) & 15u) == PAINT_LAYER || ((what) & 15u) == PAINT_VIEW || ((what) & (15u | PICTURE_POINTS)) == (PAINT_PICTURE | PICTURE_POINTS) || BLEND_FURTHER(PAINT_BLEND(what)))
+#define MADE_BY(what) (((what) & PAINT_EDGE) != 0u ? MADE_PAINT : (DIRECT_FORM(what) & FORM_SIMPLE) != 0u ? MADE_FORM : (DIRECT_FORM(what) & FORM_BRUSH) != 0u ? MADE_BRUSH : ((what) & 15u) == PAINT_IMAGE ? MADE_IMAGE : MADE_PAINT)
+#define MADE_FORM 0u
+#define MADE_BRUSH 1u
+#define MADE_PAINT 2u  // whatever has no class of its own
+#define MADE_IMAGE 3u
+#define MADE_CLASSES 4
+#define MADE_ENTRY 0x20000000u  // in a record's entry, the lower bits the number of what was made; its row lies there (bin_layout.h, V_JOBS)
+#define MADE_WORDS 512          // 256 pixels of sixteen bits a channel
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
 // A gradient whose light isn't what its colours say, or whose ways between them are broken up in grain: its place then has
 // PLACE_LIGHT and PLACE_STOPS, a linear one's too. What else can have a light has room for it in its row, where the factor
@@ -77,6 +93,7 @@
 #define PICTURE_POINTS 0x40000u   // over 3D: what it lets through differs at the four positions of its samples
 #define PICTURE_KEPT 0x80000u     // the kept picture counts, and
 #define PICTURE_OWN 0x100000u     // the one on the frame's own pixels: by PICTURE_SHARE, if both do
+#define PICTURE_GROWN PAINT_PLACED  // its blur grows: neither of these; its place is GROWN_*'s, and those of its steps follow
 
 // schema::BlendMode and schema::Spread.
 #define BLEND_NORMAL 0u
@@ -220,6 +237,19 @@
 #define PICTURE_PER 23     // 1 / the sum of the reads' weights: of the one that lies s from the middle, clamp(HALF - |s|, 0, FLAT)
 #define PICTURE_HALF 24
 #define PICTURE_FLAT 25
+#define PICTURE_WHAT 26    // whole: of a step of a blur that grows, its own PICTURE_KEPT and PICTURE_OWN
+
+// Of a picture whose blur grows (PICTURE_GROWN): the same picture under several blurs, each sqrt(2) times as wide as the one
+// before, whose places follow this one. At a pixel the blur is q = (a x + b y + c) / (a' x + b' y + c') times as wide as the
+// first of them; the two that q lies between are read, and mixed by the logarithm of the width. Below the first, where
+// GROWN_SHARP is 1, lies the picture without a blur, whose place then comes before it: that is mixed by the square. Binary32
+// unless said.
+#define GROWN_OVER 4       // a, b, c
+#define GROWN_COUNT 7      // whole: the places after this one
+#define GROWN_UNDER 8      // a', b', c'; no colour where it is not above 0
+#define GROWN_SHARP 11     // whole
+#define GROWN_MOST 48u     // of them
+#define GROWN_BEND 0.34f   // of a stretch from 1 to 2, at 1 + x, the logarithm to the base 2 is near x (1 + GROWN_BEND (1 - x))
 
 // The place of what a shader of the package makes for a draw, its first address that of the frame's pixels that it shows in, row
 // after row: premultiplied and encoded, 16 bits a channel, 65535 being one, red and green in a word, blue and alpha in the next.

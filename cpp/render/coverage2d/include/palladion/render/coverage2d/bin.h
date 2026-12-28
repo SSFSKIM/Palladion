@@ -142,6 +142,9 @@ struct Bounds {
   // The steps of the tiles that can be held, each counted as often as compositing it takes longer than a solid's or a
   // gradient's, of all of them and of the one with the most.
   uint64_t steps_weight{}, max_steps_weight{};
+  // By tile, the paints that a pass can make before it (paint_layout.h, MADE_BY), and for how many of them there is room: a step
+  // with more has none of them made, whose tiles are drawn by the kernels that know all paints.
+  uint32_t dear{}, made{};
   uint32_t deep_tiles{}, room_words{};  // the tiles that `foldAny` folds, and what it lays them out in
 };
 using TileWindow = std::array<uint32_t, 4>;  // C_WINDOW

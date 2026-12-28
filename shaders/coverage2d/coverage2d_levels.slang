@@ -48,6 +48,24 @@ Points nobody() {
     return p;
 }
 
+// The paints that a pass before made (paint_layout.h, MADE_BY): by number their tiles and rows, and their colours.
+uint* madeOf(uint number) { return g.tiles + (g.one + 2u * number); }
+bool isMade(uint entry) { return (entry & MADE_ENTRY) != 0u; }
+uint numberOf(uint entry) { return entry & (MADE_ENTRY - 1u); }
+Row madeRow(uint entry) { return rowOf(madeOf(numberOf(entry))[1]); }
+float4 madeAt(uint number, uint q, bool opaque) {
+    const uint2 v = ((uint2*)g.found)[256u * number + q];
+    const float4 c = float4(uint4(v.x & 0xFFFFu, v.x >> 16, v.y & 0xFFFFu, v.y >> 16)) * (1.0f / 65535.0f);
+    return float4(c.xyz, opaque ? 1.0f : c.w);
+}
+Drawn madeDrawn(uint entry, uint q, Row row) {
+    Drawn r;
+    r.color = uint4(madeAt(numberOf(entry), q, (row.what() & PAINT_OPAQUE) != 0u) * 16777216.0f + 0.5f);
+    r.mode = PAINT_BLEND(row.what());
+    r.keep = BLEND_KEEPS(r.mode) ? float4(1.0f) : float4(kOne - r.color.w) * asfloat(0x33800000u);
+    return r;
+}
+
 struct Simple {
     uint4 color;
     Points at;
@@ -158,7 +176,7 @@ void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, ui
                 if (hit != 1u) ++read;
 #endif
                 let row = rowOf(entry);
-                const Drawn d = drawnAt<RARE, DRAWN>(row, p);
+                const Drawn d = drawnAt<RARE, DRAWN, DRAWN>(row, p);
                 if (unseen(row, d)) continue;
                 uint bits = 15u;
                 if (hit != 1u) {
@@ -197,7 +215,7 @@ struct Complex {
     bool mask;
 };
 
-void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, uint lane) {
+void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool, let MADE : bool>(uint3 group, uint lane) {
     if (elsewhere(group)) return;
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
@@ -269,8 +287,10 @@ void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 gr
 #ifdef COVERAGE2D_FOUND
                 if (hit != 1u) here += 2u;
 #endif
-                let row = rowOf(entry);
-                d[5] = drawnAt<RARE, DRAWN>(row, p);
+                const bool made = MADE && isMade(entry);
+                let row = made ? madeRow(entry) : rowOf(entry);
+                if (made) d[5] = madeDrawn(entry, q, row);
+                else d[5] = drawnAt<RARE, DRAWN, RARE>(row, p);
                 if (unseen(row, d[5])) continue;
                 m[5] = uint2(0xFFFFFFFFu);
                 if (hit != 1u) m[5] = uint2(w.record[hit], w.record[hit + 1u]);
@@ -300,14 +320,15 @@ void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 gr
 #endif
 }
 
-#define COVERAGE2D_LEVELS(NAME, THREADS, BODY, N, RARE, DRAWN)   \
+#define COVERAGE2D_LEVELS(NAME, THREADS, BODY, ...)   \
     [shader("compute")] [numthreads(THREADS, 1, 1)] \
-    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { BODY<N, RARE, DRAWN>(group, lane); }
+    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { BODY<kMostBelow, __VA_ARGS__>(group, lane); }
 
-COVERAGE2D_LEVELS(coverage_many, 256, levelsTile, kMostBelow, true, false)
-COVERAGE2D_LEVELS(coverage_many_complex, 32, levelsComplexTile, kMostBelow, true, false)
-COVERAGE2D_LEVELS(coverage_drawn, 256, levelsTile, kMostBelow, true, true)
-COVERAGE2D_LEVELS(coverage_drawn_complex, 32, levelsComplexTile, kMostBelow, true, true)
+COVERAGE2D_LEVELS(coverage_many, 256, levelsTile, true, false)
+COVERAGE2D_LEVELS(coverage_many_complex, 32, levelsComplexTile, true, false, false)
+COVERAGE2D_LEVELS(coverage_drawn, 256, levelsTile, true, true)
+COVERAGE2D_LEVELS(coverage_drawn_complex, 32, levelsComplexTile, true, true, false)
+COVERAGE2D_LEVELS(coverage_made_complex, 32, levelsComplexTile, false, false, true)
 
 // The tiles that have one value each (H_VALUE): their draws are of one colour (EVEN_PAINT), and all cover. A lane a tile, whose
 // record it writes.
@@ -352,5 +373,29 @@ void coverage_values(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     g.records[pair[0]] = recordOf(at.top.color, at.top.at.keep);
 }
+
+// Makes one paint all over one tile, whose kernel then reads it: `madeOf`'s with the number that the list has at `group`.
+void makePaint<let CLASS : uint>(uint3 group, uint q) {
+    if (elsewhere(group)) return;
+    const uint number = g.tiles[g.list + group.x];
+    const Row row = rowOf(madeOf(number)[1]);
+    const uint2 p = pixelOf(madeOf(number)[0], q);
+    const bool bent = (row.what() & PAINT_BENT) != 0u;
+    uint4 c;
+    if (CLASS == MADE_FORM) c = formAt<FORM_SIMPLE>(g.paints, g.places, row, pixelPlace(g.paints, g.places, row, PAINT_FORM, p, false), uint4(0u));
+    else if (CLASS == MADE_BRUSH) c = formAt<FORM_BRUSH>(g.paints, g.places, row, pixelPlace(g.paints, g.places, row, PAINT_FORM, p, bent), uint4(0u));
+    else if (CLASS == MADE_IMAGE) c = imageOn(g.places + row.at(), asfloat(row.color), pixelPlace(g.paints, g.places, row, PAINT_IMAGE, p, bent));
+    else c = drawnAt<true, true, true>(row, p).color;
+    // What is there at all stays, however faint: it has an id.
+    const uint4 v = max(uint4(float4(c) * (65535.0f / 16777216.0f) + 0.5f), select(c != 0u, uint4(1u), uint4(0u)));
+    ((uint2*)g.found)[256u * number + q] = uint2(v.x | v.y << 16, v.z | v.w << 16);
+}
+#define COVERAGE2D_MAKE(NAME, CLASS)                  \
+    [shader("compute")] [numthreads(256, 1, 1)] \
+    void NAME(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { makePaint<CLASS>(group, q); }
+COVERAGE2D_MAKE(coverage_make_form, MADE_FORM)
+COVERAGE2D_MAKE(coverage_make_brush, MADE_BRUSH)
+COVERAGE2D_MAKE(coverage_make_paint, MADE_PAINT)
+COVERAGE2D_MAKE(coverage_make_image, MADE_IMAGE)
 
 #include "coverage2d_lean.slang"

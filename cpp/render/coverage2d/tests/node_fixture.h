@@ -323,6 +323,7 @@ struct Pixels {
   std::vector<uint32_t> ids;  // of the first step
   std::vector<std::vector<uint32_t>> found;  // the check build's, a slot each
   uint64_t layer_words = 0;  // a kept layer took more words than its first size had: this many, and the frame is to be run again
+  uint64_t dear = 0;         // paints of tiles that front passes could make before the tiles (B_MADE)
   std::array<uint64_t, 2> rooms{};  // the same of a step whose cover slot was too small (bin::Upload::rough): its capacities
   uint32_t passes = 0;        // of the node, all steps
   // Of a frame recorded with the graph's timing on: each bracket's passes,
@@ -433,6 +434,9 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
                                    : f.ic.registry->implementation(kKind, kFront)->exec.judge(0, std::span(&bytes, 1));
         if (!of_layer)
           for (uint32_t k = 0; k < said.count; ++k) p.rooms.at(said.overflows[k].capacity) = said.overflows[k].demand;
+        uint32_t dear = 0;
+        std::memcpy(&dear, bytes.data() + 4 * (K_PAIRS + 2 * B_MADE + 1), 4);
+        p.dear += dear;
         if (said.broken)
           judged = std::string(said.broken->what.text()) + ": " + std::to_string(said.broken->reported) + " for " +
                    std::to_string(said.broken->promised);

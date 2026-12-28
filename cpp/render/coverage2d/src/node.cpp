@@ -38,7 +38,7 @@ static_assert(kMostLevels == 16);  // coverage2d_levels.slang's kMostBelow
 
 constexpr uint32_t kPipelines = 6;       // of plain steps
 constexpr uint32_t kPaintPipelines = 4;  // of the others: they write the ids or not as `base` says
-constexpr uint32_t kLevelPipelines = 7;  // more of the others'
+constexpr uint32_t kLevelPipelines = 8;  // more of the others'
 constexpr char kPrefillPass[] = "coverage2d.prefill";
 static_assert(sizeof(Y5) == 16 && regions::kOverlayTile == kTile);
 
@@ -187,12 +187,12 @@ struct ListAxis {
   std::array<AxisList, 10> lists;
   uint64_t end;
 };
-// `base`: the first unit of these lists, where another picture's lie before them.
-ListAxis list_axis(const TileLists& l, uint64_t base, bool ids = false) {
+// `base`: the first unit of these lists, where another picture's lie before them. `ids`, `exact`: which kernels draw them, for those who dispatch.
+ListAxis list_axis(const TileLists& l, uint64_t base, bool ids = false, bool exact = false) {
   const uint32_t levels = kPipelines + kPaintPipelines, deep = l.complex_work.worst.batches;
   ListAxis a{tiles_of(l),
              {{{"edged", l.plain ? 2 + ids : kPipelines + 2, l.edged, false, false},
-               {"few", levels, l.few, false, true},
+               {"few", exact ? levels + 3 : !ids && l.base ? levels + 7 : levels, l.few, false, true},
                {"many", levels + 1, l.many, false, true},
                {"drawn", levels + 3, l.drawn, false, true},
                {"lit", levels + 5, l.lit, false, true},
@@ -301,7 +301,7 @@ uint64_t compose(gpu::PassEncoder& e, const RecordContext& c, const Options& o, 
     if (o.observe) o.observe({name, each, c.pass, c.chunk, p, p.columns, rows, deep});
     e.dispatch(c.pipelines[pipeline], &p, sizeof p, p.columns, rows, deep);
   };
-  const ListAxis axis = list_axis(l, base, ids);
+  const ListAxis axis = list_axis(l, base, ids, o.exact);
   dispatch("records", half, l.flat.first, base, axis.records, 64);
   if (ids) dispatch("flat ids", half + 1, l.flat.first, base, uint64_t(l.empty.count) + l.flat.count);
   for (const AxisList& x : axis.lists) dispatch(x.name, x.pipeline, x.list.first, x.at, x.list.count, 1, x.deep);
@@ -625,7 +625,7 @@ static void add_records(Implementation& i, const Options& o) {
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "coverage2d." + std::string(e)});
   for (const char* e : {"coverage_records", "coverage_flat_ids", "coverage_edged_ids", "coverage_complex_ids"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints, e, "coverage2d." + std::string(e) + ".paint"});
-  for (const char* e : {"coverage_few", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush"})
+  for (const char* e : {"coverage_few", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush", "coverage_few_flat"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints, e, "coverage2d." + std::string(e)});
   i.exec.pipelines.push_back(places_kernel(i.exec.modules));
 }
