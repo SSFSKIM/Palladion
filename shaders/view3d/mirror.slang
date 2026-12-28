@@ -957,6 +957,7 @@ void keep(uint2 p, uint index, float4 v) {
     if (index == kFirstSurface) table()->light.Store(int2(p), v);
     else table()->rest[index] = packAround(v);
 }
+float greyOf(float3 v) { return dot(v, float3(1.0 / 3.0)); }
 float greyOf(Heard h) { return max(dot(h.whole, float3(1.0 / 3.0)), 1e-9); }
 float openOf(Heard h) { return saturate(dot(h.open, float3(1)) / max(dot(h.whole, float3(1)), 1e-9)); }
 float4 brightOf(Heard h) { return float4((h.other + (1.0 - openOf(h)) * h.sky) / max(h.whole, 1e-9), openOf(h)); }
@@ -1254,7 +1255,6 @@ float3 sideOf(Piece s) { return fromOctahedral(s.normal & 0xffffu, 8); }
 float nearOf(Piece s) { return unpackHalf2(s.normal).y; }
 float leansOf(Piece s) { return g.frame->widely * float((s.ray >> 8 & 255u) + 1u) / 256.0; }
 uint sayLeans(float leans) { return uint(clamp(leans / g.frame->widely * 256.0 - .5, 0.0, 255.0)) << 8; }
-float greyOf(float3 v) { return dot(v, float3(1.0 / 3.0)); }
 
 // Where in a pixel its rays begin, in 16ths of it: the same places in each, so that an edge that a mirror shows is as even as they are.
 static const int2 kPlaces[8] = { int2(1, -3), int2(-1, 3), int2(5, 1), int2(-3, -5), int2(-5, 5), int2(-7, -1), int2(3, 7), int2(7, -7) };
