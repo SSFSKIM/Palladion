@@ -21,12 +21,31 @@ struct Look {
     float thick;              // metres: how thick a skin the wear goes through
     float3 grain;             // how many times as often along each axis
     float scratched;          // 0 to 1: fine lines in the skin
+    float polished;           // 1: hands and cloths make it darker and smoother where they pass, and nothing comes off
+    float fibre, years;       // metres of wood: how far apart its fibres and its rings lie; 0: it is none
+    float3 pith;              // a place on the middle of the trunk it was cut from
     uint draw;
 }
 
 struct Weathered : ISurfaceMaterial {
     typealias Params = Look;
     static const uint reads = kReadsColor;
+
+    // Wood: rings about the pith, darker towards the end of each year, and fibres with their pores along it. x: how dark, y: how rough.
+    static float2 cutOfWood(Look p, MaterialPoint at) {
+        const float3 way = saturate((3.2 - p.grain) / 2.9), across = 1.0 - way;
+        const float along = dot(at.own - p.pith, way), wide = 1.0 / p.years;
+        const float3 leans = across * float3(0.021, -0.017, 0.026) * along;  // a trunk is no cylinder, and a saw doesn't follow it: arches
+        const float3 off = (at.own - p.pith) * across + leans;
+        const float bends = 9.0 * (at.noise(wide * (across * 0.045 + way * 0.006), 3, 0.0, p.draw + 10u) - 0.5);
+        const float r = length(off) * wide + bends, year = frac(r);
+        const float own = 0.55 + 0.9 * at.noise(float3(0.0, 0.0, 0.0), 1, float3(floor(r) * 0.731, 0.5, 0.5), p.draw + 11u);
+        const float late = smoothstep(0.25, 0.90, year) * (1.0 - smoothstep(0.93, 1.0, year)) * own;
+        const float rings = lerp(late, 0.36, smoothstep(0.25, 0.8, at.pixel * wide));
+        const float3 often = (across + way / 45.0) / p.fibre;
+        const float fine = at.noise(often, 3, 0.0, p.draw + 12u) - 0.5, pores = smoothstep(0.16, 0.34, at.noise(often * 0.8, 2, 0.0, p.draw + 13u) - 0.5);
+        return float2(0.42 * rings + 0.36 * fine + 0.30 * pores * (1.0 - rings), 0.16 * fine + 0.22 * pores - 0.08 * rings);
+    }
 
     // How far the skin is worn through, about 0 where it begins to be.
     static float bared(Look p, MaterialPoint at, float3 shift) {
@@ -46,6 +65,8 @@ struct Weathered : ISurfaceMaterial {
         float3 color = lerp(at.base, p.tint, p.patchy * smoothstep(0.32, 0.72, 0.6 * a + 0.4 * b));
         color *= 1.0 + 0.16 * (b - 0.5) + 0.10 * (c - 0.5);
         float metal = p.metal, rough = p.rough + 0.22 * (b - 0.5) + 0.16 * (a - 0.5);
+        const float2 wood = p.fibre > 0.0 ? cutOfWood(p, at) : float2(0.0);
+        color *= exp(-1.3 * wood.x * float3(0.80, 1.0, 1.18)), rough += wood.y;  // what is dark in wood is redder too
 
         // Fine lines, all ways, where hands and tools go: they show in the gloss.
         if (p.scratched > 0.0) {
@@ -66,11 +87,14 @@ struct Weathered : ISurfaceMaterial {
 
         // Worn through.
         SpreadNormal bent = at.uneven(often * 7.0, p.relief, 5, 0.0, p.draw + 8u);
-        if (p.wear > 0.0) {
+        if (p.wear > 0.0 && p.polished > 0.0) {
+            const float touched = saturate(1.6 * p.wear * smoothstep(0.35, 0.95, edge) * (0.35 + 1.3 * a) + 0.5 * p.wear * smoothstep(0.55, 0.8, a) * open);
+            color = lerp(color, p.under * exp(-0.8 * wood.x), 0.8 * touched), rough = lerp(rough, p.underRough + 0.5 * wood.y, touched);
+        } else if (p.wear > 0.0) {
             const float bare = bared(p, at, 0.0), soft = 0.045;
             const float gone = smoothstep(-soft, soft, bare), border = smoothstep(-0.16, -0.02, bare) * (1.0 - gone);
             color = lerp(color, p.rim * (0.75 + 0.5 * c), 0.75 * border);
-            color = lerp(color, p.under * (0.86 + 0.28 * b), gone);
+            color = lerp(color, p.under * (0.86 + 0.28 * b) * exp(-1.1 * wood.x), gone);
             metal = lerp(metal, p.underMetal, gone), rough = lerp(rough + 0.15 * border, p.underRough + 0.25 * (c - 0.5), gone);
             if (p.thick > 0.0 && bare > -0.2 && bare < 0.2) {  // the step down from the skin to what is under it
                 const float right = smoothstep(-soft, soft, bared(p, at, at.ownX)), down = smoothstep(-soft, soft, bared(p, at, at.ownY));

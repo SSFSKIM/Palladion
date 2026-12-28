@@ -574,21 +574,19 @@ P.run(scene)
 - **`P.Tube(points, radii)`** is a round body along a way, one radius or one for each point: a neck, an arm, a branch, a horn. Several, joined with an `inner_radius=`, are a creature.
 - **A shape along a way:** `P.Extrusion(shape, along=way)`: a moulding, a picture's frame, a gutter, a road, a ribbon. `way` is points or a curve; it runs smoothly through points and is mitred where it turns by more than `crease=`, 30° unless you say: `crease=P.PI` has no corner at all. The origin of the shape's own drawing runs on the way, its x to the right as one goes and its y up. `size=(1, .6, 0)` and `turn=(0, P.PI)` change along it, by a list or by a function from 0 to 1, and `up=P.OUT` keeps a road level.
 - **A relief on any solid:** `P.Relief(solid, "rock")`, or `"stone"`, `"clay"`, `"plaster"`, `"hammered"`, `"bark"`, `"cracked"`, `"concrete"`, `"wood"`; `height=` is how far it goes and `size=` how large the largest thing in it is, in metres, and `seed=` another one of the kind. Your own is a function of all the points at once: `P.Relief(coin, lambda r: .002 * P.noise(r.place, .01, "cells"))`. It is for what changes the outline or throws a shadow; what is finer belongs into the [material](#a-surface-of-your-own), as `at.uneven`.
-- **What has been used:** `P.Weathered(solid, "painted metal", color="#3b6f5c")` rubs the edges bare, lays dirt in the hollows and dust on what faces up. It is made of `"painted metal"`, `"painted wood"`, `"steel"`, `"rusty iron"`, `"bronze"`, `"copper"`, `"stone"`, `"concrete"`, `"terracotta"`, `"plaster"`, `"wood"`, `"leather"` or `"plastic"`. `wear=`, `dirt=`, `dust=` and `growth=` (rust, patina, lichen) go from 0 to 1, and a thing ages before our eyes by `crate.animate.set(wear=.8, dirt=.7)`. Join the parts first, so that dirt lies along their seams.
+- **What has been used:** `P.Weathered(solid, "painted metal", color="#3b6f5c")` rubs the edges bare, lays dirt in the hollows and dust on what faces up. It is made of `"painted metal"`, `"painted wood"`, `"steel"`, `"rusty iron"`, `"bronze"`, `"copper"`, `"stone"`, `"concrete"`, `"terracotta"`, `"plaster"`, `"wood"`, `"rough wood"`, `"leather"` or `"plastic"`. Wood that is planed and waxed needs no relief under it: its rings and fibres are in the look, and hands make its edges darker and smoother; `"rough wood"` was sawn and left outside. `wear=`, `dirt=`, `dust=` and `growth=` (rust, patina, lichen) go from 0 to 1, and a thing ages before our eyes by `crate.animate.set(wear=.8, dirt=.7)`. Join the parts first, so that dirt lies along their seams.
 - **How fine:** the mesh follows the smallest radius that you ask for. `finest=.002` says it in metres; half as large is four times the triangles.
 - **`P.noise(places, size, kind=)`** gives a number for each of an array of places, `"soft"`, `"ridges"`, `"billows"`, `"cells"`, `"cracks"` or `"pieces"`, for points and rows of your own. Its soft kind is a shader's `noise`, number for number.
 
 ### Land
 
 ```python
-import numpy as np
 import palladion as P
 
 land = P.Terrain(400, 400, 70, "mountains", seed=3)
-spots = np.random.default_rng(1).uniform(-190, 190, (1500, 2))
-spots = land.point_at(*spots.T)
-low = spots[spots[:, 2] < 22]
-trees = P.Copies(P.Cone(1.6, 7, color="#2f4a2c", roughness=.9), P.Rows(place=low + 3 * P.OUT))
+spots = P.Rows.on(land, 1800, gap=2.5, up=P.OUT, size=lambda r: .6 + .7 * r.chance,
+                  where=lambda r: (r.place[2] < 24) & (r.normal[2] > .72))
+trees = P.Copies(P.Cone(1.6, 7, color="#2f4a2c", roughness=.9).shift(3 * P.OUT), spots)
 
 scene = P.Scene(sky=P.ClearSky(elevation=25 * P.DEGREES, clouds=.3, from_camera=70 * P.DEGREES))
 scene.add(land, trees, P.Haze(half_at=900))
@@ -597,7 +595,7 @@ scene.play(scene.camera.animate.orbit(12 * P.DEGREES), run_time=5)
 P.run(scene)
 ```
 
-`P.Terrain(width, depth, height, kind)` is land that rivers have cut and slopes have slid on, so that its valleys lead somewhere: `"mountains"`, `"hills"`, `"canyon"`, `"dunes"` or `"island"`, whose sea is at z = 0 (add a [`P.Sea`](#water)). `rain=` from 0 to 1 is how long the water worked, `seed=` another land. Rock, scree, soil, grass and snow lie by how steep and how high it is and where water runs; they are fields of its `material`, `land.material.animate.set(snow=.3)` for a winter that comes down, and `color=` replaces them all. For land of your own drawing `ground=lambda x, y: ...` gives the large forms, x and y two arrays in metres, and the water does the rest. `land(x, y)` is how high it lies, `land.point_at(x, y)` that point, of numbers or arrays. Light it low and from the side, and give it a `P.Haze`: that is what makes it large.
+`P.Terrain(width, depth, height, kind)` is land that rivers have cut and slopes have slid on, so that its valleys lead somewhere: `"mountains"`, `"hills"`, `"canyon"`, `"dunes"` or `"island"`, whose sea is at z = 0 (add a [`P.Sea`](#water)). `rain=` from 0 to 1 is how long the water worked, `seed=` another land. Rock, scree, soil, grass and snow lie by how steep and how high it is and where water runs; they are fields of its `material`, `land.material.animate.set(snow=.3)` for a winter that comes down, and `color=` replaces them all. For land of your own drawing `ground=lambda x, y: ...` gives the large forms, x and y two arrays in metres, and the water does the rest. [`P.Rows.on(land, ...)`](#scatter-things-over-a-surface) plants it; `land(x, y)` is how high it lies, `land.point_at(x, y)` that point, of numbers or arrays, for a road or a camera. Light it low and from the side, and give it a `P.Haze`: that is what makes it large.
 
 ### A lamp of your own
 

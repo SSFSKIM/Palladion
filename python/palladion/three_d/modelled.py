@@ -170,7 +170,7 @@ class Relief(_Modelled):
 
     The kinds: "rock", broken faces with rough ones between; "stone", worn round, pitted; "clay", pressed by fingers; "plaster",
     laid on with a trowel; "hammered", beaten metal; "bark"; "cracked", dry mud or old glaze; "concrete", poured, with
-    bubbles; "wood", a grain along the longest side, or `along=`. `height` is how far it goes from its lowest to its highest, in metres, `size` how large the
+    bubbles; "wood", which the weather has eaten along its grain, that of the longest side or `along=`. `height` is how far it goes from its lowest to its highest, in metres, `size` how large the
     largest thing in it is, both by the solid's size unless given, and `seed` picks another of the kind. In place of a kind a function
     gives how high each point rises, in metres: `lambda r: .01 * P.noise(r.place, .2, "ridges")`, with `r.place` and `r.normal`, where all of
     them stand and their ways out, n x 3, and `r.chance`, a number of its own for each, 0 to 1. A list of kinds and functions lays one on the other.

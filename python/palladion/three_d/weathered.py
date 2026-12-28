@@ -19,6 +19,7 @@ _SHADER = Path(__file__).parents[1] / "shader" / "weathered.slang"
 _DENSE = 20_000  # triangles from which on a mesh is taken as it is
 
 _PLAIN = dict(patchy=.3, metal=0.0, rough=.5, underMetal=0.0, underRough=.6, growthRough=.95, growth_color="#7a4a2a", relief=0.0, thick=0.0, scratched=0.0,
+              polished=0.0, fibre=0.0, years=0.0,
               grime="#241d16", dust_color="#a89a86", rim="#5a3a24", wear=.5, dirt=.4, dust=.25, growth=0.0)
 # What each thing is made of; relief and thickness are shares of the size of its patches.
 KINDS = {
@@ -39,7 +40,10 @@ KINDS = {
     "terracotta": dict(color="#b0623e", tint="#c47a55", patchy=.6, rough=.8, under="#d08d68", underRough=.88, rim="#bd7550", growth_color="#d9cbb8", growth=.22,
                        relief=.0030, dirt=.35, wear=.35),
     "plaster": dict(color="#d8cfbd", tint="#c7b99e", patchy=.5, rough=.9, under="#a38a6c", underRough=.92, rim="#e2dbcd", relief=.0030, thick=.0050, wear=.3, dirt=.4),
-    "wood": dict(color="#7a5230", tint="#5f3d22", patchy=.8, rough=.6, under="#a5764a", underRough=.5, rim="#8a5f39", relief=.0030, wear=.45, dirt=.4),
+    "wood": dict(color="#7a5230", tint="#6a4426", patchy=.5, rough=.46, under="#4b2f1b", underRough=.24, polished=1.0, fibre=.0011, years=.0045, relief=.0003,
+                 wear=.45, dirt=.3, dust=.15),
+    "rough wood": dict(color="#8b7a64", tint="#6d655b", patchy=.8, rough=.85, under="#a98457", underRough=.8, rim="#7c6a53", fibre=.0024, years=.0060,
+                       relief=.0030, wear=.4, dirt=.45),
     "leather": dict(color="#6b3f26", tint="#54301c", patchy=.5, rough=.5, under="#a8734a", underRough=.55, rim="#83512f", relief=.0050, scratched=.3, wear=.45, dirt=.3,
                     dust=.05),
     "plastic": dict(color="#c9b98f", tint="#d2bd83", patchy=.3, rough=.38, under="#ddd2b6", underRough=.6, rim="#d2c49f", relief=.0004, scratched=.8, wear=.3, dirt=.3),
@@ -70,7 +74,7 @@ class Weathered(_Modelled):
     hollows and runs down from them, dust on what faces up, and nothing on it has one colour or one gloss.
 
     What it is made of: "painted metal", "painted wood", "steel", "rusty iron", "bronze", "copper", "stone", "concrete", "terracotta", "plaster",
-    "wood", "leather" or "plastic". `color` is its own, else one that such a thing has. `wear`, `dirt`, `dust` and `growth` (rust, patina,
+    "wood" (planed and waxed: hands make its edges darker and smoother), "rough wood" (sawn, left outside), "leather" or "plastic". `color` is its own, else one that such a thing has. `wear`, `dirt`, `dust` and `growth` (rust, patina,
     lichen) say how much, from 0, none, to 1; unsaid, as is usual for the kind. `size` is how large the largest patches are, in metres, and
     `seed` lays them otherwise. `under="#b5794a"` and the other colours of the look, `tint`, `rim`, `grime`, `dust_color`, `growth_color`, replace the kind's. It ages
     as the film goes: `crate.animate.set(wear=.9, dirt=.8)`; the rest of its look are fields of its `material`, `crate.material.animate.set(rim="#8a3b1c")`.
@@ -107,13 +111,22 @@ class Weathered(_Modelled):
 
             a, b, c = (np.array(rgb(v), float)[:3] for v in (color, own, KINDS[kind]["tint"]))
             values["tint"] = tuple(np.clip(a * np.clip((c + .05) / (b + .05), .5, 1.6), 0, 1))
+            if under is None and values["polished"]:
+                values["under"] = tuple(.6 * a)
         values["relief"] *= z
         values["thick"] *= z
         lean = np.ones(3)
-        if kind in ("wood", "painted wood") or grain is not None:
+        pith = np.zeros(3)
+        if kind in ("wood", "rough wood", "painted wood") or grain is not None:
             way = np.eye(3)[int(np.argmax(wide))] if grain is None else np.abs(forms.unit(np.asarray(grain, float)))
             lean = 3.2 - 2.9 * way
-        material = ShaderMaterial(_SHADER, "Weathered", values=dict(values, size=z, grain=tuple(lean), draw=(int(seed) * 16) & 0xFFFF))
+            # A board lies some way out from the middle of its trunk, below its broad side.
+            out, side = sorted((k for k in range(3) if k != int(np.argmax(way))), key=lambda k: wide[k])
+            pith = (form.low + form.high) / 2
+            chance = np.random.default_rng(int(seed)).uniform(-1, 1, 2)
+            pith[out] -= (.055 + .5 * wide[out] + .03 * chance[0]) * (1 if seed % 2 else -1)
+            pith[side] += .3 * wide[side] * chance[1]
+        material = ShaderMaterial(_SHADER, "Weathered", values=dict(values, size=z, grain=tuple(lean), pith=tuple(pith), draw=(int(seed) * 16) & 0xFFFF))
         look = {k: v for k, v in _look(solid, look).items() if k not in ("roughness", "metalness", "specular", "material", "color", "vertex_colors")}
         Mesh.__init__(self, points, faces, normals=normals, closed=True, color=own if color is None else color, material=material,
                       vertex_colors=np.stack([_shown(edge), _shown(hollow), _shown(open_)], 1), **look)
