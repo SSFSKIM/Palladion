@@ -241,7 +241,7 @@ struct Plan {
   ir::Hash from;
 
   bool operator==(const Plan&) const = default;
-  /// Every field, one line per node, product and chain, each fragment beneath its owner.
+  /// Every field but `from`, one line per node, product and chain, each fragment beneath its owner.
   std::string print() const;
   /// BLAKE3 of print(), or where nodes are like others, of that with hashes in the place of fragments.
   ir::Hash hash() const;
