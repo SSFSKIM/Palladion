@@ -122,3 +122,6 @@ target_link_libraries(pld-mixes PRIVATE pld_package_source pld_exprnodes pld_loo
   pld_coverage2d_node pld_view3d pld_gpu_trace pld_daemon_build)
 target_compile_options(pld-mixes PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 set_target_properties(pld-mixes PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# Once more with no GPU, for what the layer refuses to push.
+pld_pushes_test(pld_materials)
+pld_pushes_test(pld_lines)
