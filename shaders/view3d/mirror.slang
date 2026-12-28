@@ -589,7 +589,7 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u) {
     Hit met = hitOf(m.from, to, moment, .3);
     float3 facing, unused;
     sentOn(m.s.position, m.s.normal, to, facing, unused);
-    facing += c.fill.rgb * (1.0 - c.fill.w);
+    facing += c.fill.rgb;  // none where it is among what was measured; the fourth of it is how far off things take from it
     // What stands near is lit by what comes in past it, on another of its ways: out of a gap by one or two, out of a drawer
     // by many, each time less and more of the things' own colour.
     float past = met.fill * min(met.far / g.frame->reach, 1.0);
