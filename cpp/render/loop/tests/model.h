@@ -115,6 +115,7 @@ struct JobPlan {
   // Every stream of the job has these positions. An open one starts with the spec's count of them, gets each other at any
   // step and is closed at any, before it has them all too.
   std::vector<PositionPlan> positions;
+  std::map<std::uint32_t, std::vector<std::uint32_t>> own{};  // by stream: which of them its are, if not all in order
   std::vector<std::uint32_t> laterStarts{};  // of those an open stream gets (StreamMore::starts)
   Consumer consumer = Consumer::Eager;
   // Arrives at any point of a run (an action), not at its start. Late jobs come after the others in `jobs` and arrive
@@ -851,7 +852,7 @@ class World {
   bool final_() const { return cfg.core.settlement == Settlement::Final; }
   void fireMarks();
   const JobPlan& jobPlan(JobId j) const;
-  const PositionPlan& positionPlan(JobId j, std::uint32_t pos) const;
+  const PositionPlan& positionPlan(JobId j, std::uint32_t stream, std::uint32_t pos) const;  // of a stream of frames
   Event description(const Effect& e) const;
   // The frame that a position is made for: itself, but for one that makes products ahead (Core::turnOf).
   Core::PositionKey frameOf(const Core& core, const Core::PositionKey& k) const;

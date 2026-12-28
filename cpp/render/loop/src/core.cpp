@@ -245,6 +245,7 @@ const char* name(Mutation m) {
     case Mutation::AheadNeverLeads: return "ahead-never-leads";
     case Mutation::AheadOpensAtOnce: return "ahead-opens-at-once";
     case Mutation::AheadUncounted: return "ahead-uncounted";
+    case Mutation::AheadWinnerCounts: return "ahead-winner-counts";
   }
   return "?";
 }
@@ -1026,10 +1027,11 @@ void Core::leaveOut(AttemptId att, const std::vector<Key>& keys) {
   if (!p) return;
   Attempt& a = *p;
   for (const Key key : keys) {
-    // The last: those before it are an earlier round's (Round::reads).
-    const auto at = std::ranges::find(a.reads.rbegin(), a.reads.rend(), key, &std::pair<Key, std::uint64_t>::first);
-    if (at == a.reads.rend()) continue;
-    a.reads.erase(std::next(at).base());
+    // Of each walk since the last round (those before are its own: Round::reads), since one may have walked more than once.
+    const auto from = a.reads.begin() + (a.rounds.empty() ? 0 : a.rounds.back().reads);
+    const auto gone = std::remove_if(from, a.reads.end(), [&](const auto& r) { return r.first == key; });
+    if (gone == a.reads.end()) continue;
+    a.reads.erase(gone, a.reads.end());
     if (std::ranges::count(a.reads, key, &std::pair<Key, std::uint64_t>::first)) continue;
     if (const auto c = claims_.find(key); c != claims_.end()) {
       std::erase(c->second.waiters, a.id);
@@ -1493,6 +1495,8 @@ std::string Core::indexFault() const {
   std::set<PositionKey> tried;
   for (const auto& [id, r] : attRecords_) tried.insert(positionKey(r.job, r.stream, r.pos));
   for (const Stream& s : streams_)
+    if (s.finished && !s.making.empty()) return "what the finished stream " + std::to_string(s.index) + " of job " + std::to_string(s.job) + " was to make";
+  for (const Stream& s : streams_)
     for (std::uint32_t p = 0; p < s.positions.size(); ++p) {
       if (s.positions[p].tried != tried.contains(positionKey(s.job, s.index, p)))
         return "the tried positions of stream " + std::to_string(s.index) + " of job " + std::to_string(s.job);
@@ -1602,6 +1606,9 @@ void Core::stopEnds(const Job& j, std::uint32_t stream, std::uint32_t p) {
   pos.stopped = true;
   unnameSet(stream, p);
   pos.wants.clear();
+  pos.ahead.clear();
+  for (const Key k : pos.makes) streams_[stream].making.erase(k);
+  pos.makes.clear();
   posRecords_[positionKey(j.spec.id, streams_[stream].index, p)].end = End::Abandoned;
 }
 
@@ -1853,8 +1860,9 @@ void Core::onAddJob(const Event& e) {
 // discarded or stopped) needs nothing: that attempt would never commit.
 void Core::onFail(const Event& e) {
   if (e.att) {
-    const Attempt* a = attempt(e.att);
+    Attempt* a = attempt(e.att);
     if (!a || a->death != Death::None) return;
+    if (streams_[a->stream].makesFor) return failJob(*a, Failure(e.value), e.text);
   }
   auto it = jobs_.find(e.job);
   if (it == jobs_.end()) return;
@@ -3391,6 +3399,7 @@ void Core::reinstantiate(Attempt& a, Effect::Kind kind) {
     x.flag = a.cold;
     x.lastAsk = a.lastAsk && config_.mutation != Mutation::LastAskUnsaid;
     x.value = streams_[a.stream].positions[a.pos].learned;
+    x.makes = streams_[a.stream].positions[a.pos].makes;
   }
   Pending pd;
   pd.att = a.id;
@@ -5944,27 +5953,34 @@ bool Core::enoughBefore(std::uint32_t stream, std::uint32_t pos) const {
   const Stream& st = streams_.at(t.stream);
   const auto told = st.enough.find(st.positions[t.pos].shape);
   std::uint32_t enough = told == st.enough.end() ? config_.untold : told->second;
-  if (const std::uint32_t most = jobs_.at(st.job).spec.begun) enough = std::min(enough ? enough : most, most);
-  if (!enough || (t.frame && pos == st.head) || std::ranges::binary_search(st.starts, t.pos)) return false;
+  // A bound on frames is for the memory each holds, of which what makes ahead has little.
+  const std::uint32_t most = t.frame ? jobs_.at(st.job).spec.begun : 0;
+  if (!(enough || most) || (t.frame && pos == st.head) || std::ranges::binary_search(st.starts, t.pos)) return false;
   const std::uint64_t at = distance(stream, pos) >> 1;
-  std::uint32_t before = 0;
+  std::uint32_t before = 0, frames = 0;
+  const auto held = [&] { return (enough && before >= enough) || (most && frames >= most); };
   for (const std::uint32_t si : openStreams_) {
     const Stream& of = streams_[si];
     const std::uint32_t its = of.makesFor.value_or(si);
     if (its != t.stream && (jobs_.at(of.job).spec.cls != jobs_.at(st.job).spec.cls || config_.mutation == Mutation::EnoughForEachStream)) continue;
     if (of.makesFor && config_.mutation == Mutation::AheadUncounted) continue;
-    for (std::uint32_t p = of.head; p < of.positions.size() && before < enough; ++p) {
+    for (std::uint32_t p = of.head; p < of.positions.size() && !held(); ++p) {
       if (of.positions[p].committed) continue;
       // Of two as near, what is made ahead comes before the frames, and the lower stream first.
       if (std::tuple(distance(si, p) >> 1, !of.makesFor, its, p) >= std::tuple(at, t.frame, t.stream, pos)) break;
       const Attempt* a = attempt(of.positions[p].current);
       // A frame counts those of its own stream that have yet to begin, and what is to be made ahead of them. What makes ahead is
       // held back only by what has begun: a frame that waits for it holds nothing.
-      if (a && a->death == Death::None && (t.frame || a->phase != Phase::Candidate || !behindMade(si, p))) before += a->phase < Phase::Final;
-      else before += t.frame && its == t.stream;
+      bool counts = t.frame && its == t.stream;
+      if (a && a->death == Death::None && (t.frame || a->phase != Phase::Candidate || !behindMade(si, p))) counts = a->phase < Phase::Final;
+      before += counts, frames += counts && !of.makesFor;
     }
   }
-  return before >= enough;
+  // Of the streams of a job as near to their heads, the winner's need not be the lowest, and what the winner is to have waits for
+  // nothing: another would give way to it, and it wouldn't begin.
+  if (!held()) return false;
+  const auto w = t.frame || config_.mutation == Mutation::AheadWinnerCounts ? std::nullopt : winnerHead();
+  return !w || *w != std::pair(JobId(stream), pos);
 }
 
 // The nearest start alone counts: one behind another goes ahead beside it. One before the head is committed, so the head

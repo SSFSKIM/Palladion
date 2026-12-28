@@ -351,6 +351,7 @@ class Engine {
  private:
   friend struct EngineTestPeer;  // the trace tests' seam (tests/trace_test.cpp), outside the production interface
   void fault(JobId job);
+  void faultOf(const Effect& e);
   // Product subscriptions still waiting for a callback or detachment.
   std::uint64_t productTicketsOutstanding() const { return productTickets_->registered - productTickets_->called - productTickets_->detached; }
   // Called on the stream thread after a commit's check and before its answer is posted, with the position, the attempt
@@ -463,7 +464,10 @@ class Engine {
   // of one, 0 while nothing has measured it.
   bool fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job) const;
   // Event::enough, for a job whose frames take the GPU so long (0: not known). Under eM_.
-  static std::uint32_t enoughFrames(std::uint64_t gpuNs, const JobRt& job);
+  struct AtOnce {
+    std::uint32_t frames = 0, packs = 0;  // and of what makes products ahead of so many
+  };
+  static AtOnce enoughFrames(std::uint64_t gpuNs, const JobRt& job);
   void worked(const Effect& e, std::uint64_t ns);  // a pool thread's time for one position
   void registerPlacement(Req req, gpu::RoomTicket ticket = {}, bool product = false);  // empty to recheck
   static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory

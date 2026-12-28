@@ -1707,13 +1707,19 @@ TEST(Ahead, WhatCannotBeMadeAheadEndsNoJob) {
 }
 // It is lost with its attempt at any point (revoke, cancel), and is made again or left to its frame; overflows while the frames
 // wait for it (retried); an edit takes one of its two products over (edit); its frame is lost, and it is of no use any more; the frame
-// behind the first, which reads nothing, holds what the first one's product needs, and gives it up (tight); the store lets a product go before its frame has read it (let-go).
+// behind the first, which reads nothing, holds what the first one's product needs, and gives it up (tight); the store lets a product go before its frame has read it (let-go), or
+// has room for the next one only once the last is read (waits).
 WorldConfig aheadLost(const std::string& what) {
   WorldConfig w = aheadOfAll(what, what == "edit" ? 1 : 2, 3);
   if (what == "revoke") w.revokes = 1;
   if (what == "cancel") w.cancels = 1;
   if (what == "retried") w.products[kK] = UnitPlan{.bytes = 1, .overflow = true, .demand = 2, .carryGrowth = 1};
   if (what == "tight") w.core.frameLimit = w.products[kK].bytes = 2, w.jobs[0].positions[1].reads = {}, w.jobs[0].positions[1].ahead = {};
+  if (what == "waits") {
+    w.pooled = true, w.derivedLimit = w.productBytes = 1;
+    w.jobs[0].positions[1].reads = w.jobs[0].positions[1].ahead[0].makes = {kK + 1};
+    w.products[kK + 1] = UnitPlan{};
+  }
   if (what == "let-go") w.pooled = true, w.derivedLimit = w.productBytes = 1;
   if (what == "edit") {
     w.jobs[0].positions[0].reads = w.jobs[0].positions[0].ahead[0].makes = {kK, kK + 1};
@@ -1725,7 +1731,7 @@ WorldConfig aheadLost(const std::string& what) {
   return w;
 }
 TEST(Ahead, WhatWasMadeAheadIsLost) {
-  for (const std::string what : {"revoke", "cancel", "retried", "tight", "edit", "let-go"}) {
+  for (const std::string what : {"revoke", "cancel", "retried", "tight", "edit", "let-go", "waits"}) {
     const Result r = run(aheadLost(what));
     ASSERT_TRUE(r.ok) << r.violation;
     expectComplete(r);
@@ -1762,7 +1768,8 @@ WorldConfig aheadTaken() {
 // ahead/stopped: the job is cancelled at any point. ahead/open: its stream grows, and ends, at any. ahead/starts: a later
 // shot's first frame goes ahead of the frames before it; what is made for the frames behind it waits for its verdict as they
 // do. ahead/starts/own: that frame needs something made for it too, which goes ahead with it. ahead/enough: what is made ahead
-// counts in what keeps the GPU busy.
+// counts in what keeps the GPU busy. ahead/streams: one frame begins at a time, and a second stream gets its first ones while
+// the first is at its last, whose maker has begun and has no room for its resident set beside the winner's.
 WorldConfig aheadBounds(const std::string& what) {
   WorldConfig w = aheadOfAll(what, what == "stopped" || what == "starts/own" ? 2 : 3, 6);
   if (what == "enough") w = ahead(what, 3, 8);
@@ -1785,6 +1792,25 @@ WorldConfig aheadBounds(const std::string& what) {
     j.positions[2].reads = {}, j.positions[2].ahead = {};
   }
   return w;
+}
+WorldConfig aheadStreams() {
+  WorldConfig w = ahead("streams", 2, 4);
+  JobPlan& j = w.jobs[0];
+  w.core.untold = 1, w.core.residentLimit = 2;
+  j.positions[0].reads = {}, j.positions[0].ahead = {};
+  j.positions[1].reads = j.positions[1].ahead[0].makes = {kK};
+  j.positions[0].ranges = {RangeNeed{1, 2}}, j.positions[1].ranges = {RangeNeed{2, 2}};
+  j.spec.streams.push_back(StreamSpec{.positions = 0, .open = true});
+  j.spec.streams.push_back(StreamSpec{.makesFor = 2});
+  j.positions.push_back(j.positions[1]);
+  j.positions[2].reads = j.positions[2].ahead[0].makes = {kK + 1}, j.positions[2].ranges = {RangeNeed{3, 2}};
+  j.own[2] = {2};
+  return longWorld(w);
+}
+TEST(Ahead, TheWinnersIsNotHeldBackByWhatWaitsForIt) {
+  const Result r = run(aheadStreams());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectClosed(r, true);
 }
 TEST(Ahead, Bounds) {
   for (const WorldConfig& w : {aheadTwoJobs(), aheadBounds("stopped"), aheadBounds("open"), aheadBounds("starts"), aheadBounds("starts/own"), aheadBounds("enough")}) {
@@ -1825,6 +1851,7 @@ TEST(Mutant, MakesForItsMaker) { expectRed(aheadChain("one", 1), Mutation::Makes
 TEST(Mutant, AheadEndsJob) { expectRed(aheadFails("too-large"), Mutation::AheadEndsJob, "progress"); }
 TEST(Mutant, AheadNeverLeads) { expectRed(aheadLost("tight"), Mutation::AheadNeverLeads, "progress"); }
 TEST(Mutant, AheadOpensAtOnce) { expectRed(aheadBounds("starts"), Mutation::AheadOpensAtOnce, "start"); }
+TEST(Mutant, AheadWinnerCounts) { expectRed(aheadStreams(), Mutation::AheadWinnerCounts, "progress"); }
 TEST(Mutant, AheadUncounted) { expectRed(aheadBounds("enough"), Mutation::AheadUncounted, "window"); }
 // ahead-of-verdict: a product is read ahead of the verdict on its write, since the shot's writes have been holding
 // (Core::expectedToStand), and here the guess is wrong at any point: the write overflowed, its submission is rejected,

@@ -2122,10 +2122,12 @@ struct HostRig {
     EngineJob j = jobAt(r, id, cls, 64, positions, std::min(positions, 3u), sink);
     j.renderEpoch = ir::blake3({reinterpret_cast<const std::uint8_t*>(&epoch), sizeof epoch});
     const auto& all = r.plan->products;
-    for (std::size_t q = 0; q < std::min(together, all.size()); ++q)
-      const_cast<graph::Form*>(j.registry->form(all[q].form))->together = true;
-    for (std::size_t q = 0; q < std::min(ahead, all.size()); ++q)
-      const_cast<graph::Form*>(j.registry->form(all[q].form))->ahead = true;
+    // The registry is every job's, and the earlier ones' threads read it: it is written before the first.
+    const auto flag = [&](std::size_t n, bool graph::Form::*of) {
+      for (std::size_t q = 0; q < std::min(n, all.size()); ++q)
+        if (auto* f = const_cast<graph::Form*>(j.registry->form(all[q].form)); !(f->*of)) f->*of = true;
+    };
+    flag(together, &graph::Form::together), flag(ahead, &graph::Form::ahead);
     r.engine->add(std::move(j));
   }
   std::vector<Made> run(JobId id, std::uint64_t epoch, Class cls = Class::Edit) {
@@ -4888,7 +4890,7 @@ TEST(TraceLoop, RoomMadeAheadTakesNothingThatAPositionWants) {
 // check.sum: a sum that more is added to, each node made from the one before. `later`: of a form that is for later
 // (graph::Form::for_later), as the light of a path tracer's samples is. `made`: told as the work of one is recorded.
 constexpr std::uint64_t kSumBytes = 1 << 20;
-void registerSum(graph::Registry& r, bool later, std::function<void()> made) {
+void registerSum(graph::Registry& r, bool later, std::function<void()> made, bool ahead = false) {
   graph::NodeKind k;
   k.id = "check.sum";
   k.stage = graph::Stage::Data;
@@ -4905,7 +4907,7 @@ void registerSum(graph::Registry& r, bool later, std::function<void()> made) {
   records.kind = gpu::SlotKind::Bytes;
   records.record_bytes = 16;
   graph::Form form{"check.sums", {records}, "", false};
-  form.for_later = later;
+  form.for_later = later, form.ahead = ahead;
   ASSERT_TRUE(r.add_form(std::move(form), &e)) << e;
   graph::Implementation i = graph::test::impl("check.sum", "check.sum", "", {"check.sums", "", {}}, graph::test::generic);
   i.exec.outputs = [](const graph::SizeContext&) { return std::vector<std::vector<std::uint64_t>>{{kSumBytes}}; };
@@ -4990,6 +4992,29 @@ TEST(TraceLoop, ASumGoesOnFromTheOneBefore) {
     else EXPECT_GT(made, kParts * kFrames);
     if (later) EXPECT_EQ(job.standing(w, kParts * kFrames - 1), kParts);
   }
+}
+
+// What is made ahead names all that it is made of, another thing made ahead included: that may be made for an earlier frame.
+TEST(TraceLoop, WhatIsMadeAheadNamesWhatItIsMadeOf) {
+  Rig r;
+  registerSum(r.w.r, false, [] {}, true);
+  r.engine.reset();
+  EngineTestPeer::Sync s(r.w.td->device(), {});
+  EngineJob j = jobAt(r, 1, Class::Master, 64, 3, 3, std::make_shared<TestSink>(0, Consumer::Eager));
+  j.source = std::make_shared<SumSource>(r, *j.preset, 3, 1);
+  std::uint32_t packs = 0;
+  s.stepped = [&](const Event& e) {
+    if (e.kind != Event::Kind::Described || e.ahead.empty()) return;
+    ++packs;
+    const loop::Ahead& p = e.ahead.at(0);
+    EXPECT_EQ(p.makes.size(), e.pos + 1);
+    EXPECT_EQ(std::ranges::count_if(p.reads, [&](Key k) { return std::ranges::count(p.makes, k) > 0; }), e.pos) << "at " << e.pos;
+  };
+  s.engine->add(std::move(j));
+  while (!s.core().jobDone(1) && s.go(*r.w.td)) {}
+  EXPECT_EQ(packs, 3u);
+  EXPECT_EQ(s.engine->failure(1), Failure::None) << s.engine->failureText(1);
+  while (s.next() || r.w.td->complete()) {}
 }
 
 // A store that has room for one sum more than are made at once, and a third over: the older goes for the newer, never the one that is
@@ -6336,6 +6361,50 @@ EngineJob framesJob(Rig& r, Engine& e, JobId id, Frames f) {
   j.sinks.push_back(std::make_shared<TestSink>(0, Consumer::Eager));
   return j;
 }
+
+// What throws as it is made ahead ends no job: its frame makes the product itself, and says whether the node can.
+struct ThrowingAhead : ::testing::TestWithParam<LeaseLog::Call> {};
+TEST_P(ThrowingAhead, IsLeftToItsFrame) {
+  using Call = LeaseLog::Call;
+  std::atomic<int> calls{0};
+  const auto call = [&] {
+    if (!calls++) throw std::runtime_error("the node gave up");
+  };
+  graph::test::ExecOptions o;
+  o.wrap = [call](const std::string& id, graph::Executable& x) {
+    if (id != "standin.tier0") return;
+    x.plan = [inner = x.plan](std::span<const graph::NodeShape> s, const graph::PlanContext& c) {
+      graph::Fragment f = inner(s, c);
+      f.cpu = true;
+      return f;
+    };
+    if (GetParam() == Call::Sizes)
+      x.sizes = [call, inner = x.sizes](const graph::SizeContext& c) { return call(), inner ? inner(c) : graph::Sizes{}; };
+    x.cpu = [call, inner = x.cpu](const graph::CpuContext& c) {
+      if (GetParam() == Call::Cpu) call();
+      if (inner) inner(c);
+    };
+    if (GetParam() == Call::Record) x.record = [call, inner = x.record](graph::RecordContext& c) { inner(c), call(); };
+  };
+  Rig r(0, 0, /*threads=*/4, 0, {}, false, {}, o);
+  std::atomic<std::uint32_t> packs{0};
+  r.reopen([&](EngineOptions& e) {
+    e.hostProducts = true, e.publishAll = false;
+    e.onInstance = [&](JobId, std::uint32_t, bool, const graph::Instance& i) { packs += i.only.has_value(); };
+  });
+  const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  EngineJob j = framesJob(r, *r.engine, kJob, {.positions = 4, .ahead = true});
+  j.sinks = {sink};
+  r.gpu->start();
+  r.engine->add(std::move(j));
+  EXPECT_EQ(r.end(), Failure::None) << r.failureText();
+  EXPECT_FALSE(r.engine->faulted(kJob));
+  EXPECT_EQ(sink->committed().size(), 4u);
+  EXPECT_GE(calls, 5);
+  EXPECT_GE(packs, 3u);
+  EXPECT_EQ(r.engine->holding().described, 0u);
+}
+INSTANTIATE_TEST_SUITE_P(Calls, ThrowingAhead, ::testing::Values(LeaseLog::Call::Sizes, LeaseLog::Call::Cpu, LeaseLog::Call::Record));
 
 // The jobs of one engine, run one after another without threads; and what each frame of a job's last `tail` cost the
 // scheduler: the entries it walked, and its CPU time. No reaper runs, so the engine's reclaim passes over every job that

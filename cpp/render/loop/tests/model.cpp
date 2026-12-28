@@ -126,7 +126,11 @@ const JobPlan& World::jobPlan(JobId j) const {
   return cfg.jobs.front();
 }
 
-const PositionPlan& World::positionPlan(JobId j, std::uint32_t pos) const { return jobPlan(j).positions.at(pos); }
+const PositionPlan& World::positionPlan(JobId j, std::uint32_t stream, std::uint32_t pos) const {
+  const JobPlan& p = jobPlan(j);
+  const auto own = p.own.find(stream);
+  return p.positions.at(own == p.own.end() ? pos : own->second.at(pos));
+}
 
 bool World::makesAhead(const Core::PositionKey& k) const {
   const auto& streams = jobPlan(std::get<0>(k)).spec.streams;
@@ -140,13 +144,14 @@ Core::PositionKey World::frameOf(const Core& core, const Core::PositionKey& k) c
 }
 
 const PositionPlan& World::planOf(const Core& core, const Core::PositionKey& k) const {
-  return positionPlan(std::get<0>(k), std::get<2>(frameOf(core, k)));
+  const Core::PositionKey f = frameOf(core, k);
+  return positionPlan(std::get<0>(f), std::get<1>(f), std::get<2>(f));
 }
 
 const PositionPlan& World::planOf(const Core& core, AttemptId att) const { return planOf(core, positionOf(core, att)); }
 
 Event World::description(const Effect& e) const {
-  const PositionPlan& pp = positionPlan(e.job, e.pos);
+  const PositionPlan& pp = positionPlan(e.job, e.stream, e.pos);
   Event d;
   d.kind = Event::Kind::Described;
   d.stream = e.stream;
@@ -203,7 +208,7 @@ void World::absorb(std::vector<Effect>& out) {
           if (!fresh && it->second != mine && violation.empty())
             violation = "placement: frame " + std::to_string(e.frame) + " has two placements open at once";
         }
-        if (e.kind == Effect::Kind::Describe && !positionPlan(e.job, e.pos).describedLate) {
+        if (e.kind == Effect::Kind::Describe && !positionPlan(e.job, e.stream, e.pos).describedLate) {
           // The demand pass runs ahead of the window: a description is there when the core asks (a modelling choice).
           post(description(e));
           break;
@@ -594,7 +599,8 @@ std::vector<Action> World::actions(const Core& core) const {
     for (std::uint32_t s = 0; s < cfg.jobs[i].spec.streams.size(); ++s) {
       const auto o = open.find({cfg.jobs[i].spec.id, s});
       if (o == open.end() || o->second.closed || core.jobDone(o->first.first)) continue;
-      if (o->second.positions < cfg.jobs[i].positions.size()) v.push_back({Action::Kind::Extend, i << 8 | s});
+      const auto own = cfg.jobs[i].own.find(s);
+      if (o->second.positions < (own == cfg.jobs[i].own.end() ? cfg.jobs[i].positions.size() : own->second.size())) v.push_back({Action::Kind::Extend, i << 8 | s});
       v.push_back({Action::Kind::Close, i << 8 | s});
     }
   // The load: a spike is an injection; while the load is high a calmer sample is an ordinary action (the load falls
@@ -2053,7 +2059,7 @@ void World::execPool(Core& core, const Effect& e) {
         s.continues = inst.continues[u];
         d.units.push_back(s);
       }
-      if (e.kind == Effect::Kind::Instantiate && inst.plans.size() > 1 && !makesAhead(positionOf(core, e.att)) && positionPlan(e.job, e.pos).hosting)  // Engine::fitsLater
+      if (e.kind == Effect::Kind::Instantiate && inst.plans.size() > 1 && !makesAhead(positionOf(core, e.att)) && positionPlan(e.job, e.stream, e.pos).hosting)  // Engine::fitsLater
         d.over = std::accumulate(inst.plans.begin(), inst.plans.end(), std::uint64_t(0),
                                  [](std::uint64_t s, const UnitPlan& p) { return s + p.bytes; }) > cfg.core.frameLimit &&
                  !mayHost(core, e.att, inst);
@@ -2731,7 +2737,7 @@ void World::execStream(Core& core, const Effect& e) {
         }
         commits.push_back(Commit{e.job, e.stream, e.pos, e.att, steps});
         ++witness_.commits;
-        if (!positionPlan(e.job, e.pos).frame.outputs.empty() && !keepsOutput(e.att))
+        if (!positionPlan(e.job, e.stream, e.pos).frame.outputs.empty() && !keepsOutput(e.att))
           violation = "output: a commit with no readback hold of its output";
       }
       post(c);
@@ -3215,7 +3221,7 @@ void World::apply(Core& core, const Action& a) {
               core.phase(o) != Phase::Instantiating || std::ranges::any_of(tickets, [&](const auto& t) { return t.second.att == o; }) ||
               std::ranges::any_of(frames, [&](const auto& f) { return f.second.att == o && !f.second.released; }))
             continue;
-          const UnitPlan& plan = positionPlan(r.job, r.pos).frame;  // at most what the core foresees, its share apart
+          const UnitPlan& plan = positionPlan(r.job, r.stream, r.pos).frame;  // at most what the core foresees, its share apart
           const std::uint64_t s = std::min(plan.share, core.lastRoundShare(o)), bytes = s + std::min(plan.bytes - plan.share, core.lastRound(o) - core.lastRoundShare(o));
           ahead += bytes, takes(bytes, s);
         }
@@ -3405,8 +3411,11 @@ void World::apply(Core& core, const Action& a) {
           begun = std::max(begun, x.pos);
         }
       for (const Effect& x : out) {
+        if (x.kind == Effect::Kind::Instantiate && x.makes.empty() && makesAhead(positionOf(core, x.att)) && violation.empty())
+          violation = "ahead: position " + std::to_string(x.pos) + " of what makes ahead is not told what to make";
         if (x.kind != Effect::Kind::Instantiate || !attemptsBegun.insert(x.att).second || !violation.empty()) continue;
-        if (core.enoughBefore(x.stream, x.pos))
+        // What is made ahead waits for what has begun alone, and a nearer one may have begun after it in this step.
+        if (x.makes.empty() && core.enoughBefore(x.stream, x.pos))
           violation = "window: position " + std::to_string(x.pos) + " begins though those before it keep the GPU busy";
         if (!x.makes.empty() || !makesAhead(positionOf(core, x.att)))
           for (const JobPlan& j : cfg.jobs)
@@ -4065,7 +4074,7 @@ void World::loadChecks(const Core& core, const std::vector<Effect>& out) {
         if (rec != core.positionRecords().end() && rec->second.end != End::None) continue;
         if (std::get<2>(p) < core.committed(std::get<0>(p), std::get<1>(p))) continue;
         if (core.failure(std::get<0>(p)) != Failure::None || !(rank(p) < rank(mine))) continue;
-        if (std::ranges::count(positionPlan(std::get<0>(p), std::get<2>(p)).ranges, x.range, &RangeNeed::id))
+        if (std::ranges::count(positionPlan(std::get<0>(p), std::get<1>(p), std::get<2>(p)).ranges, x.range, &RangeNeed::id))
           violation = "evict: a range went that a position ahead of the one it went for needs";
       }
     } else {
@@ -4075,7 +4084,7 @@ void World::loadChecks(const Core& core, const std::vector<Effect>& out) {
         if (rec != core.positionRecords().end() && rec->second.end != End::None) continue;
         if (std::get<2>(p) < core.committed(std::get<0>(p), std::get<1>(p))) continue;
         if (core.failure(std::get<0>(p)) != Failure::None || !(rank(p) < rank(mine))) continue;
-        for (const RangeNeed& n : positionPlan(std::get<0>(p), std::get<2>(p)).ranges) {
+        for (const RangeNeed& n : positionPlan(std::get<0>(p), std::get<1>(p), std::get<2>(p)).ranges) {
           bool there = ranges.contains(n.id);
           for (const auto* lane : std::initializer_list<const std::vector<Effect>*>{&pool, &out})
             for (const Effect& y : *lane) there |= y.kind == Effect::Kind::Load && std::ranges::count(y.ranges, n.id) > 0;
@@ -4349,6 +4358,8 @@ bool World::enabled(const Core& core, const Ticket& t, bool judging) const {
     bool pinned = false, retiring = false;
     for (const auto& [id, inst] : insts) {
       if (!core.needsInstance(id) || std::ranges::find(inst.reads, kg) == inst.reads.end()) continue;
+      // A walk that had begun when the winner came to wait: the core hears of what it reads by its answer, and decides again.
+      if (id != winner && core.phase(id) == Phase::Instantiating && core.attemptLeases(id)) return true;
       if (!drains(drains, id)) {
         pinned = true;
         break;

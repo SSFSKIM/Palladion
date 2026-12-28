@@ -351,6 +351,7 @@ enum class Mutation : std::uint8_t {
   AheadNeverLeads,           // ... is never the winner, though the head frame waits for it              -> progress
   AheadOpensAtOnce,          // ... begins before the start ahead of it has shown its sizes              -> start
   AheadUncounted,            // ... doesn\'t count among what keeps the GPU busy                         -> window
+  AheadWinnerCounts,         // ... that the winner's stream needs next waits for what waits for it          -> progress
 };
 const char* name(Mutation);
 // S4's hold on the device is off under the mutants of three older rules that it also backs, so that each still shows
@@ -1108,6 +1109,7 @@ class Core {
   // attempt waits for resident room, no resident return waits on a pool request.
   std::string waitHolds() const;
   bool jobDone(JobId) const;
+  std::size_t openJobs() const { return openJobs_.size(); }
   bool loadPaused() const { return loadPaused_; }  // the load guard holds the master jobs back
   Failure failure(JobId) const;
   std::string failureText(JobId) const;

@@ -1083,6 +1083,11 @@ void Engine::fault(JobId job) {
   faulted_.insert(job);
 }
 
+// What can't be made ahead is its frame's to make, and to say so of.
+void Engine::faultOf(const Effect& e) {
+  if (frameOf(e.stream, e.pos).frame) fault(e.job);
+}
+
 bool Engine::faulted(JobId job) const {
   std::lock_guard l(eM_);
   return faulted_.contains(job);
@@ -1220,16 +1225,16 @@ graph::Instantiated Engine::instantiate(const Effect& e, const graph::InstanceCo
 
 // One runs, one is ready behind it, and while the next is made the GPU runs more. Until both times of a frame are known, one
 // ready frame is taken to be enough.
-std::uint32_t Engine::enoughFrames(std::uint64_t gpuNs, const JobRt& job) {
+Engine::AtOnce Engine::enoughFrames(std::uint64_t gpuNs, const JobRt& job) {
   const std::uint32_t most = job.job.spec.begun ? job.job.spec.begun : ~0u;
-  if (!gpuNs || !job.workNs) return std::min(2u, most);
-  // What makes products ahead is counted with the frames (Core::enoughBefore), so both times are what one of them all takes.
-  const double each = 1 + job.packs.each();
-  gpuNs = std::max<std::uint64_t>(1, std::uint64_t((double(gpuNs) + job.packs.ns / std::max(job.packs.frames, 1.0)) / each));
-  const std::uint64_t workNs = std::uint64_t(double(job.workNs) / each);
+  // The core counts what makes products ahead with the frames (Core::enoughBefore), and a pack is a small part of a frame's
+  // work: with as many of them as so many frames have.
+  const auto with = [&](std::uint32_t frames) { return AtOnce{frames, std::uint32_t(std::ceil(frames * job.packs.each()))}; };
+  if (!gpuNs || !job.workNs) return with(std::min(2u, most));
+  gpuNs += std::uint64_t(job.packs.ns / std::max(job.packs.frames, 1.0));
   // What the pool's time for a frame leaves out: its admission, its turn at the scheduler, one that takes longer than most.
   constexpr std::uint64_t kSpareNs = 2'000'000;
-  return std::uint32_t(std::min<std::uint64_t>(most, 1 + (kSpareNs + workNs + gpuNs - 1) / gpuNs));
+  return with(std::uint32_t(std::min<std::uint64_t>(most, 1 + (kSpareNs + job.workNs + gpuNs - 1) / gpuNs)));
 }
 
 void Engine::worked(const Effect& e, std::uint64_t ns) {
@@ -1262,9 +1267,9 @@ bool Engine::fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job) con
   else if (c.reserveForm != ReserveForm::None && c.reserveBytes) room = std::min(room, c.reserveBytes);
   std::uint64_t most = 0;  // of its frames at once
   for (const StreamSpec& s : spec.streams) most += s.open ? spec.window : std::min(s.positions, spec.window);
-  const std::uint64_t all = enoughFrames(gpuNs, of);  // with what makes products ahead of them, which holds less
-  const std::uint64_t n = std::min(most, std::uint64_t(std::ceil(double(all) / (1 + of.packs.each())))), packs = std::min(all - std::min(all, n), n);
-  room -= std::min(room, packs * of.packs.bytes);
+  const AtOnce all = enoughFrames(gpuNs, of);
+  const std::uint64_t n = std::min<std::uint64_t>(most, all.frames);
+  room -= std::min(room, std::min<std::uint64_t>(all.packs, n) * of.packs.bytes);  // what makes products ahead of them holds less
   return !n || (need.shared <= room && need.own <= (room - need.shared) / n);
 }
 
@@ -1599,8 +1604,17 @@ void Engine::failThrown(AttemptId att, const std::string& text) {
     if (it == atts_.end()) return;
     at.job = it->second->job, at.stream = it->second->stream, at.pos = it->second->pos;
   }
+  const std::string why = placeOf(at.job, at.stream, at.pos) + ": " + text;
+  if (!frameOf(at.stream, at.pos).frame) {  // the core leaves what it was to make to who reads it, and the job goes on
+    Event x;
+    x.kind = Event::Kind::Fail;
+    x.att = att;
+    x.value = std::uint64_t(Failure::Instantiation);
+    x.text = why;
+    return post(x);
+  }
   fault(at.job);
-  failJob(at.job, Failure::Instantiation, placeOf(at.job, at.stream, at.pos) + ": " + text, &at);
+  failJob(at.job, Failure::Instantiation, why, &at);
 }
 
 void Engine::failJob(JobId job, Failure f, const std::string& text, const Effect* at) {
@@ -1834,22 +1848,24 @@ void Engine::schedulerLoop() {
     learnSettled(e);
     learnLarger(e);
     std::vector<Effect> out;
-    bool editDone = false, guard = false, held = false;
+    bool jobOver = false, editDone = false, guard = false, held = false;
     {
       std::lock_guard l(coreM_);
       const bool was = core_.loadPaused();
+      const std::size_t open = core_.openJobs();
       core_.step(e, out);
+      jobOver = core_.openJobs() < open;
       held = core_.loadPaused();
       guard = held != was;
-      if (e.kind == Event::Kind::Finished) {  // a job is done by no other event
+      if (jobOver && e.kind == Event::Kind::Finished) {  // an edit is over by no other event: nothing is made ahead of one
         std::lock_guard el(eM_);
         const JobId job = streams_[e.stream]->job;
-        editDone = core_.jobDone(job) && jobs_.at(job)->job.spec.cls == Class::Edit;
+        editDone = jobs_.at(job)->job.spec.cls == Class::Edit;
       }
     }
     if (guard && options_.onLoadGuard) options_.onLoadGuard(held, double(e.value) / 100);
     if (editDone) editEnded();
-    if (e.kind == Event::Kind::Finished) coreCv_.notify_all();  // wait()'s
+    if (jobOver) coreCv_.notify_all();  // wait()'s
     for (Effect& f : out) dispatch(std::move(f));
     if (++steps_ % 64 == 0 || drained) reclaim();
     std::lock_guard l(in.m);
@@ -2152,22 +2168,22 @@ std::vector<SharedKey> sharedKeys(const Described& d, const graph::ResolvedPrese
   return out;
 }
 
-// What the making of these products may ask the store for beside them, by the same list: whatever they are made from.
+// What these products are made from, by the same list, one of these included: an earlier frame's maker may be making that one.
 std::vector<std::uint32_t> read_by(const graph::Plan& plan, std::span<const SharedKey> shared, std::span<const std::uint32_t> made) {
   std::vector<std::uint32_t> open;
   for (const std::uint32_t k : made) open.push_back(plan.products[shared[k].product].node);
-  std::vector<std::uint8_t> seen(plan.nodes.size(), 0);
+  std::vector<std::uint8_t> seen(plan.nodes.size(), 0), read(plan.nodes.size(), 0);
   while (!open.empty()) {
     const std::uint32_t n = open.back();
     open.pop_back();
     if (std::exchange(seen[n], 1)) continue;
     for (const auto& port : plan.nodes[n].wiring)
       for (const graph::ShapeInput& in : port)
-        if (in.from == graph::InputShape::From::Node || (in.from == graph::InputShape::From::OtherFrame && in.present)) open.push_back(in.node);
+        if (in.from == graph::InputShape::From::Node || (in.from == graph::InputShape::From::OtherFrame && in.present)) open.push_back(in.node), read[in.node] = 1;
   }
   std::vector<std::uint32_t> out;
   for (std::uint32_t k = 0; k < shared.size(); ++k)
-    if (seen[plan.products[shared[k].product].node] && std::ranges::find(made, k) == made.end()) out.push_back(k);
+    if (read[plan.products[shared[k].product].node]) out.push_back(k);
   return out;
 }
 }  // namespace
@@ -3150,7 +3166,7 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   try {
     ticket = buildInstance(e, retry, d, unmade);
   } catch (...) {
-    if (!dead(e.att)) fault(e.job);
+    if (!dead(e.att)) faultOf(e);
     d.units.clear();
     d.text = placeOf(e.job, e.stream, e.pos) + ": " + thrown("a node");
     unmade = {};
@@ -3159,8 +3175,8 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   if (!unmade.pipelines.empty()) {
     // The answer waits for them, and no thread of the pool does. The attempt's lease keeps the set until then.
     ++inbox_->callbacks;
-    unmade.of->first(unmade.pipelines, [in = inbox_, d, job = e.job, at = placeOf(e.job, e.stream, e.pos)](const std::string& refused) mutable {
-      if (!refused.empty()) d.units.clear(), d.job = job, d.fault = true, d.text = at + ": " + refused;
+    unmade.of->first(unmade.pipelines, [in = inbox_, d, job = e.job, frame = frameOf(e.stream, e.pos).frame, at = placeOf(e.job, e.stream, e.pos)](const std::string& refused) mutable {
+      if (!refused.empty()) d.units.clear(), d.job = job, d.fault = frame, d.text = at + ": " + refused;
       in->post(std::move(d));
       --in->callbacks;
     }, unmade.edit);
@@ -3419,24 +3435,24 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
   }
   if (missing) {
     if (!turn.frame) return {};  // its frame is committed: nothing is left to make for it
-    if (!dead(e.att)) fault(e.job), d.text = "the description of position " + std::to_string(e.pos) + " is gone";
+    if (!dead(e.att)) faultOf(e), d.text = "the description of position " + std::to_string(e.pos) + " is gone";
     return {};
   }
   if (!desc) {
-    fault(e.job);
+    faultOf(e);
     d.text = "a retry of an attempt the engine does not hold";
     return {};
   }
   // A description with no graph or plan fails by name, before anything reads them.
   if (!desc->graph || !desc->canonical || !desc->plan) {
-    fault(e.job);
+    faultOf(e);
     d.text = "the description of position " + std::to_string(e.pos) + " has no graph, canonical form or plan";
     return {};
   }
   // A node of another frame is never made from this one's data.
   for (const graph::PlanNode& n : desc->plan->nodes)
     if (n.frame != 0 && (n.context >= desc->neighbours.size() || !desc->neighbours[n.context].contains(n.frame))) {
-      fault(e.job);
+      faultOf(e);
       d.text = "the plan holds a node of frame offset " + std::to_string(n.frame) + ", and the position has no data of that frame";
       return {};
     }
@@ -3485,7 +3501,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     // S12: around instantiate and retry, which run sizes
     const regions::WorkerScope scope(&own.strips, &own.shapes, wide ? wide_->coverage.get() : &own.coverage);
     if (retry && !prev) {
-      fault(e.job);
+      faultOf(e);
       d.text = "a retry with no earlier instance";
       return {};
     }
@@ -3582,7 +3598,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
   }
   if (!made.instance) {
     // Without a type it is the caller's wiring (graph/plan.h, Refusal).
-    if (!made.refusal || made.refusal->kind == graph::Refusal::Kind::Defect) fault(e.job);
+    if (!made.refusal || made.refusal->kind == graph::Refusal::Kind::Defect) faultOf(e);
     d.text = made.error.empty() ? "the instance could not be made" : made.error;
     return {};
   }
@@ -3639,7 +3655,8 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     std::lock_guard l(eM_);
     JobRt& j = *jobs_.at(e.job);
     JobRt::Enough& of = j.enough[shape];
-    const std::uint32_t n = enoughFrames(gpuNs, j);
+    const AtOnce all = enoughFrames(gpuNs, j);
+    const std::uint32_t n = all.frames + all.packs;
     if (!j.workNs) {  // not known yet
     } else if (of.told && n > of.told) {
       constexpr std::uint32_t kInARow = 4;
