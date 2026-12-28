@@ -139,10 +139,9 @@ class Round(NamedTuple):
 
         back, (M, t), u = np.linalg.inv(holder._Mi), map_of(head, holder), np.linspace(0, 2 * math.pi, PLACES[0], endpoint=False)
         turn, tilt = (head._value((ALONE, ("number", n))).node.read("value", 0) for n in ("turn", "tilt"))
-        (least, most), rows = head._goes_to()[0], []
-        for yaw in np.linspace(-math.pi, math.pi, SEEN_FROM):
-            p = (head._around(min(max(yaw, least), most)) @ M.T + t) @ back.T
-            rows.append(p[(p @ np.stack([np.cos(u), np.sin(u)])).argmax(0)].ravel())
+        least, most = head._goes_to()[0]
+        them = head._rims(np.clip(np.linspace(-math.pi, math.pi, SEEN_FROM), least, most).tolist())
+        rows = [q[(q @ np.stack([np.cos(u), np.sin(u)])).argmax(0)].ravel() for p in them for q in ((p @ M.T + t) @ back.T,)]
         all_round = math.isinf(least) or math.isinf(most)
         return Round(X.SampledTable(-math.pi, math.pi, np.array(rows)), X.mod(turn + math.pi, 2 * math.pi) - math.pi if all_round else X.clip(turn, least, most), tilt)
 
