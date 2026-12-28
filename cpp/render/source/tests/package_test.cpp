@@ -576,6 +576,7 @@ std::pair<std::string, std::set<std::string>> graph_of(eval::test::Package& p, g
   loop::Engine engine(*device, {});
   Parts parts;
   parts.rays = rays, parts.two_views = blurred, parts.rows = shared->brought.rows;
+  if (blurred) parts.overlay = coverage2d::kGroup;  // as a film's, whose cards may be pictures
   const auto registry = make_registry(c, parts);
   auto facts = gpu::trace::factsFor(c);
   facts.rays.enabled = rays;
