@@ -43,12 +43,13 @@ class Models:
                  self.root / "venv/.palladion": hashlib.sha256(Path(__file__).with_name("requirements.txt").read_bytes()).hexdigest()}
         for mark, wanted in there.items():
             if not mark.exists() or mark.read_text().strip() != wanted:
-                raise RuntimeError(f"{mark.relative_to(self.root)} is not there, or is of another version: palladion-materializer card setup")
+                raise RuntimeError(f"the machine with the card lacks what {model} needs ({mark.relative_to(self.root)} is not there, or is of another version): "
+                                   f"palladion-materializer card setup {model}")
         return made_with(model)
 
     def run(self, job: dict, folder: Path, until: float) -> list[str]:
         """Makes the job; the names of what lies in ``folder/out`` then, the main one first."""
-        return {"flux-2-klein-4b": self.draw, "pixal3d": self.solid, "skintokens": self.rig}[job["model"]](job, folder, until)
+        return {"flux-2-klein-4b": self.draw, "marigold-v2-albedo": self.unlit, "pixal3d": self.solid, "skintokens": self.rig}[job["model"]](job, folder, until)
 
     def _comfy(self, graph: Graph, node, folder: Path, name: str, until: float) -> list[str]:
         if self.comfy is None:
@@ -87,6 +88,25 @@ class Models:
                    latent_image=g("EmptyFlux2LatentImage", width=wide, height=high, batch_size=1))
         out = g("SaveImage", images=g("VAEDecode", samples=latent, vae=vae), filename_prefix=folder.name)
         return self._comfy(g, out, folder, "picture.png", until)
+
+    def unlit(self, job: dict, folder: Path, until: float) -> list[str]:
+        """The same picture without light, the own colour of what it shows: one step from the picture itself, without noise. As large as it learnt from,
+        whatever came; what is clear lies on light grey."""
+        g = Graph()
+        vae = g("VAELoader", vae_name="marigold_v2_albedo_vae.safetensors")
+        model = g("LoraLoaderModelOnly", model=g("UNETLoader", unet_name="qwen_image_edit_2509_int8_convrot.safetensors", weight_dtype="default"),
+                  lora_name="marigold_v2_albedo.safetensors", strength_model=1.0)
+        model = g("ModelSamplingAuraFlow", model=model, shift=1.73, sampling="img_to_img_velocity")
+        image = g("LoadImage", image=self._input(folder, 0, ".png"))
+        ground = g("GetImageSize", image=image)
+        ground = g("EmptyImage", width=ground[0], height=ground[1], batch_size=1, color=0xCCCCCC)
+        image = g("ImageCompositeMasked", destination=ground, source=image, x=0, y=0, resize_source=False, mask=g("InvertMask", mask=image[1]))
+        image = g("ImageScaleToTotalPixels", image=image, upscale_method="lanczos", megapixels=1.32, resolution_steps=16)
+        latent = g("SamplerCustomAdvanced", noise=g("DisableNoise"), sampler=g("KSamplerSelect", sampler_name="euler"), sigmas=g("ManualSigmas", sigmas="0.5, 0"),
+                   guider=g("BasicGuider", model=model, conditioning=g("ConditioningLoader", conditioning_name="marigold_v2_albedo_conditioning.safetensors")),
+                   latent_image=g("VAEEncode", pixels=image, vae=vae))
+        out = g("MarigoldV2PostProcess", image=g("VAEDecode", samples=latent, vae=vae), prediction="albedo")
+        return self._comfy(g, g("SaveImage", images=out, filename_prefix=folder.name), folder, "picture.png", until)
 
     def solid(self, job: dict, folder: Path, until: float) -> list[str]:
         """glTF's own space: y up, facing +z, the longest side 1."""

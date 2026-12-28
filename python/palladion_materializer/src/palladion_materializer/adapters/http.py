@@ -1,8 +1,8 @@
 """A small HTTP client that tells a connection that never opened from a reply that was lost.
 
 C6-D9 lets only proof that the provider created nothing fail an attempt: an error
-while connecting (DNS, refused, TLS handshake) is that proof, since no request byte
-left this process; an error after the request was sent is an unknown outcome.
+before or while connecting (an address or a header that can't be, DNS, refused, TLS
+handshake) is that proof, since no request byte left this process; an error after the request was sent is an unknown outcome.
 Standard library only (``http.client``).
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import ssl
 from dataclasses import dataclass
 from typing import Any, Mapping
@@ -18,8 +19,12 @@ from urllib.parse import urlsplit
 from .. import faults
 
 
+_LINE = re.compile(r"[!-~]*")  # what a request line and a header's name may have in them
+_VALUE = re.compile(r"[\t -~\x80-\xff]*")
+
+
 class NeverOpened(Exception):
-    """The connection failed before any request byte was sent."""
+    """The connection failed, or the request can't be one, before any request byte was sent."""
 
 
 class ReplyLost(Exception):
@@ -50,23 +55,29 @@ def request(
     ``sent_point`` names a fault point hit after the request is sent and before the
     reply is read (a reply discarded unread, for the recovery tests).
     """
-    u = urlsplit(url)
-    path = u.path + (f"?{u.query}" if u.query else "")
-    if u.scheme == "https":
-        conn: http.client.HTTPConnection = http.client.HTTPSConnection(
-            u.hostname, u.port, timeout=timeout, context=ssl.create_default_context()
-        )
-    elif u.scheme == "http":
-        conn = http.client.HTTPConnection(u.hostname, u.port, timeout=timeout)
-    else:
-        raise ValueError(f"unsupported URL scheme {u.scheme!r}")
+    head = dict(headers or {})
+    # ``http.client`` would refuse these only once the connection is open, and quote a header that may be a key.
+    if bad := [k for k, v in head.items() if not _LINE.fullmatch(k) or not _VALUE.fullmatch(v)]:
+        raise NeverOpened(f"{method}: the header {bad[0]!r} has a sign in it that no header may have")
+    try:
+        u = urlsplit(url)
+        path, port = u.path + (f"?{u.query}" if u.query else ""), u.port
+        if u.scheme not in ("http", "https") or not u.hostname:
+            raise ValueError(f"unsupported URL scheme {u.scheme!r}" if u.hostname else "no host")
+        if not _LINE.fullmatch(path):
+            raise ValueError("a sign in it that no address may have")
+    except ValueError as e:
+        raise NeverOpened(f"{method}: not an address that can be asked: {e}") from None
+    conn: http.client.HTTPConnection | None = None
     try:
         try:
+            conn = (http.client.HTTPSConnection(u.hostname, port, timeout=timeout, context=ssl.create_default_context()) if u.scheme == "https"
+                    else http.client.HTTPConnection(u.hostname, port, timeout=timeout))
             conn.connect()
-        except OSError as e:
+        except (OSError, ValueError, http.client.HTTPException) as e:  # ValueError: a host's name that can't be one
             raise NeverOpened(f"{method} {u.scheme}://{u.hostname}{u.path}: {type(e).__name__}: {e}") from None
         try:
-            conn.request(method, path or "/", body=body, headers=dict(headers or {}))
+            conn.request(method, path or "/", body=body, headers=head)
             if sent_point:
                 faults.point(sent_point)
             r = conn.getresponse()
@@ -75,7 +86,8 @@ def request(
             raise ReplyLost(f"{method} {u.scheme}://{u.hostname}{u.path}: {type(e).__name__}: {e}") from None
         return Response(r.status, {k.lower(): v for k, v in r.getheaders()}, data)
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
 
 
 def journal_bytes(r: Response) -> bytes:

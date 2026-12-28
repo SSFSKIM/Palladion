@@ -883,7 +883,12 @@ class Scene:
         `style`: a sentence on how it looks, in place of a photograph's. `near`: how near a camera comes, in metres, from which
         follows how fine it is; or `limits={"triangles": 60000, "picture": 2048}`, which one near the camera has when nothing is
         said. `takes`: how many pictures there are to choose from, 4 (3 at the final tier, which tries no more) and with a `seed` 1;
-        `seed`, `tier` and `attempt_cap` as an image has them."""
+        `seed`, `tier` and `attempt_cap` as an image has them.
+
+        `made_by`: who makes the solid of the picked picture. Our own card does, at no cost, unless you say `"hi3d"` or `"tripo"`, services that show
+        more in a close shot and are paid for each mesh, of which a person needs two: `print(kettle)` says the price. `"made_by": "hi3d"` in
+        `palladion.json` says it for all persons and creatures of the film, and `made_by="card"` then excepts one.
+        `unlit=True`: the solid is made of the picked picture without its light. Whether that helps isn't known yet."""
         from palladion.assets import Asset
 
         return Asset(self, "thing", asset_id, words, **more)

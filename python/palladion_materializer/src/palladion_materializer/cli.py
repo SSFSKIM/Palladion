@@ -116,6 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
     g = s.add_mutually_exclusive_group(required=True)
     g.add_argument("--not-created", dest="outcome", action="store_const", const="not-created")
     g.add_argument("--charged-lost", dest="outcome", action="store_const", const="charged-lost")
+    g.add_argument("--found", metavar="JOB", help="the job as it was found at the provider, by the id that it has there: its result is fetched")
     s.add_argument("--by", required=True)
     s.add_argument("--note", required=True)
     s.add_argument("--attempt", help="the attempt's client request id, when several match")
@@ -263,7 +264,7 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
         items = m.plan(manifest, _lock_dir(args, manifest))
         _out(args, items, "\n".join(
             f"{i['id']:32} {i['status']:20} would {i['would']}"
-            + (f" {i['tier']} attempt {i['attempt']} est {i['estimate']['amount']} {i['estimate']['unit']}" + (f" for {i['calls']}" if "calls" in i else "") if i["would"] == "call" else "")
+            + (f" {i['tier']} attempt {i['attempt']} est {i['estimate']['amount']} {i['estimate']['unit']}" + (f" for {i['calls']}" if "calls" in i else "") if i["would"] == "call" else f", then {i['estimate']['amount']} {i['estimate']['unit']}" if "estimate" in i else "")
             + (f" ({i['code']})" if "code" in i else "")
             for i in items
         ))
@@ -319,7 +320,7 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
         rep = m.walk()
         return _outcomes(args, rep.walked)
     if args.cmd == "resolve":
-        return _outcomes(args, [m.resolve(args.asset, args.outcome, args.by, args.note, client_request_id=args.attempt, cost=args.cost)])
+        return _outcomes(args, [m.resolve(args.asset, args.outcome or "found", args.by, args.note, client_request_id=args.attempt, cost=args.cost, job=args.found)])
     if args.cmd == "ledger" and args.ledger_cmd == "settle":
         row = m.settle_lost(args.attempt, args.cost, args.by, args.note)
         _out(args, {"attempt": row.client_request_id, "state": row.state, "cost": {"amount": row.cost_amount, "unit": row.cost_unit}},
@@ -328,7 +329,7 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
     if args.cmd == "ledger":
         rows = m.ledger.report()
         _out(args, rows, "\n".join(
-            f"{r['provider']:12} {r['account']:24} {r['period']} settled {r['settled']} reserved {r['reserved']} {r['states']}" for r in rows
+            f"{r['provider']:12} {r['account']:24} {r['period']} settled {r['settled']}" + (f" by the list, not measured {r['listed']}" if "listed" in r else "") + f" reserved {r['reserved']} {r['states']}" for r in rows
         ))
         return 0
     if args.cmd == "closure":
@@ -391,10 +392,12 @@ def _materialize_again(args: argparse.Namespace, lock_dir: Path, manifest: Path)
     return f"{_me(args)} materialize {where(Path(os.path.abspath(lock_dir)))} --manifest {shown(Path(os.path.abspath(manifest)))}"
 
 
-def _say_how_to_choose(args: argparse.Namespace, looks: list) -> None:
+def _say_how_to_choose(args: argparse.Namespace, looks: list, then: Mapping[tuple, str] = {}) -> None:
     for look in looks:
         for line in look.to_choose(_me(args)):
             _say(line)
+        if look.of in then:
+            _say(f"  {then[look.of]}")
 
 
 def _engine_env(args: argparse.Namespace, m: Materializer) -> dict:
@@ -477,7 +480,7 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: 
 
     def last(logs: list[RunLog]) -> None:
         """What is typed next, and what nobody asked for here."""
-        _say_how_to_choose(args, list(choose.values()))
+        _say_how_to_choose(args, list(choose.values()), m.once_chosen)
         its = [x.left for x in logs if x.left is not None] if all(x.package for x in logs) else []  # one that wasn't built shows who knows what
         if its and (left := set.intersection(*its)):
             _say(f"{own.name} also declares {', '.join(sorted(left))}: not shown here, so not made; `{_me(args)} run {shown(own)}{_python(args)}` makes all")

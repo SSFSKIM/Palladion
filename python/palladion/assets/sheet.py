@@ -1,7 +1,7 @@
 """A made asset as whoever approves it sees it: twelve pictures drawn by the engine, on one page.
 
-`python3 -m palladion.assets.sheet FILE --body person --out DIR` writes `DIR/sheet.storyboard.1.png`. FILE is a GLB, or the folder of an asset of
-several files. A thing and what has no bones are seen from all around and near; a person or a creature acts besides, which is where a body that was
+`python3 -m palladion.assets.sheet FILE --body person --out DIR` writes `DIR/sheet.storyboard.1.png`. FILE is a GLB, the folder of an asset of
+several files, or a figure's. A thing and what has no bones are seen from all around and near; a person or a creature acts besides, which is where a body that was
 made by a model fails: hands that close, knees that bend, lids that shut."""
 
 from __future__ import annotations
@@ -34,13 +34,16 @@ class _Candidate(Asset):
 def scene_of(file: str | Path, body: str | None = None) -> P.Scene:
     """The scene whose pictures at 0, 2, 4 … seconds are the sheet."""
     at = Path(file)
-    main = next((p for kind in ("*.glb", "*.gltf") for p in sorted(at.glob(kind))), None) if at.is_dir() else at
+    figure = at.is_dir() and any(at.glob("*.rig.json"))
+    main = at if figure else next((p for kind in ("*.glb", "*.gltf") for p in sorted(at.glob(kind))), None) if at.is_dir() else at
     if main is None:
         raise SystemExit(f"{file}: no GLB in it")
-    beside = {str(p.relative_to(at)): p for p in at.rglob("*") if p.is_file()} if at.is_dir() else {}
+    beside = {str(p.relative_to(at)): p for p in at.rglob("*") if p.is_file()} if at.is_dir() and not figure else {}
     scene = P.Scene(fps=12, theme=P.Theme(pixel_width=1080, pixel_height=1080), background="#6d7075")
     scene.add(P.Mobject(_fill()))
-    if body is None:
+    if figure:
+        _figure(scene, P.Figure(str(at), alive=0, blinking=0), body or "creature")
+    elif body is None:
         _thing(scene, P.Model(_Candidate(main, beside)))
     else:
         from .figures import _made
@@ -153,7 +156,7 @@ def _figure(scene, it, body: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python3 -m palladion.assets.sheet", description=__doc__.splitlines()[0])
-    p.add_argument("file", help="a GLB, or the folder of an asset of several files")
+    p.add_argument("file", help="a GLB, the folder of an asset of several files, or a figure's")
     p.add_argument("--body", help="how it acts: person, or a creature's body; a thing doesn't")
     p.add_argument("--out", required=True)
     told = p.parse_args(argv)

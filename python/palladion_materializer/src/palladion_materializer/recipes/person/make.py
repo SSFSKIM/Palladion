@@ -30,6 +30,9 @@ ROUGH = {"face": .52, "head": .62, "teeth": .28, "tongue": .35, "lashes": .7, "e
 
 def make(job: Job) -> dict:
     ask = thing.asked(job.parameters)
+    if ask.setdefault("colours", "picture") not in ("picture", "led", "own"):
+        raise NotMade(f"colours is {ask['colours']!r}, and may be picture, led, own")
+    keeps, leads = ask["colours"] != "picture", ask["colours"] != "own"
     most = job.form["limits"]["triangles"]
     if not any(r == "near" for r, _ in job.inputs):
         return _as_figure(job, "there is no picture of the face from near")
@@ -60,21 +63,26 @@ def make(job: Job) -> dict:
     if there is None:
         return _as_figure(job, "no face was found on the body")
     pictures = {r: _picture(job, r) for r in ("near_picture", "picture")}
+    own, light = {}, []  # and their colours without light
+    for role, its_unlit, called in (("picture", "unlit", "of the whole"), ("near_picture", "near_unlit", "of the head")):
+        own[role], how = paint.unlit(pictures[role], _picture(job, its_unlit))
+        light += [f"{called}, {how}"] if how else []
     shown = None
     if (p := pictures["near_picture"]) is not None and (seen := detect.face(p)) is not None:
         its, seen = paint.together(its, p, seen)
-        shown = p, seen
-        close = paint.as_in_picture(close, its.view, p, paint.between(its.pixels, seen), lambda t: log(f"of the head, {t}"))
-    if (p := pictures["picture"]) is not None and (seen := detect.face(p)) is not None:
+        shown = p, seen, own["near_picture"]
+        if leads:
+            close = paint.as_in_picture(close, its.view, shown[2], paint.between(its.pixels, seen), lambda t: log(f"of the head, {t}"))
+    if leads and (p := pictures["picture"]) is not None and (seen := detect.face(p)) is not None:
         low, high = body.points.min(0), body.points.max(0)
         v = whole.View([body], (low + high) / 2, 1.06 * float((high - low)[[0, 2]].max()), 900)
         to = paint.between(v.pixels(there.at), seen)
-        body = paint.as_in_picture(body, v, p, paint.nearer(v, p, to), lambda t: log(f"of the body, {t}"))
+        body = paint.as_in_picture(body, v, own["picture"], paint.nearer(v, p, to), lambda t: log(f"of the body, {t}"))
     k, r, t = whole.laid_over(close, its, body, there, log)
     go = lambda x: k * x @ r.T + t  # noqa: E731
     close, its = replace(close, points=go(close.points)), its.moved(go, lambda y: (y - t) @ r / k)
 
-    h, inside, frame = faced(close, its, shown, log, most >= NEAR)
+    h, inside, frame = faced(close, its, shown, log, most >= NEAR, keeps)
     tone, at = head.Skin(h.whole, its), dict(zip(tree.names, tree.places))
     necks = lambda body, log: whole.neck(h.whole, body, its, at.get("neck", at["head"] - (0, 0, .5 * its.wide)), at["head"], tone.of, log)  # noqa: E731
     bare = whole.bared(body, h.whole, its, necks(body, lambda _: None)[0], tone.of, log)
@@ -121,15 +129,19 @@ def make(job: Job) -> dict:
     (job.out / "card.toml").write_text(bodies.toml(card, "Measured on this person: a line in metres is where it is at rest, x to its left, y behind it, z up."))
     return {"main": "figure.glb",
             "files": [{"path": "figure.glb", "role": "model", "media_type": "model/gltf-binary"}, {"path": "card.toml", "role": "card", "media_type": "application/toml"}],
-            "tools": {**thing.tools(), "ai-edge-litert": version("ai-edge-litert"), "marks": "sha256:" + detect.FILES["face"].sha256, "face": "; ".join(said)}}
+            "tools": {**thing.tools(), "ai-edge-litert": version("ai-edge-litert"), "marks": "sha256:" + detect.FILES["face"].sha256, "face": "; ".join(said),
+                      **({"picture": "; ".join(light)} if light else {})}}
 
 
-def faced(close: Surface, its: marks.Marks, shown: tuple | None, log, fine: bool = True) -> tuple[head.Head, within.Within, Surface | None]:
-    """A generated head with a face that acts, what lies inside that, and its glasses. ``shown``: the picture that it was made from, and the marks there."""
+def faced(close: Surface, its: marks.Marks, shown: tuple | None, log, fine: bool = True, keeps: bool = False) -> tuple[head.Head, within.Within, Surface | None]:
+    """A generated head with a face that acts, what lies inside that, and its glasses. ``shown``: the picture that it was made from, the marks there, and its
+    colours without light. ``keeps``: nothing is painted on the head."""
     face, frame, picture = plain.Face(), None, None if shown is None else shown[0]
     worn = wears.glasses(close, its, head.Skin(close, its).much, log)
     if shown is not None:
         shown = paint.Shown(its, *shown, None if worn is None else worn.which)
+        if keeps:  # its eyes and marks alone hold
+            shown.good, shown.clear, shown.stuffs = 0 * shown.good, 0 * shown.good, []
     if worn is not None:
         frame = worn.frame if shown is None else wears.coloured(worn.frame, paint.worn(worn.as_made, shown, over=True), head.Skin(close, its).tone)
         close = wears.off(close, worn.which, its)
@@ -150,6 +162,10 @@ def _dull(s: Surface, tone: head.Skin) -> Surface:
 
 
 def _as_figure(job: Job, why: str) -> dict:
+    """What it is without a face that acts. Its colours are still those that were asked for: only ``picture`` has one laid on them. (``led`` goes by a face,
+    of which there is none, so it paints nothing either.)"""
+    if job.parameters.get("colours", "picture") != "picture":
+        job = replace(job, inputs=tuple((r, p) for r, p in job.inputs if r not in ("picture", "unlit")))
     made = figure.make(job)
     return {**made, "tools": {**made["tools"], "face": f"it has none that acts: {why}"}}
 

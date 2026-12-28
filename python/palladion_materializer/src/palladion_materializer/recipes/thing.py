@@ -53,7 +53,8 @@ def pictured(g: Glb, job: Job, living: bool = False) -> dict[str, str]:
     first (``matter.mended``), since what a picture shows of a metal is the room."""
     if not any(r == "picture" for r, _ in job.inputs) or thin.meant(g, thin.pieces(g)):
         return {}
-    return matter.mended(g, living) | likeness.over(g, job.input("picture").read_bytes())
+    unlit = [p.read_bytes() for p in job.all("unlit")]
+    return matter.mended(g, living) | likeness.over(g, job.input("picture").read_bytes(), *unlit)
 
 
 def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any], living: bool = False) -> dict[str, str]:

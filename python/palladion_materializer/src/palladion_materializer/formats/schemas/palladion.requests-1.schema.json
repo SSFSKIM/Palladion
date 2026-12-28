@@ -92,9 +92,7 @@
         {
           "if": {
             "properties": {
-              "kind": {
-                "enum": ["image", "video"]
-              }
+              "kind": {"const": "video"}
             }
           },
           "then": {
