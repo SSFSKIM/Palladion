@@ -115,7 +115,8 @@ def test_one_whose_legs_go_out_to_its_sides_sinks_between_them():
         if " leg " in n or " toes " in n:
             b.bones[n] = up, (p[0] + math.copysign(1.4 * max(.55 - p[2], 0), p[0]), p[1], p[2])
     card = bodies.card(FOUR, b.bones, b.spots, None, standin_figures.some(b))
-    assert "takes" not in card and not any(" leg " in line or " paw " in line for line in card["own"]["lies"])
+    assert set(card["takes"]) == {"lies", "eats"} and not any(" leg " in line or " paw " in line for word in card["takes"] for line in card["own"][word])
+    assert not any(line.startswith(("hips", "spine")) for line in card["own"]["eats"]) and {"food", "breast"} <= set(card["places"])  # by its neck alone
     assert "sits" not in card["own"] and "lies down" in card["never"]["sits"]  # it is all but down as it stands
 
 

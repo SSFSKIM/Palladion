@@ -859,11 +859,12 @@ def _eats(plan: Plan, mouth: Vec, by: str):
 
     def lowest(it, some) -> float:
         its = sorted(p[2] for p in _skinned(b, it.bones, some))
-        return its[min(3, len(its) - 1)] if its else 0.0
+        low = its[min(3, len(its) - 1)] if its else 0.0
+        return min(low, _skinned(b, it.bones, [Point(mouth, ((by, 1.0),))])[0][2]) if some is snout else low
 
     over_it = .03 * b.high  # a head that comes down swings on a little, and not into the ground
     helps, most = 0.0, min(.5 * len(b.over), 2.1)
-    bends = all(len(leg.longs) > 1 for leg in b.legs)  # on a leg without a joint its trunk stays where it is
+    bends = all(len(leg.longs) > 1 for leg in b.legs) and not b.sprawls  # on a leg without a joint its trunk stays where it is, and all but on the ground as well
     while bends and helps < 1 and lowest((it := made(helps, most))[2], snout) > over_it:
         if helps and lowest(it[2], plan.trunk_skin) < .015 * b.high:  # its breast is on the ground
             break
@@ -943,17 +944,8 @@ def words(b: Body, on_hooves: bool) -> dict[str, list[str]]:
 def eats(b: Body, on_hooves: bool, mouth: Vec, by: str) -> tuple[list[str], Vec]:
     """The lines of ``eats``, and where its mouth is then, with its face on the ground."""
     course, food = _eats(Plan(b, on_hooves), (mouth[0], mouth[1], mouth[2] - b.ground), by)
-    return lines(b, course), food
-
-
-def reaches(b: Body, mouth: Vec) -> Vec:
-    """Where one whose trunk is all but on the ground has its mouth as it takes what lies there, by its neck alone: with its chin on it."""
-    x, y, z = mouth[0], mouth[1], mouth[2] - b.ground
-    root = b.bones[b.over[0]][1]
-    chin = z - min((p.at[2] for p in b.skin if (b._heavy(p) == "head" or b._under(b._heavy(p), "head")) and abs(p.at[1] - y) < .3 * abs(root[1] - y)), default=z)
-    low = min(chin + .03 * b.high, z)
-    far, down = math.hypot(root[1] - y, root[2] - z), low - root[2]
-    return x, root[1] - math.sqrt(max(far * far - down * down, 0.0)), low + b.ground
+    legs = {n for leg in b.legs for n in (*leg.bones, leg.name.replace("leg", "paw"), leg.toe)} if b.sprawls else ()  # such legs are planned nowhere: they stay as they stand
+    return [line for line in lines(b, course) if not any(line.startswith(n + " ") for n in legs)], food
 
 
 def stride(b: Body) -> float | None:

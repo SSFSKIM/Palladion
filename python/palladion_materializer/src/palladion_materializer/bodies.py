@@ -189,17 +189,15 @@ def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]], wings: M
                 out["stride"] = far
             if its.sprawls:
                 own.pop("sits", None)
-                if its.over and "mouth" in spots:
-                    places |= {"food": put("", resting.reaches(its, spots["mouth"])), "breast": put(before[0], resting.breast(its))}
                 out["never"] = {"sits": resting.SPRAWLS_NOT}
             else:
                 if joints > 2:  # legs that fold; on others it goes as `_down` has it
                     own.pop("sits", None)
                     own |= resting.words(its, hooves)
-                if its.over and "mouth" in spots:
-                    own["eats"], food = resting.eats(its, hooves, spots["mouth"], end)
-                    places |= {"food": put("", food), "breast": put(before[0], resting.breast(its))}
-                out["takes"] = {w: s for w, s in resting.seconds(its).items() if w in own}
+            if its.over and "mouth" in spots:
+                own["eats"], food = resting.eats(its, hooves, spots["mouth"], end)
+                places |= {"food": put("", food), "breast": put(before[0], resting.breast(its))}
+            out["takes"] = {w: s for w, s in resting.seconds(its).items() if w in own}
     if body == "bird" and "left foot" in limbs:
         leg = [at(b) for b in row(bones, "left leg")]
         own["sits"] = [f"hips move.z {_short(-.72 * (leg[0][2] - leg[-1][2]))}"]
