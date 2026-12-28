@@ -25,6 +25,9 @@ constexpr std::chrono::seconds kGuardedStallBound{10 * kStallBound};
 // A processor's driver translates a program while it runs it first, a large one in half a minute, draws a frame in minutes beside
 // others of its kind, and has no watchdog. Whether anything checks it changes that little.
 constexpr std::chrono::seconds kProcessorStallBound{30 * kStallBound};
+// That bound for this process: PALLADION_GPU_PROCESSOR_STALL_S's whole seconds where it is set, so that a test of the watchdog itself
+// doesn't wait ten minutes. A GPU's bound is never set from outside.
+std::chrono::seconds processorStallBound();
 
 // The CPU time this process has consumed, all its threads (ns).
 uint64_t processCpuNs();
