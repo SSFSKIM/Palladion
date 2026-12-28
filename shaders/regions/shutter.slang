@@ -52,6 +52,7 @@ struct Coding {  // after Params
 #endif
 #include "../view3d/moment_cards.slang"
 #include "../view3d/lined.slang"
+#include "../view3d/fragments.slang"
 
 static const float kStill = 0.02;  // px
 static const uint kOverlays = 8u;  // the moments of a shutter that an overlay is laid over: one of each, or fewer that stand for as many each
@@ -67,6 +68,10 @@ struct ViewRef {
     uint wholeRecords;
     uint layered;
     uint4* wholeSamples;
+    // What the PARTED tiles read: the view's kept fragments, and in the first view's the lists of the see-through surfaces' motions, as `lists` has a
+    // layer's. Null in a frame that has no such tile.
+    [MayBeNull] uint* sheets;
+    [MayBeNull] List* parted;
     // The finished picture, the layer with it, in the tiles that some ALONG_GLASS tile reads (view3d/motion.slang's
     // csFinishGiven): the first view's alone.
     DescriptorHandle<Texture2D<float4>> sharpOw;
@@ -132,14 +137,14 @@ struct LookupPush {
     float* tables;
     Params* p;
     ViewRef* views;
-    [MayBeNullIn("csStill csAlong csAlongGlass csGeneral csGlass csPlain csCovered csAmong csAmongStill csOver csOverGlass csOverCards csPlaces csPlacesGlass")]  // read under UNDER
+    [MayBeNullIn("csStill csAlong csAlongGlass csGeneral csGlass csPlain csCovered csAmong csAmongStill csOver csOverGlass csOverCards csPlaces csPlacesGlass csParted csOverParted csPlacesParted")]  // read under UNDER
     uint* counts;   // the hidden pixels (list()); csCount's sums
 #ifdef CODES
     uint2* cells;   // of 16 x 16 (row_cells.slang)
 #else
     [MayBeNull] uint* over;  // a tiled overlay's tiles, or null (overlay_record.slang)
 #endif
-    [MayBeNullIn("csStill csAlong csAlongGlass csGeneral csGlass csPlain csCovered csAmong csAmongStill csOver csOverGlass csOverCards csPlaces csPlacesGlass")]  // read under UNDER
+    [MayBeNullIn("csStill csAlong csAlongGlass csGeneral csGlass csPlain csCovered csAmong csAmongStill csOver csOverGlass csOverCards csPlaces csPlacesGlass csParted csOverParted csPlacesParted")]  // read under UNDER
     uint* given;    // the tiles where what lies under the nearest surfaces is drawn: a draw's four words, a dispatch's, the tiles (x | y << 16)
     List* lists;    // [layer][view][near, far][tile]
     uint* kinds;    // [tile]
@@ -1466,6 +1471,11 @@ struct CardsOver {
     }
 };
 
+#if defined(GIVEN) && !defined(MOTION) && !defined(SOLIDS) && !defined(NO_LIGHT)
+#define PARTS
+#include "shutter_parted.slang"
+#endif
+
 // Where a view's samples are there.
 uint samplesThere<let again : bool>(uint view) {
 #ifdef GIVEN
@@ -1487,6 +1497,15 @@ bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, flo
     to.v = from, to.seen = k, to.at = hit.at, to.sheet = hit.at, to.motion = hit.motion, to.over = Over.Nothing, to.near = kNone;
     to.layer = noLayer();
     if (!again && from == 2u) return false;
+#ifdef PARTS
+    if (kind == PARTED) {
+        to.layer = partedAt(k, tile, at, t, hit.near, to.near, to.sheet);
+        moved = true;
+        if (to.near == 0.0) to.near = kNone;
+        else to.over = Over.Found;
+        return true;
+    }
+#endif
     // csHiddenGlass and csOverGlass come to tiles that no transparent layer reaches too: those have the solid light alone.
     if ((kind != GLASS && kind != AMONG_CARDS) || (g.kinds[tile] & kSees) == 0u) return true;
     if (one) {
@@ -1528,9 +1547,9 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
     if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {
         moved = moved || any(abs(starts.here) > kStill);
         const float2 place = at - past(r, t) * starts.here;
-        const Source from = {r, kind == GLASS || kind == ALONG_GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0, samplesThere<again>(k)};
+        const Source from = {r, kind == GLASS || kind == PARTED || kind == ALONG_GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0, samplesThere<again>(k)};
         const float before = lined() ? seenOf(sum.all) : 0.0;
-        expose<kind == GLASS, places>(from, place, moment, of, sum);
+        expose<(kind == GLASS || kind == PARTED), places>(from, place, moment, of, sum);
         if (lined()) linesPass(uint2(at), t, lasts, seenOf(sum.all) - before, share * through.x, r, place, from.over, noLayer());
         return true;
     }
@@ -1541,7 +1560,7 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
     [loop] for (uint v = 0; v < (again ? 3u : 2u); ++v) {
         if (v != found.v) continue;
         const float before = lined() ? seenOf(sum.all) : 0.0;
-        expose<kind == GLASS, places>(sourceOf(g.views[v], found.at, found.over, found.layer, found.near, samplesThere<again>(v)), found.at, moment, of, sum);
+        expose<(kind == GLASS || kind == PARTED), places>(sourceOf(g.views[v], found.at, found.over, found.layer, found.near, samplesThere<again>(v)), found.at, moment, of, sum);
         if (lined()) linesPass(uint2(at), t, lasts, seenOf(sum.all) - before, share * through.x, g.views[v], found.at, found.over, found.layer);
     }
     return true;
@@ -1921,7 +1940,7 @@ void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, 
         if (kind == AMONG_CARDS) {
             const AmongPlaces still = { samplesAmong(xy, tile), xy };
             picture = stillOver(still, out, width);
-        } else picture = stillOver(stillPlaces(kind == GLASS, tile, xy, false), out, width);  // cards over it are csOverCards'
+        } else picture = stillOver(stillPlaces(kind == GLASS || kind == PARTED, tile, xy, false), out, width);  // cards over it are csOverCards'
     }
     leave(out, picture / float(kOverlays));
 }
@@ -2009,14 +2028,27 @@ void csGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_G
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csPlain(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<PLAIN>(gid, lid, i); }
+#ifdef PARTS
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csParted(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<PARTED>(gid, lid, i); }
+#endif
 #endif
 #endif
 #ifndef BARE
+// The lists of pixels have those of all tiles: of a frame with PARTED ones two kernels go through them, each for its own.
+bool ofKernel<let kind : uint>(uint tile) {
+#ifdef PARTS
+    if (kind == GLASS || kind == PARTED) return (kindIn(g.kinds[tile]) == PARTED) == (kind == PARTED);
+#endif
+    return true;
+}
 void shadeListed<let kind : uint, let again : bool, let places : uint>(uint* from, uint i) {
     if (i >= from[3]) return;
     const uint word = from[kPixelHead + i];
     const uint2 xy = uint2(word & 0xffffu, word >> 16u);
     const uint tile = xy.y / kTile * g.p->tiles.x + xy.x / kTile;
+    if (!ofKernel<kind>(tile)) return;
 #ifdef NO_LIGHT
     if (again) shade<kind, true>(tile, xy);
     else
@@ -2031,10 +2063,11 @@ groupshared float3 placeShown[4u * kPlacesGroup];
 groupshared uint placeHidden[kPlacesGroup];
 void shadePlaces<let kind : uint>(uint first, uint i) {
     const uint mine = i >> 2u, n = first * kPlacesGroup + mine, j = i & 3u;
-    const bool is = n < g.varied[kPlacesHead + 3u];
+    bool is = n < g.varied[kPlacesHead + 3u];
     const uint word = is ? g.varied[placeListed(n)] : 0u;
     const uint2 xy = uint2(word & (kNoneMoved - 1u), word >> 16u), out = xy - g.p->margin;
     const uint tile = xy.y / kTile * g.p->tiles.x + xy.x / kTile;
+    if (is) is = ofKernel<kind>(tile);
     if (j == 0u) placeHidden[mine] = 0u;
     GroupMemoryBarrierWithGroupSync();
     float3 shown = float3(0);
@@ -2044,7 +2077,7 @@ void shadePlaces<let kind : uint>(uint first, uint i) {
         float share = sampleShares(ov)[j];
         Exposure own = unexposed();
         if ((word & kNoneMoved) != 0u) {
-            own.all = shareOf(stillPlaces(kind == GLASS, tile, xy, cardsLieOver<kind>(tile)), j, sampleShares(ov), share);
+            own.all = shareOf(stillPlaces(kind == GLASS || kind == PARTED, tile, xy, cardsLieOver<kind>(tile)), j, sampleShares(ov), share);
             own.front = frontOf<kind>(tile, xy);
         } else if (share > 0.0) {
             Starts starts;
@@ -2100,6 +2133,14 @@ void csPlaces(uint3 gid : SV_GroupID, uint i : SV_GroupIndex) { shadePlaces<GENE
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csPlacesGlass(uint3 gid : SV_GroupID, uint i : SV_GroupIndex) { shadePlaces<GLASS>(gid.x, i); }
+#ifdef PARTS
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void csOverParted(uint3 id : SV_DispatchThreadID) { shadeListed<PARTED, false, BOTH>(g.varied, id.x); }
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void csPlacesParted(uint3 gid : SV_GroupID, uint i : SV_GroupIndex) { shadePlaces<PARTED>(gid.x, i); }
+#endif
 #endif
 #endif
 #else  // MOTION

@@ -32,8 +32,8 @@ struct Drawer {
     std::vector<std::uint8_t> out;
     Frame f;
     Ask ask{.width = width, .height = height, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views, .wide = wide, .lit = wide, .places = places};
-    if (s.deep || s.glass || s.edges || s.beside || s.shapes || s.covered_shape)  // more than a cold view's pools take
-      ask.pools = {{"nodes", A(width) * height * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(width) * height}};
+    if (s.deep || s.glass || s.edges || s.beside || s.shapes || s.covered_shape || s.veils)  // more than a cold view's pools take
+      ask.pools = {{"nodes", A(width) * height * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(width) * height}, {"kept", A(width) * height * 4}};
     if (two_views && two_moments && s.steps == 8) {
       Shutter two = s;
       two.steps = 2, two.overlays = 8;
@@ -42,7 +42,7 @@ struct Drawer {
     [&] {
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, width, height), meshes, store, ask, f));
       if (wide) {
-        ASSERT_EQ(f.ran().contains(s.shapes || s.covered_shape ? "shutter.given" : "shutter.given.rigid"), two_views && !s.dims);
+        ASSERT_EQ(f.ran().contains(s.shapes || s.covered_shape || s.ring_veil ? "shutter.given" : "shutter.given.rigid"), two_views && !s.dims);
       } else ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.beside || s.cards || s.shapes || s.covered_shape || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views && !s.dims);
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
     }();
@@ -413,6 +413,26 @@ TEST_P(ShutterGpu, WhatComesOutFromBehindAPaneLeavesItsColour) {
     ours = std::sqrt(ours / (128. * kHeight)), steps = std::sqrt(steps / (128. * kHeight));
     std::printf("[shutter] beside a pane, overlay %d: rms %.3f, eight steps %.3f\n", int(s.moving_overlay), ours, steps);
     EXPECT_LT(ours, 1.3);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Things that are seen through one another and go different ways, before bright bars: over given views each is where its own motion has it, about as
+// near a long exposure as sixteen steps are, and the bars behind them stand where they are. engine.shutter's own views have one layer.
+TEST(ShutterGpuOwn, WhatIsSeenThroughGoesItsOwnWay) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  draw.wide = true;
+  for (const Shutter& s : {Shutter{.veils = true}, {.veils = true, .ring_veil = true}, {.overlay = true, .veils = true}, {.moving_overlay = true, .veils = true}}) {
+    SCOPED_TRACE(::testing::Message() << "ring " << s.ring_veil << " overlay " << s.overlay << s.moving_overlay);
+    Shutter many = s, fewer = s;
+    many.steps = 64, fewer.steps = 16;
+    const auto two = draw(s, true), exposure = draw(many), sixteen = draw(fewer), eight = draw(s);
+    std::printf("[shutter] things apart: rms from 64 steps %.3f; of 16 steps %.3f, of 8 %.3f\n", rms(two, exposure), rms(sixteen, exposure), rms(eight, exposure));
+    // Under an overlay the edges of what is solid behind something see-through are off by more, as they are where nothing parts.
+    EXPECT_LT(rms(two, exposure), s.overlay || s.moving_overlay ? .6 : rms(eight, exposure));
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

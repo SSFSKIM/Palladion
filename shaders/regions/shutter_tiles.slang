@@ -49,6 +49,7 @@ struct KindsPush {
     uint* queue;           // tile_list.slang's
     [MayBeNull] OverlayRef* overlays;  // `moments` of them; null: not known yet, and a tile is listed as one that has something
     [MayBeNull] uint* cards;  // each tile's word of the cards that are read as pictures (view3d/moment_cards.slang's CardWord); null: there are none
+    [MayBeNull] List* parts;  // the lists, as `lists` has a layer's, of every see-through surface's motions; null: none parts from another in this frame
     uint moments;
 };
 // `cards`: as KindsPush's, of tiles whose kinds were decided without them; `to` has the words with them, where they are kept.
@@ -378,6 +379,14 @@ uint amongCards(uint word, uint own) {
     const uint cards = (own & (35u | 1u << 17u)) == 35u && (word & 0xffffu) == 0u ? 4u : own & 3u;
     return (word & ~(0xfu << kKindAt)) | withCards(kindIn(word), cards) << kKindAt | (cards == 1u ? kOverCards : 0u);
 }
+// Whether see-through surfaces come to a tile that lie farther apart, in some view's part of the shutter, than an eye would miss.
+bool parted(uint tile) {
+    for (uint view = 0; view < forKinds.p->views; ++view) {
+        const List near = forKinds.parts[slotOf(forKinds.p, view, 0, 0, tile)];
+        if (together(near.v, min(near.n & 0xffu, kMost), forKinds.p->parts) != 0u) return true;
+    }
+    return false;
+}
 // The instants lie `apart` px from each other, and closer where they are few, down to a px of a 1080p picture.
 uint instantsOver(float way, uint least) { return max(uint(ceil(way / forKinds.p->apart)), min(uint(ceil(way / forKinds.p->close)), least)); }
 [shader("compute")]
@@ -414,7 +423,9 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
             word |= clamp(instantsOver(longest[k], forKinds.p->least), 1u, 255u) << (8u * k);
         }
     }
-    word |= kindOf(word, still, alone) << kKindAt;
+    uint kind = kindOf(word, still, alone);
+    if (kind == GLASS && forKinds.parts != nullptr && parted(tile)) kind = PARTED;
+    word |= kind << kKindAt;
     if (forKinds.cards != nullptr) word = amongCards(word, forKinds.cards[tile]);
     forKinds.kinds[tile] = word;
     file(forKinds.p, forKinds.queue, forKinds.overlays, forKinds.moments, tile, word);

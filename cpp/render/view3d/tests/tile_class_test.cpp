@@ -63,7 +63,7 @@ TEST(TileClass, AKindFollowsFromTheWordAndFromBothViewsWhereOneIsNotEnough) {
 
 // What lies over a tile at each moment needs its moments.
 TEST(TileClass, CardsOverATileLeaveNoneThatIsReadAsAWhole) {
-  for (const uint kind : {STILL, ALONG, ALONG_GLASS, GENERAL, GLASS, PLAIN}) {
+  for (const uint kind : {STILL, ALONG, ALONG_GLASS, GENERAL, GLASS, PLAIN, PARTED}) {
     EXPECT_EQ(withCards(kind, 0), kind);
     EXPECT_NE(withCards(kind, 1), ALONG);
     EXPECT_NE(withCards(kind, 1), ALONG_GLASS);
@@ -87,12 +87,13 @@ TEST(TileClass, TheListsAreThoseThatTheNodesDrawFrom) {
   for (const bool cards : {false, true})
     for (const bool bare : {false, true})
       for (uint kind = 0; kind < kKinds; ++kind) {
-        if (cards != (kind >= COVERED)) continue;
+        if (cards != (kind >= COVERED && kind != PARTED)) continue;
         lists.insert(listOf(0, kind, bare));
-        EXPECT_TRUE(tile_sort::listed(listOf(0, kind, bare) % kKinds, listOf(0, kind, bare) >= kKinds, {.glass = true, .cards = cards})) << kind;
+        EXPECT_TRUE(tile_sort::listed(listOf(0, kind, bare) % kKinds, listOf(0, kind, bare) >= kKinds, {.glass = true, .cards = cards, .parts = true})) << kind;
         EXPECT_EQ(listOf(kOverCards, kind, bare), kind);
       }
-  EXPECT_EQ(lists.size(), tile_sort::lists({.glass = true, .cards = true}));
+  EXPECT_EQ(lists.size(), tile_sort::lists({.glass = true, .cards = true, .parts = true}));
+  EXPECT_FALSE(tile_sort::listed(tile_sort::kParted, false, {.glass = true}));
   EXPECT_LT(*lists.rbegin(), kTileLists);
   // Those that a frame can't have a tile in are not drawn from: without an overlay, or where one keeps a record of every pixel.
   EXPECT_EQ(tile_sort::lists({}), 8u);
@@ -100,7 +101,8 @@ TEST(TileClass, TheListsAreThoseThatTheNodesDrawFrom) {
   EXPECT_EQ(tile_sort::lists({.bare = false}), 4u);
   EXPECT_TRUE(tile_sort::listed(tile_sort::kPlain, false, {.cards = true, .laden = false}));  // for cards that lie over it
   for (const auto& [here, there] : {std::pair{STILL, tile_sort::kStill}, {ALONG, tile_sort::kAlong}, {ALONG_GLASS, tile_sort::kAlongGlass},
-                                    {PLAIN, tile_sort::kPlain}, {GENERAL, tile_sort::kGeneral}, {GLASS, tile_sort::kGlass}, {COVERED, tile_sort::kCovered}, {AMONG_CARDS, tile_sort::kAmongCards}, {AMONG_STILL, tile_sort::kAmongStill}})
+                                    {PLAIN, tile_sort::kPlain}, {GENERAL, tile_sort::kGeneral}, {GLASS, tile_sort::kGlass}, {COVERED, tile_sort::kCovered}, {AMONG_CARDS, tile_sort::kAmongCards}, {AMONG_STILL, tile_sort::kAmongStill},
+                                    {PARTED, tile_sort::kParted}})
     EXPECT_EQ(here, there);
 }
 

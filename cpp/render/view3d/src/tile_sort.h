@@ -18,12 +18,13 @@ using U = std::uint32_t;
 using Address = std::uint64_t;
 
 /// tile_class.slang's kinds; listOf's lists, twice as many: again for the tiles that no overlay has anything in.
-inline constexpr U kStill = 0, kAlong = 1, kAlongGlass = 2, kGeneral = 3, kGlass = 4, kPlain = 5, kCovered = 6, kAmongCards = 7, kAmongStill = 8, kKinds = 9, kTileLists = 2 * kKinds;
+inline constexpr U kStill = 0, kAlong = 1, kAlongGlass = 2, kGeneral = 3, kGlass = 4, kPlain = 5, kCovered = 6, kAmongCards = 7, kAmongStill = 8, kParted = 9, kKinds = 10, kTileLists = 2 * kKinds;
 /// The picture's kernel of each kind. The first kBoth have one more for bare tiles, and where all of them are by the lights,
-/// of which a node has `forms`: over given views, which are lit, there is none for what is shown alone.
+/// of which a node has `forms`: over given views, which are lit, there is none for what is shown alone. Parted's, which is only there, is the
+/// node's own.
 inline constexpr U kBoth = kCovered;
 constexpr U picture(U kind, U lights, bool bare, U forms) { return kind + kBoth * (lights + forms * U(bare)); }
-inline constexpr const char* kPictures[] = {"csStill", "csAlong", "csAlongGlass", "csGeneral", "csGlass", "csPlain", "csCovered", "csAmong", "csAmongStill"};
+inline constexpr const char* kPictures[] = {"csStill", "csAlong", "csAlongGlass", "csGeneral", "csGlass", "csPlain", "csCovered", "csAmong", "csAmongStill", "csParted"};
 static_assert(std::size(kPictures) == kKinds);
 /// What a frame has beyond solid things. Which lists can have a tile then, and how many those are.
 struct Has {
@@ -31,9 +32,11 @@ struct Has {
   // Tiles that have something of an overlay, and tiles that have nothing: with none all are bare, and none is where one keeps
   // a record of every pixel. A kernel that no tile can need is not asked for, so that no frame waits for it to be compiled.
   bool laden = true, bare = true;
+  bool parts = false;  // see-through surfaces that may part (ShutterData::parts)
 };
 constexpr bool listed(U kind, bool bare, Has has) {
-  if (kind >= kBoth) return has.cards && !bare;
+  if (kind == kParted && !has.parts) return false;
+  if (kind >= kBoth && kind != kParted) return has.cards && !bare;
   if (!has.glass && (kind == kAlongGlass || kind == kGlass)) return false;
   return bare ? has.bare : has.laden || has.cards;
 }
@@ -64,6 +67,9 @@ struct Where {
 struct Run {
   U tiles = 0, layers = 1, view = 0, moments = 0;
   Address own = 0, over = 0, overlays = 0;  // where these begin in their slots
+  /// Where some see-through surfaces may part: once more for the motions of all of them, whose lists lie behind the others (parted_at), as if they
+  /// were a layer's: Sweep to Lists, and Kinds, which marks the tiles by them.
+  bool parts = false;
 };
 /// A pass's uses. `kept`: an earlier view has written into the slots that a later one adds to.
 graph::PassTemplate uses(Pass, const Where&, U layers, bool kept);

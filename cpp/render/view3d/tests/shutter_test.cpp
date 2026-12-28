@@ -380,6 +380,28 @@ TEST(Shutter, TheMarginOfManyIsThatOfTheOneThatNeedsTheMost) {
   EXPECT_GE(margins.size(), 4u) << "the cases differ";
 }
 
+// What is seen through may part from the like of it where they go different ways, and where nobody but the card knows how; not where all of it goes with
+// the camera, nor where only solid things move.
+TEST(Shutter, WhatIsSeenThroughMayPart) {
+  const Meshes meshes;
+  const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  TestStore store(*d);
+  const auto of = [&](const Shutter& scene) {
+    schema::PresetSettingsT s;
+    s.output_width = 640, s.output_height = 360, s.shutter_steps = 8, s.samples_3d = 4;
+    const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
+    const ShutterData data(std::make_shared<const FrameData>(shutter_frame(meshes, scene, 640, 360), s, resources, store), true);
+    return std::pair{data.parts, data.ways};
+  };
+  EXPECT_EQ(of({}), std::pair(false, false));
+  EXPECT_EQ(of({.glass = true}), std::pair(true, false));
+  EXPECT_EQ(of({.way = .01f, .glass = true}), std::pair(false, false));
+  EXPECT_EQ(of({.shapes = true}), std::pair(true, true));
+  EXPECT_EQ(of({.edges = true}), std::pair(false, false)) << "still panes, and solid things that go past them";
+  EXPECT_EQ(of({.veils = true}), std::pair(true, false));
+  EXPECT_EQ(of({.veils = true, .ring_veil = true}), std::pair(true, true));
+}
+
 TEST(Shutter, WhatAViewDoesNotShowNeedsNoMargin) {
   const Meshes meshes;
   const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
@@ -587,7 +609,7 @@ TEST(Slots, NoPassOfTheShutterAsksForOneThatItDoesNotNameOrHave) {
   std::set<std::string> passes;
   const std::pair<const char*, Shutter> scenes[] = {
       {"opaque", {}},           {"display-referred", {.display = true}}, {"valued", {.valued = true}},     {"glass", {.glass = true}}, {"display glass", {.display_glass = true}},
-      {"cards", {.cards = true}}, {"shapes", {.shapes = true}},           {"a covered shape", {.covered_shape = true}}, {"shapes, glass and cards", {.glass = true, .cards = true, .shapes = true}}};
+      {"cards", {.cards = true}}, {"shapes", {.shapes = true}},           {"a covered shape", {.covered_shape = true}}, {"veils", {.veils = true, .ring_veil = true}}, {"shapes, glass and cards", {.glass = true, .cards = true, .shapes = true}}};
   for (const bool under : {true, false})
     for (const Overlays& o : kOverlayShapes) {
       if (o.moving && !under) continue;  // that one takes a single overlay
