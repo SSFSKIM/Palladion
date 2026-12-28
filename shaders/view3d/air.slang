@@ -177,8 +177,9 @@ float2 airTurn(float2 place, uint turn) {
 static const float kSlabApart = 1.5;  // px of the picture between the places of a slab's two ends
 static const uint kMostSlabs = 8u;
 // A body was walked through from the eye, and a line of an open lens crosses many of those lines of sight. So each slab of it, or all of
-// it where there are none, is read at the place that the line passes at its middle.
-BodySeen bodySeenFrom<let open : bool>(AirHead* air, AirLayer l, AirRow r, AirRay<open> line) {
+// it where there are none, is read at the place that the line passes at its middle. `one`: it has been found that one place says all of it here, and that
+// isn't asked again.
+BodySeen bodySeenFrom<let open : bool>(AirHead* air, AirLayer l, AirRow r, AirRay<open> line, bool one) {
     BodySeen o;
     const float2 more = float2(float(l.kind >> 16));
     o.body = airBody(air, l), o.place = line.place - more, o.add = 0.0, o.times = 1.0, o.slabs = 1u;
@@ -215,7 +216,7 @@ BodySeen bodySeenFrom<let open : bool>(AirHead* air, AirLayer l, AirRow r, AirRa
             lies = walked.x <= walked.y ? clamp(float2(o.back(walked.x), o.back(walked.y)), way.near, way.far) : float2(way.near);  // where nothing is, any place says so
         }
         o.ends = deep ? 1.0 / lies : lies;
-        o.slabs = clamp(uint(ceil(length(o.placeOf(lies.y) - o.placeOf(lies.x)) / kSlabApart)), 1u, kMostSlabs);
+        o.slabs = one ? 1u : clamp(uint(ceil(length(o.placeOf(lies.y) - o.placeOf(lies.x)) / kSlabApart)), 1u, kMostSlabs);
         if (o.slabs > 1u) {
             if (way.turn != 0u) o.one = true, o.by = airTurn(line.place, way.turn);
             return o;
@@ -506,7 +507,9 @@ float2 airBehind<let open : bool>(AirHead* air, uint* bits, uint covering, uint 
     float begins = 0.0;
     bool itself = true;
     uint word = 0u, nearer = airOthers(bits, covering, 0u, k);
-    [loop] for (;;) {
+    // Of each it asks once, whatever the count of slabs comes to: that is rounded, and where it is worked out twice the two may differ. So the turns
+    // are counted as well: a loop that a rounding can keep going loses the card.
+    [loop] for (uint turn = 0u; turn < 2u * covering + 2u; ++turn) {
         uint i = j;
         if (!itself) {
             if (nearer == 0u) {
@@ -519,7 +522,7 @@ float2 airBehind<let open : bool>(AirHead* air, uint* bits, uint covering, uint 
         }
         const AirLayer l = layer[i];
         if ((l.kind & AIR_KIND) != AIR_BODY) break;
-        const BodySeen body = bodySeenFrom(air, l, row[i], line);
+        const BodySeen body = bodySeenFrom(air, l, row[i], line, itself);  // the one that is asked about: whoever asks has found it so
         if (body.slabs > 1u) continue;
         const AirFront front = airFront(body);
         const float there = body.back(front.reach.x);
@@ -594,7 +597,7 @@ AirSum airSumOf<let open : bool>(AirHead* air, AirLine from, float s) {
                 const bool plains = (other.kind & AIR_SHOWN) != 0u;
                 float2 more;
                 if (kAirBodies && (other.kind & AIR_KIND) == AIR_BODY) {
-                    const BodySeen body = bodySeenFrom(air, other, row[j], line);
+                    const BodySeen body = bodySeenFrom(air, other, row[j], line, false);
                     if (!dimmed) dimmed = true, grows.dims = max(before.y - before.x, 0.0) * 1.7320508;
                     if (!walked && body.slabs < 2u) {
                         // Those that are walked apart lie one behind another, or nearly: each hides its part of what comes through
