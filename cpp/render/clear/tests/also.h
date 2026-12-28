@@ -4,7 +4,7 @@
 
 namespace palladion::render::clear::test {
 
-/// `quality`: clear_group's; `exact`: so many ways a pixel in its place; `thrown`: thrown_group's. The preset's own where empty.
-void ask(const std::string& quality, const std::string& exact = {}, const std::string& thrown = {});
+/// `quality`: clear_group's; `exact`: so many ways a pixel in its place; `thrown`: thrown_group's; `passed`: sheets::passed_group's. The preset's own where empty.
+void ask(const std::string& quality, const std::string& exact = {}, const std::string& thrown = {}, const std::string& passed = {});
 
 }  // namespace palladion::render::clear::test
