@@ -67,7 +67,8 @@ constexpr double kGood = 1;              // codes of 255, root mean square over 
 constexpr double kSure = 2;              // by how many of its likely errors something has to be worse to be held so
 constexpr std::uint32_t kIdle = 2;       // rounds in a row that bring nothing
 constexpr std::size_t kFewPlaces = 64;   // so many are always tried
-constexpr std::size_t kPerPlace = 64;    // points that a place is fitted by, at least
+constexpr std::size_t kPerPlace = 256;   // points that a place is fitted by, at least
+constexpr double kAlike = 1;             // codes of 255 that two places beside each other are likely apart, but for what the surfaces there make of it
 constexpr std::size_t kOut = 10;          // one point of so many is kept out of a fit, to judge it by
 constexpr double kSettled = .01, kGrown = .05;        // codes of 255, root mean square over the picture, by which a turn of a fit still changes it; and of a fit that more places come after
 constexpr float kTone = .5f;  // how far apart black and white are, for what shares a place, against the picture's width
@@ -335,7 +336,7 @@ class Gatherer {
       const bool changes = e_.nodes[i].base[std::size_t(P::Emission)].program || tracked[i];
       if (changes && e_.nodes[i].lights_others > 0 && !stood_for(i) && e_.nodes[i].domain == S::RadiometricDomain::SceneReferred && shines_.size() < kShines) shines_.push_back(i);
     }
-    strong_.resize(nodes.size(), 0);
+    strong_.resize(nodes.size(), 0), asked_strong_.resize(nodes.size(), 0);
     for (const std::uint32_t i : surfaces_)
       if (const NodePrep& p = e_.nodes[i]; !p.cut_by.empty() && (p.body || p.body_with != kNone)) ++bounding_[p.body ? i : p.body_with];
   }
@@ -646,7 +647,7 @@ class Gatherer {
       const auto& m = b.to_world.m;
       const V3 x{m[0], m[4], m[8]}, y{m[1], m[5], m[9]}, z{m[2], m[6], m[10]};
       const double size = std::cbrt(double(dot(cross(x, y), cross(x, y))) * double(dot(cross(y, z), cross(y, z))) * double(dot(cross(z, x), cross(z, x))));
-      all += power[i] = double(std::max({strong_[b.node], look.told, 1e-6f}) * look.throws * look.opacity) * b.shape->areas.back() * std::sqrt(size);
+      all += power[i] = double(std::max({strong_[b.node], asked_strong_[b.node], look.told, 1e-6f}) * look.throws * look.opacity) * b.shape->areas.back() * std::sqrt(size);
     }
     if (!(all > 0) || !std::isfinite(all)) return;
     double until = 0;
@@ -1478,7 +1479,8 @@ class Gatherer {
   bool placed_ = false;
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> surfaces_, lights_, lamps_, shines_;
-  std::vector<float> strong_;  // by node: the most that it shone so far
+  std::vector<float> strong_;  // by node: the most that it shone so far by what the scene states, of which `digest` tells
+  std::vector<float> asked_strong_;  // and by what its shader answered, which follows from the instants before: who finds what is kept asks none
   std::map<ir::Hash, std::shared_ptr<const SentInside>> sends_;  // by all that one is made of
   std::set<std::uint32_t> untold_;
   std::map<const void*, HashOnce> held_;  // of its shapes and pictures
@@ -2037,7 +2039,7 @@ void Gatherer::ask(Instant& in, std::span<const Eye> eyes) {
       glow = glow + V3{a.glow[0], a.glow[1], a.glow[2]} * (1 / float(worn.cells.answers.size()));
       through = through || a.opacity < .999f;
     }
-    strong_[worn.node] = std::max(strong_[worn.node], luminance(glow));
+    asked_strong_[worn.node] = std::max(asked_strong_[worn.node], luminance(glow));
     for (Look& l : in.looks)
       if (l.worn == int(w)) l.glow = glow, l.through = through;
   }
@@ -2366,7 +2368,7 @@ Seen at_receivers(const Instant& in, float exposure, std::uint32_t first, std::u
             if (!lamp.casts || !tracer.meet(o, to, far * .9999f, Tracer::Of::Way, r, lamp.node).any()) e[l] = e[l] + left * on * much;
           }
           if (in.past != std::array<float, 3>{}) {  // all that falls on a surface facing there, in a sky that nothing keeps off
-            const float z = std::clamp(n.z, -1.f, 1.f), over = 2 * std::numbers::inv_pi_v<float> / 3 * ((std::numbers::pi_v<float> - std::acos(z)) * z + std::sqrt(1 - z * z)), up = (1 + z) / 2;
+            const float z = std::clamp(n.z, -1.f, 1.f), over = 2 * std::numbers::inv_pi_v<float> / 3 * ((std::numbers::pi_v<float> - float(std::acos(double(z)))) * z + std::sqrt(1 - z * z)), up = (1 + z) / 2;
             const V3 falls = left * evenly;
             e[L] = e[L] + falls * (over * in.past[0]), e[L + 1] = e[L + 1] + falls * ((up - over) * in.past[1]), e[L + 2] = e[L + 2] + falls * ((1 - up) * in.past[2]);
           }
@@ -2734,7 +2736,7 @@ Numbers carried(const Places& places, const Numbers& numbers, const Places& to, 
 /// one of its points got: a surface that mirrors reads ways that no point faced.
 class Fit {
  public:
-  Fit(const Places& places, const Reached& there, const Seen& seen, std::size_t lights, unsigned threads, const std::vector<V3>& much, const Numbers* known = nullptr)
+  Fit(const Places& places, const Reached& there, const Seen& seen, std::size_t lights, unsigned threads, const std::vector<V3>& much, const Numbers* known = nullptr, const std::vector<float>* off = nullptr)
       : K_(places.at.size()), lights_(lights), groups_((lights + kAtOnce - 1) / kAtOnce), points_(seen.size()), threads_(threads), counted_(known), much_(much), towards_(known ? *known : whole(seen, K_, lights)) {
     // By place, the points that it counts at.
     std::vector<std::uint32_t> from(K_ + 1, 0), points(there.place.size()), at(there.place.size());
@@ -2768,6 +2770,18 @@ class Fit {
       for (std::uint32_t s = row_[k]; s < row_[k + 1]; ++s) slot[col_[s]] = s;
       for (const auto& [j, s] : in[k]) other[s] = slot[j];
     });
+    // How strongly neighbours are held alike: as a fit of what each point tells of the difference between them, which is as much as kAlike
+    // leaves likely. Where the rays' noise is large beside that many points have to tell it.
+    firm_.assign(K_, 1);
+    if (off)
+      for (std::size_t k = 0; k < K_; ++k) {
+        double all = 0, square = 0, noise = 0;
+        for (std::uint32_t p = from[k]; p < from[k + 1]; ++p) {
+          const double w = double(there.weight[at[p]]), is = double((*off)[points[p]]);
+          all += w, square += w * w, noise += w * is * is;
+        }
+        if (all > 0) firm_[k] = float(std::sqrt(noise / all / square) / kAlike);
+      }
     tie_.assign(col_.size(), 0);
     for (std::size_t k = 0; k < K_; ++k)
       for (std::size_t j = 0; j < tied[k].size(); ++j) tie_[row_[k] + 1 + j] = tied[k][j].second;
@@ -2876,7 +2890,7 @@ class Fit {
       for (const std::size_t x : kOwn) trace += double(of[row_[k]][x]);
     const float held = float(kHeld * trace / double(kNumbers * K_) + 1e-9);
     std::vector<float> size(K_);
-    for (std::size_t k = 0; k < K_; ++k) size[k] = std::sqrt(of[row_[k]][0] + held);
+    for (std::size_t k = 0; k < K_; ++k) size[k] = std::sqrt(of[row_[k]][0] + held) * firm_[k];
     struct Own {
       std::array<std::array<float, kNumbers>, kNumbers> is, undone;  // of a place by itself, and that turned round
       float step;
@@ -3014,6 +3028,7 @@ class Fit {
   Numbers towards_;
   std::vector<std::uint32_t> row_, col_;  // by place, where its own begin in col_: the places that it has to do with, itself first, then its neighbours
   std::vector<float> tie_;                // as col_
+  std::vector<float> firm_;               // by place: how strongly it is tied, over what its points weigh
   std::array<Side, 2> sides_;             // of the points of the fit, and of those kept out
   std::array<std::vector<float>, 3> most_;  // by colour, place and light: the most that a point of the place got
 };
@@ -3466,7 +3481,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     more.look(Tracer(looks[0].in), all.x, all.n, threads);
     Reached now(more, some.x, threads);
     const Numbers held = carried(places, half, more, lights);
-    Numbers its = Fit(more, now, some, lights, threads, much, &held).numbers(false, kGrown);
+    Numbers its = Fit(more, now, some, lights, threads, much, &held, &off).numbers(false, kGrown);
     std::vector<float> its_off = off_by(now, its, some, much, 0, 1, threads);
     // By place, how much more is missing than before at the points kept out, where it counts.
     std::vector<char> gone(more.at.size(), 0);
@@ -3502,7 +3517,9 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   places.look(Tracer(looks[0].in), all.x, all.n, threads);  // their neighbours, as they are now
   {
     const Numbers held = half;
-    one = Fit(places, Reached(places, all.x, threads), all, lights, threads, much, &held).numbers();
+    const Reached whole(places, all.x, threads);
+    const std::vector<float> missing = off_by(whole, held, all, much, 0, 1, threads);
+    one = Fit(places, whole, all, lights, threads, much, &held, &missing).numbers();
   }
   gather.release(looks[0].in);
   took(times.fitted);
@@ -3512,7 +3529,8 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     m.numbers = m.half = one;
     if (!m.seen.size()) return;
     m.there = Reached(places, m.seen.x, threads);
-    const Fit own(places, m.there, m.seen, lights, threads, much, &one);
+    const std::vector<float> missing = off_by(m.there, one, m.seen, much, 0, 1, threads);
+    const Fit own(places, m.there, m.seen, lights, threads, much, &one, &missing);
     m.numbers = own.numbers(), m.half = own.numbers(false);
     // What shines by itself counts as it does at the moment: where none does now, the fit's hold on the whole film's is not to stay.
     for (std::size_t l = 0; l < lights; ++l) {
@@ -3598,7 +3616,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
 }
 
 /// Of all that a watch goes by: the package without what is one constant for the whole film and only told apart from itself, as the
-/// colours of most things. So a build in which such a one is another finds the watch of the one before.
+/// colours of most things and what their shaders are asked with. So a build in which such a one is another finds the watch of the one before.
 ir::Hash watched_by(const ir::Container& package, const SceneEvaluator& evaluator, bool answers, bool says) {
   const auto& e = impl_of(evaluator);
   const std::unique_ptr<S::ScenePackageT> p(package.package()->UnPack());
@@ -3607,11 +3625,17 @@ ir::Hash watched_by(const ir::Container& package, const SceneEvaluator& evaluato
     if (std::size_t(t.node) < used.size()) used[std::size_t(t.node)].push_back(t.property);
   for (const auto& r : e.read_entries)
     if (r.channel == S::ReadChannel::Property) used[r.node].push_back(r.property);
+  p->composition->background.reset();  // it lights nothing
+  // The shaders that say how surfaces look: what one is asked with is only held against the frame before.
+  std::vector<char> worn(e.nodes.size(), 0);
+  for (const NodePrep& n : e.nodes)
+    if (n.shader >= 0)
+      if (const S::Shader* of = package.package()->composition()->nodes()->Get(std::uint32_t(n.shader))->kind_as_Shader()) worn[std::size_t(n.shader)] = on_surface(of->point());
   for (std::size_t i = 0; i < p->composition->nodes.size(); ++i) {
     S::NodeT& n = *p->composition->nodes[i];
     const NodePrep& prep = e.nodes[i];
     S::SurfaceT* const surface = n.kind.AsSurface();
-    if (surface && (!prep.cut_by.empty() || prep.body_with != kNone || prep.shader >= 0)) continue;  // its cut faces mix them; its shader is asked with them
+    if (surface && (!prep.cut_by.empty() || prep.body_with != kNone)) continue;  // its cut faces mix them
     if (surface && surface->color_by) surface->color_by->palette.clear();
     std::erase_if(n.properties, [&](const auto& x) {
       switch (x->id) {
@@ -3619,6 +3643,9 @@ ir::Hash watched_by(const ir::Container& package, const SceneEvaluator& evaluato
           if (!surface) return false;
           break;
         case P::FillColor: case P::StrokeColor: break;
+        case P::ShaderElement:
+          if (prep.parent < 0 || !worn[std::size_t(prep.parent)]) return false;
+          break;
         default: return false;
       }
       return !prep.base[std::size_t(x->id)].program && std::ranges::find(used[i], x->id) == used[i].end();

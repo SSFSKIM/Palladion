@@ -64,6 +64,8 @@ class Recipes:
                 main.symlink_to(self.store.check(item.sent).resolve())
             inputs.append([item.role, str(main.relative_to(folder))])
         job = {"recipe": call.spec["recipe"], "form": call.spec["form"], "inputs": inputs}
+        if call.signs:
+            job["signs"] = call.signs
         write_atomic(folder / "job.json", json.dumps(job).encode())
         faults.point("recipe:before-run")
         with open(folder / "log", "wb") as log:

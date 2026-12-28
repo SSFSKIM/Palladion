@@ -163,6 +163,19 @@ TEST_F(Store, AWorkingDirectoryGoesWithItsOwnerHoweverItEnds) {
     EXPECT_EQ(entriesIn(root / "work"), 2u);
     ::kill(child, SIGKILL);
     ::waitpid(child, nullptr, 0);
+    std::unique_ptr<WorkDir> again;
+    {
+        fs::path killed;
+        for (const auto& d : fs::directory_iterator(root / "work"))
+            if (d.path() != mine->path()) killed = d.path();
+        const InUse daemon(killed / "epoch");
+        again = WorkDir::make(workDirs(root), &error);
+        EXPECT_TRUE(again) << error;
+        EXPECT_TRUE(fs::exists(killed)) << "a daemon is still at work in it";
+        EXPECT_TRUE(EntryDir(killed, false).stage(&error)) << error;
+    }
+    again.reset();
+    EXPECT_EQ(entriesIn(root / "work"), 1u) << "the run that found it in use removes it as it ends";
     const std::unique_ptr<WorkDir> next = WorkDir::make(workDirs(root), &error);
     ASSERT_TRUE(next) << error;
     EXPECT_EQ(entriesIn(root / "work"), 2u) << "the killed one's is gone";
