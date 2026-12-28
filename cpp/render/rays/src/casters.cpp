@@ -359,7 +359,6 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
     if (finer && draw.model.size() > 1) along.emplace(std::span(draw.model.data(), draw.model.size()));
     const std::size_t from = out->placed.size();
     const auto part = part_of(i);
-    if (finer) name();  // so that all sets have the same structures
     for (std::uint32_t m = 0; m < kMoments;) {
       const auto shows = [&](std::uint32_t at_moment) {
         if (finer) return std::pair{along ? part(at_moment) : 0, moment_step_of(at_moment, choice.set, choice.sets, of_leaves)};
@@ -371,20 +370,22 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       std::uint32_t mask = 0;
       for (; m < kMoments && shows(m) == now; ++m) mask |= 1u << m;
       Placed p;
-      if (!instance_transform(seen_from(along ? along->pose(middle(moment, m)) : places ? places->at(moment) : draw.model.at(now.first), origin), p.transform)) continue;
+      if (!instance_transform(seen_from(along ? along->pose(middle(moment, m)) : places ? places->at(moment) : draw.model.at(now.first), origin), p.transform)) {
+        if (!finer) continue;
+        rows_of(scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, p.transform), mask = 0;  // met by no ray
+      }
       name();
       std::uint32_t ordinal = 0;
       if (of_leaves > 1) ordinal = std::uint32_t(std::ranges::find(at, now.second) - at.begin());
       p.index = i | mask << 24;
       p.what = (first + ordinal) | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
-      // At rest from one step to the next, it is one instance.
-      if (Placed* last = out->placed.size() > from ? &out->placed.back() : nullptr;
+      // At rest from one step to the next, it is one instance. But all sets have as many as one another, each the same draw's: by its number a copy, which comes
+      // after them all, is known for its row (met.h).
+      if (Placed* last = !finer && out->placed.size() > from ? &out->placed.back() : nullptr;
           last && last->what == p.what && std::memcmp(last->transform, p.transform, sizeof p.transform) == 0)
         last->index |= p.index;
       else out->placed.push_back(p);
     }
-    // One that isn't there in this part of the shutter is met by no ray.
-    if (finer && out->placed.size() == from) out->placed.push_back({.transform = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, .index = i, .what = first | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24});
   }
   if (out->placed.empty() && out->copies.empty()) return nullptr;
   std::uint64_t instances = out->placed.size();

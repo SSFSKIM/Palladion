@@ -440,9 +440,9 @@ Between::Three Between::turned(double sixteenths) const {
   return out;
 }
 
-Between::Three Between::shape(double sixteenths) const {
+Between::Three Between::shape(double sixteenths, double grown) const {
   Three out = about_origin(a_);
-  for (std::size_t k = 0; k < 9; ++k) out[k] += grows_[k] * (sixteenths - 4) / 8;
+  for (std::size_t k = 0; k < 9; ++k) out[k] += grows_[k] * (grown - 4) / 8;
   return angle_ == 0 ? out : mul(turned(sixteenths - 4), out);
 }
 
@@ -452,13 +452,13 @@ static Between::Place put(Between::Place place, const std::array<double, 9>& abo
   return place;
 }
 
-Between::Place Between::at(double sixteenths) const { return put(mix(a_, b_, (sixteenths - 4) / 8.), shape(sixteenths)); }
+Between::Place Between::at(double sixteenths, double grown) const { return put(mix(a_, b_, (sixteenths - 4) / 8.), shape(sixteenths, grown)); }
 
 Between::Place Between::way(double from, double to) const {
   Three about{1, 0, 0, 0, 1, 0, 0, 0, 1};
   if (!grows_at_all_) {
     if (angle_ != 0) about = turned(to - from);
-  } else if (const Three goes = mul(shape(to), inverse(about_origin(thickened(put({}, shape(from))))));
+  } else if (const Three goes = mul(shape(to, to), inverse(about_origin(thickened(put({}, shape(from, from))))));
              std::ranges::all_of(goes, [](double v) { return std::isfinite(v); })) {  // else it is a line or a point there
     about = goes;
   }
@@ -562,7 +562,13 @@ Along::Place Along::at(double time) const {
   const auto [i, share] = part(time);
   if (!share || steps_[i] == steps_[i + 1]) return steps_[i];
   const double u = *share;
-  Place out = goes_[i]->at(4 + 8 * u);
+  double grown = u;
+  for (std::size_t c = 0; c < 3 && (u < 0 || u > 1); ++c) {
+    const double from = std::hypot(steps_[i][4 * c], steps_[i][4 * c + 1], steps_[i][4 * c + 2]), to = std::hypot(steps_[i + 1][4 * c], steps_[i + 1][4 * c + 1], steps_[i + 1][4 * c + 2]);
+    if (to > from) grown = std::max(grown, -.75 * from / (to - from));
+    if (to < from) grown = std::min(grown, (from - .25 * to) / (from - to));
+  }
+  Place out = goes_[i]->at(4 + 8 * u, 4 + 8 * grown);
   // Its origin goes at each step as it does on the mean of both sides of that.
   const bool before = i > 0 && goes_[i - 1], after = i + 1 < goes_.size() && goes_[i + 1];
   if (const auto own = way(i); own != std::array<double, 3>{} && (before || after)) {

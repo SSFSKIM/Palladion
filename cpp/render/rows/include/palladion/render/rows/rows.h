@@ -111,7 +111,9 @@ class Stands {
   bool formulas() const { return !programs_.empty(); }
 
  private:
-  bool value(std::uint32_t value, std::uint32_t step, std::uint32_t row, std::span<double> out) const;
+  // What was worked out for one copy: formulas may read one another many times over.
+  using Known = std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<double>>;  // by value and row
+  bool value(std::uint32_t value, std::uint32_t step, std::uint32_t row, std::span<double> out, Known&) const;
   std::shared_ptr<const eval::RowWork> work_;
   std::map<std::uint32_t, eval::Program> programs_;  // of the plan's values that are formulas, whose reads are their leaves
   std::vector<std::size_t> leaves_;                  // where each value's leaves begin among a step's

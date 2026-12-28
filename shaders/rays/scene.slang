@@ -86,13 +86,27 @@ struct Row {
     uint* which;
     float* matrices;
     uint rows, row, steps;
-    uint shown;  // the child that it shows at the step that the time is next to: at a step at which it shows another it isn't there
+    uint here;  // a bit for each step at which it is there: has a size, and shows the child that it does at the step that the time is next to
 
     float at(int step, uint k) { return matrices[12 * (step * rows + row) + k]; }
-    bool there(int step) { return step >= 0 && step < int(steps) && which[step * rows + row] == shown; }
+    float3 side(int step, uint k) { return float3(at(step, k), at(step, 4 + k), at(step, 8 + k)); }
+    bool there(int step) { return step >= 0 && step < int(steps) && (here >> step & 1u) != 0u; }
     float3 way(int step) { return float3(at(step + 1, 3) - at(step, 3), at(step + 1, 7) - at(step, 7), at(step + 1, 11) - at(step, 11)); }
 };
-// What scene/moments.cpp's Along has: whether a way leads from a step to the next one, or it jumps.
+// The steps that `here` tells, as scene/moments.cpp's Along has it.
+uint stepsOf(Row r, uint shown) {
+    float size[8], most = 0;
+    const uint steps = min(r.steps, 8u);
+    for (uint k = 0; k < steps; ++k) {
+        const float3 x = r.side(k, 0), y = r.side(k, 1), z = r.side(k, 2);
+        size[k] = r.which[k * r.rows + r.row] == shown ? max(length(cross(x, y)), max(length(cross(y, z)), length(cross(z, x)))) : 0.0;
+        most = max(most, size[k]);
+    }
+    uint out = 0;
+    for (uint k = 0; k < steps; ++k) out |= (size[k] > 1e-6 * most ? 1u : 0u) << k;
+    return out;
+}
+// Along's: whether a way leads from a step to the next one, or it jumps.
 bool goes(Row r, int step) {
     if (!r.there(step) || !r.there(step + 1)) return false;
     const bool before = r.there(step - 1), after = r.there(step + 2);
@@ -101,24 +115,33 @@ bool goes(Row r, int step) {
     if (dot(own, own) <= 16.0 * max(dot(a, a), dot(b, b))) return true;
     return !(before && after) && dot(own, before ? a : b) >= 0.0;
 }
-// One matrix on its way to another, which turns and grows evenly.
+// One matrix on its way to another, which turns and grows evenly. A row's sides stand upright on one another.
 Matrix between(Matrix a, Matrix b, float share) {
-    const float grown = saturate(share);
     float3 x[3], y[3], sides[3];
-    float r[9];  // the turn from the one to the other, row after row
-    for (uint i = 0; i < 9; ++i) r[i] = 0.0;
-    bool turns = true;
+    float from[3], to[3], least = -1e30, most = 1e30;  // of `share`, for what grows
+    uint flat = 0, flats = 0;
     for (uint k = 0; k < 3; ++k) {
         x[k] = float3(a[k], a[4 + k], a[8 + k]), y[k] = float3(b[k], b[4 + k], b[8 + k]);
-        const float from = length(x[k]), to = length(y[k]);
-        turns = turns && from > 0.0 && to > 0.0;
-        sides[k] = lerp(x[k], y[k], grown);
-        x[k] *= lerp(1.0, to / from, grown), y[k] /= to;
-        const float3 one = x[k] / length(x[k]);
-        for (uint i = 0; i < 9; ++i) r[i] += y[k][i / 3] * one[i % 3];
+        from[k] = length(x[k]), to[k] = length(y[k]);
+        if (to[k] > from[k]) least = max(least, -.75 * from[k] / (to[k] - from[k]));
+        if (to[k] < from[k]) most = min(most, (from[k] - .25 * to[k]) / (from[k] - to[k]));
+        if (from[k] == 0.0 || to[k] == 0.0) flat = k, ++flats;
     }
+    const float grown = min(max(share, least), most);
+    for (uint k = 0; k < 3; ++k) {
+        sides[k] = lerp(x[k], y[k], grown);
+        if (from[k] > 0.0) x[k] /= from[k];
+        if (to[k] > 0.0) y[k] /= to[k];
+    }
+    if (flats == 1u) {  // where its thickness would lie, on the same side at both
+        const float3 xs = cross(x[(flat + 1) % 3], x[(flat + 2) % 3]), ys = cross(y[(flat + 1) % 3], y[(flat + 2) % 3]);
+        const float s = dot(xs, x[flat]) + dot(ys, y[flat]) < 0.0 ? -1.0 : 1.0;
+        x[flat] = s * xs, y[flat] = s * ys;
+    }
+    float r[9];  // the turn from the one to the other, row after row
+    for (uint i = 0; i < 9; ++i) r[i] = y[0][i / 3] * x[0][i % 3] + y[1][i / 3] * x[1][i % 3] + y[2][i / 3] * x[2][i % 3];
     const float volume = r[0] * (r[4] * r[8] - r[5] * r[7]) - r[1] * (r[3] * r[8] - r[5] * r[6]) + r[2] * (r[3] * r[7] - r[4] * r[6]);
-    if (turns && volume > 0.0) {
+    if (flats <= 1u && volume > 0.0) {
         const float3 twice = float3(r[7] - r[5], r[2] - r[6], r[3] - r[1]);  // the axis, times two sines
         const float sine = .5 * length(twice), cosine = .5 * (r[0] + r[4] + r[8] - 1.0);
         float3 axis = sine > 0.0 ? twice / (2.0 * sine) : 0.0;
@@ -128,7 +151,7 @@ Matrix between(Matrix a, Matrix b, float share) {
             axis = normalize(axis) * (dot(axis, twice) < 0.0 ? -1.0 : 1.0);
         }
         const float angle = atan2(sine, cosine) * share, c = cos(angle), s = sin(angle);
-        for (uint k = 0; k < 3; ++k) sides[k] = x[k] * c + cross(axis, x[k]) * s + axis * (dot(axis, x[k]) * (1.0 - c));
+        for (uint k = 0; k < 3; ++k) sides[k] = (x[k] * c + cross(axis, x[k]) * s + axis * (dot(axis, x[k]) * (1.0 - c))) * lerp(from[k], to[k], grown);
     }
     Matrix o;
     for (uint i = 0; i < 3; ++i) {
@@ -180,7 +203,8 @@ void csCopies(uint3 id: SV_DispatchThreadID) {
         if (steps == 0u) {
             for (uint k = 0; k < 12; ++k) m[k] = asfloat(gCopies.rows[of.matrices + 12 * row + k]);
         } else {
-            const Row r = { gCopies.rows + of.which, (float*)(gCopies.rows + of.matrices), of.rows, row, steps, shown };
+            Row r = { gCopies.rows + of.which, (float*)(gCopies.rows + of.matrices), of.rows, row, steps, 0 };
+            r.here = stepsOf(r, shown);
             m = along(r, time);
         }
         m = through(through(of.space, m), of.below);

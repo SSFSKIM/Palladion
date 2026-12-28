@@ -225,7 +225,7 @@ TEST(Casters, SetsOfMomentsLieBetweenTheSteps) {
     choice.sets = 1, choice.set = 0;
     EXPECT_THROW(Casters::of(d, 8, kMoments, choice), std::invalid_argument);
   }
-  // One that comes while the shutter is open is met in no set before: each has the same structures.
+  // One that comes while the shutter is open is met in no set before, and one that sets out goes on in the later ones: each has the same structures.
   {
     std::vector<scene::Mat4> comes(4, scene::Mat4{});
     for (U s = 4; s < 8; ++s) comes.push_back(at(float(s)));
@@ -235,6 +235,7 @@ TEST(Casters, SetsOfMomentsLieBetweenTheSteps) {
       choice.sets = 2, choice.set = set;
       const auto c = Casters::of(late, 8, kMoments, choice);
       ASSERT_EQ(c->structures.size(), 2u);
+      ASSERT_EQ(c->placed.size(), 8u + 1u) << "and as many instances, by whose numbers the rows of copies are told that come after them";
       EXPECT_EQ(c->placed.back().what & 0xFFFFFF, 1u);
       U met = 0;
       for (const Placed& p : c->placed)

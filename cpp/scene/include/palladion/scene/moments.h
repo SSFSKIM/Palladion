@@ -55,7 +55,9 @@ class Between {
   Between(const Place& a, const Place& b);
   Between(const Pose& a, const Pose& b);
   /// `sixteenths` of the shutter after its start, 0 to 16.
-  Place at(double sixteenths) const;
+  Place at(double sixteenths) const { return at(sixteenths, sixteenths); }
+  /// The same with the size that it has at another time.
+  Place at(double sixteenths, double grown) const;
   Pose pose(double sixteenths) const;
   /// What takes it from where it is at one time to where it is at another.
   Place way(double from, double to) const;
@@ -65,7 +67,7 @@ class Between {
  private:
   using Three = std::array<double, 9>;  // three rows of three
   Three turned(double sixteenths) const;  // the turn in so long, or back
-  Three shape(double sixteenths) const;   // the matrix without its origin
+  Three shape(double sixteenths, double grown) const;  // the matrix without its origin
   Place a_, b_;
   std::array<double, 3> axis_{};
   double angle_ = 0;        // about it, from the one to the other; what does not turn, or into its mirror image, has none
@@ -95,7 +97,8 @@ class EyeBetween {
 /// time it is where the step has it. Between two it goes on a smooth way through them and those beside them, and turns and grows evenly from the
 /// one to the other. Where it jumps from one step to the next (it begins its round again, or a cut puts it elsewhere) or isn't there at one of
 /// them, being without a size, no way leads from the one to the other: up to the middle between them it goes on from the earlier one as it went
-/// before that, and then it comes to the later one as it goes after. shaders/rays/scene.slang has the same for the rows of tables.
+/// before that, and then it comes to the later one as it goes after, but none of its sides gets shorter there than a quarter of what the steps have.
+/// shaders/rays/scene.slang has the same for the rows of tables.
 class Along {
  public:
   using Place = Between::Place;

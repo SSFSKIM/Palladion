@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <functional>
+#include <numbers>
 #include <tuple>
 
 #include "palladion/render/rows/rows.h"
@@ -100,6 +101,12 @@ TEST(Fineness, OfCopiesACameraAndALamp) {
     EXPECT_NEAR(got.pixels, 7.5, .2) << formula;
     EXPECT_EQ(got.sets, 8u) << formula;
   }
+  // One that is back where it was before the shutter closes: from step to step it goes half a metre's part of the way round at the most.
+  Film swings_back;
+  const U back = swings_back.table(3);
+  swings_back.formula(back, "at", {eval::sin(swings_back.b.time() * (2 * std::numbers::pi * 120)) * .5, swings_back.b.param(0), swings_back.b.constant(0)}, Kind::Place);
+  swings_back.block(swings_back.copies(back, 0));
+  EXPECT_NEAR(of(swings_back).pixels, std::sin(std::numbers::pi / 8) * 120, .2);
   // The world as a camera turns by a tenth of a radian; and one that goes by what stands near.
   Film turned;
   turned.block();
@@ -158,6 +165,23 @@ TEST(Fineness, ThingsForEverySet) {
   ASSERT_EQ(goes.each.size(), 2u);
   EXPECT_NEAR(goes.each[0], 120, 3);
   EXPECT_EQ(goes.each[1], 0);
+}
+
+// Each of a row of columns reads the one before it three times.
+TEST(Stands, WorkOutEachValueOnce) {
+  Film f;
+  const U rows = f.table(2);
+  f.formula(rows, "0", {f.b.param(0), f.b.time(), f.b.constant(1)}, Kind::Place);
+  for (U k = 1; k <= 16; ++k) {
+    const E x = f.b.column(f.reads(rows, k - 1, 0)), y = f.b.column(f.reads(rows, k - 1, 1)), z = f.b.column(f.reads(rows, k - 1, 2));
+    f.formula(rows, std::to_string(k), {(x + y) * .5, (y + z) * .5, (z + x) * .5}, Kind::Place);
+  }
+  f.block(f.copies(rows, 16));
+  const auto d = f.described();
+  ASSERT_TRUE(d);
+  const auto got = rows::Stands(d->scene3->draw(0).copied->places).at(0, 1);
+  ASSERT_TRUE(got);
+  for (const U k : {3u, 7u, 11u}) EXPECT_NEAR(got->matrix[k], (1 + 1 / 1920. + 1) / 3, 1e-4);
 }
 
 TEST(Stands, AreWhereTheRowsAre) {

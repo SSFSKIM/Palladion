@@ -86,7 +86,6 @@ Box box_of(const std::optional<std::array<float, 6>>& of) {
 
 // So many rows of a table are looked at, spread over all of them: of one with formulas fewer. One that isn't may go up to twice as far.
 constexpr U kRows = 2048, kWorkedOut = 256;
-constexpr std::array<U, 3> kLookedAt{0, 4, 7};  // the steps at which
 
 }  // namespace
 
@@ -99,13 +98,13 @@ Fineness fineness(const scene::FrameDescription& d, std::array<U, 2> size, const
   const bool camera = eyes.size() > 1;
   const auto eye = [&](std::size_t k) -> const Eye& { return eyes[camera ? k : 0]; };
   double most = 0;
-  const auto take = [&](double pixels, double steps = 1) {
-    if (std::isfinite(pixels)) most = std::max(most, pixels / steps);
+  const auto take = [&](double pixels) {
+    if (std::isfinite(pixels)) most = std::max(most, pixels);
   };
   // And a draw by itself, before a camera that stands where it is at the first of the two.
   std::vector<float> each(s.draw_count);
-  const auto by_itself = [&](U i, double pixels, double steps = 1) {
-    if (std::isfinite(pixels)) each[i] = std::max(each[i], float(pixels / steps));
+  const auto by_itself = [&](U i, double pixels) {
+    if (std::isfinite(pixels)) each[i] = std::max(each[i], float(pixels));
   };
 
   // How near what stands still is to the camera, where that moves: by the boxes of what it sees.
@@ -132,65 +131,51 @@ Fineness fineness(const scene::FrameDescription& d, std::array<U, 2> size, const
     nearest = std::min(nearest, far > 0 ? far : inside);  // of a room about it the walls: what is nearer in there its box can't tell
   };
 
+  // What goes, by the places that it takes in the world at the steps, one that is none where it isn't there.
+  const auto moves = [&](U i, std::vector<Place> places, const Box& own, double times_farther = 1) {
+    std::array<Vec, 9> before, now;
+    const scene::Along way(places);
+    for (std::size_t k = 0; k < places.size(); ++k, before = now) {
+      for (std::size_t p = 0; p < 8; ++p) now[p] = at(places[k], {(p & 1 ? own.hi : own.lo)[0], (p & 2 ? own.hi : own.lo)[1], (p & 4 ? own.hi : own.lo)[2]});
+      now[8] = at(places[k], times({own.lo[0] + own.hi[0], own.lo[1] + own.hi[1], own.lo[2] + own.hi[2]}, .5));
+      if (k == 0 || !way.goes(k - 1)) continue;
+      for (std::size_t p = 0; p < now.size(); ++p) {
+        const Vec from = at(eye(k - 1).view, before[p]);
+        take(goes(eye(k - 1), eye(k), from, at(eye(k).view, now[p])));
+        by_itself(i, times_farther * goes(eye(k - 1), eye(k - 1), from, at(eye(k - 1).view, now[p])));
+      }
+    }
+  };
   std::map<const eval::RowWork*, rows::Stands> tables;
   s.each_draw([&](U i, const scene::Draw3& w) {
     if (w.model.empty()) return;
-    const auto place = [&](const scene::Pose& p) { return wide(scene::seen_from(p, s.origin)); };
-    if (w.copied) {
-      const scene::Copied& c = *w.copied;
-      const rows::Layout l = rows::layout_of(*c.places);
-      const bool moves = l.steps > 1 || w.model.size() > 1 || c.below.size() > 1;
-      if (!l.rows || (!moves && !camera)) return;
-      const rows::Stands& table = tables.try_emplace(c.places.get(), c.places).first->second;
-      const Box own = box_of(about(i));
-      const Vec middle = times({own.lo[0] + own.hi[0], own.lo[1] + own.hi[1], own.lo[2] + own.hi[2]}, .5);
-      const std::array<Vec, 4> points{middle, Vec{own.hi[0], middle[1], middle[2]}, Vec{middle[0], own.hi[1], middle[2]}, Vec{middle[0], middle[1], own.hi[2]}};
-      const U looked = std::min(l.rows, table.formulas() ? kWorkedOut : kRows);
-      for (U k = 0; k < looked; ++k) {
-        const U row = U(std::uint64_t(k) * l.rows / looked);
-        std::optional<std::array<Vec, points.size()>> before;
-        U step = 0;
-        for (const U m : kLookedAt) {
-          const auto copy = table.at(l.steps > 1 ? m : 0, row);
-          if (!copy || copy->child != c.child) {
-            before.reset();
-            continue;
-          }
-          const Place to = place(w.model[w.model.size() > 1 ? m : 0]) * of_rows(copy->matrix) * wide(c.below[c.below.size() > 1 ? m : 0]);
-          if (!moves) {
-            stands(to, own);
-            break;
-          }
-          std::array<Vec, points.size()> now;  // in the world
-          for (std::size_t p = 0; p < points.size(); ++p) now[p] = at(to, points[p]);
-          if (before)
-            for (std::size_t p = 0; p < points.size(); ++p) {
-              const Vec from = at(eye(step).view, (*before)[p]);
-              take(goes(eye(step), eye(m), from, at(eye(m).view, now[p])), m - step);
-              by_itself(i, (looked < l.rows ? 2 : 1) * goes(eye(step), eye(step), from, at(eye(step).view, now[p])), m - step);
-            }
-          before = now, step = m;
-        }
+    const auto place = [&](std::size_t step) { return wide(scene::seen_from(w.model[w.model.size() > 1 ? step : 0], s.origin)); };
+    if (!w.copied) {
+      if (w.model.size() == 1) {
+        if (camera) stands(place(0), box_of(about(i)));
+        return;
       }
-      return;
+      std::vector<Place> places;
+      for (std::size_t k = 0; k < w.model.size(); ++k) places.push_back(place(k));
+      return moves(i, std::move(places), box_of(about(i)));
     }
-    if (w.model.size() == 1) {
-      if (camera) stands(place(w.model.front()), box_of(about(i)));
-      return;
-    }
+    const scene::Copied& c = *w.copied;
+    const rows::Layout l = rows::layout_of(*c.places);
+    const U steps = l.steps > 1 || w.model.size() > 1 || c.below.size() > 1 ? rays::kMoments : 1;
+    if (!l.rows || (steps == 1 && !camera)) return;
+    const rows::Stands& table = tables.try_emplace(c.places.get(), c.places).first->second;
     const Box own = box_of(about(i));
-    const scene::Along way(std::span<const scene::Pose>(w.model));
-    std::array<Vec, 9> before, now;
-    for (std::size_t k = 0; k < w.model.size(); ++k, before = now) {
-      const Place to = place(w.model[k]);
-      for (std::size_t p = 0; p < 8; ++p) now[p] = at(to, {(p & 1 ? own.hi : own.lo)[0], (p & 2 ? own.hi : own.lo)[1], (p & 4 ? own.hi : own.lo)[2]});
-      now[8] = at(to, times({own.lo[0] + own.hi[0], own.lo[1] + own.hi[1], own.lo[2] + own.hi[2]}, .5));
-      if (k > 0 && way.goes(k - 1))
-        for (std::size_t p = 0; p < now.size(); ++p) {
-          const Vec from = at(eye(k - 1).view, before[p]);
-          take(goes(eye(k - 1), eye(k), from, at(eye(k).view, now[p])));
-          by_itself(i, goes(eye(k - 1), eye(k - 1), from, at(eye(k - 1).view, now[p])));
-        }
+    const U looked = std::min(l.rows, table.formulas() ? kWorkedOut : kRows);
+    for (U k = 0; k < looked; ++k) {
+      const U row = U(std::uint64_t(k) * l.rows / looked);
+      std::vector<Place> places(steps);
+      std::optional<rows::Stands::Copy> copy;
+      for (U m = 0; m < steps; ++m) {
+        if (m == 0 || l.steps > 1) copy = table.at(m, row);
+        if (copy && copy->child == c.child) places[m] = place(m) * of_rows(copy->matrix) * wide(c.below[c.below.size() > 1 ? m : 0]);
+      }
+      if (steps > 1) moves(i, std::move(places), own, looked < l.rows ? 2 : 1);
+      else if (copy && copy->child == c.child) stands(places[0], own);
     }
   });
 

@@ -234,6 +234,7 @@ struct World {
   std::shared_ptr<const ir::Blobs> blobs;        // of the frames' meshes whose points are data over time
   bool ids = false;                              // with an ids root on it
   bool apart = false;                            // and what isn't opaque in a scene by itself, which nothing asks
+  U sets = 1, set = 0;                           // which part of the shutter, of so many (Casters::Choice)
   /// Of the last frame: its instances, first attempt first, and each pass's name and nanoseconds where it was timed.
   std::vector<Instance> attempts;
   std::vector<std::pair<std::string, A>> times;
@@ -280,6 +281,7 @@ struct World {
     Casters::Choice choice;
     choice.bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
     if (apart) choice.kind = Casters::Kind::Opaque;
+    choice.sets = sets, choice.set = set;
     const auto casters = Casters::of(desc, steps, moments, choice);
     ASSERT_TRUE(casters);
     choice.kind = Casters::Kind::Translucent;

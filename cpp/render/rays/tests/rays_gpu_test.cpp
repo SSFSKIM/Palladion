@@ -4,6 +4,7 @@
 #include <mutex>
 #include <random>
 #include <set>
+#include <tuple>
 
 #include "block_build.h"
 #include "oracle.h"
@@ -271,6 +272,16 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     field.constants(field.table, "turn", table::Kind::Turn, 4, turn);
     field.constants(field.table, "size", table::Kind::Number, 1, size);
     field.column(field.table, "which", table::Kind::Whole, 1, S::ColumnSource::Sampled);
+    U sized = 2;
+    if (moving) {  // a fourth of them has no size at first, and then grows fast
+      std::vector<float> late(kRows);
+      for (U r = 0; r < kRows; r += 4) late[r] = 1;
+      field.constants(field.table, "late", table::Kind::Number, 1, late);
+      const auto lateness = field.b.column(field.reads(field.table, 4)), whole = field.b.column(field.reads(field.table, 2));
+      const auto grown = (field.b.time() * 480.0 - 3.0) * (1. / 3) + (1.0 - lateness) * 10.0;
+      field.formula(field.table, "grown", {whole * eval::min(eval::max(grown, field.b.constant(0)), field.b.constant(1))});
+      sized = 5;
+    }
     for (U k = 0; k < samples; ++k) {
       field.samples(field.table, {place, which});
       for (double& x : place) x += .25 * u(rng);
@@ -278,7 +289,7 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     }
     {
       S::CopiesT c;
-      c.table = field.table, c.place = 0, c.turn = 1, c.size = 2, c.which = 3;
+      c.table = field.table, c.place = 0, c.turn = 1, c.size = sized, c.which = 3;
       S::NodeKindUnion k;
       k.Set(std::move(c));
       field.copies = field.add(std::move(k), 0, "Copies");
@@ -324,7 +335,7 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
         for (U k = 0; k < steps; ++k) {
           double p[3], q[4], s, w;
           tables->value(field.table, 0, r, at[k], p), tables->value(field.table, 1, r, at[k], q);
-          tables->value(field.table, 2, r, at[k], {&s, 1}), tables->value(field.table, 3, r, at[k], {&w, 1});
+          tables->value(field.table, sized, r, at[k], {&s, 1}), tables->value(field.table, 3, r, at[k], {&w, 1});
           if (U(std::floor(w + .5)) != copied->child) {
             poses.push_back(scene::Pose(scene::Mat4{}));
             continue;
@@ -363,9 +374,11 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     const auto casters = Casters::of(copied, steps);
     // A row shows one of three children, so theirs share its places; the first has a second mesh.
     ASSERT_EQ(casters->instances, 1 + kRows * (moving ? 2 * 8 : 8 + 1));
-    for (const auto answer : {Answer::Publish, Answer::Keep}) {
+    // And between the steps, where a shutter is several scenes one after another: what is worked out of the rows there is what each thing's own way is.
+    for (const auto& [answer, sets, set] : {std::tuple{Answer::Publish, 1u, 0u}, {Answer::Keep, 1u, 0u}, {Answer::Keep, 4u, 0u}, {Answer::Keep, 4u, 1u}, {Answer::Keep, 4u, 3u}}) {
       w.resolver.forget();
-      w.resolver.policy = [=](const ProductRequest&) { return answer; };
+      w.resolver.policy = [answer = answer](const ProductRequest&) { return answer; };
+      w.sets = sets, w.set = set;
       w.ask->rays = Rays(5).from_camera(*copied->view, 20000);
       ASSERT_NO_FATAL_FAILURE(w.frame(alone, resources(), formulas(alone)));
       const std::vector<Hit> want = w.ask->hits;
@@ -379,11 +392,11 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
         wrong += !same, glass += b.layers > 0;
         if (b.draw) ++met[b.draw - 1];
       }
-      std::printf("[rays] copies: of %zu rays %u meet something else than each thing by itself; %u go through some, %u %u %u %u end at one\n", want.size(), wrong,
+      std::printf("[rays] copies, part %u of %u: of %zu rays %u meet something else than each thing by itself; %u go through some, %u %u %u %u end at one\n", set, sets, want.size(), wrong,
                   glass, met[1], met[2], met[3], met[4]);
       EXPECT_LT(wrong, want.size() / 500);  // at edges, by a float's last bits
       EXPECT_GT(glass, want.size() / 50);
-      for (const U i : {1u, 3u, 4u}) EXPECT_GT(met[i], want.size() / 200) << i;
+      for (const U i : {1u, 3u, 4u}) EXPECT_GT(met[i], want.size() / (moving ? 400 : 200)) << i;
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
