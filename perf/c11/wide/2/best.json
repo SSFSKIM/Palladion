@@ -1,0 +1,480 @@
+{
+ "pairs": [
+  {
+   "pair": 1,
+   "field": "chemistry",
+   "A": "ours",
+   "B": "chemistry-2"
+  },
+  {
+   "pair": 2,
+   "field": "medicine",
+   "A": "medicine-2",
+   "B": "ours"
+  },
+  {
+   "pair": 3,
+   "field": "music",
+   "A": "ours",
+   "B": "music-2"
+  },
+  {
+   "pair": 4,
+   "field": "physics",
+   "A": "physics-2",
+   "B": "physics-1"
+  },
+  {
+   "pair": 5,
+   "field": "life_and_the_body",
+   "A": "ours",
+   "B": "life_and_the_body-2"
+  },
+  {
+   "pair": 6,
+   "field": "history",
+   "A": "ours",
+   "B": "history-1"
+  },
+  {
+   "pair": 7,
+   "field": "language_and_letters",
+   "A": "ours",
+   "B": "language_and_letters-2"
+  },
+  {
+   "pair": 8,
+   "field": "buildings_and_cities",
+   "A": "buildings_and_cities-1",
+   "B": "ours"
+  },
+  {
+   "pair": 9,
+   "field": "food",
+   "A": "ours",
+   "B": "food-1"
+  },
+  {
+   "pair": 10,
+   "field": "drawn_and_strange",
+   "A": "drawn_and_strange-2",
+   "B": "drawn_and_strange-1"
+  },
+  {
+   "pair": 11,
+   "field": "animals_and_people",
+   "A": "animals_and_people-2",
+   "B": "ours"
+  },
+  {
+   "pair": 12,
+   "field": "mathematics_in_space",
+   "A": "mathematics_in_space-1",
+   "B": "ours"
+  },
+  {
+   "pair": 13,
+   "field": "astronomy",
+   "A": "ours",
+   "B": "astronomy-1"
+  }
+ ],
+ "judges": {
+  "Claude Opus": [
+   {
+    "pair": 1,
+    "rather": "A",
+    "other": "clearly",
+    "moves": "A",
+    "A_lacks": "The copper never gives anything up: in A3 the tree wears thick silver and its wires are as bright and whole as in A1, in front of an empty blue studio backdrop; let the wire thin, pit and darken where crystals sit and let the blue visibly stream off it.",
+    "B_lacks": "In B1 the one molecule we should follow is a speck in the bottom right corner among orange scraps as loud as the purple proteins, all of it smeared; start close on the bright molecule and take the orange and the ground down by half.",
+    "A_best": "the pull back from a few silver ferns on a wire to a whole tree in leaf",
+    "B_best": "the honest crowding and jitter of a cell, with one white molecule tumbling through it"
+   },
+   {
+    "pair": 2,
+    "rather": "B",
+    "other": "clearly",
+    "moves": "A",
+    "A_lacks": "The turquoise triangles are flat confetti that belong to nothing and drift the same way in A1, A2 and A3, so eight seconds pass without an event; make them a real substance with body and let them reach a cell and do something to it.",
+    "B_lacks": "In B1 nobody can tell that this is the inside of a nose: it is a wall of red meat with smeared sides and no scale; show the bright opening with its hairs first, or leave a gap to it, so that the swelling is seen to shut something.",
+    "A_best": "the depth of the vessel, with cells tumbling out of the white light and past the lens",
+    "B_best": "the swollen flesh glowing from behind and then drawing back to let light and air in"
+   },
+   {
+    "pair": 3,
+    "rather": "A",
+    "other": "clearly",
+    "moves": "A",
+    "A_lacks": "The man is a stiff cut-out with a lumpy outline, in A2 and the second strip a round-bellied coat on two bare legs whose feet do not press the paper; redraw his walk with weight, a swinging coat and clean hat and hands, since from A2 on he carries the film.",
+    "B_lacks": "The right third to half of the frame is plain black in B1 to B3 and nothing in it speaks of music; reframe so that the edge of the light crosses the middle, and let the light uncover or strike something on a beat.",
+    "A_best": "the page of music that becomes dunes at sunset, with her waiting where the lines lead",
+    "B_best": "the hard low light on the craters, with long shadows sweeping round like clock hands"
+   },
+   {
+    "pair": 4,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "In A1 the blast is a white hole in a flat violet screen with a stock streak through it, a burnt-out picture where the event should be; hold the exposure down so that the shell can be seen tearing outwards, and drop the horizontal flare.",
+    "B_lacks": "The two bodies hang small in an empty black frame, above all in B1 and B3, like a diagram without scale; come closer, let them fill the width, and put a faint field of stars behind so that the bending of light shows on it too.",
+    "A_best": "the last picture, with torn orange and violet shells round one small blue star",
+    "B_best": "the orange ring wrapping itself round the blue one as they pass, so that one sees gravity bend light"
+   },
+   {
+    "pair": 5,
+    "rather": "A",
+    "other": "nearly",
+    "moves": "A",
+    "A_lacks": "In A3 the dozen small viruses and phages hang evenly spaced round the big one, all equally sharp and lit alike like stickers; push most of them out of focus into two or three depths and let the orange burst light the ones that stand in it.",
+    "B_lacks": "The middle of the virus, which is what we look at, sinks into a brown-black hole in B2 and B3 while only its rim is lit; give the body a key light from the front so that the membrane and the red proteins can be read.",
+    "A_best": "the shell folding open like a flower and the glowing coil inside it lighting the blue fibres",
+    "B_best": "the real depth of the water, with soft virions far behind one crusty, believable body"
+   },
+   {
+    "pair": 6,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "A",
+    "A_lacks": "The general in A1 is a shop-window doll, with a painted smile, smooth face and stiff glove hands in full lantern light; keep him in silhouette or turned away until A2, or re-sculpt and light the face.",
+    "B_lacks": "The harbour is asleep: across both strips the boats hardly shift and none draws a wake in B1 or B3; send a few ships under oars through the channel with wakes that break the reflections.",
+    "A_best": "the pull back from one lantern to a whole fleet in the ice, with gold and moonlight on the water in A3",
+    "B_best": "a whole working city that one believes down to the last skiff, and a flight that explains its plan"
+   },
+   {
+    "pair": 7,
+    "rather": "A",
+    "other": "clearly",
+    "moves": "level",
+    "A_lacks": "The clay looks like cast metal and the signs like torn star-shaped holes in A2 and A3, above all the big one in the middle; make the wedges clean, separate, legible impressions with a soft raised lip and take the metallic sheen down.",
+    "B_lacks": "B2 is a small grey satellite and one word in an empty black field, and the words never do anything but sit beside a picture; give the frame scale and let the lettering itself act out asking, adapting and collaborating.",
+    "A_best": "low sun raking over the pressed signs, so that writing becomes a landscape",
+    "B_best": "the yellow words whipping out from behind the rocket as the sky goes from blue to black"
+   },
+   {
+    "pair": 8,
+    "rather": "A",
+    "other": "clearly",
+    "moves": "B",
+    "A_lacks": "The man at the left in A1 is a soft cut-out with none of the sunset on him, and by A2 he is a sliver of face sliced by the frame's edge; rim-light him from the sun and either keep him in the frame or lose him cleanly.",
+    "B_lacks": "The statue is badly sculpted, with a mask of a face with a black wedge under the nose, sausage folds on the arm and a barrel of a body in B1 to B3; re-model head, arm and drapery from the original before anything opens.",
+    "A_best": "the sunset lying on the ribbed metal, which gives the building its true size and weight",
+    "B_best": "the copper skin peeling away in a wave to show the lit stair and iron frame inside"
+   },
+   {
+    "pair": 9,
+    "rather": "B",
+    "other": "clearly",
+    "moves": "B",
+    "A_lacks": "The strawberry, the hero, does not sit on the table: in A1 and A3 it balances on its edge with no contact shadow and looks pasted in, with a waxy skin and punched holes; lay it down on its side, ground it and give the flesh some translucence.",
+    "B_lacks": "The heroine is a small figure at mid-distance in all three pictures, and in B2 the cup she is carrying cannot be made out; go close once so that we see what she drinks and why she runs.",
+    "A_best": "days of window light sweeping over fruit that ripens while the strawberry stays as it was",
+    "B_best": "one unbroken run from violet night into the pink church, with the drawn white burst that throws her through the wall"
+   },
+   {
+    "pair": 10,
+    "rather": "B",
+    "other": "level",
+    "moves": "A",
+    "A_lacks": "In A2 the little hero is lost, one pink scrap among gold ropes and purple creatures of the same brightness and size; dim the ropes round it and keep it the brightest or the largest thing until the eye has followed it.",
+    "B_lacks": "In B3 the cat is only a pale egg beside the girl's back, since the tail hides the body and the head cannot be seen; draw a clear cat silhouette with ears against the sky.",
+    "A_best": "a living ocean of light and creatures with a daring change of scale as the blue giant sweeps past the lens",
+    "B_best": "the tenderness of the hug, all told by the drawing of two faces"
+   },
+   {
+    "pair": 11,
+    "rather": "B",
+    "other": "level",
+    "moves": "B",
+    "A_lacks": "In A2 the girl is cut off at the chest on the bottom edge while grey cloud fills nine tenths of the frame; start the tilt later or go wider, so that she stands whole and small against the thing she faces.",
+    "B_lacks": "The eye is a flat printed disc, with no bulge, no shadow from the lid and no wet corner in B2 and B3, and the cat in the pupil of B3 is a clip-art stamp; give the cornea depth and bend a real reflection round it.",
+    "A_best": "the reveal in A3 that the storm cloud is a herd of beasts on legs as tall as trees",
+    "B_best": "one blink turning one cat into another, with the new coat spreading hair by hair out from the lid"
+   },
+   {
+    "pair": 12,
+    "rather": "B",
+    "other": "clearly",
+    "moves": "B",
+    "A_lacks": "Nothing tells us what we are looking at or where we are going: from A1 to A3 we only sink a little into the same symmetrical wall, soft towards the edges; fix the eye on the dark opening, fly through it, and let one rule of the form show itself on the way.",
+    "B_lacks": "The lower half drowns in black, so in B2 the arches and the small feet, where the many folds live, cannot be read and the bottom edge cuts them off; bring up a low side light and pull back until all of it stands on the floor.",
+    "A_best": "the feeling of a cathedral with no end, each vault built of smaller vaults",
+    "B_best": "a curve unfolding to one straight line while its whole history hardens into a sculpture underneath"
+   },
+   {
+    "pair": 13,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "In A3 and the second strip the aurora comes down over the land as blocky green smears with square ends, more like a smudged print than light; draw it as thin folded curtains with a sharp lower edge and keep it above the clouds.",
+    "B_lacks": "For the first quarter we cannot tell what we see: in B1 a blank white dish burns out the right half and the craft behind it is a dark tangle; bring the exposure of the dish down and lift the foil so that the machine reads before the camera leaves it.",
+    "A_best": "the sun going under while the cities of Europe glow and the red curtains rise along the edge of the world",
+    "B_best": "one move from a bolt on the dish out to the whole of Saturn, with gold foil that one could touch"
+   }
+  ],
+  "Astra": [
+   {
+    "pair": 1,
+    "rather": "A",
+    "other": "clearly",
+    "moves": "A",
+    "A_lacks": "Hold on the tiny upright sprig at the centre of A1 long enough to see its first side branches grow out of the copper before pulling back; the big silver fronds already look like ornaments.",
+    "B_lacks": "In B1 soften and darken the orange and brown tangle behind the lower-right cyan speck so we can see the shape of the purple structure it is approaching.",
+    "A_best": "The surprise of seeing the silver fern in A1 become foliage on a whole twisted-wire tree in A3",
+    "B_best": "The bright little cluster tumbling through the crush of much larger molecules"
+   },
+   {
+    "pair": 2,
+    "rather": "B",
+    "other": "clearly",
+    "moves": "A",
+    "A_lacks": "In A2 track the green-centred cell instead of letting it go soft and out of the top of frame, so we can see what happens as the blue triangles reach it.",
+    "B_lacks": "In B3 bring down the glare at the opening and hold the dark tip clear of the fine hairs for a beat so we can identify what is withdrawing.",
+    "A_best": "The rush of a near red cell across the left against the slow drift in the distance",
+    "B_best": "The sliver of light around the swollen tissue in B2 widening into a palpable rush of air in B3"
+   },
+   {
+    "pair": 3,
+    "rather": "A",
+    "other": "clearly",
+    "moves": "A",
+    "A_lacks": "In A3 shift the group of staff lines behind the man's head a little left to give the raised hand and hat brim a clean silhouette against the hill.",
+    "B_lacks": "Between B2 and B3 let the advancing shadow swallow the bright rim of the big crater left of centre on a deliberate beat, giving the steady drift a destination.",
+    "A_best": "The score rising into hills and the sudden intimacy of two tiny figures across that distance",
+    "B_best": "The slashes of black shadow against the finely pitted grey plain"
+   },
+   {
+    "pair": 4,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "Break up the matching bright knots at eleven and five o'clock in A3 and let those two parts of the shell billow independently so it loses the kaleidoscope effect.",
+    "B_lacks": "Give the fine orange hook just below the left edge of the blue disc in B1 enough brightness to follow it into the great loop in B2.",
+    "A_best": "The dazzling flash resolving into a pinprick inside layers of glowing gas",
+    "B_best": "The way the orange light folds around the blue disc yet stays unmistakably the other object's light"
+   },
+   {
+    "pair": 5,
+    "rather": "A",
+    "other": "nearly",
+    "moves": "A",
+    "A_lacks": "In A3 dial back the orange rays pouring out to the left and separate the fine coils inside the shell so we can study the contents rather than see a ball of fire.",
+    "B_lacks": "Cut to the low angle in B-moves-2 sooner, before the push from B1 to B3 crops the very bottom spike that is about to meet the turquoise surface.",
+    "A_best": "The pullback that turns the imposing red particle into a size reference for the enormous blue one",
+    "B_best": "The suspense in that tiny gap between a single gold tip and the softly lit turquoise cup"
+   },
+   {
+    "pair": 6,
+    "rather": "A",
+    "other": "nearly",
+    "moves": "A",
+    "A_lacks": "In A-moves-2 give the four near oar blades a visible bite and a swirl of disturbed water at each tip as they sweep right; they seem to skate over the ice.",
+    "B_lacks": "In B2 send a galley with a visible wake through the gap between the towers to carry the eye into the inner harbour and break the impression of a scale model.",
+    "A_best": "The widening view from one warm lantern to a fleet of small lights in the snow",
+    "B_best": "The glide over the fortifications revealing exactly how the ships fit around the circular harbour"
+   },
+   {
+    "pair": 7,
+    "rather": "A",
+    "other": "clearly",
+    "moves": "A",
+    "A_lacks": "Keep the sweeping shadow off the centre for a beat in the bottom two rows of A-moves-2 so we can see the clay give way at the first press of the reed.",
+    "B_lacks": "In B3 give the satellite and the station a distinct docking point instead of letting two identical grey edges just touch, so the picture earns the word 'collaborating'.",
+    "A_best": "The contrast between the dusty broken tablet and the sharp fresh wedges beside a fingerprint",
+    "B_best": "The brisk sweep of the ring around the station as the ampersand snaps into place"
+   },
+   {
+    "pair": 8,
+    "rather": "B",
+    "other": "clearly",
+    "moves": "B",
+    "A_lacks": "Raise the camera as the man clears frame in A2 so the near shed roof stops hiding the base of the turning mechanism in A3.",
+    "B_lacks": "In B3, knock back the reflections on the two detached banks of copper so the eye follows the much finer spiral staircase between them.",
+    "A_best": "The immense scale set by the onlooker and the little van in A1",
+    "B_best": "The green robe turning copper-side out to expose a tower full of light"
+   },
+   {
+    "pair": 9,
+    "rather": "B",
+    "other": "clearly",
+    "moves": "B",
+    "A_lacks": "In A3 let the focus travel from the still-pale strawberry to the fruit that actually changed colour behind it, so we can take in the contrast with A1.",
+    "B_lacks": "In B2 move the Ferris wheel left so the runner's dark legs and raised arm read against open pink sky instead of getting tangled in its spokes.",
+    "A_best": "The little sunlit dimples around each seed as the window shadow sweeps past",
+    "B_best": "The split second she coils into a ball and shoots like a dart into the wedding"
+   },
+   {
+    "pair": 10,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "A",
+    "A_lacks": "Carry the little swimmer's pink footlights from A1 through the wide shots so we don't lose it among the other purple shapes in the glare at right in A3.",
+    "B_lacks": "In B3 shift the pet out from behind the star brim just enough for two ears to break the skyline, since the glowing tail is practically all we see of it.",
+    "A_best": "That great blue, gold-fringed body sweeping past the lens like a curtain",
+    "B_best": "The matching upward glances in the crook of the hug, then all that sky"
+   },
+   {
+    "pair": 11,
+    "rather": "A",
+    "other": "clearly",
+    "moves": "A",
+    "A_lacks": "Delay the tilt up in A2 until the girl's turn has registered, rather than letting her face slip out through the bottom of the frame just as she reacts.",
+    "B_lacks": "In B3 carry a soft curved highlight across the edge of the pupil into the gold iris so the sunset reads on a wet eye rather than in a flat circular inset.",
+    "A_best": "The shift from a wall of fog at child height to a forest of clouds on legs",
+    "B_best": "The tiny cat with its tail curled against the sun inside the big cat's eye"
+   },
+   {
+    "pair": 12,
+    "rather": "B",
+    "other": "clearly",
+    "moves": "B",
+    "A_lacks": "By A3 take us under the lip of the dark central opening to discover what repeats inside it, instead of giving us another enlargement of the same arch.",
+    "B_lacks": "In B2 bring a little reflected light up under the right arch so we can follow the smaller and smaller forks all the way down against the black.",
+    "A_best": "The way the tiled vaults in A1 nest like scales on a shell",
+    "B_best": "The bright wandering line in B1 resolving into the straight crest of a whole sculpted surface in B3"
+   },
+   {
+    "pair": 13,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "In A3 break the long red and green band across the horizon into overlapping folds of uneven height and brightness so it doesn't look like a luminous fence.",
+    "B_lacks": "In B2 move the camera a little farther off the axis of the gold boom so it sweeps past the probe's instruments instead of hiding them as Saturn comes into view.",
+    "A_best": "The last fine threads of city light down Italy as the green curtain advances",
+    "B_best": "The pull back from the crisp shadow on the dish to a fragile machine framed by Saturn's rings"
+   }
+  ],
+  "Gemini Neon": [
+   {
+    "pair": 1,
+    "rather": "A",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "In A1, replace the smooth, blunted plastic-like copper wire tips at center-right with textured drawn wire showing surface etching where the silver dendrites attach, and place A3's wide tree inside a believable liquid vessel rather than on a bare reflective studio floor.",
+    "B_lacks": "Re-frame and re-light B1 so the tiny glowing cyan ligand isn't buried in the extreme bottom-right corner behind an undifferentiated, flatly lit wall of purple and brown molecular clutter.",
+    "A_best": "crisp specular contrast as frosted silver dendrites bloom across the warm twisted copper tree in A1–A3",
+    "B_best": "alive, multi-scale Brownian crowding and tumbling ligand motion across B-moves-1 and B-moves-2"
+   },
+   {
+    "pair": 2,
+    "rather": "B",
+    "other": "clearly",
+    "moves": "B",
+    "A_lacks": "Replace the flat cyan geometric triangles and frozen Voronoi-pillow vessel wall across A1–A3 with organic particles and living tissue, and vary the staging instead of holding the exact same rigid tunnel camera angle throughout.",
+    "B_lacks": "Soften the clipped, pure-white nostril cutout at the center of B3—where the tiny dark wand silhouette is unreadable—and turn the uniform white dash-like air streaks into subtler volumetric mist.",
+    "A_best": "clear color separation of the red blood cells and green-cored spiky cells against the cool blue tunnel",
+    "B_best": "backlit red subsurface glow and delicate stretching mucus strands as the swollen turbinate shrinks open in B2"
+   },
+   {
+    "pair": 3,
+    "rather": "A",
+    "other": "clearly",
+    "moves": "A",
+    "A_lacks": "In A3, ground the giant musical notes perched along the left and center-left ridges with cast shadows and contact shading, and add a soft atmospheric bloom around the flat pale sun disc behind the woman.",
+    "B_lacks": "Fix the severe alternating frame-to-frame spatial jump strobing back and forth across every panel of B-moves-1 and B-moves-2, and give B1–B3 an actual visual progression instead of holding the same grey lunar patch beside a third-frame strip of dead black.",
+    "A_best": "turning curling parchment sheet music into sunlit dunes that bridge an overhead score in A1 to a lyrical sunset reveal in A3",
+    "B_best": "razor-sharp crater relief catching the raking terminator light along the left half of B1–B3"
+   },
+   {
+    "pair": 4,
+    "rather": "B",
+    "other": "clearly",
+    "moves": "B",
+    "A_lacks": "In A1 and A2, strip out the clipped white core glare and stock horizontal anamorphic lens flare that wash out the explosion's structure, and break up the overly concentric 2D-looking rings with genuine volumetric depth.",
+    "B_lacks": "In B1–B3, add incandescent white-hot highlight roll-off and subtle optical bloom to the inner accretion plasma—especially where B2's razor-thin orange lensed filaments look slightly aliased and graphic against the featureless pure-black void.",
+    "A_best": "deep-space contrast and warm glowing filament structure once the blinding glare clears in A3",
+    "B_best": "fluid, physically convincing Einstein-ring lensing as the blue black hole eclipses the orange one in B2 and both motion strips"
+   },
+   {
+    "pair": 5,
+    "rather": "A",
+    "other": "clearly",
+    "moves": "A",
+    "A_lacks": "Replace the glossy bead-like plastic red membrane on the hero virion in A1 and the stiff, wire-legged toy look of the pink and teal bacteriophages in A2–A3 with organic surface variation that matches the mimivirus.",
+    "B_lacks": "Eliminate the alternating odd-even frame scale-and-position jitter in B-moves-1 and cut far earlier out of the near-static slow zoom repeated across B1–B3 so the cell-membrane approach in B-moves-2 carries the middle act.",
+    "A_best": "the dramatic scale reveal and glowing five-petal stargate unfolding in volumetric amber rays across A2, A3, and A-moves-2",
+    "B_best": "velvety, micro-textured organic surface lookdev and shallow depth of field on the magenta virion in B1–B3"
+   },
+   {
+    "pair": 6,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "A",
+    "A_lacks": "In A1, rework or reframe the stiff, blocky toy-like close-up of Washington's face and hands, and clean up the blurry white shoulder smudge and floating dark hull shape clipping behind his waist.",
+    "B_lacks": "Break up the mirror-flat glassy water across B1–B3 with realistic harbor ripples and wakes—especially around the oared galley in B3, where the central circular roof also pinches radially along its lower-left tier—and animate the ships so the harbor isn't frozen.",
+    "A_best": "moody winter-storm lighting, warm lantern water-reflections, and synchronized rowing across A2, A3, and A-moves-2",
+    "B_best": "monumental weathered stonework, natural sunlit haze, and sweeping spatial storytelling gliding into the circular Cothon across B1–B3"
+   },
+   {
+    "pair": 7,
+    "rather": "A",
+    "other": "clearly",
+    "moves": "A",
+    "A_lacks": "In A3, reshape the foreground stylus tip from a blunt, round hollow tube with smeared shaft texture into a crisp beveled triangular reed corner that could actually stamp the sharp wedge star beneath it.",
+    "B_lacks": "Replace the bare, flat-grey stock vector spacecraft and empty black void across B1–B3—especially B3's crude untextured station ring and plain white wire ovals—with richer surface design and spatial depth.",
+    "A_best": "tactile wet-clay restoration, subtle thumbprint, and crisp wedge bevels catching raking sunlight across A1–A3 and A-moves-1",
+    "B_best": "snappy 2D easing and kinetic punch as the space-station ring sweeps into place in B-moves-2"
+   },
+   {
+    "pair": 8,
+    "rather": "A",
+    "other": "clearly",
+    "moves": "B",
+    "A_lacks": "Give the frozen mannequin-like man on the left of A1 subtle natural posture motion or clear him out before A2 awkwardly slices his face and shoulder along the left edge, and weather the spotless asphalt foreground.",
+    "B_lacks": "Replace the crude box-silhouette skyline dotted with uniform white window squares along the horizon of B1–B3, and re-sculpt Lady Liberty's lumpy face with subtler dusk lighting.",
+    "A_best": "photorealistic golden-hour light across the corrugated metal cladding and intricate open steel dome trusses in A1–A3",
+    "B_best": "the crisp, cascading copper-panel peel exposing Eiffel's iron skeleton and double-helix stairs across B2, B3, and both motion strips"
+   },
+   {
+    "pair": 9,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "Subdivide and soften the hero strawberry in A3—its pale-green lower belly shows visible polygon faceting and a glossy ceramic-like sheen—and dial back the harsh rectangular reflections on the plastic-looking tomatoes in A1–A2.",
+    "B_lacks": "Replace the flat, featureless lavender cutout wedding guests in the pews of B3 and refine the crude low-poly diners and floating white plates at the left café table in B1 so the supporting cast matches the heroine's polish.",
+    "A_best": "a clean day-to-night sunlight time-lapse making the contrast between ripening fruits and the unchanged strawberry instantly legible",
+    "B_best": "daring twilight-to-stained-glass color scripting and electric comic starburst impact frames blasting through the church wall in B-moves-2"
+   },
+   {
+    "pair": 10,
+    "rather": "A",
+    "other": "nearly",
+    "moves": "A",
+    "A_lacks": "Pull back the blown-out white-pink bloom blobs obscuring the purple creature's paws in A1, and clarify visual hierarchy in A3 so the hero isn't lost beside the blinding twin glare on the right-hand diagonal tendril.",
+    "B_lacks": "Add the missing breakdown drawings between frames 4 and 5 of B-moves-1—where her arms snap instantaneously from wide open to a closed hug—and animate gentle ocean shimmer and hair drift in the frozen wide shot of B3 and B-moves-2.",
+    "A_best": "fearless painted-cosmic texture and fluid, sweeping foreground-to-background motion across A1, A2, and A-moves-2",
+    "B_best": "tender, instantly readable character acting and luminous rose-gold color harmony across B1–B3"
+   },
+   {
+    "pair": 11,
+    "rather": "A",
+    "other": "clearly",
+    "moves": "B",
+    "A_lacks": "Reframe A2 so the girl isn't cramped into the bottom border beneath an indistinct wall of grey fog, and carve clearer creature structure inside the cloud mass of A2 and A-moves-2.",
+    "B_lacks": "Replace the flat, clip-art-like reflections trapped strictly inside the circular pupil in B2 and B3—especially the pasted-in black cat silhouette of B3—with curved, wet corneal reflections spanning the whole eye, and soften the stiff matte-black eyelid rim.",
+    "A_best": "the awe-inspiring scale reveal of stilt-legged cloud behemoths towering over the tiny girl and dog in the sunlit alpine valley of A3",
+    "B_best": "silky, precisely timed eyelid blinks and seamless feline coat morphs across B-moves-1 and B-moves-2"
+   },
+   {
+    "pair": 12,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "Seal the dark diagonal geometry crack cutting across the lower-left vault in A1 and A3, sharpen the blurry outer-edge tiling, and pull back the heavy black fisheye corner vignetting across all frames.",
+    "B_lacks": "Blend or motivate the abrupt mustard-yellow patch isolated on the far-left leg in B2–B3, and soften the broad glossy plastic specular hotspot on the front crimson face of B3 to match the crisp origami pleats.",
+    "A_best": "the dizzying architectural immersion of gliding straight into curved non-Euclidean vaults across A1–A3",
+    "B_best": "lofting every iteration of the Heighway dragon into one razor-sharp, glowing-edged origami sculpture across B1–B3"
+   },
+   {
+    "pair": 13,
+    "rather": "B",
+    "other": "clearly",
+    "moves": "B",
+    "A_lacks": "Replace the artificial straight vertical-stripe aurora curtains—especially the abrupt boxy green bottom edge over Eastern Europe in A3—and the stock horizontal limb flare in A-moves-1 with true volumetric folded curtains and a subtle orbital camera move.",
+    "B_lacks": "Sharpen the blurry, mottled gold-foil cylinder looming at top-center of B2 with crisp Kapton crinkle seams and tape lines, and add fine panel seams and micro-roughness to the overly pristine flat-white dish in B1.",
+    "A_best": "the chilling visual storytelling of Europe's city lights plunging into blackout beneath surging auroras from A1 to A3",
+    "B_best": "IMAX-grade solar lighting and monumental zero-gravity orbital pull-back framing Cassini against Saturn's rings and hexagonal pole in B2–B3"
+   }
+  ]
+ }
+}

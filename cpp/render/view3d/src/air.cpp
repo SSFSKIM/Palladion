@@ -454,9 +454,12 @@ bool lit_evenly(const scene::Scene3& s, std::span<const Density* const> of, U fi
   return true;
 }
 std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<const Density* const> of, U first, U last) {
-  // A change of coordinates can carry a walk to another view, not to another shader input.
+  // Of a formula that doesn't say where along a ray its light lies nobody knows how far that goes in the picture.
+  if (first < last && std::ranges::any_of(of, [](const Density* a) { return a->shader && a->shader->without_place; })) return {};
+  // A change of coordinates can carry a walk to another view, not to another shader input. Half the shutter has one walk all the
+  // same, by its middle's inputs, a fourth of the shutter off at the most: a volume that time drives would be walked at every step.
   for (const Density* a : of)
-    if (a->shader && a->shader->moments() > 1)
+    if (a->shader && a->shader->moments() > 1 && 2 * (last - first + 1) > scene::scene3_steps(d))
       for (U k = first + 1; k <= last; ++k)
         if (a->shader->values_at(k) != a->shader->values_at(first)) return {};
   // Whatever the picture's size, since the graph asks before that is known.

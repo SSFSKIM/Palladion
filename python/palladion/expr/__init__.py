@@ -935,7 +935,17 @@ _LOOP_LEAVES = (Op.LoopIndex, Op.LoopState)
 _KIND = {Type.F64: "number", Type.Bool: "boolean", Type.Tuple: "tuple"}
 
 
-def replace_leaves(roots, leaf: Callable, known: dict | None = None, *, done: dict | None = None) -> tuple[Expr, ...]:
+def _folded(e: Expr) -> Expr:
+    """The number that `e` comes to where all it is made of are numbers, one operation; else `e`."""
+    if e.has_time or e.has_param or e.has_loop or e.op in (Op.Loop, Op.LoopResult) or any(
+            a.op != Op.Const for a in e.args):
+        return e
+    v = _evaluate(e)
+    return lift(v if e.type == Type.F64 else bool(v)) if math.isfinite(v) else e
+
+
+def replace_leaves(roots, leaf: Callable, known: dict | None = None, *, done: dict | None = None,
+                   fold: bool = False, params: bool = False) -> tuple[Expr, ...]:
     """`roots` (expressions or numbers; a number is lifted) with their leaves replaced, as
     a tuple in the roots' order.
 
@@ -964,7 +974,10 @@ def replace_leaves(roots, leaf: Callable, known: dict | None = None, *, done: di
     `known`: whole expressions with what takes the place of each, by id, as they stand.
 
     `done`, a dictionary the caller keeps, carries what was worked out from one call to the next with the same `leaf`,
-    which then has to answer the same each time: what the expressions of many calls share is rebuilt once."""
+    which then has to answer the same each time: what the expressions of many calls share is rebuilt once.
+
+    `fold`: what is left with constants alone is written as the number it comes to, each operation of its own, so what
+    many read is worked out once. `params`: `leaf` replaces parameters alone, and what has none isn't walked."""
     roots = [lift(r) for r in roots]
     got: dict[int, Expr] = {}  # a replaced leaf's replacement
     if done is None:
@@ -980,7 +993,9 @@ def replace_leaves(roots, leaf: Callable, known: dict | None = None, *, done: di
         e, ready = stack.pop()
         if id(e) in done:
             continue
-        if not e.args:
+        if params and not e.has_param:
+            done[id(e)] = e
+        elif not e.args:
             r = leaf(e)
             if r is not None and r is not e:
                 if e.op in _LOOP_LEAVES:
@@ -1001,7 +1016,8 @@ def replace_leaves(roots, leaf: Callable, known: dict | None = None, *, done: di
                 loops.append(e)
             args = tuple(done[id(a)] for a in e.args)
             same = all(a is b for a, b in zip(args, e.args, strict=True))
-            done[id(e)] = e if same else Expr(e.op, e.type, args, e.value, e.index, e.owner)
+            r = e if same else Expr(e.op, e.type, args, e.value, e.index, e.owner)
+            done[id(e)] = _folded(r) if fold else r
     looped = {k for k, r in got.items() if r.has_loop}  # replacements that read a loop variable
     if looped:
         # Each loop variable the replacements read belongs to a loop being traced here; one
@@ -1055,7 +1071,7 @@ def substitute(roots, params) -> tuple[Expr, ...]:
         if v.type != Type.F64:
             raise TypeError(f"substitute(): param({int(i)}) is a number; its value {v._shown()} is a boolean")
         by_index[int(i)] = v
-    return replace_leaves(roots, lambda e: by_index.get(e.index) if e.op == Op.Param else None)
+    return replace_leaves(roots, lambda e: by_index.get(e.index) if e.op == Op.Param else None, params=True)
 
 
 def trace(fn: Callable, arity: int = 1, *, first=None) -> tuple[Expr, ...]:
