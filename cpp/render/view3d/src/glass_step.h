@@ -4,6 +4,7 @@
 // told to the graph where a pool was too small. The views share the slots, one after another; a header each says what
 // its pools were asked for. The node routes the pixels into the queues itself (motion.slang's csMotionGlass).
 #pragma once
+#include <functional>
 #include <memory>
 #include <string>
 #include <variant>
@@ -51,8 +52,10 @@ std::vector<ExecPipeline> pipelines(bool lit = false, bool materials = false);
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules(bool lit = false, bool materials = false);
 
 void record_clear(graph::RecordContext&), record_initialize(graph::RecordContext&), record_report(graph::RecordContext&);
-/// `meshes`: of pipelines()' first, `cards` the second.
-void record_build(graph::RecordContext&, const raster_step::Pipelines& meshes, gpu::Pipeline* cards, U view, U step, const raster_step::Target&, bool blended, bool lit = false);
+/// Writes through_ways.slang's ThroughWays into the pass's table and says where; 0: the recording is refused.
+using WaysOf = std::function<std::uint64_t(gpu::PassEncoder&)>;
+/// `meshes`: of pipelines()' first, `cards` the second; `ways`: for those that keep each fragment's way.
+void record_build(graph::RecordContext&, const raster_step::Pipelines& meshes, gpu::Pipeline* cards, U view, U step, const raster_step::Target&, bool blended, bool lit = false, const WaysOf& ways = {});
 /// All of a view's see-through surfaces, for a node with a raster of its own: what it pushes but for the table, and the pass's use
 /// that its surfaces begin at (the surfaces' products, once each). False where something cannot be pinned: the recording is refused.
 bool draw(graph::RecordContext&, gpu::PassEncoder&, const raster_step::Pipelines&, const abi::Raster&, U first, U step);

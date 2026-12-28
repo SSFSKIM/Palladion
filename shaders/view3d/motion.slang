@@ -180,6 +180,8 @@ struct GlassPush {
     DescriptorHandle<Texture2D<float2>> solid;
     DescriptorHandle<WTexture2D<float2>> motion;
     DescriptorHandle<Texture2DMS<float4>> shapes;
+    [MayBeNull] List* all_;   // apart.slang's lists of the same tiles, of all their see-through fragments; null: none parts from another in this frame
+    [MayBeNull] List* apart;  // where the same tiles' are left for shutter_tiles.slang, in the order of `own`
 };
 [[vk::push_constant]] ConstantBuffer<GlassPush> layer;
 [shader("compute")]
@@ -206,7 +208,24 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
         sharedMotion[i] = packed(motion);
     }
     GroupMemoryBarrierWithGroupSync();
-    distinct(i, ours, kMost, layer.tolerance, layer.own + 2u * tiles.x * tiles.y + at);
+    List* own = layer.own + 2u * tiles.x * tiles.y + at;
+    distinct(i, ours, kMost, layer.tolerance, own);
+    if (i != 0u || layer.all_ == nullptr) return;
+    // What lies behind the nearest and goes another way is among the tile's motions too, from which follow the tiles that read it.
+    const List every = layer.all_[at];
+    const uint n = every.n & 0xffu;
+    layer.apart[at] = every;
+    layer.apart[at].n = n;
+    uint have = own->n & 0xffu;
+    for (uint k = 0; k < n && have < kMost; ++k) {
+        const float2 v = unpacked(every.v[k]);
+        bool had = false;
+        for (uint j = 0; j < have; ++j) had = had || between(unpacked(own->v[j]), v) <= layer.tolerance;
+        if (had) continue;
+        own->v[have++] = every.v[k];
+        own->longest = max(own->longest, length(v));
+    }
+    own->n = (own->n & ~0xffu) | have;
 }
 
 // The finished picture of the first view, in the tiles that some reader wants it in: glass_pixel.slang has stored the pixels

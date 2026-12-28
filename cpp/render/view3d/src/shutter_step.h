@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 
 #include "palladion/graph/exec.h"
 #include "palladion/graph/today.h"
@@ -25,6 +26,10 @@ inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kLists = 2 * 2;  // lists
 // MotionLists: `kLists` lists a tile, then `kOwn` lists of a tile's own.
 inline constexpr Address kOwn = 2 * kViews;
 inline constexpr Address kList = 8 + 4 * kMost;
+// And of a frame whose see-through surfaces may part, behind those: the lists of all of them, near and far of each view, and a tile's own of each view.
+inline constexpr Address kPartedLists = 2 * kViews, kParted = kPartedLists + kViews;
+constexpr Address lists_bytes(Address tiles, bool parts) { return tiles * (2 * kLists + kOwn + (parts ? kParted : 0)) * kList; }
+constexpr Address parted_at(Address tiles) { return lists_bytes(tiles, false); }
 inline constexpr U kOverlays = 8;  // the most that a shutter has
 constexpr bool overlays_fit(std::size_t n) { return n < 3 || n == 4 || n == kOverlays; }
 // Two: the frame is described at its views' own instants (scene/moments.h).
@@ -57,7 +62,7 @@ struct Params {
   float range[2];
   float depth[4];
   float time[2][4];
-  float apart_on_screen, slow, unit, unused;
+  float apart_on_screen, slow, unit, parts;
 };
 inline constexpr U kLayered = 1, kFollows = 2, kSwept = 4, kTimedPaint = 8;  // Params' flags
 static_assert(sizeof(Params) == 128);
@@ -81,9 +86,10 @@ struct GivenRef {
   Address whole_samples = 0;
   Address sharp_ow = 0, sharp_s = 0;  // the finished picture, of the first view alone
   Address ow = 0, s = 0, edge = 0, motion = 0, near = 0, glass_motion = 0, glass_near = 0, glass = 0, display = 0, whole_ow = 0, whole_s = 0, whole_edge = 0;
+  Address sheets = 0, parted = 0;  // where some see-through surfaces part (ShutterData::parts)
 };
 inline constexpr Address kGivenRef = sizeof(GivenRef);
-static_assert(kGivenRef == 160);
+static_assert(kGivenRef == 176);
 // csRefs' with given views: seven words of 16 bytes of a record. All of one, in as many dispatches as that takes.
 struct RefWords {
   Address to = 0, pad = 0;
@@ -122,7 +128,7 @@ struct GlassPush {
   Address own, seen;
   float range;
   U pad;
-  Address near, solid, motion, shapes = 0;
+  Address near, solid, motion, shapes = 0, all = 0, apart = 0;
 };
 
 struct FinishGivenPush {
@@ -205,6 +211,10 @@ inline Part part(U view, U steps) {
 const scene::CameraStep& camera_of(const void* frame, U step);
 float depth_range(const void* frame, U step);
 
+// px between the motions of two see-through things that part by more than an eye would miss, of a picture of this size: Params::parts. Half of it from a
+// view's instant to its half's ends.
+inline double parts_limit(U width, U height) { return 2 * std::max(1., std::min(width, height) / 1080.); }
+
 // The Params of a node whose views have this size, margin and all.
 Params params_of(const void* frame, U width, U height, U steps, const ShutterOptions&);
 
@@ -220,6 +230,9 @@ void put_motions(const ShutterData&, U view, std::array<U, 2> extent, std::span<
 // and the surfaces' pipeline is that one's.
 void record_shapes(graph::RecordContext&, gpu::Pipeline* surfaces, gpu::Pipeline* copies, U view, U steps, U width, U height, bool translucent, U under = 0);
 void shape_uses(graph::PassTemplate&, const graph::NodeShape&, U stage = gpu::kStageVertex | gpu::kStageIndirect);  // the surfaces', after the first four
+/// One of ShutterData::changing that is no copies, for way_of.slang: its vertices, where the formulas' products are the elements of the node's input `port`.
+/// None where something cannot be pinned: the recording is refused.
+std::optional<ChangingShape> changing_shape(graph::RecordContext&, const gpu::PassEncoder&, U draw, const Part&, U port, Address ends);
 gpu::RenderPipelineDesc shape_pipeline(bool ways = false), shape_copies_pipeline();
 /// Of a frame's copies, where the chunks are that follow `count` others in the triangles' numbers. All there are where nothing is copied.
 struct CopiedChunks {

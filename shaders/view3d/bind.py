@@ -279,6 +279,8 @@ T1_OPAQUE(fsOpaqueFacing, kLightsDynamic)
     emit("moves", (here / "moves.slang").read_text())
     emit("way_of", (here / "way_of.slang").read_text())
     emit("view_motion", (here / "motion.slang").read_text())
+    emit("kept_sheets", (here / "../regions/kept_sheets.slang").read_text())
+    emit("view_apart", (here / "apart.slang").read_text())
     emit("view_moved", (here / "moved.slang").read_text())
     emit("view_shape", (here / "shape.slang").read_text())
     emit("view_shape_copies", "#define SHAPE_COPIES\n" + (here / "shape.slang").read_text())
@@ -306,7 +308,7 @@ T1_OPAQUE(fsOpaqueFacing, kLightsDynamic)
     if "SV_SampleIndex" in cards:
         raise ValueError("sample-rate entry in a VulkanCore module")
     see = (here / "see_through.slang").read_text()
-    for name in ("fragments", "place_build", "seen"):
+    for name in ("fragments", "place_build", "seen", "through_ways", "copy_way", "way_ends"):
         emit(name, (here / f"{name}.slang").read_text())
     for name, defines in (("", ids), ("lit_", ids + "#define VIEW_LIT_THROUGH\n"), ("glass_", "#define VIEW_GLASS\n#define VIEW_PLACES\n")):
         emit(f"view_{name}see", defines + see)

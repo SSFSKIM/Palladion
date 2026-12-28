@@ -33,7 +33,7 @@
 // (moment_step.h). Transparent surfaces and cards drawn from their paths are each view's layer of their own (glass_step.h): their light, what they take of the light
 // behind them, and the nearest one's motion and nearness, by which the whole layer goes at a pixel. So behind a thin leg of
 // a table a faint line may show in glass, and of two panes at one pixel that move differently the farther one's edge is
-// blurred as the nearer one is. A surface given as a formula that changes its shape is drawn once more in each view for
+// blurred as the nearer one is, but over given views (below), where each goes its own way. A surface given as a formula that changes its shape is drawn once more in each view for
 // the motion of its corners (shape.slang).
 //
 // Its picture is another one than engine.composite's, so it is a kind with keys of its own, and a builder asks for it by
@@ -76,6 +76,10 @@ struct ShutterData {
   std::vector<std::uint32_t> swept;
   std::vector<std::uint32_t> changing;  // the draws whose shape changes, ascending: their motion is drawn (shape.slang)
   std::vector<DrawEnds> ends[2];        // theirs
+  /// Of the see-through surfaces: whether two of them, or two places of one, may go ways in some view's part of the shutter that lie farther
+  /// apart than an eye would miss, by the draws' boxes, so that engine.shutter.glass looks for the tiles where they do; and whether some one's
+  /// way follows from no matrix. Never of a frame with one view.
+  bool parts = false, ways = false;
   /// Of a frame with a step in the middle of its shutter (scene::with_middle), for one view there: `margin` is what that view
   /// needs, `ends` its own alone, and its draws' ways are these poses and not `motions`. They are in px of the frame.
   Poses poses;
@@ -112,6 +116,9 @@ struct ShutterData {
 ///   tiles           {count, 1, 1, 0}, a dispatch's, then the tiles that have some of it, as their places in the rows;
 ///                   bit 30: the paint may change, even where the first view lets everything through
 ///   ow to store     the pixels that have some of it, whole, as a stored view has them; nothing elsewhere
+///   ways           of a frame whose see-through surfaces may part (ShutterData::parts): each tile's distinct motions, of all its fragments
+///                  (distinct.slang's List; bit 29 of n: some two of them part), and else nothing
+///   sheets         of such a frame, the fragments of the tiles where they do (shaders/regions/kept_sheets.slang)
 ///
 /// engine.shutter.lookup: engine.shutter's parameters. Inputs: the formulas; the two products; the two views'
 /// light and then, or not at all, the light of the layer under the first; that layer's surfaces; the overlays, as
@@ -123,7 +130,7 @@ struct ShutterData {
 inline constexpr const char *kShutterNeed = "engine.shutter.need", *kShutterMotion = "engine.shutter.motion", *kShutterLookup = "engine.shutter.lookup", *kShutterGlass = "engine.shutter.glass",
                                   *kShutterMaterialGlass = "engine.shutter.glass.materials";
 inline constexpr char kGlassForm[] = "shutter_glass.v1";
-enum ShutterGlassComponent : std::uint32_t { GlassLight, GlassDisplay, GlassNear, GlassTiles, GlassOw, GlassS, GlassEdge, GlassStore };
+enum ShutterGlassComponent : std::uint32_t { GlassLight, GlassDisplay, GlassNear, GlassTiles, GlassOw, GlassS, GlassEdge, GlassStore, GlassWays, GlassSheets };
 enum ShutterViewComponent : std::uint32_t { ViewTiles, ViewNear, ViewMotion, ViewGlass, ViewLists, ViewKinds, ViewQueue };  // kShutterForm's
 
 /// Whether the node draws the frame at this size: no more draws and cards than kCodedDraws, a picture of no more tiles than

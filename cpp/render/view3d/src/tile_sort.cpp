@@ -19,7 +19,7 @@ struct ClearPush { Address params, counts, given; U which, zero = 0; };
 struct AgainPush { Address params, own, counts, given; U which, zero = 0; };
 struct ListsPush { Address params, own, lists, counts, given, kinds; U which, zero = 0; };
 struct NeedPush { Address params, own, lists, kinds, second, finished; };
-struct KindsPush { Address params, own, lists, kinds, queue, overlays, cards; U moments, zero = 0; };
+struct KindsPush { Address params, own, lists, kinds, queue, overlays, cards, parts; U moments, zero = 0; };
 struct FilePush { Address params, kinds, queue, overlays, cards, to; U moments, zero = 0; };
 namespace push = regions::shaders::push::shutter_tiles;
 static_assert(sizeof(SweepPush) == push::forSweep::size && sizeof(ClearPush) == push::forClear::size && sizeof(AgainPush) == push::forAgain::size &&
@@ -91,18 +91,22 @@ void record(const Named& by, std::span<gpu::Pipeline* const> pipelines, Pass pas
   switch (pass) {
     case Pass::Need: return once(NeedPush{params, of(at.own, run.own), of(at.lists), of(at.kinds), may(at.second), may(at.finished)});
     case Pass::Kinds:
-      return once(KindsPush{params, of(at.own, run.own), of(at.lists), of(at.kinds), of(at.queue), may(at.overlays, run.overlays), may(at.cards), run.moments});
+      return once(KindsPush{params, of(at.own, run.own), of(at.lists), of(at.kinds), of(at.queue), may(at.overlays, run.overlays), may(at.cards), run.parts ? of(at.lists, parted_at(run.tiles)) : 0, run.moments});
     case Pass::File: return once(FilePush{params, of(at.kinds), of(at.queue), may(at.overlays, run.overlays), may(at.cards), may(at.kept), run.moments});
     default: break;
   }
-  for (U layer = 0; layer < run.layers; ++layer) {
-    const U which = 2 * layer + run.view;
+  // The slots' first words of the layers' lists, and past them those of all see-through surfaces', which are as one layer.
+  const Address lists = Address(run.tiles) * kLists * 2;
+  for (U layer = 0; layer < run.layers + run.parts; ++layer) {
+    const bool parted = layer == run.layers;
+    const U which = parted ? run.view : 2 * layer + run.view;
+    const Address own = parted ? parted_at(run.tiles) + run.tiles * kPartedLists * kList : run.own, counts = parted ? lists * 4 : 0, given = counts * kGiven;
     const auto fitted = [&](const auto& p) { by.e->dispatchIndirect(pipeline, &p, sizeof p, by.use(at.over), run.over); };
-    if (pass == Pass::Sweep) once(SweepPush{params, of(at.own, run.own), of(at.counts), of(at.given), of(at.over, run.over), of(at.kinds), which});
-    else if (pass == Pass::Clear) fitted(ClearPush{params, of(at.counts), of(at.given), which});
-    else if (pass == Pass::Again) fitted(AgainPush{params, of(at.own, run.own), of(at.counts), of(at.given), which});
+    if (pass == Pass::Sweep) once(SweepPush{params, of(at.own, own), of(at.counts, counts), of(at.given, given), of(at.over, run.over), of(at.kinds), which});
+    else if (pass == Pass::Clear) fitted(ClearPush{params, of(at.counts, counts), of(at.given, given), which});
+    else if (pass == Pass::Again) fitted(AgainPush{params, of(at.own, own), of(at.counts, counts), of(at.given, given), which});
     else {
-      const ListsPush p{params, of(at.own, run.own), of(at.lists), of(at.counts), of(at.given), of(at.kinds), which};
+      const ListsPush p{params, of(at.own, own), of(at.lists, parted ? parted_at(run.tiles) : 0), of(at.counts, counts), of(at.given, given), of(at.kinds), which};
       by.e->dispatch(pipeline, &p, sizeof p, (2 * run.tiles + 63) / 64);
     }
   }
