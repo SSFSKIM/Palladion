@@ -29,7 +29,7 @@ struct ArrivesAt : IArriving {
         return shareAt(lit, lamp, p, at);
     }
     float4 glow(Lit* lit) { return glowIn(lit->glow, p, at); }
-    float3 glints(Lit* lit, Scattering s, Lobe lobe) { return glintsIn(lit->glow, lit->camera, p, at.depth, s, lobe); }
+    float3 glints(Lit* lit, Scattering s, Lobe lobe) { return glintsIn(lit->glow, lit->camera, p, at, s, lobe); }
     bool own(out float3 normal) {
         normal = at.normal;
 #ifdef VIEW_LAYERS

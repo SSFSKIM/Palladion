@@ -58,6 +58,9 @@ float3 fromOctahedral(uint p, uint bits) {
     if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * select(n.xy >= 0.0, 1.0, -1.0);
     return normalize(n);
 }
+// Of two lists of what glows that a tile may have (engine.glow_light), whether a surface has the second: from a depth on or, where `facing` isn't 0, by how far
+// it faces a way.
+bool ofSecond(uint from, uint facing, float depth, float3 normal) { return facing != 0u ? dot(fromOctahedral(facing, 15u), normal) >= asfloat(from) : depth >= asfloat(from); }
 
 // A ray begins a tenth of a pixel off its surface, which is less than shows, or it would meet the triangle it leaves. A
 // surface that is shaded as a formula has it (formula_hits.slang) stands off its triangles: there a further eighth of that
