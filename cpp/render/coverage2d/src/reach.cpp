@@ -128,10 +128,19 @@ bool CastReach::over(const scene::FormCaster& c, const scene::FormLight& lamp, c
     }
     return o;
   };
+  // How far beside them the middle of a pixel can lie that shows a part of the outermost: on a plane that leans as much as it covers there.
+  double beside = 2;
+  if (leans_)
+    for (int turn = 0; turn < 2; ++turn) {
+      double foot = 0;
+      for (const double y : {cells.y - beside, cells.y + cells.rows * cells.side + beside})
+        for (const double x : {cells.x - beside, cells.x + cells.columns * cells.side + beside}) foot = std::max(foot, corner(x, y).foot);
+      beside = 2 + .75 * std::min(foot, 1e6);
+    }
   // Whether a pixel of the cells from (x0, y0) up to (x1, y1) may, and with what blur.
   const auto may = [&](int x0, int y0, int x1, int y1) -> std::optional<Blurs> {
     // The outermost cells are of what lies past them too, as a border's pixels do. A stroke has its light from beside it.
-    const auto edge = [&](double from, int k, int most, double side) { return from + k * cells.side + side * (strays_ + (k == 0 || k == most ? 2 : 0)); };
+    const auto edge = [&](double from, int k, int most, double side) { return from + k * cells.side + side * (strays_ + (k == 0 || k == most ? beside : 0)); };
     double under = INFINITY, before = -INFINITY, over = 0, foot = 0, slope = 0, open = 0;
     double least_open = INFINITY, near = INFINITY, away = -INFINITY, way = 0;
     Box3 lies{{INFINITY, INFINITY, INFINITY}, {-INFINITY, -INFINITY, -INFINITY}};
@@ -148,7 +157,7 @@ bool CastReach::over(const scene::FormCaster& c, const scene::FormLight& lamp, c
     if (!(before > 0)) return std::nullopt;  // all of it lies behind the sheet
     if (!(under > 0)) return Blurs{0, INFINITY};  // some of it goes through the lamp's or the eye's own plane
     // What a pixel of the picture gains is not linear along a cell: by its second differences it is at most so much more between the corners.
-    const double long_ = cells.side * std::max(x1 - x0, y1 - y0) + 4 + 2 * strays_, pixel = foot + bends * long_ * long_, gain = slope * over * over;
+    const double long_ = cells.side * std::max(x1 - x0, y1 - y0) + 2 * (beside + strays_), pixel = foot + bends * long_ * long_, gain = slope * over * over;
     // The blur is the larger of two products whose parts are each largest at a corner.
     const double blur = std::max(1.01 * std::max(crisp * open, gains * std::max(away, 0.) * way), .3 * pixel * gain);
     const auto level = std::ranges::find_if(upto, [&](const PictureShows& l) { return l.width >= blur; });

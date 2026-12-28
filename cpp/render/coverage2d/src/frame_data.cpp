@@ -168,8 +168,8 @@ std::shared_ptr<FrameData> FrameData::open(std::shared_ptr<const scene::FrameDes
       const DrawnLayers::Picture& p = *out->picture_slots_[i]->picture;
       look(1u << 31 | i, pictures_of(*p.frame, 0, int(p.width), int(p.height), keep->resources, *out->soft_, p.read()));
     }
-    if (planes) {
-      const auto drawings = planes->pictures();
+    if (out->planes_) {
+      const auto drawings = out->planes_->pictures();
       for (uint32_t i = 0; i < drawings.size(); ++i)
         for (uint32_t k = 0; k < drawings[i].size(); ++k)
           names.push_back({{1u << 30 | i, 0, 0, k}, drawings[i][k]->name}), words.push_back({drawings[i][k], 0});
