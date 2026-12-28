@@ -398,7 +398,7 @@ std::size_t add_kernel_evaluator(Registry& r, std::shared_ptr<const Package> pac
   std::size_t all = 0;
   constexpr const char* kIds[] = {kKernelImplementation, kKernelBend, kKernelForms};
   for (int k = 0; k < 3; ++k) {
-    im.bends = k > 0, im.forms = k > 1, im.kernel_of.clear();
+    im.patches = false, im.bends = k > 0, im.forms = k > 1, im.kernel_of.clear();
     if (!r.kind(im.kind())) break;
     if (im.forms) rows::ensure_form(r);
     std::vector<std::shared_ptr<const gpu::ShaderModule>> modules;
