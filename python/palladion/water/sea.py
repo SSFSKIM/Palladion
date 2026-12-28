@@ -35,7 +35,7 @@ from palladion.three_d.sky import ClearSky, Sky
 from palladion.three_d.coloring import SurfaceHandle, surface_look
 from palladion.three_d.materials import worn_material
 
-from . import afloat
+from . import afloat, riding
 from . import spectrum as W
 from .kept import kept
 from .riding import shaped, slopes_of
@@ -375,12 +375,11 @@ class Sea(SurfaceHandle):
                            for what, m in enumerate(most)])
         return kinds, fields, lost, peaks, told, told_asked, broken
 
-    def _bears_rows(self, x, y, across, least: float, drifts: bool, seconds) -> tuple:
-        """The same as `_bears` for the rows of a table, on the card: a body `across` wide follows the mean of the water under it, at once.
-        `least`: none is narrower."""
+    def _bears_rows(self, x, y, across, drifts: bool, seconds) -> tuple:
+        """The same as `_bears` for the rows of a table, on the card: a body `across` wide follows the mean of the water under it, at once."""
         kinds, fields, *_ = self._made()
         vx, vy = self._current
-        under = [((a, z, c), f) for (length, a, *_), f in zip(kinds, fields) if length > 4 * least for c, z in [(math.cos(a), math.sin(a))]]
+        under = [((a, z, c), f) for (_, a, *_), f in zip(kinds, fields) for c, z in [(math.cos(a), math.sin(a))]]
 
         def move(rx, ry, lean: bool = True) -> tuple:
             px, py = rx - vx * X.time() if vx else rx, ry - vy * X.time() if vy else ry
@@ -650,6 +649,7 @@ def begin(scene) -> None:
 
 def place(scene) -> None:
     """Makes what is asked of the seas of `scene`, as it is handed over."""
+    riding.place(scene)
     if not _ALL:
         return
     # A later play attaches its surfaces only during presence, after this hook. Prepare their
@@ -660,5 +660,6 @@ def place(scene) -> None:
 
 
 def done(scene) -> None:
+    riding.taken_away(scene)
     for sea in list(_ALL):
         sea._taken_away()

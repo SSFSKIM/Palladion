@@ -57,9 +57,7 @@ class Copy:
         if (how := copies.__dict__.get("_rides")) is not None:
             from palladion.water.riding import carried
 
-            row = copies.rows._row(self._number)
-            size = next((c.values for c in copies.rows.table.columns if c.name == "size"), None)
-            at = carried(how, list(at), 1.0 if size is None else float(np.max(size[row if isinstance(row, int) else slice(None)][..., :2])))
+            at = carried(copies._real, how, list(at), world, copies.rows[self._number].size if "size" in copies.rows.columns() else None)
         return point(at)
 
     def __iter__(self):  # taken where a point is: `label.next_to(field[17])`
@@ -214,6 +212,17 @@ class Copies(Owner):
 
     _FOLLOWS = ("rows",)
     _spread = _of_points = False
+    _inside = None  # by what is copied, the points that a call of `_across` has met
+
+    def _across(self) -> float:
+        """How wide what is copied is, along x or y, in the space where the rows stand."""
+        self._inside = []
+        try:
+            super()._drawn_groups(False, True)
+            ends = [[a[:, k] for a, off in groups if len(a) and a.dtype != object and off[k] is None] for groups in self._inside for k in (0, 1)]
+            return max((float(max(a.max() for a in e) - min(a.min() for a in e)) for e in ends if e), default=0.0)
+        finally:
+            self._inside = None
 
     def _drawn_groups(self, anchors: bool, placed: bool = False) -> list:
         """What all copies reach: each thing's box, once for every row that has it."""
@@ -226,6 +235,9 @@ class Copies(Owner):
             self._spread = False
 
     def _member_groups(self, member, groups: list) -> list:
+        if self._inside is not None:
+            self._inside.append(groups)
+            return []
         return super()._member_groups(member, self._everywhere(member, groups) if self._spread else groups)
 
     def _everywhere(self, member, groups: list) -> list:
