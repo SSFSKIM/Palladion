@@ -42,8 +42,8 @@ struct Field : table::Rows {
 };
 
 /// The words of a frame with a thing and copies of it whose own these are: the last of them, after the copies' chunk.
-std::array<U, 10> own_of(std::array<U, 5> own) {
-  std::array<U, 10> out{};
+std::array<U, 13> own_of(std::array<U, 5> own) {
+  std::array<U, 13> out{};
   Field field;
   const auto built = table::build(field);
   const ir::Container& container = *built->container;
@@ -110,6 +110,7 @@ TEST(Met, ACopyIsToldWithWhatItHasOfItsOwn) {
   EXPECT_NE(tinted[3], none);
   EXPECT_EQ((std::array{tinted[4], tinted[5], tinted[6]}), (std::array{none, none, none}));
   EXPECT_EQ(tinted[7], 0u) << "one form that they all have";
+  EXPECT_EQ((std::array{tinted[10], tinted[11], tinted[12]}), (std::array{0u, 0u, 0u})) << "and all of its triangles";
   // Its opacity is the fifth, which no ray asks for: it is written nowhere (an address sanitizer says where it would go).
   EXPECT_EQ(own_of({0, none, none, none, 1}), tinted);
   const auto rough = own_of({none, none, 1, none, 1});
