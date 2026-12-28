@@ -667,7 +667,9 @@ std::shared_ptr<const FrameMaker> FrameMaker::sized(std::uint32_t width, std::ui
     out->table.settings->output_transform = ir::name(ir::OutputTransform::Srgb);
     return out;
   };
-  auto made = std::make_shared<FrameMaker>(registry_, as(preset_), store_, roots_, bounds_, OverlayStores{outlines_, paths_, soft_, layers_, cuts_, nullptr, layer_bytes_}, plans_, as(flat_), whose_);
+  auto roots = roots_;
+  roots.measured = false;  // that is of the frame, not of a picture in it
+  auto made = std::make_shared<FrameMaker>(registry_, as(preset_), store_, roots, bounds_, OverlayStores{outlines_, paths_, soft_, layers_, cuts_, nullptr, layer_bytes_}, plans_, as(flat_), whose_);
   made->key_views_ = key_views_, made->draw_sets_ = draw_sets_, made->spreads_ = spreads_;
   all.emplace_back(nth, made);
   if (all.size() > std::max<std::size_t>(16, 2 * nth)) all.pop_front();

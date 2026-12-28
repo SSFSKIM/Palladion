@@ -379,5 +379,32 @@ TEST(MirrorGpu, TheSameBytesWhoeverDraws) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A card that throws a shadow stands among what the lamps' rays ask, and those of mirrored light go past it: it is in no mirror yet, nor takes it
+// anything from what is there.
+TEST(MirrorGpu, ACardThatThrowsAShadowIsInNoMirror) {
+  PLD_MIRROR_OPEN(dev);
+  const auto of = [&](S::CardShadow word) {
+    Room room;
+    room.floor(.02), room.block({-.8, -.1, 0}, {.6, .3, .3}, {.7, .7, .7}, 0, 1, kGlow);
+    room.base(room.light(), P::Illuminance, constant({2}));  // along -z, level: the shadow falls on nothing
+    const auto n = room.path(0, eval::test::unit_square(), S::FillRule::NonZero, S::Embedding::PlanarInWorld);
+    room.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred, room.pkg->composition->nodes[n]->card_shadow = word;
+    room.base(n, P::FillOpacity, constant({1})), room.base(n, P::StrokeOpacity, constant({0}));
+    room.base(n, P::Translation, constant({.9, 0, -.6})), room.base(n, P::Scale, constant({.5, .4, 1}));
+    Picture out;
+    FramesAsk ask{.width = kWide, .height = kHigh, .deliver = [&](std::uint32_t, std::span<const std::uint8_t> b) { out.assign(b.begin(), b.end()); }, .pictures = true};
+    const auto scene = room.open();
+    if (scene) EXPECT_EQ(make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask).failure, "");
+    return out;
+  };
+  const Picture with = of(S::CardShadow::ByLight), without = of(S::CardShadow::None);
+  ASSERT_EQ(with.size(), std::size_t(kWide) * kHigh * 4);
+  ASSERT_EQ(without.size(), with.size());
+  int most = 0;
+  for (std::size_t k = 0; k < with.size(); ++k) most = std::max(most, std::abs(int(with[k]) - int(without[k])));
+  EXPECT_LE(most, 1);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 }  // namespace
 }  // namespace palladion::render::sky::test

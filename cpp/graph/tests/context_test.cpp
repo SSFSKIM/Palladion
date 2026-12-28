@@ -171,6 +171,22 @@ TEST(Contexts, OnesOfAGraftedGraphFollowOn) {
   EXPECT_EQ(widths, (std::map<std::uint32_t, std::set<std::uint32_t>>{{0, {0}}, {1, {64}}, {2, {64}}}));
 }
 
+// What a picture reads may be grafted without the picture.
+TEST(Contexts, AnInputOfAPictureIsGraftedWithoutIt) {
+  const Pictures w;
+  const Graph a = chain(*w.snapshot(), {{"t.tint", tint(.1f)}, {"t.tint", tint(.2f)}});
+  GraphBuilder b(*w.snapshot());
+  b.picture(b.add("t.pictures", {}, {{Input::of(b.graft(a))}, {Input::of(b.graft_input(a, 0, 0, 1, {64, 32}))}}));
+  const BuildResult r = b.build();
+  ASSERT_TRUE(r.graph) << all(r);
+  std::set<ir::Hash> were;
+  for (const Node& n : r.graph->nodes())
+    if (n.context == 1) were.insert(n.was);
+  EXPECT_TRUE(were.contains(a.nodes()[a.picture().inputs[0][0].node.index].hash));
+  EXPECT_FALSE(were.contains(a.picture().hash));
+  EXPECT_THROW(b.graft_input(chain(*w.snapshot(), {}), 0, 7, 1), std::out_of_range);
+}
+
 // Each work has its own context's data, a fused form's too; none is taken from one context into another.
 TEST(Contexts, AWorkHasItsContextsData) {
   Pictures w;

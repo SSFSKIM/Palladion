@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <functional>
 #include <numbers>
+#include <ostream>
 #include <ranges>
 #include <set>
 #include <string>
@@ -183,7 +184,8 @@ struct Room : eval::test::Package {
     if (d.turns != 0) tween(board, P::Rotation, whole, constant({q[0], q[1], q[2], q[3]}), constant({last[0], last[1], last[2], last[3]}));
     U bar = 0;
     if (mesh) {
-      bar = solid({-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, {0, 1, 2, 0, 2, 3}, true, board);
+      const double x0 = kAside[0] - kHalf[0], x1 = kAside[0] + kHalf[0], y0 = kAside[1] - kHalf[1], y1 = kAside[1] + kHalf[1];
+      bar = solid({x0, y0, 0, x1, y0, 0, x1, y1, 0, x0, y1, 0}, {0, 1, 2, 0, 2, 3}, true, board);  // about the board's origin, as what turns goes by that
       base(bar, P::BaseColor, constant({.4, .4, .4}));
       if (d.opacity < 1 || d.net) base(bar, P::Opacity, constant({d.net ? .25 * d.opacity : d.opacity}));
     } else {
@@ -203,7 +205,7 @@ struct Room : eval::test::Package {
       bar = path(board, drawing);
       base(bar, P::FillColor, constant({.665, .665, .665})), base(bar, P::FillOpacity, constant({d.opacity})), base(bar, P::StrokeOpacity, constant({0}));
     }
-    base(bar, P::Translation, constant({kAside[0], kAside[1], 0})), base(bar, P::Scale, constant({kHalf[0], kHalf[1], 1}));
+    if (!mesh) base(bar, P::Translation, constant({kAside[0], kAside[1], 0})), base(bar, P::Scale, constant({kHalf[0], kHalf[1], 1}));
   }
   U solid(const std::vector<double>& p, const std::vector<U>& t, bool casts, U parent = 0) {
     S::MeshResourceT m;
@@ -622,7 +624,9 @@ TEST_F(Sheets, VeilThePictureByTheirLight) {
 // ---- What a drawing keeps off (scene::Draw3::unseen) -------------------------------------------------------------------
 
 // On what: a floor, a mesh that stands before it, another card.
-struct Falls { std::string name; Room::Sheet on; Shot shot; double mean = .12, past = .0015; };
+// A mesh's opaque triangles are asked by few rays, whose edges on a solid are rougher than a drawing's.
+struct Falls { std::string name; Room::Sheet on; Shot shot; double mean = .15, past = .004; };
+void PrintTo(const Falls& f, std::ostream* o) { *o << f.name; }
 std::vector<Falls> falls() {
   const std::vector<Bar> block{{{0, 0, .8}, {1.2, .9, .25}, .4}};
   std::vector<Falls> out;
@@ -641,9 +645,9 @@ std::vector<Falls> falls() {
     s.bars = {}, s.drawn.far = 14;
     out.push_back({std::string("BehindTheCamera") + on, sheet, s});
     s.drawn.far = 7, s.drawn.opacity = .5;
-    out.push_back({std::string("HalfSeeThrough") + on, sheet, s});
+    out.push_back({std::string("HalfSeeThrough") + on, sheet, s, .03, .0005});
     s.drawn.opacity = 1, s.drawn.net = true;
-    out.push_back({std::string("Net") + on, sheet, s});
+    out.push_back({std::string("Net") + on, sheet, s, .02, .0005});
   }
   return out;
 }

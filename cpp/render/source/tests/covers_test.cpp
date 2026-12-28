@@ -17,7 +17,7 @@ constexpr U kWide = 1920, kHigh = 1080;
 struct Of {
   std::vector<scene::Card> cards;
   bool lamp = true, casts = true, floor = true;
-  std::vector<std::uint32_t> in_cards{};
+  bool ball = false;  // and the lamp in the last of the cards
   std::vector<std::uint16_t> lamps_of{};
   float eye = 10;  // along z, looking back along it
 };
@@ -52,9 +52,10 @@ std::shared_ptr<const scene::FrameDescription> frame(const Of& o) {
   }
   if (o.lamp) {
     scene::Lamp l;
-    l.casts_shadows = o.casts, l.in_cards = o.in_cards;
+    l.casts_shadows = o.casts;
     scene::LampValue value;
     value.direction = {0, 0, 1}, value.color = {1, 1, 1}, value.strength = 1;
+    if (o.ball) l.kind = schema::LightKind::Ball, l.angular_size = 0, l.in_cards = {U(o.cards.size()) - 1}, value.direction = {}, value.at = {0, 0, 1}, value.radius = .1f;
     l.value.values = {value};
     b.lamp(l);
   }
@@ -85,7 +86,7 @@ TEST(Covers, AFrameIsAsItWasWithoutACardWhoseShadowFallsOnSomething) {
 }
 
 TEST(Covers, ACardIsASheetThatNoViewShows) {
-  const Of o{.cards = {card(true), card(false), card(true, 4)}, .in_cards = {2}, .lamps_of = {0, 1, 0, 2}};
+  const Of o{.cards = {card(true), card(false), card(true, 4)}, .ball = true, .lamps_of = {0, 1, 0, 2}};
   const auto got = placed(o);
   const scene::FrameDescription& d = *got.frame;
   EXPECT_NE(d.digest, frame(o)->digest);

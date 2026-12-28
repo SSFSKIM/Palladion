@@ -2022,10 +2022,9 @@ TEST_F(Materials, AMarkLiesInTheShadowOfADrawing) {
       Ask ask{.moves = two_views, .steps = two_views ? 4u : 1u, .two_views = two_views};
       ask.more = [=](eval::test::Package& s, U hills, U card) {
         const std::vector<double> at{-1.15, -0.8, 1.6}, size{0.7, 0.7, 1};
-        const U sun = in_soft_shadow(s, at), over = U(s.pkg->composition->nodes.size()) - 1;
+        const U sun = in_soft_shadow(s, what == Mesh ? at : std::vector<double>{0, 0, -500});
         s.pkg->composition->nodes[sun]->kind.AsLight()->casts_shadows = casts;
         if (what == Mesh) s.resources.back() = card_mesh(false, true);
-        else s.base(over, P::Translation, constant({0, 0, -500}));
         if (what == Drawing) {
           const U n = s.path(0, eval::test::unit_square(), schema::FillRule::NonZero, schema::Embedding::PlanarInWorld);
           s.pkg->composition->nodes[n]->domain = schema::RadiometricDomain::SceneReferred;
