@@ -96,6 +96,57 @@ class _Numbers:
             return np.array([float(self.run.value(e, None)) for e in exprs])
 
 
+class _Tries:
+    """`_numbers` for many cases at once: `leaf(e)` is an input's numbers, one for each case. Asked again and again: what
+    expressions share is worked out once."""
+
+    def __init__(self, leaf):
+        self.leaf, self.known, self.held = leaf, {}, []
+
+    def __call__(self, exprs) -> list:
+        """What each of `exprs` comes to in each case."""
+        exprs, known = [X.lift(e) for e in exprs], self.known
+        self.held.append(exprs)  # by id, so each is to live as long as this
+        stack = [(e, False) for e in reversed(exprs)]
+        with np.errstate(all="ignore"):
+            while stack:
+                e, ready = stack.pop()
+                if id(e) in known:
+                    continue
+                if e.op == X.Op.Const:
+                    known[id(e)] = float(e.value)
+                elif not e.args:
+                    known[id(e)] = np.array(self.leaf(e), dtype=float)
+                elif e.op == X.Op.LoopResult:
+                    known[id(e)] = self._each(e, [x for x in X.leaves(e) if x.op in (X.Op.Param, X.Op.Read, X.Op.Time)])
+                elif ready:
+                    known[id(e)] = self._of(e, [known[id(a)] for a in e.args])
+                else:
+                    stack.append((e, True))
+                    stack.extend((a, False) for a in reversed(e.args) if id(a) not in known)
+        return [known[id(e)] for e in exprs]
+
+    def _of(self, e, args):
+        if (at_once := _AT_ONCE.get(e.op)) is not None:
+            return at_once(*args)
+        try:
+            rule = X._EVAL[e.op]
+        except KeyError:  # it goes by more than its arguments
+            return self._each(e, e.args)
+        return np.array([float(rule(*vs)) for vs in np.atleast_2d(np.array(np.broadcast_arrays(*args)).T).reshape(-1, len(args))])
+
+    def _each(self, e, by):
+        """`e` for one case after another, from what `by`, of what it is made of, comes to in each."""
+        its = np.array(np.broadcast_arrays(*self(by))).reshape(len(by), -1) if by else np.zeros((0, 1))
+        return np.array([float(X.replace_leaves((e,), lambda x: None, {id(x): X.lift(float(v)) for x, v in zip(by, vs, strict=True)})[0])
+                         for vs in its.T])
+
+
+_AT_ONCE = {X.Op.Add: np.add, X.Op.Sub: np.subtract, X.Op.Mul: np.multiply, X.Op.Div: np.true_divide, X.Op.Neg: np.negative,
+            X.Op.Min: np.minimum, X.Op.Max: np.maximum, X.Op.Sqrt: np.sqrt, X.Op.Abs: np.fabs,
+            X.Op.Select: lambda c, a, b: np.where(np.not_equal(c, 0.), a, b)}
+
+
 def _apart(a, b) -> np.ndarray:
     """Where two results differ beyond rounding."""
     return ~np.isclose(a, b, rtol=1e-7, atol=1e-7, equal_nan=True)
@@ -704,7 +755,9 @@ class Move:
         self.writer, self.base, self.clocks, self.held, self.lay = writer, base, clocks, held, lay
         moves = (writer if isinstance(writer, AnimationBuilder) or chain is None else chain)._moved
         self.moves = {k: (n, {p: c for p, c in of.items() if not c.silent}) for k, (n, of) in moves.items()}
-        self.tries, self.led, self.kinds, self.moved = None, None, {}, {}
+        self.tries, self.led, self.moved = None, None, {}
+        self.own = {id(m) for n, _ in self.moves.values() for m in _subtree(n)}
+        self.asks, self.ways, self.numbers = {}, {}, {}  # what the members' edits share is worked out once, by the id of each expression
 
     def expression(self, c, fn, progress) -> tuple:
         """`(edit, inputs)`: the recorded edit of a free input. Its parameters from 1 are the
@@ -898,8 +951,7 @@ class Move:
         from palladion.mobject.frame import add, affine_vector, less
 
         subject = self.writer.mobjects[0]
-        own = {id(m) for n, _ in self.moves.values() for m in _subtree(n)}
-        if not any(r.captured and id(r.node) in own and _is_place(r) for r in _read_targets(out)):
+        if not self._asks_places(out):
             return out
         if group := _is_collection(subject):
             main, goes = self._led()
@@ -931,8 +983,8 @@ class Move:
                 if sizes:
                     entering = [add(x, less(a, b)) for x, a, b in zip(mine, now, given)]
         away = [X.param(len(inputs) + 1 + i) for i in range(3)]
-        placed, added = self._kinds(X.replace_leaves(out, _travels(node, own, away)), main, mine, driven, away, progress)
-        full = X.replace_leaves(out, _travels(node, own, since))
+        placed, added = self._kinds(self._gone(out, node, away), main, mine, driven, away, progress)
+        full = self._gone(out, node, since)
         if entering is not mine:
             full = X.substitute(full, {i + 1: x for i, x in enumerate(entering)})
         if not (placed.any() or added.any()):
@@ -942,6 +994,30 @@ class Move:
         for x, v, s, f, p, a in zip(entering, held, rest, full, placed, added, strict=True):
             out.append(X.lift(v) if p else f if not a else x if v is s else x + (v - s))
         return tuple(map(X.lift, out))
+
+    def _asks_places(self, exprs) -> bool:
+        """Whether `exprs` read where something of the object stood as the move began."""
+        known, stack = self.asks, [*exprs]
+        while stack:
+            if id(e := stack[-1]) in known:
+                stack.pop()
+            elif not e.args:
+                r = e.owner if e.op == X.Op.Read else None
+                known[id(e)] = e, r is not None and r.captured and id(r.node) in self.own and _is_place(r)
+            elif todo := [a for a in e.args if id(a) not in known]:
+                stack.extend(todo)
+            else:
+                known[id(e)] = e, any(known[id(a)][1] for a in e.args)
+        return any(known[id(e)][1] for e in exprs)
+
+    def _gone(self, exprs, node, since) -> tuple:
+        """`exprs`, of an edit of `node`, with what the object's driver has added `since` (`_travels`)."""
+        by = tuple(map(X.lift, since))
+        key = id(node.parent), *map(id, by)
+        if key not in self.ways:
+            self.ways[key] = _travels(node, self.own, since), {}, by
+        leaf, done, _ = self.ways[key]
+        return X.replace_leaves(exprs, leaf, done=done)
 
     def _led(self) -> tuple:
         """`(node, {id(n): axes})`: a node that goes by what places the group, or the groups, that all here was in then, and
@@ -1095,54 +1171,35 @@ class Move:
     def _kinds(self, full, main, mine, driven, away, progress) -> tuple:
         """Which components of the edit `full`, of an object `away` from where the move found it, end free of the driver,
         and which it only adds to."""
-        if (key := (driven is mine, *_written_as((*full, *mine), main))) in self.kinds:  # as another node of this move, mostly
-            return self.kinds[key]
-        placed, added = self.kinds[key] = np.ones(3, dtype=bool), np.ones(3, dtype=bool)
+        if (key := (id(main), driven is mine, away[0].index, isinstance(progress, X.Expr))) not in self.numbers:
+            self.numbers[key] = self._tried(progress, main, None if driven is mine else driven, away)
+        clock, tries = self.numbers[key]
+        got = np.array(np.broadcast_arrays(*tries([*full, *mine]), clock)[:-1])
+        a, x, b, y = (got[k:k + 3, side] for side in (np.s_[::2], np.s_[1::2]) for k in (0, 3))  # as the move began, and since
+        return ~_apart(a, b)[:, clock[::2] == 1.].any(axis=1), ~_apart(a - x, b - y).any(axis=1)
+
+    def _tried(self, progress, main, driven, away) -> tuple:
+        """`(the progress in each case, what puts numbers in for an edit's inputs in each)`: the cases go by two, as the driver
+        stood when the move began, and since. `driven`: the parameters that are the driver's where the edit's own are not."""
         starts = {main.read("translation", i, captured=True).owner._key(): i for i in range(3)}
-        for seed, p in enumerate((*(_CLOCK if isinstance(progress, X.Expr) else ()), 1., 1., 1.)):
-            some = _Some(seed)
+        clock = (*(_CLOCK if isinstance(progress, X.Expr) else ()), 1., 1., 1.)
+        tries = [(p, _Some(seed)) for seed, p in enumerate(clock)]
 
-            def at(since):
-                def leaf(e):
-                    if e.op == X.Op.Read:
-                        i = starts.get(e.owner._key())
-                        return self._stood(e, self.writer, some) if i is None else some(("start", i))
-                    if e.op != X.Op.Param or e.index == 0:
-                        return p if e.op == X.Op.Param else some.leaf(e)
-                    if any(e is x for x in away):
-                        return since * some(("since", e.index - away[0].index))
+        def leaf(e) -> list:
+            if e.op == X.Op.Param and e.index == 0:
+                return [p for p, _ in tries for _ in range(2)]
+            if e.op == X.Op.Param:
+                if any(e is x for x in away):
+                    start, since = None, ("since", e.index - away[0].index)
+                else:
                     i = (e.index - 1) % 3
-                    return some(("start" if e is driven[i] else "part", i)) + since * some(("since", i))
+                    start, since = ("start" if driven is None or e is driven[i] else "part", i), ("since", i)
+                return [v for _, some in tries for at in (0. if start is None else some(start),) for v in (at, at + some(since))]
+            i = starts.get(e.owner._key()) if e.op == X.Op.Read else None
+            return [v for _, some in tries for v in (self._stood(e, self.writer, some) if e.op == X.Op.Read and i is None else some(
+                ("start", i)) if i is not None else some.leaf(e),) * 2]
 
-                got = _numbers([*full, *mine], leaf)
-                return got[:3], got[3:]
-
-            (a, x), (b, y) = at(0.), at(1.)
-            added &= ~_apart(a - x, b - y)
-            if p == 1.:
-                placed &= ~_apart(a, b)
-        return placed, added
-
-
-def _written_as(exprs, main) -> tuple:
-    """How `exprs` are written, with each node they read by its turn there: what is alike comes to like numbers, where each
-    thing read is an arbitrary one."""
-    at, said, nodes, stack = {}, [], {id(main): 0}, [(e, False) for e in reversed(exprs)]
-    while stack:
-        e, ready = stack.pop()
-        if id(e) in at:
-            continue
-        if not ready and e.args:
-            stack.append((e, True))
-            stack.extend((a, False) for a in reversed(e.args))
-            continue
-        leaf = e.value, e.index
-        if e.op == X.Op.Read:
-            _, *key = e.owner._key()
-            leaf = nodes.setdefault(id(e.owner.node), len(nodes)), *key
-        at[id(e)] = len(at)
-        said.append((e.op, leaf, *[at[id(a)] for a in e.args]))
-    return *said, *(at[id(e)] for e in exprs)
+        return np.array([p for p, _ in tries for _ in range(2)]), _Tries(leaf)
 
 
 def _linear_found(node) -> np.ndarray:
@@ -1651,6 +1708,33 @@ def _redraw(node, by) -> None:
     N.replace_outline_exprs(node, by)
 
 
+class Given:
+    """What the parameters of a move's edits are bound to. The first `n` are the edit's own, and those after them another's, the
+    same for all members of a group: what holds none but these is written once for all."""
+
+    def __init__(self, fold: bool = False):
+        self.fold, self.shared = fold, {}
+
+    def __call__(self, exprs, own, others) -> tuple:
+        """`exprs` with the parameters from 1 on bound to `own` and then `others`, each a number, an expression or an exception
+        that is raised where it is read."""
+        def bind(values, first):
+            def leaf(e):
+                if not 0 <= (i := e.index - first) < len(values):
+                    return None
+                if isinstance(v := values[i], type) and issubclass(v, Exception):
+                    raise v
+                return v
+
+            return leaf
+
+        if others:
+            key = len(own), *map(id, others)
+            leaf, done, _ = self.shared.setdefault(key, (bind(others, len(own) + 1), {}, others))
+            exprs = X.replace_leaves(exprs, leaf, done=done, fold=self.fold, params=True)
+        return X.replace_leaves(exprs, bind(own, 1), fold=self.fold, params=True)
+
+
 class _Inputs:
     """One clock per interval. A group's members share their captured reads."""
 
@@ -1658,7 +1742,19 @@ class _Inputs:
         self.compiler, self.interval, self.site, self.nodes = compiler, interval, site, []
         self.sources = {}  # id of a tracker -> the two values it holds
         self.clock, (self.progress, self.active) = self._pair(X.param(), 1.)
-        self.held = {}
+        self.held, self.walked, self.done, self.given = {}, {}, {}, Given()  # (by the ids of expressions)
+
+    def _new_reads(self, exprs) -> list:
+        """What `exprs` read, in turn, that no edit before them did."""
+        out, stack = [], [*reversed(exprs)]
+        while stack:
+            if id(e := stack.pop()) in self.walked:
+                continue
+            self.walked[id(e)] = e
+            if e.op in (X.Op.Read, X.Op.Time) and id(e) not in self.held:
+                out.append(e)
+            stack.extend(reversed(e.args))
+        return out
 
     def _pair(self, a, b=0.):
         t = Tracker()
@@ -1672,23 +1768,24 @@ class _Inputs:
         """`expr` with its parameters bound to `given`; the edit of `cur` once the move begins. `live`: the inputs
         of `expr` stay live, as a binding's do."""
         if live:
-            expr = X.replace_leaves(expr, lambda e: given[e.index - 1] if e.op == X.Op.Param and e.index else None)
+            expr = X.replace_leaves(expr, lambda e: given[e.index - 1] if e.index else None, params=True)
             return tuple(X.where(self.active > 0., y, x) for x, y in zip(cur, expr, strict=True))
         # Only the input of the map stays live, and what the move `keeps`. Another argument supplied to a
         # move (e.g. an expression for the distance) holds its end value.
         kept = {id(e) for root in keeps for e in X.leaves(root)}
-        inputs = list({id(e): e for root in expr for e in X.leaves(root)
-                       if e.op in (X.Op.Read, X.Op.Time) and id(e) not in self.held and id(e) not in kept}.values())
+        inputs = self._new_reads(expr) if not kept else list({
+            id(e): e for root in expr for e in X.leaves(root)
+            if e.op in (X.Op.Read, X.Op.Time) and id(e) not in self.held and id(e) not in kept}.values())
         for i in range(0, len(inputs), 2):
             pair = inputs[i:i+2]
             self.held.update((id(e), read) for e, read in zip(pair, self._pair(*pair)[1], strict=False))
 
         def bind(e):
             if e.op == X.Op.Param:
-                return given[e.index - 1] if e.index else self.progress
+                return None if e.index else self.progress
             return None if id(e) in kept else self.held.get(id(e))
 
-        out = X.replace_leaves(expr, bind)
+        out = self.given(X.replace_leaves(expr, bind, done={} if kept else self.done), given[:len(cur)], given[len(cur):])
         return tuple(x if x is y else X.where(self.active > 0., y, x) for x, y in zip(cur, out, strict=True))
 
 
