@@ -129,6 +129,9 @@ struct TodayRoots {
   /// And of a frame in which something is walked through: the step whose walk serves this one (view3d::walk_of), of those by
   /// their order; each its own without.
   std::function<std::uint32_t(std::uint32_t body, std::uint32_t step)> walk_of{};
+  /// One walk of each serves the whole shutter, by light that is the mean of it (view3d::one_walk): a frame with lit clouds in which only the
+  /// light changes is one view then, and else one for each step.
+  bool one_walk = false;
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
   /// not drawn from their paths there, where the registry has the nodes for it. The caller gives build_today what they are
   /// made by.

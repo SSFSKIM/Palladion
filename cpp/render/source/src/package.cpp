@@ -827,6 +827,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   roots.two_views = roots.two_views && !layers_only && by_two && !preset_->group(view3d::kShutter).empty();
   const bool airy = description->scene3 && !description->scene3->densities.empty();
   if ((airy || view3d::has_lines(*description)) && !registry_->kind(view3d::kShutterLookup)) roots.two_views = false;  // engine.shutter alone draws neither
+  roots.one_walk = airy && scene::moving_steps(*description) == 1 && view3d::one_walk(*description);
   const bool two = by_two && looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup);
   std::string wrong;  // what a shader asks for and is not made
   const graph::PassesOf passes = [&](const scene::ShaderCall& call) {

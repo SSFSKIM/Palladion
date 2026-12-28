@@ -51,6 +51,7 @@ void csWalk(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID) {
     const Walk w = *gWalk.walk;
     const uint tile = group.y * w.row + group.x;
     gWalk.places[tile] = tile;
+    gWalk.places[bodyLies(w.tiles, w.tiles) + tile] = 0xffff0000u;  // anywhere
     const float2 q = (float2(t.xy) + 0.5) * w.scale + float2(-1.0, 1.0) - float2(w.across.w, w.up.w);
     const float3 along = w.ahead.xyz + q.x * w.across.xyz + q.y * w.up.xyz;
     const float a = dot(along, along), b = dot(w.eye.xyz, along), left = b * b - a * (dot(w.eye.xyz, w.eye.xyz) - 1.0);
