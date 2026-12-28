@@ -28,7 +28,7 @@ public:
     // most it holds back beside the key frame. `under`: cells are chosen where they cost less than so many tenths of whole
     // pictures.
     CellRule(uint32_t width, uint32_t height, uint32_t most, uint32_t ahead, uint32_t under)
-        : fit_(width, height, most), ahead_(ahead), under_(under), wholeCost_(encodingCost(width, height)) {}
+        : fit_(width, height, most), ahead_(ahead), under_(under), wholeCost_(encodingCost(width, height)), available_(most) {}
 
     // The next picture, a key frame or not. `ends`: nothing after it belongs to its part, so there is no use in waiting.
     // Appends what is decided to `out`. Returns whether this picture is a key frame, including an early cut.
@@ -51,7 +51,7 @@ public:
         const bool known = bool(rows);
         last_ = std::move(rows);
         if (key) {
-            choosing_ = known && !refused_ && !tooSoon;  // without hashes nothing can speak for cells
+            choosing_ = known && !tooSoon;  // without hashes nothing can speak for cells
             cells_.reset();
             length_ = 0;
         }
@@ -66,14 +66,18 @@ public:
     // opened, which takes longer than the choice. It opens none for a video whose pictures all move everywhere, and decides
     // nothing.
     uint32_t leans() const {
-        const Cells c = choosing_ && !refused_ ? fitted() : nullptr;
+        const Cells c = choosing_ ? fitted() : nullptr;
         return c ? uint32_t(c->size()) : 0;
     }
-    // From now on every picture is whole, those still held included.
-    void refuse() { refused_ = true, cells_.reset(); }
+    // An opening failed. Only layouts that need more sessions than opened must fall back. Keep the same
+    // lookahead even then: when we release a held picture affects whether we know it will stand.
+    void limit(size_t available) {
+        available_ = available;
+        if (cells_ && cells_->size() > available_) cells_.reset();
+    }
     // Decides over what there is: at the stream's end.
     void decide(std::vector<Planned>& out) {
-        if (std::exchange(choosing_, false) && !refused_)
+        if (std::exchange(choosing_, false))
             if (Cells c = fitted()) {
                 cells_ = std::move(c);
                 borders_ = fit_.borders(*cells_);
@@ -105,6 +109,7 @@ private:
             if (const uint64_t c = fit_.least(m)) whole += wholeCost_, least += c;
         if (10 * least >= under_ * whole) return nullptr;  // whatever the cells are
         auto cells = std::make_shared<std::vector<HevcCell>>(fit_.cells(seen_));
+        if (cells->size() > available_) return nullptr;
         uint64_t cost = 0;
         for (const Moved& m : seen_) cost += costOf(fit_.changed(m, *cells), *cells);
         return 10 * cost < under_ * whole ? cells : nullptr;
@@ -122,7 +127,8 @@ private:
     std::vector<Moved> seen_;  // of the pictures behind the key frame, while the choice is open
     Moved borders_;            // where a change ends this part
     Cells cells_;              // the part's, once chosen
-    bool choosing_ = false, refused_ = false;
+    size_t available_;
+    bool choosing_ = false;
     uint32_t length_ = 0;
 };
 

@@ -129,7 +129,7 @@ struct LoopEncoderStats {
     uint64_t inHalves = 0;        // always zero: parts without safe cuts use the whole session
     uint64_t cells = 0;           // the cells encoded for them
     uint64_t rested = 0;          // of the cells, those encoded once more because they had come to rest
-    std::string cellsRefused;     // why the cells' sessions could not be had: from there on the pictures are whole
+    std::string cellsRefused;     // why some layouts needed whole pictures: too few sessions
     uint64_t cellsOpenNs = 0;     // opening those sessions, behind the first one on the encoder's opening thread
     uint64_t cellsWaitNs = 0;     // the commits that needed them, waiting
     uint64_t cellsMoveNs = 0;     // giving each part's cells to the sessions, inside submitNs

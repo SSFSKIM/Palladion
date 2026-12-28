@@ -355,6 +355,7 @@ def main() -> int:
         if encoder and sys.platform != "darwin":
             tall, tight, loose = dict(size="3840x2160"), scratch / "tall.mp4", scratch / "tall.mkv"
             b.master(packages["shapes"], loose, "--sink", "readback", **tall)
+            original = None
             shown = []
             for again, bits in ((False, 8), (True, 8), (False, 10)):
                 result, listing, _ = b.master(packages["shapes"], tight, "--bits", str(bits), **tall)
@@ -367,10 +368,12 @@ def main() -> int:
                         "-f", "null", "-"])
                 near = [float(v) for v in re.findall(r"psnr_y:(\S+)", table.read_text())]
                 shown.append(frame_md5(tight))
+                if not again:
+                    original = files[-1].read_bytes()
                 last = listing["chunks"][-1]
                 hold(len(files) > 1 and len(near) == len(counts) == lengths["shapes"] and sum(n > 2 for n in counts) > len(counts) // 2 and
                      min(near) > 40 and result["encode"]["kept"] == (last["first"] if again else 0) and
-                     (not again or shown[0][:last["first"]] == shown[1][:last["first"]]),
+                     (not again or (original == files[-1].read_bytes() and shown[0] == shown[1])),
                      f"at 4K, {bits} bits, {sum(n > 2 for n in counts)} of {len(counts)} pictures are made of cells, in {len(files)} chunks, "
                      f"{result['encode']['kept']} frames of them kept: {min(near):.1f} dB at least")
                 shutil.rmtree(files[-1].parent)

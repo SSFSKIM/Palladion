@@ -814,7 +814,7 @@ class LoopChunks final : public ChunkPath {
       if (!s.sink->failure().empty()) throw JobError("the hardware sink failed: " + s.sink->failure());
       const media::LoopEncoderStats stats = s.sink->stats();
       if (!stats.cellsRefused.empty())
-        std::fprintf(stderr, "palladiond: %s: whole pictures alone, which is slower: no sessions for cells: %s\n", a_.job,
+        std::fprintf(stderr, "palladiond: %s: using whole pictures where sessions for cells ran short: %s\n", a_.job,
                      stats.cellsRefused.c_str());
       out.bitstream_bytes += stats.bitstreamBytes;
       // The engine holds a position's bytes for the CPU where its sink says that it reads them, and nowhere else.

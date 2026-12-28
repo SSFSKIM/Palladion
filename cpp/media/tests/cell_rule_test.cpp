@@ -197,7 +197,7 @@ TEST(CellRule, ItLeansToCellsAsSoonAsAPictureSpeaksForThem) {
         pan.add(kAll);
         ASSERT_EQ(pan.rule.leans(), 0u) << k;
     }
-    few.rule.refuse();
+    few.rule.limit(0);
     EXPECT_EQ(few.rule.leans(), 0u);
 }
 
@@ -268,9 +268,23 @@ TEST(CellRule, RefusedCellsLoseNoPictureThatIsHeld) {
     ASSERT_EQ(s.out.size(), 4u);
     EXPECT_TRUE(s.out[0].cells);
     ASSERT_EQ(s.rule.held(), 1u);
-    s.rule.refuse();
+    s.rule.limit(0);
     s.add(kRows, 10, false, true, 4);
     EXPECT_EQ(s.text().substr(4), "kWWWkWWWkWW");
+}
+
+// An opening thread can run ahead of the final choice. Its first refusal isn't a refusal of the sessions it opened.
+TEST(CellRule, ARefusedLayoutDoesNotDisableSmallerLayouts) {
+    Stream s;
+    s.add({{0, 1, 0, 2}}, 10);
+    ASSERT_TRUE(s.out[0].cells);
+    const size_t capacity = s.out[0].cells->size() - 1;
+    s.rule.limit(capacity);
+    s.add({{0, 1, 0, 2}}, 50);
+    s.add({{30, 96}}, 20);
+    EXPECT_FALSE(s.out[10].cells);
+    ASSERT_TRUE(s.out[60].cells);
+    EXPECT_LE(s.out[60].cells->size(), capacity);
 }
 
 TEST(CellRule, APartsEndClosesTheChoice) {

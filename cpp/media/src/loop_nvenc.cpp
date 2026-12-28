@@ -423,13 +423,14 @@ public:
         cellsAsked_ = std::max(cellsAsked_, cells);
         opened_.notify_all();
     }
-    // Waits for them. Empty, or why there are none: then no later stream has them either.
-    std::string cellsOpened(size_t cells, uint64_t* ns) {
+    // A speculative request can exceed the final fit. Failure beyond the requested prefix must not change a byte.
+    std::string cellsOpened(size_t cells, size_t* available, uint64_t* ns) {
         openCellsSoon(cells);
         std::unique_lock l(openM_);
         opened_.wait(l, [&] { return cellsOpen_ >= cells || !cellsFailure_.empty(); });
+        *available = cellsOpen_;
         *ns = cellsNs_;
-        return cellsFailure_;
+        return cellsOpen_ >= cells ? std::string{} : cellsFailure_;
     }
     // Gives the cells of a part to sessions, the tallest to the largest, before its key frame, quantised `finer`. Pictures of
     // the part before may still be with them.
@@ -1194,17 +1195,18 @@ private:
             encode(p.picture, p.key, cells ? p.cells : nullptr, cells ? p.changed : 0);
         }
         planned_.clear();
-        if (cellsRefused_) rule_->refuse();
     }
-    // Waits for the sessions of so many cells: a file must not depend on how soon they open. Without them the rest of the
-    // stream is whole: a part's first picture, a key frame, finds that out.
+    // Wait only at the key frame of a layout that needs more sessions than we already have.
     bool cellsOpen(size_t cells) {
-        if (cells <= cellsOpen_ || cellsRefused_) return !cellsRefused_;
+        if (cells <= cellsOpen_) return true;
+        if (cellsRefused_) return false;
         const auto t = Clock::now();
         uint64_t ns = 0;
-        const std::string why = encoder_->cellsOpened(cells, &ns);
-        if (why.empty()) cellsOpen_ = cells;
-        else cellsRefused_ = true;
+        const std::string why = encoder_->cellsOpened(cells, &cellsOpen_, &ns);
+        if (!why.empty()) {
+            cellsRefused_ = true;
+            rule_->limit(cellsOpen_);
+        }
         std::lock_guard l(m_);
         stats_.cellsRefused = why;
         stats_.cellsWaitNs += since(t);
