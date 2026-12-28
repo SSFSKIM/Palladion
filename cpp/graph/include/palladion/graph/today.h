@@ -209,6 +209,8 @@ bool package_values_in_memory(const scene::ShaderCall& call, bool repeats);
 /// A call's parameters, in its kind's order: its hash, then what follows from it and the output (derived): whether its
 /// values are in memory, its passes, and whether those have sizes; and a texture's extent.
 Params package_params(const scene::ShaderCall& call, const ShaderPasses& passes);
+/// A texture the frame makes, including a field's smaller copies.
+Input made_texture(GraphBuilder& b, const scene::FrameTexture& t);
 /// The textures of a call that others make for it, in the order of its fields, one of a made field.
 std::vector<Input> made_textures(GraphBuilder& b, const scene::ShaderCall& call);
 

@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/graph/exec.h"
 #include "palladion/graph/kind.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/expr/abi.h"
@@ -40,6 +41,10 @@ struct Record {
   std::uint32_t folds = 0;     // of a folded surface itself: where, from `aux`, its folds are (package.h, put_folds)
 };
 static_assert(sizeof(Record) == 26 * 4);
+
+/// Opens an evaluation pass: pins stored samples and writes the handles of all textures, including the made ones
+/// (uses from 3 on, in `made` order), in the pass's table at `address`. Null when the recording is refused.
+gpu::PassEncoder* open_fields(graph::RecordContext& c, std::span<const scene::FrameTexture> all, std::span<const ir::Hash> made, std::uint64_t& address);
 
 struct FrameData {
   struct Entry {

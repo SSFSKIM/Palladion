@@ -215,7 +215,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
 
 NodeRef add_copies(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, U margin) {
   std::vector<graph::Input> rows;
-  for (const auto& w : rows::copies_works_of(*d.scene3)) rows.push_back(graph::Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
+  for (const auto& w : rows::copies_works_of(*d.scene3)) rows.push_back(graph::Input::of(rows::add(b, *w)));
   // The list says of each copy which run its material is in, and the scene's hash doesn't tell where a run ends.
   std::vector<U> runs;
   for (const auto& placed : d.scene3->runs) runs.push_back(U(placed.first));

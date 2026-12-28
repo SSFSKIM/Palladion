@@ -2,7 +2,8 @@
 // says what they are; package.fbs Copies who asks). A Data-stage node of its own. A cross-lane contract: its terms enter the
 // kind's hash.
 //
-//   One parameter, a value: `rows`, RowWork::hash, all that decides the result. No input port, no ids.
+//   A value `rows`, RowWork::hash, all that decides the result; `textured` when it reads fields, and on the `fields` port
+//   those made in the frame, each once. No ids.
 //   Output, form rows.v1, 32-bit words, in layout_of's places: where copies are to be placed, for each step a matrix of 3
 //   rows of 4 for every row of the table (from the copied thing's space to the Copies', counted from Placing::origin), then
 //   for each step a word a row, which child it is, kNoCopy for none; else the values that were asked for, one after another,
@@ -26,6 +27,7 @@
 #include <vector>
 
 #include "palladion/eval/tables.h"
+#include "palladion/graph/graph.h"
 #include "palladion/graph/registry.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/exprnodes/frame_data.h"
@@ -105,6 +107,9 @@ struct FrameData {
 /// What a frame's copies and lines need worked out, each once, in the order of their draws; and what its copied draws alone do.
 std::vector<std::shared_ptr<const eval::RowWork>> works_of(const scene::Scene3& s);
 std::vector<std::shared_ptr<const eval::RowWork>> copies_works_of(const scene::Scene3& s);
+
+/// One node, after whatever makes the fields it reads.
+graph::NodeRef add(graph::GraphBuilder& b, const eval::RowWork& w);
 
 /// Declares the kind and its form. Throws std::logic_error when the registry refuses.
 void register_kind(graph::Registry& r);

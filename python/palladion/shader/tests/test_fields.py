@@ -33,6 +33,13 @@ def test_a_surface_and_its_material_read_one_field_that_is_made_once():
     assert got.count(fb.NodeKind.SampledField) == 1 and got.count(fb.NodeKind.Shader) == 2
 
 
+def test_a_field_that_only_rows_read_brings_its_shader():
+    z = rings()
+    rows = pl.Rows(x=[1., 2.], place=lambda r: (r.x, 0, z(r.x, 0)), size=lambda r: 1 + z(r.x, 1, width=.5))
+    got = scene_of(pl.Copies(pl.Cube(), rows))
+    assert got.count(fb.NodeKind.SampledField) == got.count(fb.NodeKind.Shader) == 1
+
+
 def test_places_and_cells():
     f = rings().column.field
     assert (f.axes[0].first, f.axes[0].step, f.axes[0].count) == (-3, 6 / 63, 64)
