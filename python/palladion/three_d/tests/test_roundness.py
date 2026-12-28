@@ -8,6 +8,7 @@ from palladion import expr as X
 from palladion.core import Group
 from palladion.mobject.owner import Owner
 from palladion.three_d import roundness, shapes
+from palladion.three_d.closing import closed
 
 
 def _sides(scene, *things, **at) -> list:
@@ -38,6 +39,25 @@ def test_what_stands_by_the_camera_is_cut_finer_and_the_rest_is_not():
     assert b == _rod(shapes.sides_for(.03))
     assert a == _rod(shapes.sides_for(.03, 2160 / 8 * 20 / .47))  # the fov as made, and the way to its side
     assert len(near.node.mesh[1]) // 3 == b  # and the script's own is as it was
+
+
+def test_a_clear_one_that_is_cut_finer_is_a_closed_body_still():
+    rod = P.Line3D((0, 0, 0), (0, 0, 2), thickness=.03, clear="glass")
+    s = P.Scene(camera=P.Camera(at=(0, -.5, 1.6), look_at=(0, 30, 1.6)))
+    s.add(rod)
+    got, again = [], roundness.closed_again
+
+    def look(node):
+        again(node)
+        got.append(closed(node.mesh))
+
+    roundness.closed_again = look
+    try:
+        s.to_wire()
+    finally:
+        roundness.closed_again = again
+    body, = got
+    assert not body.open and not body.holes and body.thickness and len(body.mesh[1]) // 3 > _rod(shapes.sides_for(.03))
 
 
 def test_the_camera_comes_near():

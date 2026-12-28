@@ -134,5 +134,6 @@
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
 # 87: triangles by the picture: ParametricSurface.u_patches, v_patches and wide_cells.
 #     And of what stands so close that far copies may be fewer and larger: Copies.thins.
+#     And clear solids: Surface.clear (ClearBody).
 version = 87
-fingerprint = "ecb5c077e37a2a22ef830c4c3645f46865c4131f70141ef2af55591391bc39aa"
+fingerprint = "d4f9cabeab5b4a03c60354b2bff8ca8942791ad17b2ab7ae64bf197baf47452a"

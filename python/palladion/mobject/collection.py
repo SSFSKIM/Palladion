@@ -52,6 +52,23 @@ class Group(Mobject):
     def __repr__(self) -> str:
         return f"{type(self).__name__}({', '.join(repr(m) for m in self._submobjects)})"
 
+    @property
+    def clear(self):
+        """What the solids in it are as clear ones (`P.Clear`), or None: `lamp.made_of("glass").set(clear="glass")` says it of all of them.
+        Of drawings, how much of a lamp's light goes through them."""
+        from palladion.three_d.clear import clear_of_parts, holds_solids
+
+        return clear_of_parts(self) if holds_solids(self) else super().clear
+
+    @clear.setter
+    def clear(self, value) -> None:
+        from palladion.three_d.clear import holds_solids, set_clear_of_parts
+
+        if holds_solids(self) or isinstance(value, str) or value is None:
+            set_clear_of_parts(self, value)
+        else:
+            super(Group, type(self)).clear.fset(self, value)
+
 
 class VGroup(VectorFamily, Group):
     """Objects moved, sized, coloured and shown as one: `VGroup(a, b).arrange(P.DOWN)`, `group[0]`.

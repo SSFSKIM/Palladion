@@ -76,6 +76,7 @@ TEST(Marks, WhatCannotBeIsRefusedByName) {
       {"nothing that is a surface", [](Marked& s) { s.of().on->only = {s.rows}; }, "NOT_DRAWN_YET"},
       {"not part of the same copy", [](Marked& s) { s.marks(s.copies, {s.plain}); }, "NOT_DRAWN_YET"},
       {"sticks to the copies of", [](Marked& s) { s.of().on->only = {s.copies}; s.tween(s.copied, P::Translation, s.frames(3), constant({0, 0, 0}), constant({1, 0, 0})); }, "NOT_DRAWN_YET"},
+      {"which is a clear solid", [](Marked& s) { s.node(s.plain).kind.AsSurface()->clear = std::make_unique<S::ClearBodyT>(); }, "NOT_DRAWN_YET"},
       {"that each copy has its own of", [](Marked& s) {
          const auto m = s.marks(s.copies, {});
          s.base(m, P::BaseColor, expr({s.b.column(s.reads(s.rows, 1, 0)).id, s.b.column(s.reads(s.rows, 1, 1)).id, s.b.column(s.reads(s.rows, 1, 2)).id}));

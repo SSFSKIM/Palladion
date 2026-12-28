@@ -28,6 +28,7 @@ from palladion.layout.ink import _Over
 from palladion.mobject.values import fold, is_expr
 
 from . import shapes
+from .clear import closed_again
 
 ANY = [False]  # whether a round thing was made, so that a scene without one is not looked through
 _ENOUGH = 2.0  # times nearer than it was made for: then its outline is a fifth of a pixel of 4K from round, which nobody sees
@@ -61,6 +62,8 @@ def remeshed(make: Callable, ways: Callable | None = None) -> Callable:
             node.uvs = shape.uvs
         if node.tangents is not None:
             node.tangents = ways(shape)
+        if node.clear is not None:
+            closed_again(node)
     return again
 
 

@@ -486,6 +486,9 @@ class _Placing:
                 if up is not None:
                     _refuse(f"bent_by: {n.type_name} is cut open (cut_by), and what is cut can't be bent yet: leave it out of the bend with "
                             "stiff=, or bend it whole", self.acts[acts[0]].site)
+                if n.clear is not None and not n.clear.thin:
+                    _refuse(f"bent_by: {n.type_name} is a clear solid (clear=), which can't be bent yet: leave it out of the bend with stiff=, "
+                            "so that it goes along", self.acts[acts[0]].site)
                 if getattr(n, "bent", None) is not None:
                     _refuse(f"bent_by: {n.type_name} is a figure's, which its rig bends, and nothing bends that further yet: name the figure "
                             "as stiff=, so that it goes along", self.acts[acts[0]].site)
