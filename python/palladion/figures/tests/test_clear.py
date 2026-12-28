@@ -28,13 +28,55 @@ def _through(rows, girl, side, middle, size, thick=.0) -> float:
 def test_pieces_and_boxes():
     top, leg = skin.of_box((1, .5, .02)), skin.of_box((.03, .03, .4)) + (.9, .4, -.45)
     assert len(clear.pieces(np.concatenate([top, leg]))) == 2 and len(clear.pieces(top)) == 1
-    two = clear.boxes(np.concatenate([top, leg]), np.eye(3))
+    two = [box for box, _ in clear.boxes(clear.pieces(np.concatenate([top, leg])), np.eye(3))]
     assert np.allclose(two[0][2], (1, .5, .02), atol=1e-3) and np.allclose(two[1][0], (.9, .4, -.45), atol=1e-3)
     assert clear.depth(np.array([(0, 0, -.4)]), two[0])[0] < 0  # the space between the legs of a table is free
     c, s = np.cos(.5), np.sin(.5)
     turn = np.array([(c, -s, 0), (s, c, 0), (0, 0, 1)])
-    (middle, _, half), = clear.boxes(top @ turn.T + 1, turn)
+    ((middle, _, half), of), = clear.boxes([top @ turn.T + 1], turn)
+    assert len(of) == 1
     assert np.allclose(half, (1, .5, .02), atol=1e-3) and np.allclose(middle, 1, atol=1e-6)  # in its own ways, not the scene's
+
+
+def _bent(way, wide=.05):
+    """A pipe along a way, in one piece."""
+    way = np.asarray(way, float)
+    along = np.gradient(way, axis=0)
+    side = np.array((0, 1.0, 0))
+    up = np.cross(along, side)
+    up /= np.linalg.norm(up, axis=1)[:, None]
+    rings = np.stack([way + wide * (np.cos(a) * side + np.sin(a) * up) for a in np.linspace(0, 2 * np.pi, 9)], 1)
+    a, b, c, d = rings[:-1, :-1], rings[:-1, 1:], rings[1:, 1:], rings[1:, :-1]
+    return np.concatenate([np.stack([a, b, c], 2).reshape(-1, 3, 3), np.stack([a, c, d], 2).reshape(-1, 3, 3)])
+
+
+def test_what_is_bent_is_several_boxes():
+    turn = np.linspace(0, np.pi, 40)
+    arch = _bent(np.stack([np.cos(turn), 0 * turn, 2 * np.sin(turn)], 1))
+    (whole, of), = clear.boxes([arch], np.eye(3))
+    under, skin_ = np.array([(0, 0, .8), (.3, 0, .5), (0, 0, 1.4)]), arch.mean(1)
+    assert (clear.depth(under, whole)[0] > 0).all() and len(of) > 2  # it is free under it, and all of it is in them
+    assert max(clear.depth(under, box)[0].max() for box in of) < 0 and np.max([clear.depth(skin_, box)[0] for box in of], 0).min() > -1e-6
+    rail = _bent(np.stack([np.linspace(0, 3, 9), np.linspace(0, 1, 9), np.linspace(0, 2, 9)], 1))  # one that goes up a stair is a box that does
+    (whole, of), = clear.boxes([rail], np.eye(3))
+    assert np.sort(whole[2])[1] < .07 and len(of) == 1
+    for solid in (skin.of_box((1, 1, 1)), _bent([(0, 0, 0), (0, 0, 1)], .5)):  # what is full stays one, a post too
+        assert len(clear.boxes([solid], np.eye(3))[0][1]) == 1
+    whole, open_ = skin.of_box((1, 1, 1)), clear.slices(skin.of_box((1, 1, 1)))
+    below, above = clear.cut(whole, 0, .3)
+    assert np.isclose(below[..., 0].max(), .3) and np.isclose(above[..., 0].min(), .3) and len(open_) == 1
+    area = lambda t: np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1).sum() / 2  # noqa: E731
+    assert np.isclose(area(below) + area(above), area(whole))
+
+
+def test_of_copies_those_that_are_near_are_there():
+    P.Scene(fps=FPS)
+    posts = P.Copies(P.Box(.1, .1, 1.0), P.Rows(place=[(x, 0, .5) for x in range(200)], size=[1.0 + (x == 7) for x in range(200)])).shift((0, 2, 0))
+    tris = skin.of(posts)
+    assert len(clear.pieces(tris)) == 200 and np.allclose(np.ptp(tris.reshape(-1, 3), axis=0), (199.1, .2, 2)) and np.isclose(tris[..., 1].mean(), 2)
+    near = clear.Solid(tris, np.eye(3)).near(np.array([(100, 1.5, 1)]), .8, .3)
+    assert len(near) == 1 and np.allclose(near[0][0][0], (100, 2, .5)) and not clear.Solid(tris, np.eye(3)).near(np.array([(100.5, 1, 1)]), .5, .3)
+    assert skin.of(P.Copies(P.Sphere(), P.Rows(late=[0.0, 1.0], place=lambda r: (P.expr.time() + r.late, 0, 0)))) is None  # flakes that fall, no ball of a metre where nothing is
 
 
 def test_an_elbow_goes_round_only_as_far_as_it_has_to():

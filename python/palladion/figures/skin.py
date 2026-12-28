@@ -381,23 +381,55 @@ def nearest(tris, place) -> np.ndarray:
     return at[far.argmin(0), np.arange(len(tris))] + place
 
 
+#: The most triangles that the copies of one thing (`P.Copies`) are looked at in: a wood, a lawn, is nobody's to go round.
+COPIES = 400_000
+
+
+def _in_copies(node, top) -> list:
+    """What a node is a copied thing of, the innermost first: `[(the node of the copies, which of their children it is in)]`, up to `top`."""
+    from palladion.core.tables import Copies
+
+    out = []
+    while node is not top and node.parent is not None:
+        if isinstance(node.parent, Copies):
+            out.append((node.parent, node))
+        node = node.parent
+    return out
+
+
 def of_one(h, seen=None, threads=False) -> np.ndarray | None:
     """The triangles in the scene of one member of a thing, as this line of the script has it, and not of those in it."""
     from palladion.core.nodes import Surface
+    from palladion.core.tables import Copies
     from palladion.mobject.membership import scene_affine
     from palladion.rig.reads import now
 
-    from .made import _nodes, _placed, _threads
+    from palladion.three_d.copies import stand
+
+    from .made import _nodes, _placed, _threads, _world
 
     seen, got = set() if seen is None else seen, []
+    if h.node is not None and _in_copies(h.node, None):
+        return None  # it is drawn where its copies are, which are of what copies it
     try:
         for n in _nodes(h.node) if h.node is not None else ():
             if isinstance(n, Surface) and id(n) not in seen:
                 seen.add(id(n))
-                P, _, tris, _ = _placed(n, h.node)
-                got.append(P[tris])
+                copied = _in_copies(n, h.node)
+                P, _, tris, _ = _placed(n, copied[0][1] if copied else h.node)
+                many = P[tris]
+                for k, (node, child) in enumerate(copied):
+                    M, at = stand(node, node.children.index(child) if len(node.children) > 1 else None)
+                    if len(M) * len(many) > COPIES:
+                        many = many[:0]
+                        break
+                    many = (np.einsum("nij,tkj->ntki", M, many) + at[:, None, None]).reshape(-1, 3, 3)
+                    A = _world(node, copied[k + 1][1] if k + 1 < len(copied) else h.node)
+                    many = many @ A[:3, :3].T + A[:3, 3]
+                if len(many):
+                    got.append(many)
         above = scene_affine(h) if got or threads else None
-        if threads:
+        if threads and not isinstance(h.node, Copies):
             got += [P[tris] for P, _, tris, _ in _threads(h, above is None)]
         if not got:
             return None

@@ -1158,8 +1158,11 @@ class Figure(Hands, Posable, SpaceHandle):
             if id(m) in own or not large(high - low) or (np.maximum(np.maximum(low - near, near - high), 0.0) ** 2).sum(-1).min() > reach ** 2:
                 continue
             turn = _own_ways(m)
-            those = [box for box in once((id(m), "boxes"), lambda tris=tris, turn=turn: clear.boxes(tris, turn))
-                     if large(2 * box[2]) and not (len(body) and (clear.depth(body, box)[0] > 0).any())]
+            in_it = lambda box: len(body) and (clear.depth(body, box)[0] > 0).any()  # noqa: E731
+            those = []
+            for box, of in once((id(m), "pieces"), lambda tris=tris, turn=turn: clear.Solid(tris, turn)).near(near, reach, 3 * hand):
+                if large(2 * box[2]):  # of what it stands in the bend of, a desk round a corner, a gate, there is what is no larger than itself: not of a hill, a room
+                    those += [b for b in of if not in_it(b) and np.sort(2 * b[2])[1] < .6 * reach] if in_it(box) else of
             if those:
                 out.append((m, those))
         return out

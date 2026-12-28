@@ -5,10 +5,11 @@ played (`arms`): **a hand** that would go through something passes over its near
 is told to be in a wall, a shelf too close over a table, is said (`InTheWayWarning`).
 
 **What stands there** (`about`) is every solid of the scene that is larger than a hand and no more than an arm away, each taken for boxes: one round each of its pieces that hang together, in the solid's own ways, so the
-space between a table's legs is free. The figure itself is in none of them: a room, a hill, a car it sits in are not taken for boxes."""
+space between a table's legs is free, and several where one would be mostly air, so that one passes under an arch and beside a bent bough (`slices`). The figure itself is in none of them: a room, a hill, a car it sits in are not taken for boxes."""
 
 from __future__ import annotations
 
+import itertools
 
 import numpy
 
@@ -25,8 +26,11 @@ CLEAR = .35
 ROUND = 2.2, 45
 #: What it costs: a radian squared; an elbow over its shoulder, and one before the chest, each in arms' lengths; and how much more what is left in the way costs, in hands.
 COSTS = .12, 1.6, .9, 8.0
-#: How many pieces of one solid are taken for a box each; of one in more, the largest.
+#: How many pieces of one solid are taken for boxes; of one with more of them near, the largest.
 PIECES = 24
+#: In how many slices a piece is cut of which one box would be mostly air, an arch, a bent bough; how much of that box they may be at the most; and how much of the box in the solid's own ways one in a piece's own is.
+SLICES, AIR, SLANTS = 4, .8, .6
+CORNERS = numpy.array(list(itertools.product((-1, 1), repeat=3)))
 
 
 class InTheWayWarning(UserWarning):
@@ -50,19 +54,83 @@ def pieces(tris) -> list:
     names, count = numpy.unique(of, return_counts=True)
     if len(names) == 1:
         return [tris]
-    out = [tris[of == n] for n in names[numpy.argsort(-count)][:4 * PIECES]]
-    return sorted(out, key=lambda t: -float(numpy.prod(numpy.ptp(t.reshape(-1, 3), axis=0) + 1e-3)))[:PIECES]
+    out = numpy.split(tris[numpy.argsort(of, kind="stable")], numpy.cumsum(count)[:-1])
+    return sorted(out, key=lambda t: -float(numpy.prod(numpy.ptp(t.reshape(-1, 3), axis=0) + 1e-3)))
 
 
-def boxes(tris, turn) -> list:
-    """The boxes round the pieces of a solid, in its own ways, the columns of `turn`: `(the middle, the ways, half the size)` each. What is within another of them says nothing."""
+def cut(tris, k: int, at: float) -> tuple:
+    """The triangles of either side of a plane across an axis: what is below it and what is above it, those that it goes through cut by it."""
+    d = tris[:, :, k] - at
+    low, high = (d <= 0).all(1), (d >= 0).all(1)
+    over = ~(low | high)
+    t, d = tris[over], d[over]
+    alone = numpy.where((d > 0).sum(1) == 1, d.argmax(1), d.argmin(1))  # one corner of each is by itself on its side
+    rows = numpy.arange(len(t))
+    (a, b, c), (da, db, dc) = ([v[rows, (alone + i) % 3] for i in range(3)] for v in (t, d))
+    ab, ac = (a + (da / (da - e))[:, None] * (q - a) for q, e in ((b, db), (c, dc)))
+    tip, rest = numpy.stack([a, ab, ac], 1), numpy.concatenate([numpy.stack([ab, b, c], 1), numpy.stack([ab, c, ac], 1)])
+    up = da > 0
+    both = numpy.concatenate([up, up])
+    return numpy.concatenate([tris[low], tip[~up], rest[both]]), numpy.concatenate([tris[high & ~low], tip[up], rest[~both]])
+
+
+def slices(tris, deep: int = 2) -> list:
+    """What a piece is of, `[(the least corner, the greatest)]` in the ways it is given in: one box, or, where that is mostly air, those of its slices along the way that leaves the least of it. Twice at the most: the
+    skin of something solid, cut along all three, would be hollow."""
+    p = tris.reshape(-1, 3)
+    low, high = p.min(0), p.max(0)
+    least = .02 * float((high - low).max()) + 1e-9  # what is flat has a size too
+    holds = lambda t: float(numpy.prod(numpy.ptp(t.reshape(-1, 3), axis=0) + least))  # noqa: E731
+    best, whole = None, holds(tris)
+    for k in range(3 if deep else 0):
+        if high[k] - low[k] < 8 * least:
+            continue
+        parts, rest = [], tris
+        for at in numpy.linspace(low[k], high[k], SLICES + 1)[1:-1]:
+            part, rest = cut(rest, k, float(at))
+            parts.append(part)
+        parts = [part for part in (*parts, rest) if len(part)]
+        size = sum(map(holds, parts))
+        if size < AIR * whole and (best is None or size < best[0]):
+            best = size, parts
+    return [(low, high)] if best is None else [box for part in best[1] for box in slices(part, deep - 1)]
+
+
+def boxes(those, turn) -> list:
+    """What pieces of a solid are taken for, the larger first: `(the box round all of a piece, those it is of)` each, a box `(the middle, the ways, half the size)`. They lie in the solid's own ways, the columns of `turn`, and
+    one that lies slanting in those, a rail of a stair, a bough, in ways of its own. What is within another of them says nothing."""
     out = []
-    for piece in pieces(numpy.asarray(tris, float)):
-        p = piece.reshape(-1, 3) @ turn
-        low, high = p.min(0), p.max(0)
-        if not any((low >= a - 1e-6).all() and (high <= b + 1e-6).all() for a, b in out):
-            out.append((low, high))
-    return [(turn @ ((a + b) / 2), turn, (b - a) / 2) for a, b in out]
+    for piece in those:
+        p, area = piece.reshape(-1, 3), .5 * numpy.linalg.norm(numpy.cross(piece[:, 1] - piece[:, 0], piece[:, 2] - piece[:, 0]), axis=1) + 1e-12
+        t = piece - area @ piece.mean(1) / area.sum()
+        m, q = t.mean(1), t.reshape(-1, 3)
+        own = numpy.linalg.eigh(numpy.einsum("n,nij,nik->jk", area, t, t) + 9 * numpy.einsum("n,nj,nk->jk", area, m, m))[1]  # how its skin lies, however finely it is made
+        size = lambda ways, q=q: float(numpy.prod((s := numpy.ptp(q @ ways, axis=0)) + .02 * s.max()))  # noqa: E731
+        ways = own if size(own) < SLANTS * size(turn) else turn
+        as_box = lambda low, high, ways=ways: (ways @ ((low + high) / 2), ways, (high - low) / 2)  # noqa: E731
+        q = p @ ways
+        whole = as_box(q.min(0), q.max(0))
+        corners = whole[0] + (CORNERS * whole[2]) @ ways.T
+        if not any(len(of) == 1 and (depth(corners, box)[0] >= -1e-6).all() for box, of in out):
+            out.append((whole, [as_box(*b) for b in slices(q.reshape(-1, 3, 3))]))
+    return out
+
+
+class Solid:
+    """A solid of the scene by its pieces, of which those that are near somewhere are taken for boxes (`boxes`)."""
+
+    def __init__(self, tris, turn):
+        self.pieces, self.turn = pieces(numpy.asarray(tris, float)), turn
+        self.low, self.high = (numpy.array([f(t.reshape(-1, 3), axis=0) for t in self.pieces]) for f in (numpy.min, numpy.max))
+        self._boxes = {}
+
+    def near(self, places, reach: float, least: float) -> list:
+        """What its pieces within `reach` of some places are taken for, but for those that are in no way larger than `least`."""
+        gap = numpy.maximum(numpy.maximum(self.low[:, None] - places, places - self.high[:, None]), 0.0)
+        those = tuple(numpy.flatnonzero(((gap ** 2).sum(-1).min(1) <= reach ** 2) & (numpy.linalg.norm(self.high - self.low, axis=1) > least))[:PIECES])
+        if those not in self._boxes:
+            self._boxes[those] = boxes([self.pieces[k] for k in those], self.turn)
+        return self._boxes[those]
 
 
 def depth(points, box, thick=0.0):
@@ -124,4 +192,4 @@ def way_out(points, box, clear: float, beside):
     return None if most[k] == numpy.inf else turn[:, k % 3] * (most[k] if k < 3 else -most[k])
 
 
-__all__ = ["CLEAR", "GIVES", "InTheWayWarning", "RATE", "arm_in", "boxes", "depth", "goes_round", "stretches", "way_out"]
+__all__ = ["CLEAR", "GIVES", "InTheWayWarning", "RATE", "Solid", "arm_in", "boxes", "depth", "goes_round", "slices", "stretches", "way_out"]
