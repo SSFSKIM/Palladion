@@ -1983,8 +1983,10 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
         const VkImageMemoryRequirementsInfo2 which{VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2, nullptr, t.image};
         vkGetImageMemoryRequirements2(dev, &which, &req2);
         const VkMemoryRequirements& req = req2.memoryRequirements;
-        shares = shares && !alone.requiresDedicatedAllocation && !alone.prefersDedicatedAllocation;
-        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        const bool wantsOwn = alone.requiresDedicatedAllocation || alone.prefersDedicatedAllocation;
+        shares = shares && !wantsOwn;
+        const VkMemoryDedicatedAllocateInfo forIt{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr, t.image, VK_NULL_HANDLE};
+        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, wantsOwn ? &forIt : nullptr};
         mai.allocationSize = req.size;
         mai.memoryTypeIndex = memoryType(req.memoryTypeBits, {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0});
         if (!shares || !takeShare(req, mai.memoryTypeIndex, t)) {
