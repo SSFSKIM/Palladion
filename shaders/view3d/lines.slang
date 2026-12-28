@@ -573,6 +573,8 @@ float middle(LinesHead* h, uint i, uint next) { return 0.5 * (linePoints(h)[i].p
 // ---- of two lines at one depth the later in the scene lies over the earlier
 // A piece that lies on an earlier line, or crosses it where both are as far away, counts as no farther than the piece of that
 // one: with the same key the later comes after it. Each time linesOver looks, it sees one more line that lies on another.
+// Lines of one node that has one colour look the same whichever lies over the other, so they are one line here: a grid's, each of which crosses many of the others,
+// would else hand one another ever nearer ones on, past the axis that lies on them.
 float* counted(uint which) { return (float*)(gSort.lying + gSort.head->lies * gSort.head->steps) + which * gSort.head->lies * gSort.head->steps; }
 
 [shader("compute")]
@@ -594,7 +596,10 @@ void linesLying(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             if (a.z < from) a = lerp(b, a, (b.z - from) / (b.z - a.z));
             if (b.z < from) b = lerp(a, b, (a.z - from) / (a.z - b.z));
             const float2 A = pixelOf(h, a), B = pixelOf(h, b);
-            o = {{A.x, A.y}, {B.x, B.y}, a.z, b.z, 0.5 * max(max(p.width, q.width), 1.0), p.first};
+            const uint draw = lineSlid(h)[i].draw & ~LINE_ROUND;
+            LineDraw* d = lineDraws(h) + draw;
+            const bool alike = d->at[LINE_COLOR] == LINE_NONE && d->at[LINE_LIGHT] == LINE_NONE;
+            o = {{A.x, A.y}, {B.x, B.y}, a.z, b.z, 0.5 * max(max(p.width, q.width), 1.0), alike ? 1u << 31 | draw : p.first};
         }
     }
     gSort.lying[k] = o, counted(0u)[k] = z;

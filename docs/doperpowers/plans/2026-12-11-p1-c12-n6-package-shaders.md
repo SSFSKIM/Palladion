@@ -489,6 +489,22 @@ The controls’ whole frames were within 0.1 ms in every pair. Their 12-frame RG
   | every other pixel | 4.3 | 1.8 | 3.4 | .17 % |
   | every pixel | 3.8 | 1.4 | 3.1 | .10 % |
 
+- **What each level costs** (palladion-l4-spot2, alone, 1920x1080, ms of a whole frame above asking once; every scene is full of its material):
+
+  | | asked once, the frame | no second look, 8 places | no second look, 16 | every other pixel, 16 | every pixel, 16 |
+  |---|---|---|---|---|---|
+  | marble without an edge | 1.7 | 0 | 0 | .1 | .1 |
+  | clouds of noise, `Kit` | 2.2 | .2 | .2 | .3 | .3 |
+  | hammered metal | 2.5 | .2 | .3 | .3 | .2 |
+  | a lit board | 1.6 | .7 | .8 | 1.3 | 1.2 |
+  | a painted board | 2.7 | .2 | .3 | .5 | .5 |
+  | fine lines | 2.8 | .3 | .4 | .7 | .7 |
+  | brush marks: ball | 4.3 | 1.2 | 1.7 | 4.8 | 5.1 |
+  | brush marks: church | 4.2 | .7 | .9 | 2.5 | 2.6 |
+  | brush marks: street | 5.4 | 2.2 | 2.8 | 6.5 | 6.8 |
+
+- **Marks go without in a film.** Against pictures of 16 times the pixels (24 frames), the second look changes the marks' error from 1.83 to 1.72, 2.89 to 2.79 and 1.80 to 1.79 codes rms, and 8 places for 16 nothing. So a film asks a type that says where its light is asked (`ILitAtPlace`) as a preview does, and every other type at the second place. The mean over these nine scenes is .8 ms a frame, the most 2.2.
+
 - **What stays, marks lit at a place of their own** (`ILitAtPlace`): all places of a pixel are told the light of the mark in its middle. So the edge between two marks is smooth in what hangs on the mark itself, its colour or its shape, and has steps where the light alone tells them apart, along the border of a shadow. The way: each point keeps a hash of the place it stated (merge_places.slang has it), a place aside states its own, and takes the light of the neighbouring pixel whose hash is the same. That puts `place` into the kernel of the second asking, so it is first to be a kernel of its own, or every surface pays its registers.
 - **What may be asked again is a matter of price and of the picture's size,** never of how many points earlier frames listed (`layout`): the most a frame of that size can take must fit in 128 dispatches of the length that a dispatch may have.
 - **What stays:** `noise` at a grazing angle. Its octaves fade by one width, that of the pixel's longer side on the surface, so far away it is smoother across the view than it need be. A width for each axis is the way out; it is a change of the published function.

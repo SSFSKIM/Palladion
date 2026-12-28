@@ -128,6 +128,7 @@
 #     together (Bake.with), a figure's garment as cloth (Rig.rest); and rows of a table that a rig, or what leads one node, goes by
 #     (no new fields).
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
-#     And rows by a shader: DataRow, Points and Eye, Shader.points and frame, Column.output, BakedShader.run and outputs.
-version = 86
-fingerprint = "116291eb4faca8499654d268f9299c245c2c01b4f114e226f62d54633b29a0d6"
+#     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
+# 87: Rows by a shader: DataRow, Points and Eye, Shader.points and frame, Column.output, BakedShader.run and outputs.
+version = 87
+fingerprint = "30f4d478a87b7eb594b4c54ef57fd3f20c99dff28bce32af3f0e4a74973a54ee"

@@ -16,13 +16,14 @@ the clip (`test_timeline_engine`).
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 
+FLICKS = 705_600_000
 Op = fb.ExprOp
 NONE = 0xFFFFFFFF
 
@@ -222,3 +223,129 @@ _OPS = {
     Op.Not: lambda a, b: float(a == 0), Op.And: lambda a, b: float(a != 0 and b != 0),
     Op.Or: lambda a, b: float(a != 0 or b != 0),
 }
+
+
+# -- laid out without the engine ----------------------------------------------------------
+class Unsolved(Exception):
+    """The wire's timing holds what `solve` does not lay out (a constraint on an interval of
+    the tree that its layout does not already meet)."""
+
+
+def solve(model: Model, fps: int) -> dict[int, tuple[int, int]]:
+    """Each interval's (start, end) in whole frames: the root from 0, a Sequential group's
+    children back to back, a Parallel group's together, a group ending at its named child's
+    end (a Sequential's last; a Parallel's child with the latest preferred end, the first
+    such); a leaf's length the frame multiple in [min, max] nearest its preferred (the
+    shorter on a tie); an interval outside the tree placed by its constraints at the
+    earliest they allow. A constraint the tree's layout does not already meet is `Unsolved`."""
+    t = model.comp.Timing()
+    frame = FLICKS / fps
+    ivs = [t.Intervals(i) for i in range(t.IntervalsLength())]
+
+    def length(i: int) -> int:
+        iv = ivs[i]
+        if iv.Group() == fb.IntervalGroup.Leaf:
+            lo, hi = math.ceil(iv.Min() / frame - 1e-9), math.floor(iv.Max() / frame + 1e-9)
+            pref = iv.Preferred() / frame
+            k = math.floor(pref + 1e-9)
+            cands = [c for c in (k, k + 1) if lo <= c <= hi] or [min(max(round(pref), lo), hi)]
+            return min(cands, key=lambda c: (abs(c - pref), c))
+        kids = [iv.Children(j) for j in range(iv.ChildrenLength())]
+        if iv.Group() == fb.IntervalGroup.Sequential:
+            return sum(length(c) for c in kids)
+        return length(named(i)) if kids else 0
+
+    def preferred_end(i: int) -> float:
+        iv = ivs[i]
+        kids = [iv.Children(j) for j in range(iv.ChildrenLength())]
+        if iv.Group() == fb.IntervalGroup.Leaf or not kids:
+            return iv.Preferred()
+        if iv.Group() == fb.IntervalGroup.Sequential:
+            return sum(preferred_end(c) for c in kids)
+        return max(preferred_end(c) for c in kids)
+
+    def named(i: int) -> int:
+        kids = [ivs[i].Children(j) for j in range(ivs[i].ChildrenLength())]
+        best = max(preferred_end(c) for c in kids)
+        return next(c for c in kids if preferred_end(c) == best)
+
+    spans: dict[int, tuple[int, int]] = {}
+
+    def lay(i: int, start: int) -> None:
+        n = length(i)
+        spans[i] = (start, start + n)
+        iv = ivs[i]
+        at = start
+        for j in range(iv.ChildrenLength()):
+            c = iv.Children(j)
+            lay(c, at)
+            if iv.Group() == fb.IntervalGroup.Sequential:
+                at = spans[c][1]
+
+    lay(t.Root(), 0)
+    cons = [t.Constraints(i) for i in range(t.ConstraintsLength())]
+    pending = list(cons)
+    while pending:
+        rest = []
+        for c in pending:
+            a, b = c.A(), c.B()
+            if {a.Kind(), b.Kind()} - {fb.TimeAnchorKind.IntervalStart, fb.TimeAnchorKind.IntervalEnd}:
+                raise Unsolved("a constraint on a cue or the scene's start")
+            if a.Index() not in spans:
+                rest.append(c)
+                continue
+            ta = spans[a.Index()][0 if a.Kind() == fb.TimeAnchorKind.IntervalStart else 1]
+            lo, hi = c.Lo() / frame, c.Hi() / frame
+            if b.Index() in spans:
+                tb = spans[b.Index()][0 if b.Kind() == fb.TimeAnchorKind.IntervalStart else 1]
+                if not (lo - 1e-6 <= tb - ta <= hi + 1e-6):
+                    raise Unsolved(f"constraint {c.Label()!r} not met by the tree's layout")
+                continue
+            n = length(b.Index())
+            tb = ta + math.ceil(lo - 1e-9)
+            spans[b.Index()] = (tb, tb + n) if b.Kind() == fb.TimeAnchorKind.IntervalStart else (tb - n, tb)
+        if len(rest) == len(pending):
+            raise Unsolved("constraints between intervals outside the tree only")
+        pending = rest
+    return spans
+
+
+@dataclass
+class Read:
+    """A wire laid out (`solve`) and read at frames."""
+
+    model: Model
+    spans: dict
+    _memo: dict = field(default_factory=dict)
+
+    def prop(self, node: int, prop: int, frame: int, left: bool = False) -> tuple:
+        key = (node, prop, frame, left)
+        if key not in self._memo:
+            from palladion.core.nodes import UNSET
+
+            self._memo[key] = self.model.value(node, prop, frame, self.spans, unset=UNSET.get(prop),
+                                               reads=self._reads, left=left)
+        return self._memo[key]
+
+    def _reads(self, frame, node, channel, prop, comp, captured, left=False):
+        if channel != fb.ReadChannel.Property:
+            raise Unsolved("a read of a channel other than a property")
+        return self.prop(node, prop, frame, left=left)[comp]
+
+    def drawn(self, frame: int) -> list:
+        """The keys of the root's children drawn at `frame`, in paint order."""
+        m = self.model
+        top = [i for i in range(m.comp.NodesLength()) if m.parents[i] == 0]
+        on = [i for i in top if self.prop(i, fb.PropertyId.Visible, frame)[0] > 0.5]
+        # the engine's order: z_index, then paint_rank, stably over the root's order
+        on.sort(key=lambda i: (self.prop(i, fb.PropertyId.ZIndex, frame)[0], self.prop(i, fb.PropertyId.PaintRank, frame)[0]))
+        return [m.keys[i] for i in on]
+
+    def end(self) -> int:
+        return self.spans[self.model.comp.Timing().Root()][1]
+
+    def starts(self) -> list:
+        """The start frame of each child of the root interval, in order."""
+        t = self.model.comp.Timing()
+        r = t.Intervals(t.Root())
+        return [self.spans[r.Children(j)][0] for j in range(r.ChildrenLength())]

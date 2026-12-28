@@ -66,6 +66,8 @@ inline constexpr std::uint32_t kLetsThrough = 1u << 24;
 /// And there, of anything that solids wear: its code draws by where a point lies (shaderc's draws_by_place), so that a line of it may be
 /// thinner than a pixel. A view's points are asked at a second place of their pixels for that alone (render::materials::Often).
 inline constexpr std::uint32_t kDrawsByPlace = 1u << 28;
+/// And there, of a painted surface: it says where its light is asked (ILitAtPlace), as marks of a brush do.
+inline constexpr std::uint32_t kStatesPlace = 1u << 23;
 /// And there, of a Matter: its code looks at `at.depth`, so that whoever asks works it out; and it can say a way, so that light may get
 /// into it. Without the second it is opaque everywhere, unless the body states a way.
 inline constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27;
