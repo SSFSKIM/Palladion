@@ -131,6 +131,20 @@ def test_a_hand_pulls_it_over_the_rail_and_off(joint):
     assert joints(a[46])[:, 1].min() < -4 and joints(a[-1])[:, 1].max() < -4  # it hangs from there, and then falls
 
 
+@pytest.mark.parametrize("side", (1, -1))
+def test_a_hand_draws_it_along_the_rail_and_off_its_end(side):
+    at = lambda t: (side * 2.4 * ease(t, .4, 1.2), -.7 + .9 * ease(t, .4, .4))  # noqa: E731
+    a = film(rope(), **lying(hands=[(8, at, lambda t: .3 < t)]))
+    q, on = (np.array([of(s, what) for s in a]) for what in (Q, S.ON))
+    k = int(np.argmax(on < 0))
+    assert 20 < k < 45 and (np.diff(q[:k]) * side > -1e-9).all() and abs(q[k - 2] - .5) > .3
+
+
+def test_a_pose_that_says_again_what_it_said_throws_nothing():
+    a = film(rope(), **lying(ridge=lambda t: (RAIL, 1.0 - 1e-9 * (int(t * 24) % 2), .15, .05), hands=[(8, lambda t: (0.0, -.7 - 2.2 * ease(t, .4, .8)), lambda t: .3 < t < 2)]))
+    assert of(a[28], S.ON) < 0 and all(of(s, S.ON) < 0 for s in a[28:])
+
+
 def test_a_hand_that_comes_no_farther_leaves_it_where_it_lies():
     a = film(rope(), **lying(hands=[(8, lambda t: (.3 * ease(t, .4, .4), -.5), lambda t: .3 < t)]))
     assert of(a[-1], S.ON) == 1 and np.allclose(joints(a[-1])[8, :2], (.3, -.5))
@@ -388,6 +402,19 @@ def test_a_hand_that_holds_an_end_has_it(tmp_path, pld_ir):  # noqa: F811
     held = slice(10, 38)
     assert np.abs(a[held, 0] - a[held, 1]).max() < 1e-6
     assert a[36, 2, 0] > 1 and a[-1, 0, 1] < -3  # it came off after the hand, and fell
+
+
+@pytest.mark.parametrize("joint", ("s4", "s6"))
+def test_the_strip_goes_through_the_hand_that_holds_it(joint, tmp_path, pld_ir):  # noqa: F811
+    w, s = lady(), P.Scene(fps=FPS)
+    s.add(w)
+    names = watched(s, w[joint], w["left hand"], w["s6"])
+    s.play(P.Act(w, {.5: {"scarf": {"over": "nose"}}}),
+           P.Act(w, {1.2: {"left hand": {"at": joint, "holds": joint}}, 1.6: {"left hand": {"at": (1.3, 1.6)}}, 2.0: {"left hand": {"at": (1.3, 1.4)}}, 2.2: {"left hand": {"holds": None}}}))
+    s.wait(1.5)
+    a = np.array([[place(f, k) for k in names] for f in values(s, tmp_path, pld_ir)])
+    assert np.abs(a[30:50, 0] - a[30:50, 1]).max() < 1e-6
+    assert a[-1, 2, 1] < 1.1  # off her nose, it hangs from her neck again
 
 
 def test_what_poses_say_of_it():
