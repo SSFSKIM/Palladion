@@ -131,6 +131,39 @@ bool of_the_row(const Graph& graph, std::span<const std::uint32_t> outputs) {
   return found;
 }
 
+std::vector<std::uint32_t> form_values(const Graph& graph, const S::Surface& surface) {
+  if (!surface.bend() || !surface.bend()->outputs()) return {};
+  const std::span<const std::uint32_t> outputs(surface.bend()->outputs()->data(), surface.bend()->outputs()->size());
+  if (!of_the_row(graph, outputs)) return {};
+  std::vector<std::uint32_t> out, stack(outputs.rbegin(), outputs.rend());
+  std::set<std::uint32_t> seen;
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    if (!seen.insert(x).second) continue;
+    if (graph.nodes[x].op == ExprOp::Column) {
+      out.push_back(x);
+      continue;
+    }
+    const auto of = graph.nodes[x].operands();
+    for (std::size_t k = of.size(); k-- > 0;) stack.push_back(of[k]);
+  }
+  return out;
+}
+
+std::vector<std::uint32_t> form_values_below(const S::Composition& comp, const Graph& graph, std::uint32_t copies) {
+  std::vector<std::uint32_t> out;
+  std::vector<char> below(size_of(comp.nodes()));
+  for (std::uint32_t i = copies + 1; i < below.size(); ++i) {
+    const S::Node& n = *comp.nodes()->Get(i);
+    below[i] = n.parent() == std::int32_t(copies) || (n.parent() >= 0 && below[std::size_t(n.parent())]);
+    if (const S::Surface* f = below[i] ? n.kind_as_Surface() : nullptr)
+      for (const std::uint32_t x : form_values(graph, *f))
+        if (std::ranges::find(out, x) == out.end()) out.push_back(x);
+  }
+  return out;
+}
+
 std::vector<std::uint32_t> values_of_the_row(const S::Composition& comp, const Graph& graph, std::uint32_t shader) {
   std::vector<std::uint32_t> out;
   for (const std::uint32_t v : values_of(comp, shader))
@@ -186,9 +219,6 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
         refuse(ir::code("NOT_DRAWN_YET"), i, "is a surface given by a formula below " + check.named(std::uint32_t(over[i])) +
                                                  ", and only meshes can be copied yet: solids, models, curves through points");
     }
-    if (const S::Surface* f = n.kind_as_Surface(); over[i] >= 0 && f && f->source_as_SampledMesh())
-      refuse(ir::code("NOT_DRAWN_YET"), i, "is a mesh whose points are given over time below " + check.named(std::uint32_t(over[i])) +
-                                               ", and only meshes that keep their shape can be copied yet");
     if (const S::Density* a = n.kind_as_Density(); a && a->cloud()) {
       const S::CloudOf& c = *a->cloud();
       const auto wrong = [&](const std::string& what) { refuse(ir::code("DENSITY_INVALID"), i, "is a Cloud that " + what); };
@@ -307,6 +337,22 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
                                                   std::to_string(property_info(p.id())->components));
       own.push_back({i, p.id()});
     }
+  }
+  // A form of each copy's own (form_values).
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const S::Surface* f = over[i] < 0 ? nullptr : nodes->Get(i)->kind_as_Surface();
+    if (!f) continue;
+    const std::vector<std::uint32_t> values = form_values(graph, *f);
+    if (values.empty()) continue;
+    of_table(i, "bend", {f->bend()->outputs()->data(), f->bend()->outputs()->size()}, std::uint32_t(over[i]));
+    bool by_place = false;
+    each_reached(graph, values, [&](const ExprNode& n) { by_place = by_place || n.op == ExprOp::Param || n.op == ExprOp::LoopIndex || n.op == ExprOp::LoopState; });
+    if (by_place)
+      refuse(ir::code("NOT_DRAWN_YET"), i, "has a bend that asks a table for a row that it works out from the place of a point, which nothing draws yet; one that it works out from the copy's own row can be asked for");
+    if (values.size() > kMostFormValues)
+      refuse(ir::code("NOT_DRAWN_YET"), i, "has a bend that reads " + std::to_string(values.size()) + " numbers of each copy's row, and " + std::to_string(kMostFormValues) + " are the most yet");
+    if (f->body() || f->body_with() != kNone)
+      refuse(ir::code("NOT_DRAWN_YET"), i, "holds a body of matter and has a bend of each copy's own; only skins can have one yet");
   }
   // The node has no value of what each copy has its own of, and nothing asks it for one.
   for (std::uint32_t r = 0; r < size_of(comp->reads()); ++r) {

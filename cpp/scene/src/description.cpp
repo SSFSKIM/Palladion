@@ -304,7 +304,11 @@ std::uint32_t map_of(const FrameDescription& d, const Hash& image, bool numbers)
 
 bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.dark() || !s.sent.places.empty() || s.picture; }
 
+std::uint32_t forms_of(const Shape& s) { return s.forms ? s.forms->count : 1; }
+std::uint32_t shape_steps(const Shape& s) { return std::max({std::uint32_t(s.at.size()), bent(s) ? leaf_steps(s.bend) : 1u, told_steps(s)}); }
+std::uint32_t told_steps(const Shape& s) { return s.told ? s.told->steps : 1; }
 bool shape_changes(const Draw3& d) {
+  if (d.kind == Draw3::Kind::Shape && told_steps(*d.shape) > 1) return true;
   if (d.kind == Draw3::Kind::Shape && std::ranges::any_of(d.shape->at, [&](const auto& a) { return !(a == d.shape->at.front()); })) return true;
   if (d.kind == Draw3::Kind::Mesh || (d.kind == Draw3::Kind::Shape && !bent(*d.shape))) return false;
   const Kernel& k = d.kind == Draw3::Kind::Shape ? d.shape->bend : d.kernel;
@@ -965,6 +969,8 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
           in.fail(at + ".shape.bend", "leaves of other steps than its samples'");
         if (x.shape && (x.shape->skinned() == x.shape->skin.is_zero() || (x.shape->skinned() && !x.shape->samples.empty()))) in.fail(at + ".shape", "a rig bends it without a skin, or a skin has samples");
         if (x.shape && !std::ranges::all_of(x.shape->bent, [&](const auto& b) { return b && b->size() == x.shape->bent[0]->size(); })) in.fail(at + ".shape", "is bent by nothing, or by other numbers at one step than at another");
+        if (x.shape && (bool(x.shape->forms) != bool(x.shape->told) || (x.shape->forms && (!x.copied || x.shape->uses.empty() || !bent(*x.shape) || x.shape->forms->values != x.shape->told->ask || (x.shape->told->steps > 1 && leaf_steps(x.shape->bend) > 1 && leaf_steps(x.shape->bend) != x.shape->told->steps)))))
+          in.fail(at + ".shape.forms", "a form for each copy of what is not copied or not bent, or its rows' numbers are others or of other steps");
         if (x.copied && (!x.copied->places || !x.copied->places->ask->placing || x.copied->below.empty()))
           in.fail(at + ".copied", "copies without places");
         if (x.copied && !x.copied->params.empty() && (!x.shader || !x.copied->looks || x.copied->params.back().word >= x.shader->values.size()))

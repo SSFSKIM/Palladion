@@ -388,10 +388,12 @@ std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
 
 std::vector<std::shared_ptr<const eval::RowAsk>> OpenedScene::row_asks() const {
   std::vector<std::shared_ptr<const eval::RowAsk>> out;
-  for (const auto& n : impl_->e->nodes)
+  for (const auto& n : impl_->e->nodes) {
+    if (n.copies && n.copies->forms) out.push_back(n.copies->forms->values);
     if (const eval::NodePrep::RowsPrep* rows = n.by_rows())
       for (const auto& ask : {rows->places, rows->looks})
         if (ask) out.push_back(ask);
+  }
   return out;
 }
 

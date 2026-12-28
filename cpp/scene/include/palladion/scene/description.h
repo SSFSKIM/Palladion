@@ -48,7 +48,7 @@
 #include "palladion/ir/schema.h"
 #include "palladion/scene/frame_block.h"
 
-namespace palladion::eval { struct RowWork; }
+namespace palladion::eval { struct RowWork; struct RowForms; }
 
 namespace palladion::scene {
 
@@ -534,6 +534,11 @@ struct Shape {
   /// Where its points go from there (package.fbs Surface.bend): a kernel of the place, whose leaves have steps of their own. No
   /// outputs: they stay.
   Kernel bend;
+  /// Of what is copied and bends by its copy's row: which form each row has, and at each step what is read of the rows for the forms of all
+  /// that is copied with it, the k-th Column of this bend's kernel being `uses[k]` of what `told` keeps. None: all copies have one form.
+  std::shared_ptr<const eval::RowForms> forms;
+  std::shared_ptr<const eval::RowWork> told;
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> uses;  // the value, and which of its numbers
   /// Of a mesh that a rig bends: its skin, a SkinData of the package or derived (eval/skin.h), and what the skin's stages take, as
   /// eval::NodeGeometry::bent has it. Then there are no samples, and `bent_rest` says how it stands with all that the rig is told at
   /// rest, in place of `rest`.
@@ -545,9 +550,13 @@ struct Shape {
   std::uint32_t points = 0, vertices = 0, triangles = 0;
 };
 
+/// How many forms it has, each its own `vertices`.
+std::uint32_t forms_of(const Shape& s);
+/// At how many steps what the rows say for them is told, 1 where nothing is.
+std::uint32_t told_steps(const Shape& s);
 inline bool bent(const Shape& s) { return !s.bend.outputs.empty(); }
 /// At how many of the frame's steps its points are told: 1 where they are the same at them all.
-inline std::uint32_t shape_steps(const Shape& s) { return std::max(std::uint32_t(s.at.size()), bent(s) ? leaf_steps(s.bend) : 1u); }
+std::uint32_t shape_steps(const Shape& s);
 
 struct Material {
   Vec4 base_color{};

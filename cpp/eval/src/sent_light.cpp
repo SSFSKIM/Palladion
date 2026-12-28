@@ -787,7 +787,7 @@ class Gatherer {
     std::vector<double> of{pose.along};
     of.insert(of.end(), pose.scale.begin(), pose.scale.end());
     if (pose.bent) of.insert(of.end(), pose.bent->begin(), pose.bent->end());
-    if (p.bend) {
+    if (p.bend && !p.forms) {  // copies that have a form each send light as they stand at rest
       const auto inputs = evaluator_.surface_inputs(i, now);
       of.insert(of.end(), inputs.begin(), inputs.end());
       pose.time = now.time, pose.reads = now.reads;
@@ -854,7 +854,7 @@ class Gatherer {
     }
     if (const auto* uv = m.uvs(); uv && !p.maps.empty() && uv->size() == 2 * vertices)
       for (std::uint32_t k = 0; k < vertices; ++k) shape.uvs[0].push_back({(*uv)[2 * k], (*uv)[2 * k + 1]});
-    if (p.bend)  // its colours are by where it is at rest
+    if (p.bend && !p.forms)  // its colours are by where it is at rest
       for (V3& at : shape.points) {
         const double rest[3] = {at[0], at[1], at[2]};
         std::array<double, 3> there{};

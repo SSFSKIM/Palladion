@@ -677,8 +677,14 @@ static std::vector<float> one_step(std::vector<float> params, std::size_t leaves
   return params;
 }
 
+static std::vector<std::pair<std::uint32_t, std::uint32_t>> uses_of(const eval::NodePrep& p) {
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
+  for (const auto& u : p.form_uses) out.emplace_back(u.value, u.component);
+  return out;
+}
+
 /// A mesh whose points are data over time, where it stands along its samples at each step.
-static std::shared_ptr<const Shape> shape_at(const eval::NodePrep& p, std::span<const double> along, std::vector<float> bend) {
+static std::shared_ptr<const Shape> shape_at(const eval::NodePrep& p, std::span<const double> along, std::vector<float> bend, std::optional<eval::RowWorking> told) {
   const eval::NodePrep::ShapePrep& of = *p.shape;
   Shape out;
   out.mesh = p.geometry.resource, out.step = f32(double(of.step) / double(eval::kFlicksPerSecond)), out.carried = of.carried, out.uv_area = of.uv_area;
@@ -705,7 +711,13 @@ static std::shared_ptr<const Shape> shape_at(const eval::NodePrep& p, std::span<
   if (const eval::KernelInfo& k = p.bend_kernel; p.bend)
     out.bend.kernel = k.hash, out.bend.outputs.assign(k.outputs.begin(), k.outputs.end()), out.bend.leaf_count = std::uint32_t(k.leaves.size()),
     out.bend.params = one_step(std::move(bend), k.leaves.size(), along.size());
+  if (told) out.forms = p.forms, out.uses = uses_of(p), out.told = std::make_shared<const eval::RowWork>(told->done());
   return std::make_shared<const Shape>(std::move(out));
+}
+
+std::optional<eval::RowWorking> Writer::told_by(std::uint32_t i) const {
+  if (!prep(i).forms) return std::nullopt;
+  return eval::RowWorking(e_.rows, prep(i).forms->values);
 }
 
 /// One that a rig bends, by what its skin takes at each step.
@@ -753,6 +765,7 @@ void Writer::sections_at(const Scene& sc, std::size_t moment) {
     const auto& g = node(sc, s.node).geometry;
     g.bent ? s.bent.push_back(g.bent) : s.along.push_back(g.along);
     if (prep(s.node).bend) kernel_slice(sc, s.node, s.bend, none);
+    if (s.told) s.told->step(rows_at(sc, std::uint32_t(prep(s.node).copied)));
   }
   for (Rows3& r : rows3_) r.places.step(rows_at(sc, r.node));
   for (Marks3& m : marks3_) lay_marks(sc, m);
@@ -3993,7 +4006,9 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
         std::vector<float> bend;
         std::vector<FrameTexture> none;  // a bend reads no field
         if (prep(i).bend) kernel_slice(sc, i, bend, none);
-        d->shape = g.bent ? bent_at(prep(i), {&g.bent, 1}) : shape_at(prep(i), {&g.along, 1}, std::move(bend));
+        auto told = told_by(i);
+        if (told) told->step(rows_at(sc, std::uint32_t(prep(i).copied)));
+        d->shape = g.bent ? bent_at(prep(i), {&g.bent, 1}) : shape_at(prep(i), {&g.along, 1}, std::move(bend), std::move(told));
       }
       if (const std::int32_t over = prep(i).copied; over >= 0) {
         auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
@@ -4094,7 +4109,7 @@ void Writer::tier1_opening(const Scene& s0) {
       if (d->kind == Draw3::Kind::Kernel)
         kernels3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), {}});
       if (d->kind == Draw3::Kind::Shape)
-        shapes3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), {}, {}, {}});
+        shapes3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), {}, {}, {}, told_by(i)});
       if (prep(i).copied >= 0) copied3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), rows_over(s0, i), {}});
       if (!prep(i).marks.empty())
         if (Marks3 m = marks(s0, i); !m.marks.empty()) m.run = std::uint32_t(runs3_.size()), m.draw = std::uint32_t(draws.size()), marks3_.push_back(std::move(m));
@@ -4144,7 +4159,7 @@ void Writer::tier1_first() {
   for (Around3& c : closed3_) c.in = false;
   eyes3_.clear(), eye3_ = {};
   for (Kernel3& kd : kernels3_) kd.params.clear(), kd.textures.clear();
-  for (Shape3& s : shapes3_) s.along.clear(), s.bend.clear(), s.bent.clear();
+  for (Shape3& s : shapes3_) s.along.clear(), s.bend.clear(), s.bent.clear(), s.told = told_by(s.node);
   for (Rows3& r : rows3_) r.places = {e_.rows, prep(r.node).copies->places};
   for (Copied3& c : copied3_) c.below.clear();
   for (Marks3& m : marks3_)
@@ -4300,7 +4315,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     if (held) params.resize(leaves), kd.textures.resize(reads);
     to.params = std::move(params), to.textures = std::move(kd.textures);
   }
-  for (Shape3& s : shapes3_) runs3_[s.run].draws[s.draw].shape = s.bent.empty() ? shape_at(prep(s.node), s.along, std::move(s.bend)) : bent_at(prep(s.node), s.bent);
+  for (Shape3& s : shapes3_) runs3_[s.run].draws[s.draw].shape = s.bent.empty() ? shape_at(prep(s.node), s.along, std::move(s.bend), std::exchange(s.told, std::nullopt)) : bent_at(prep(s.node), s.bent);
   for (Marks3& m : marks3_) put_marks(*scenes_[0], std::move(m), runs3_[m.run].draws[m.draw]);
   std::vector<std::shared_ptr<const eval::RowWork>> places;
   for (Rows3& r : rows3_) places.push_back(std::make_shared<const eval::RowWork>(r.places.done()));

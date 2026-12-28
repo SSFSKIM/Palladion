@@ -119,7 +119,7 @@ constexpr std::size_t kMarkBytes = 4 + 4 * (3 + 3 + 5 + 2 + 5) + 8;  // without 
 
 std::size_t draw3_length(const Draw3& d) {
   std::size_t n = 8 + kDraw3Domain.size() + 1 + 32 + 8 + sizeof(Pose) * d.model.size() + 36 + 3;
-  if (d.kind == Draw3::Kind::Shape) n += 8 + 32 * d.shape->samples.size() + 8 + (d.shape->at.size() + 1) * sizeof(Shape::At) + 4 + 1 + 4 + (bent(*d.shape) ? bend_length(d.shape->bend) : 0);
+  if (d.kind == Draw3::Kind::Shape) n += 8 + 32 * d.shape->samples.size() + 8 + (d.shape->at.size() + 1) * sizeof(Shape::At) + 4 + 1 + 4 + (bent(*d.shape) ? bend_length(d.shape->bend) : 0) + (d.shape->forms ? 64 + 8 + 8 * d.shape->uses.size() : 0);
   if (d.kind == Draw3::Kind::Shape && d.shape->skinned()) {
     n += 32 + 8;
     for (const auto& b : d.shape->bent) n += 8 + sizeof(float) * b->size();
@@ -163,12 +163,13 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   } else if (d.kind == Draw3::Kind::Shape) {
     static_assert(sizeof(Shape::At) == 12);
     const Shape& s = *d.shape;
-    put(s.mesh), vec(s.samples), vec(s.at), put(s.middle), put(s.step), byte((s.carried ? 1u : 0u) | (s.skinned() ? 2u : 0u)), put(s.uv_area);
+    put(s.mesh), vec(s.samples), vec(s.at), put(s.middle), put(s.step), byte((s.carried ? 1u : 0u) | (s.skinned() ? 2u : 0u) | (s.forms ? 4u : 0u)), put(s.uv_area);
     if (s.skinned()) {
       put(s.skin), put(std::uint64_t(s.bent.size()));
       for (const auto& b : s.bent) vec(*b);
     }
     if (bent(s)) put(s.bend.kernel), vec(s.bend.outputs), put(s.bend.leaf_count), vec(s.bend.params);
+    if (s.forms) put(s.forms->hash), put(s.told->hash), vec(s.uses);
   } else {
     const Kernel& k = d.kernel;
     put(k.kernel), vec(k.outputs), put(k.leaf_count), vec(k.params), put(k.u_samples), put(k.v_samples), put(k.domain);

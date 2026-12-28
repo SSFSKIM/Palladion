@@ -285,6 +285,21 @@ struct RowWork {
   RowTable::Moment moment(std::uint32_t step, std::uint32_t table) const;
 };
 
+/// Which form each copy has, where what makes the forms of the things that are copied reads the copy's row (copies.h form_values_below):
+/// copies whose rows say the same there have one form together, of each of the things. Form k is that of row `rows[k]`, and row r has form
+/// `of_row[r]`; where both are empty, as where the numbers change with the time, form k is row k's.
+struct RowForms {
+  std::shared_ptr<const RowAsk> values;  // the columns that are read, in this order
+  std::vector<std::uint32_t> columns;
+  struct Use {
+    std::uint32_t value = 0, component = 0;  // which of those wanted, and which of its numbers
+    bool operator==(const Use&) const = default;
+  };
+  std::uint32_t count = 0;
+  std::vector<std::uint32_t> rows, of_row;
+  ir::Hash hash;  // of which form each row has
+};
+
 /// Every table of a package, with its columns' formulas. What a copied node has by the copy's row is one more column of the
 /// table, after its own.
 class RowTables {
@@ -323,6 +338,13 @@ class RowTables {
   /// The column that holds a property of a copied node that each copy has its own of, or the ShaderElement of a value of a
   /// copied surface's shader, of its Copies' table; kNone where it is one for all.
   std::uint32_t own(std::uint32_t node, schema::PropertyId property) const;
+  /// The column that has, for each row of `table`, what a value that a copy's form reads (copies.h form_values) is there, and which of
+  /// its numbers it is: the column that it names, or one more after the table's own, as of a property.
+  std::pair<std::uint32_t, std::uint32_t> read_as(std::uint32_t table, std::uint32_t graph_node) const;
+  /// The forms that the copies for the rows of `table` have by these values, nodes of the graph.
+  RowForms forms(std::uint32_t table, std::span<const std::uint32_t> values) const;
+  /// What each of some of those values is of it.
+  std::vector<RowForms::Use> uses(const RowForms& forms, std::uint32_t table, std::span<const std::uint32_t> values) const;
   /// `wanted`: tables and columns.
   /// `itself`: beside those, the row itself of this table (Of::Row), the last wanted.
   RowPlan plan(std::span<const std::pair<std::uint32_t, std::uint32_t>> wanted, std::uint32_t itself = kNone) const;
@@ -370,6 +392,7 @@ class RowTables {
   std::vector<std::uint32_t> nodes_;
   std::vector<schema::ColumnReadT> reads_;
   std::map<std::pair<std::uint32_t, schema::PropertyId>, std::uint32_t> own_;
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::pair<std::uint32_t, std::uint32_t>> read_;  // by table and node of the graph
 };
 /// The instant at which a node's rows are asked for, `along` the node's own (EvaluatedNode::along), none where no sample is in them.
 inline RowTables::Instant rows_at(std::int64_t flicks, std::span<const double> reads, const std::shared_ptr<const std::vector<double>>& along) {

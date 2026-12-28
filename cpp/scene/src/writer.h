@@ -682,8 +682,11 @@ class Writer {
     std::vector<double> along;
     std::vector<float> bend;  // and what its bend's leaves are
     std::vector<std::shared_ptr<const std::vector<float>>> bent;  // or, of one that a rig bends, by what
+    std::optional<eval::RowWorking> told;  // what its bend reads of its copies' rows
   };
   std::vector<Shape3> shapes3_;
+  /// What the bend of node i reads of its copies' rows; none where they have one form together.
+  std::optional<eval::RowWorking> told_by(std::uint32_t i) const;
   std::vector<Rows3> rows3_;  // of the frame's own draws, and of its lines
   struct Copied3 {
     static constexpr std::uint32_t kLines = 0xFFFFFFFFu;  // in place of a run: `draw` is of scene3_'s lines

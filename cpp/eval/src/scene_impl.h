@@ -637,6 +637,7 @@ struct NodePrep : SourcePrep {
     bool flat = false;
     bool marks = false;  // of SurfaceMarks alone (copies.h mark_copies): it has `rows` too, and what each mark has by the row in `own`
     bool moves = false;  // where they are, how large and which show may change
+    std::shared_ptr<const RowForms> forms;  // of copies that have forms of their own: those of all the surfaces below it that do
     std::shared_ptr<const RowColumns> rows;
     std::uint32_t place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone, itself = kNone;
     struct Own {
@@ -716,6 +717,12 @@ struct NodePrep : SourcePrep {
   /// kernel of it alone where they are data over time. A formula's `kernel` has both.
   std::shared_ptr<const Program> bend;
   KernelInfo bend_kernel;
+  /// Of one that is copied and whose bend reads the copy's row: which form each copy has, of this as of all that is copied with it. Its kernel
+  /// has a Column for each of `form_uses`, which says what of `forms->values` that is, by its place there, and `bend` a parameter more for
+  /// each, which lies in `form_values` for every row at every time.
+  std::shared_ptr<const RowForms> forms;
+  std::vector<RowForms::Use> form_uses;
+  std::vector<Interval> form_values;
   std::shared_ptr<const KernelInfo> points_kernel;  // of its points without its colour, where a formula gives that too and nothing bends it
   /// A mesh whose points are given over time (package.fbs SampledMesh).
   struct ShapePrep {
