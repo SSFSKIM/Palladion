@@ -17,7 +17,7 @@ struct AsksPush {
     uint count, pad;
 };
 [[vk::push_constant]] ConstantBuffer<AsksPush> gAsks;
-BodyAt* viewBodies() { return gAsks.bodies; }
+BodyAt* viewBodies(AirHead* air) { return gAsks.bodies; }
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csAsks(uint3 t : SV_DispatchThreadID) {

@@ -2,6 +2,7 @@
 // processor, where each of a pixel's four lines of sight goes through what lies in the air in many small steps.
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -665,7 +666,7 @@ TEST(AirBodies, AVolumeThatTimeDrivesIsWalkedTwice) {
     s.width = 320, s.height = 180, s.steps = 8;
     const auto desc = describe(meshes, s);
     std::set<U> first, second;
-    for (U k = 0; k < 8; ++k) (k < 4 ? first : second).insert(body_areas(*desc, {s.width, s.height}, k).at(0).step);
+    for (U k = 0; k < 8; ++k) (k < 4 ? first : second).insert(body_areas(*desc, {s.width, s.height}, k)->at(0).step);
     EXPECT_EQ(first.size(), 1u);
     EXPECT_EQ(second.size(), 1u);
     if (driven) EXPECT_TRUE(*first.begin() < 4 && *second.begin() >= 4);
@@ -696,6 +697,53 @@ TEST(AirBodies, WhatGoesAcrossIsNotTakenForWhatStandsBeforeIt) {
   };
   EXPECT_EQ(read(false), 1u);
   EXPECT_GT(read(true), 2u);
+}
+
+// The light of the other steps says whether they read a walk too, and so what it has to have. Two frames with one light at its step can differ there: the walk's key says it.
+TEST(AirBodies, AWalkOfOneStepIsNotTakenForOneOfSeveral) {
+  const Meshes meshes;
+  const auto walk = [&](std::vector<float> sun) {
+    AirShot s{.air = {cloud(kShown, {1, 1, 1}, 1, {{{0, 0, 0}, 1}})}, .dolly = {.02, 0, 0}, .sun = std::move(sun)};
+    s.air[0].lit = true;
+    s.width = 320, s.height = 180, s.steps = 4;
+    return body_areas(*describe(meshes, s), {s.width, s.height}, 2)->at(0);
+  };
+  const BodyArea alone = walk({0, 0, 1, 0}), several = walk({0, 2, 1, 1});
+  EXPECT_EQ(alone.step, 2u);
+  EXPECT_EQ(several.step, 2u);
+  EXPECT_FALSE(alone.shared);
+  EXPECT_TRUE(several.shared);
+  EXPECT_NE(alone.reads(), several.reads());
+}
+
+// Each moment of a shutter's air finds the walks of its own step among those of all steps: its head says where they begin, and a layer which of them it is.
+TEST(AirBodies, EachMomentHasTheWalksOfItsStep) {
+  const Meshes meshes;
+  const std::vector<scene::Cloud::Ball> ball{{{0, 0, 0}, 1}};
+  auto box = density(Kind::Shader, true, kShown, {1, 1, 1}, 1, placed({}, {1, 1, 1}), 1);
+  box.shader = std::make_shared<scene::ShaderCall>();
+  box.boxed = true, box.low = {-1, -1, -1}, box.high = {1, 1, 1};
+  AirShot s{.air = {cloud(kShown, {1, 1, 1}, 1, ball), box, box}, .dolly = {.5, 0, 0}};
+  s.width = 320, s.height = 180, s.steps = 8;
+  const auto desc = describe(meshes, s);
+  const AirShutter air(*desc, {s.width, s.height});
+  std::vector<std::byte> bytes(air.bytes());
+  air.put(1, 0, 10, bytes);
+  abi::AirShutter all;
+  std::memcpy(&all, bytes.data(), sizeof all);
+  ASSERT_EQ(all.moments % 8, 0u);
+  for (U k = 0; k < all.moments; ++k) {
+    const std::byte* at = bytes.data() + sizeof all + std::size_t(4) * all.stride * k;
+    abi::AirHead head;
+    std::memcpy(&head, at, sizeof head);
+    EXPECT_EQ(head.bodies, 10 + 2 * 3 * (k * 8 / all.moments)) << k;
+    ASSERT_EQ(head.layers, 3u);
+    for (U i = 0; i < 3; ++i) {
+      abi::AirLayer layer;
+      std::memcpy(&layer, at + sizeof head + i * sizeof layer, sizeof layer);
+      EXPECT_EQ(std::bit_cast<U>(layer.a) & 0xfff, i);
+    }
+  }
 }
 
 // Scene light in the air goes to the composite as light, whatever is behind it: before a black background it is what it is before a black wall, by every look.

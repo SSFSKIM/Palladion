@@ -6,7 +6,7 @@
 //
 // The records come from air.cpp: a head, the layers, a row for each of them, and for each tile a bit for each of them. A
 // layer may also be a body that a kernel has walked through (body.slang): what of it lies before s is read. Whoever
-// includes this says where the view's table has them: `BodyAt* viewBodies()`.
+// includes this says where the view's table has them: `BodyAt* viewBodies(AirHead* air)`.
 #pragma once
 #include "palladion/light_colour.slang"
 #include "air_meets.slang"
@@ -21,7 +21,7 @@ struct AirHead {
     uint own;               // the number that stands for the air's own shown light among the draws
     uint look;              // developed.slang's, by which scene light is developed where it meets what is shown as it is; above bit 15 as a half
                             // the exposure that the finish gives all of the picture after that, by which the look sees the light, or 0 for 1
-    uint bodies;            // the word of the view's table from which on it has its bodies' products
+    uint bodies;            // the word of 8 bytes of the asker's table from which on it has its bodies' products, two words for each
     uint table;             // from here to its tiles' bits, in words
     uint bare;              // not 0: whoever draws the view leaves the air out, and says how near its things are (resolve_pixel.slang)
     float kr, focus;        // an open lens spreads a point at the distance s to a disc of kr (1 / s - focus) px; 0 of a closed one
@@ -72,10 +72,10 @@ static const uint AIR_BALL = 0u, AIR_HALO = 1u, AIR_HAZE = 2u, AIR_CONE = 3u, AI
 // Of a body the layer's numbers are others: `colour` the least distance, its range's step and where all of it ends, `gain` the
 // texels a pixel, and as words `a` which of the view's bodies it is and from bit 12 on how many of its tiles were walked, `b` its tiles in a row and in all, `start` its last texel.
 // The walk is as large as the picture: `kind` >> 16 is how many px more than that the view has on each side.
-BodyTexels airBody(AirLayer l) {
+BodyTexels airBody(AirHead* air, AirLayer l) {
     const uint b = asuint(l.b), last = asuint(l.start);
     BodyTexels o;
-    o.body = viewBodies()[asuint(l.a) & 0xfffu];
+    o.body = viewBodies(air)[asuint(l.a) & 0xfffu];
     o.scale = l.gain, o.across = b & 0xfffu, o.tiles = b >> 12, o.last = int2(last & 0xffffu, last >> 16);
     o.range.least = l.colour.x, o.range.per = l.colour.y, o.far = l.colour.z;
     return o;
@@ -181,7 +181,7 @@ static const uint kMostSlabs = 8u;
 BodySeen bodySeenFrom<let open : bool>(AirHead* air, AirLayer l, AirRow r, AirRay<open> line) {
     BodySeen o;
     const float2 more = float2(float(l.kind >> 16));
-    o.body = airBody(l), o.place = line.place - more, o.add = 0.0, o.times = 1.0, o.slabs = 1u;
+    o.body = airBody(air, l), o.place = line.place - more, o.add = 0.0, o.times = 1.0, o.slabs = 1u;
     o.deep = o.one = false, o.by = 0.0, o.ends = 0.0, o.per = o.rest = 0.0, o.first = o.inScale = 0.0;
     const BodyWay way = BodyWay(r);
     const bool own = !(way.middle > 0.0);
