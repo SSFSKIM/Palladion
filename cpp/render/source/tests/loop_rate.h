@@ -274,7 +274,7 @@ class PassTimes {
       const auto& site = unit.passes[p];
       if (site.kind == graph::PassSite::Kind::Work && open) {
         if (open->name.empty())
-          open->name = unit.kind == graph::Unit::Kind::Producer ? "published product" : unit.labels.passes.at(p);
+          open->name = (unit.kind == graph::Unit::Kind::Producer ? "kept: " : "") + unit.labels.passes.at(p);  // `kept`: of a product that others will read
         open->estimate_ps += site.estimate_ps;
       } else if (site.kind == graph::PassSite::Kind::Timestamp) {
         if (open) open->close = p, found.push_back(*std::exchange(open, std::nullopt));
