@@ -32,6 +32,14 @@
 #include <utility>
 
 namespace palladion::gpu::detail {
+// Measurement only: PLD_MEMLOG=file: each piece made and freed by kind, and each admission's decision.
+void memLog(const char* what, const std::string& rest) {
+    static std::FILE* const out = std::getenv("PLD_MEMLOG") ? std::fopen(std::getenv("PLD_MEMLOG"), "w") : nullptr;
+    if (!out) return;
+    static std::mutex m;
+    std::lock_guard l(m);
+    std::fprintf(out, "%lld %s %s\n", (long long)std::chrono::steady_clock::now().time_since_epoch().count(), what, rest.c_str());
+}
 
 namespace {
 thread_local Role tlRole = Role::Other;
@@ -7083,6 +7091,7 @@ bool DeviceImpl::makeChunk(Growth& g) {
     parkAt(ParkPoint::Growth);
     Allocation a;
     const bool ok = backend_->allocate(g.kind, g.size, a);  // a throw: the call's exit gives the reservation back
+    if (ok) memLog("growth", std::string(memKindName(g.kind)) + " " + std::to_string(g.size) + " id " + std::to_string(a.id));
     if (ok) countBackendAlloc(g.kind);
     parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
     {
@@ -7249,6 +7258,7 @@ std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>&
         if (gives) submits_.yield(r.aged);
         parkAt(ParkPoint::Freeing);  // testing: past the submits, its free not yet asked
         const uint64_t before = backend_->releasedHereSoFar();
+        if (r.alloc.bytes >> 20) memLog("free", std::string(memKindName(kind)) + " " + std::to_string(r.alloc.bytes) + " id " + std::to_string(r.alloc.id));
         const Serial s = backend_->free(r.alloc);
         r.after = std::max(r.after, s);
         if (!s && !backend_->countsReleases()) backend_->releasedHere(r.alloc.bytes, r.alloc.speculative);
@@ -7887,6 +7897,7 @@ Admission DeviceImpl::makeCommitted(BudgetImpl* b, Commit& c) {
         Allocation a;
         const bool ok = backend_->allocate(kind, c.parts[k], a);
         if (ok) countBackendAlloc(kind);
+        if (ok) memLog(k >= 4 ? "queue" : "own", std::string(memKindName(kind)) + " " + std::to_string(c.parts[k]) + " id " + std::to_string(a.id));
         parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
         {
             DeviceLock l(m_);
@@ -8140,6 +8151,17 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
                                          root->limit(), !r.noLoan, make).outcome != needplan::Outcome::Commit)
         choose(false);
     const needplan::Plan pl = withinSystem(root, c.parts, !r.noLoan, decideRoom(root, c.parts, !r.noLoan, make), fresh, taken, r.beside);
+    if (std::getenv("PLD_MEMLOG")) {
+        std::string t = pl.outcome == needplan::Outcome::Commit ? "commit" : pl.outcome == needplan::Outcome::Batch ? "batch " + std::to_string(pl.shortfall >> 20) : "wait";
+        t += r.noLoan ? " noloan own" : " own";
+        for (int k = 0; k < 4; ++k) t += " " + std::to_string(c.parts[k] >> 20) + (pl.step[k] == needplan::Step::Fresh ? "F" : pl.step[k] == needplan::Step::Loan ? "L" : "");
+        t += " queue";
+        for (int i = 0; i < QueueChunk::kKinds; ++i)
+            t += " " + std::to_string(charge[i] >> 20) + (!share[i] ? "" : joined[i] ? "J" : want[i].make ? "F" : "I") + (joined[i] ? std::to_string(joined[i]->bytes >> 20) : want[i].idle.alloc.id ? std::to_string(want[i].idle.alloc.bytes >> 20) : "");
+        t += " held " + std::to_string(root->pool.held >> 20) + " retiring " + std::to_string(root->pool.retiring >> 20) + " used " + std::to_string(root->used() >> 20) + " idle";
+        root->pool.idle.forEach([&](const FramePool::Chunk& x) { if (x.alloc.bytes >> 26) t += std::string(" ") + memKindName(x.alloc.kind)[0] + memKindName(x.alloc.kind)[1] + std::to_string(x.alloc.bytes >> 20); });
+        memLog("admit", t);
+    }
     const uint64_t bound = root->bound();
     if (pl.outcome != needplan::Outcome::Commit) {
         out.what = pl.outcome == needplan::Outcome::Batch
