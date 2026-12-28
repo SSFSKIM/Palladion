@@ -23,7 +23,7 @@ from . import balance
 from .balance import HARDEST, Body, Told, solve
 from .forces import ANSWERS, MUCH, WORKS, is_answer, is_said
 from .paces import Legs
-from .pose import Pose, Way, _slopes, act
+from .pose import TURN, Pose, Way, _slopes, act
 from .reads import now
 from .skeleton import HIPS, SHOULDERS, SIDES, Moves, Skeleton
 from .walk import sole_of
@@ -43,6 +43,9 @@ STAYS = .030
 #: How dear it is to stay with the feet apart where nothing asks for it, from how far on, in legs.
 ASTRIDE = .30, 1.1
 
+#: How long a turn takes that isn't told, in seconds, and how much longer for each radian; from how far on he steps round, and from where in three steps.
+TURNS, ROUND = (.40, .28), (.45, 1.9)
+
 _OF_JOINT = ("x", "y", "turn", "twist")
 _FEET = ("goes x", "goes y", "tips")
 
@@ -60,6 +63,7 @@ class _Frame(NamedTuple):
     ground: float
     side: int  #: of one that faces us the sign of x at its left, and 0 for one seen from the side
     profile: int
+    still: np.ndarray  #: what comes out for it as it was drawn, of which nothing is made
 
     @property
     def axis(self) -> int:
@@ -132,7 +136,7 @@ def _frame(rig) -> _Frame | None:
     else:
         shoulders, hands, arm = np.stack([chest, chest]), np.stack([chest, chest]), (1.0, 1.0)
     body = Body(hips, chest, neck, head, shoulders, both(0, HIPS, legs), both(2, HIPS, legs), hands, arm, tuple(min(long(a[k]) for a in legs) for k in (1, 2)), (sole.ankle, sole.heel, sole.ball), bool(arms))
-    return _Frame(body, legs, arms, spine, above, middle, ground, side, s.profile)
+    return _Frame(body, legs, arms, spine, above, middle, ground, side, s.profile, solve(body, Told.of(body, 1)).x[0])
 
 
 class _Moment(NamedTuple):
@@ -311,7 +315,7 @@ class _Asked:
         """The answers at each moment, by their controls. The feet stay where they are as long as one stands well there; else they go home, or to where it is better."""
         frame, b, out, a = self.frame, self.frame.body, [], self.frame.axis
         feet = np.array([frame.sign * self.start.get((ANSWERS, (leg[2], "goes x")), 0.0) for leg in frame.legs])
-        own = np.zeros(len(_W))
+        own, still = np.zeros(len(_W)), self.frame.still
         for m in moments:
             told = m.told.rows([0] * 5)  # where they stand, at home, with both free to go elsewhere, and with one
             may = told.steps[0] * (m.walks < .5)
@@ -337,7 +341,7 @@ class _Asked:
             k = int(np.argmin(got.cost + astride + price))
             if k:
                 feet = np.where(free, stands[k] + b.L * got.x[k, [13 + a, 15 + a]] * goes[k], feet)
-            own = (got.x[k] - m.told.wants[0]) * ~m.told.held[0]
+            own = (got.x[k] - m.told.wants[0] - still) * ~m.told.held[0]
             own[13:] = 0.0
             out.append(_Stand(m, own, self._in_drawing(m, own, got, k, feet * free)))
         return out
@@ -376,7 +380,7 @@ class _Asked:
                 said = told.wants[0].copy()
                 told.wants[0] += evenly * ~told.held[0]
                 got = solve(b, told)
-                own = (got.x[0] - said) * ~told.held[0]
+                own = (got.x[0] - said - self.frame.still) * ~told.held[0]
                 if np.abs(own - evenly).max() > .035:
                     out[-1].append((t, self._in_drawing(m, own, got, 0, goes)))
         return out
@@ -420,7 +424,8 @@ class _Asked:
         stands = self._stands(self._moments(keys, ways))
         out = self._steps(stands)
         out |= self._body_goes(stands, self._between(stands, ways, out))
-        return out | self._upright(out, stands)
+        out |= self._upright(out, stands)
+        return out | self._round(keys, stands, out)
 
     def _body_goes(self, stands: Sequence["_Stand"], between: Sequence[Sequence[tuple]]) -> dict:
         """The ways of hips, chest and shoulders, each as much before or after the poses as its part is, and through what is `between` these."""
@@ -488,6 +493,47 @@ class _Asked:
                 out[ANSWERS, (foot, "tips")] = _Tips(t, v, steps)
         return out
 
+    def _round(self, keys: Mapping[float, Mapping], stands: Sequence["_Stand"], ways: Mapping) -> dict:
+        """The figure turns: the chest goes first and the hips after it, and the feet step round, each at its time while the other stands."""
+        it, c, b, out = self.it, (TURN, "view"), self.frame.body, {}
+        views, was = getattr(it, "_views", None), self.start.get((TURN, "view"), it._controls.view)
+        if views is None or not any(c in p for p in keys.values()):
+            return out
+        begins, turns, steps, last = was, [], {leg[2]: [] for leg in self.frame.legs}, 0.0
+        for t in sorted(keys):
+            if (to := keys[t].get(c)) is None or abs(to - was) < 1e-9:
+                continue
+            if t <= 0:
+                begins = was = to
+                continue
+            by, was = to - was, to
+            takes = min(TURNS[0] + TURNS[1] * abs(by), t - last)
+            takes = t - self.how["begins"][t] if t in (self.how.get("begins") or {}) else takes
+            a, last = t - takes, t
+            turns.append((a, t, by))
+            (left, right), lead = [leg[2] for leg in self.frame.legs], by > 0
+            first, second = (left, right) if lead else (right, left)  # the foot on the side that it turns to
+            if abs(by) < ROUND[0]:
+                for foot in (first, second):
+                    steps[foot].append((a, t, by, 0.0))
+            elif abs(by) < ROUND[1]:
+                steps[first].append((a + .10 * takes, a + .52 * takes, by, .05))
+                steps[second].append((a + .56 * takes, a + 1.02 * takes, by, .06))
+            else:
+                steps[first].append((a + .08 * takes, a + .36 * takes, .55 * by, .05))
+                steps[second].append((a + .36 * takes, a + .72 * takes, by, .07))
+                steps[first].append((a + .72 * takes, a + 1.04 * takes, .45 * by, .05))
+        whole = _Turned(begins, turns)
+        out[c] = whole
+        if self.frame.spine and self.frame.spine[-1] in views.parts:
+            out[ANSWERS, (self.frame.spine[-1], "view")] = _Less(_Turned(begins, turns, .11), whole)
+        for foot, them in steps.items():
+            out[ANSWERS, (foot, "view")] = _Less(_Turned(begins, [s[:3] for s in them]), whole)
+            if lifts := [(a, e, 0.0, 0.0, high * b.L) for a, e, _, high in them if high]:
+                ups = _Steps(0.0, lifts, True)
+                out[ANSWERS, (foot, "goes y")] = ups if (ANSWERS, (foot, "goes y")) not in ways else _Sum([ways[ANSWERS, (foot, "goes y")], ups], 1.0)
+        return out
+
     def _upright(self, ways: Mapping, stands: Sequence["_Stand"]) -> dict:
         """What takes the body's lean back again, in step with it: arms that hang or point somewhere; and the head, that looks where it looked but for what the work does to it: who pushes with all he has
         has it down between his arms, on the back's line, who hangs in a rope brings it forward, and under a load the chin comes in."""
@@ -511,6 +557,35 @@ class _Asked:
         for j in frame.above:
             out[ANSWERS, (j, "turn")] = _Sum(them, _line(t, shares), _line(t, chins))
         return out
+
+
+class _Turned:
+    """How far round the figure is, or a part of it, through turns `(from when, until when, by how much)`; `ahead`: so many seconds sooner."""
+
+    def __init__(self, begins: float, turns: Sequence[tuple], ahead: float = 0.0):
+        self.begins, self.turns, self.ahead, self.first = begins, turns, ahead, None
+        self.times = np.unique([0.0, *(max(t - ahead, 0.0) for a, b, _ in turns for t in (a, (2 * a + b) / 3, (a + 2 * b) / 3, b))])
+        self.values = np.asarray(self(self.times))
+
+    def __call__(self, t):
+        t = np.asarray(t, float) + self.ahead
+        out = np.full(np.shape(t), float(self.begins))
+        for a, b, by in self.turns:
+            u = np.clip((t - a) / (b - a), 0.0, 1.0)
+            out = out + by * u * u * (3 - 2 * u)
+        return out
+
+
+class _Less:
+    """How far one way is ahead of another."""
+
+    def __init__(self, a, b):
+        self.a, self.b, self.first = a, b, None
+        self.times = np.union1d(a.times, b.times)
+        self.values = np.asarray(self(self.times))
+
+    def __call__(self, t):
+        return self.a(t) - self.b(t)
 
 
 class Answers:

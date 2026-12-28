@@ -23,6 +23,7 @@ from palladion.timeline.stepped import Stepped
 from .chain import Chain
 from .bend import Bendable
 from .drawn import Drawings
+from .forces import ANSWERS
 from .meets import Lies, Toward, _picture, rows
 from .parts import Bent, NoOutline, bend, dots, map_of, outline_of, outlines
 from .places import GROUND
@@ -774,14 +775,14 @@ class Stages:
         """To where the figure is turned, or what of it goes by some of its parts. The one place that says it."""
         said = self._said.get((TURN, "view"))
         whole = self._views.own if said is None else said.node.read("value", 0)
-        return sum((share * self._said[part, "view"].node.read("value", 0) for part, share in frame), whole)
+        return sum((share * self._said[c].node.read("value", 0) for part, share in frame for c in _turns_of(part) if c in self._said), whole)
 
     def _frame_of(self, j: str) -> Frame:
         """By which of its parts, of those that are turned by themselves, what hangs from a joint is turned."""
         return self._of_said(self._views.frame(j))
 
     def _of_said(self, frame: Frame) -> Frame:
-        return tuple((part, share) for part, share in frame if (part, "view") in self._said)
+        return tuple((part, share) for part, share in frame if any(c in self._said for c in _turns_of(part)))
 
     def _joint_under(self, name: str) -> str:
         """The joint that a mark goes with the most, on whatever other marks it is; of a joint itself."""
@@ -915,7 +916,7 @@ class Stages:
         """Which drawings are seen follows from how the figure stands and from what its poses say of them."""
         if None in self._by_nearness:
             self._by_nearness[None].write(self)
-        if self._views is not None and any((part, "view") in self._said for part in self._views.parts):
+        if self._views is not None and self._of_said(tuple((part, 1.0) for part in self._views.parts)):
             for of in self._pairs_of:
                 self._order_of(*of)
         read = lambda t: t.node.read("value", 0)  # noqa: E731
@@ -927,6 +928,11 @@ class Stages:
                     if (t := self._said.get((part, ("drawing", n)))) is not None and st in it.stances:
                         word[st] = word.get(st, 0.0) + read(t)
             self._choosers[name].write(self, words, None if self._views is None else self._turned_to(self._turn_of(name)))
+
+
+def _turns_of(part: str) -> tuple:
+    """The controls by which a part is turned farther than the whole: what a pose says of it, and what the body does by itself."""
+    return (part, "view"), (ANSWERS, (part, "view"))
 
 
 def _nodes(part: Mobject) -> list:
