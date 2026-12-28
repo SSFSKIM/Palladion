@@ -20,6 +20,7 @@ using Bytes = std::uint64_t;
 using enum gpu::Access;
 constexpr U cs = gpu::kStageCompute;
 constexpr U kPerRow = 64;  // kept_walks.slang's
+constexpr float kThrown = .84087f;  // cloud.slang's
 enum Param : U { View, Clouds, Step, Set, Divide, From, Margin };  // bodies.cpp's; From of a frame's alone
 
 struct FarPush {
@@ -41,9 +42,10 @@ struct ReadHead {
   U size[2], cells[2];
   float least, per;
   U tiles_across, tiles, walked, perspective, moments, pad;
+  float taken[4];
   Moment moment[2];
 };
-static_assert(sizeof(ReadHead) == 64 + 2 * sizeof(Moment));
+static_assert(sizeof(ReadHead) == 80 + 2 * sizeof(Moment));
 struct ReadPush {
   Bytes head, cells, places, records[2];
   U first, which;
@@ -126,6 +128,9 @@ void read_cpu(const CpuContext& c) {
   h.size[0] = a->width, h.size[1] = a->height, h.cells[0] = cells[0], h.cells[1] = cells[1];
   h.least = a->near, h.per = a->octaves(), h.tiles_across = a->across, h.tiles = a->tiles, h.walked = a->nothing ? 0 : a->walked, h.perspective = e.perspective;
   h.moments = U(d.walked->at.size());
+  const scene::Density& cloud = d.scene3->densities[a->clouds.front()];
+  // By the walk's own two depths (bodies.slang, `gone` and `deep`) this power is off by .06 at most, for white.
+  for (std::size_t k = 0; k < 4; ++k) h.taken[k] = cloud.lit && k < 3 ? std::pow(std::max(1 - kThrown * cloud.color[k], 1e-3f), .43f) : 1;
   const float on = d.walked->on.at(d.walked->on.size() == 1 ? 0 : step);
   for (U k = 0; k < h.moments; ++k) {
     const scene::FrameDescription& at = *d.walked->at[k];
@@ -211,7 +216,7 @@ std::shared_ptr<const regions::FrameContext> moment_context(std::shared_ptr<cons
 void register_kept_walks(Registry& r) {
   std::string error;
   Component distance;
-  distance.name = "far", distance.format = gpu::Format::R32Float, distance.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
+  distance.name = "far", distance.format = gpu::Format::RG32Float, distance.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
   if (!r.add_form({.id = kBodiesFarForm, .components = {distance}, .rounding = ""}, &error)) throw std::logic_error("register_kept_walks: " + error);
   const auto data = [](Grid grid) {
     Raster raster;

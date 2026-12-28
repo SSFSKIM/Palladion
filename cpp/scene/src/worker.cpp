@@ -623,9 +623,7 @@ struct Worker::State {
   /// The first of the frames that are alike with `frame` and follow one another up to it (OpenedScene::runs). What goes by a
   /// frame's number goes by this one's, so that they stay alike.
   std::int64_t first_alike(std::int64_t frame, const eval::Shutter& shutter) const;
-  /// The light from all round of a frame `d` whose 3D draws are `drawn` and whose origin is at `at` in the world; null
-  /// where a key view cannot be described.
-  // The bare scene of a frame, by the one worker that describes these; null where it is refused. The lock is the caller's.
+  // Who describes bare scenes, one for all workers. The lock is the caller's.
   std::shared_ptr<State> bare_state() const {
     auto keys = std::static_pointer_cast<State>(o.key_scenes);
     if (!keys) {
@@ -637,6 +635,8 @@ struct Worker::State {
   }
   // Which moments its clouds are walked through at (walked.h); null: at its own. `times`: its steps', of the frame `frame`.
   std::shared_ptr<const Walked> walked_at(const FrameDescription& d, std::int64_t frame, std::span<const std::int64_t> times, std::int64_t first) const;
+  /// The light from all round of a frame `d` whose 3D draws are `drawn` and whose origin is at `at` in the world; null
+  /// where a key view cannot be described.
   std::shared_ptr<const Around> around_of(const FrameDescription& d, std::span<const detail::Drawn3> drawn,
                                           const std::array<double, 3>& at, std::int64_t frame);
 

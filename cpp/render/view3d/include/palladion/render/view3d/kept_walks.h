@@ -19,7 +19,7 @@
 namespace palladion::render::view3d {
 
 inline constexpr char kBodiesKept[] = "engine.bodies.kept", kBodiesFar[] = "engine.bodies.far", kBodiesRead[] = "engine.bodies.read";
-inline constexpr char kBodiesFarForm[] = "bodies.far.v1";
+inline constexpr char kBodiesFarForm[] = "bodies.far.v2";
 
 /// Of a frame, whose clouds add_bodies then reads from its moments' walks where the frame has a scene::Walked.
 struct KeptWalks {

@@ -26,13 +26,15 @@ struct Sky : Rows {
     std::vector<float> place, radius;
     for (int k = 0; k < 4; ++k) place.insert(place.end(), {3.f * float(k) - 5, 0, 1}), radius.push_back(3);
     constants(table, "place", S::ColumnKind::Place, 3, place), constants(table, "radius", S::ColumnKind::Number, 1, radius);
-    for (int k = 0; k < 2; ++k) {
-      const auto i = clouds[std::size_t(k)] = density(S::DensityKind::Cloud, true);
-      S::CloudOfT c;
-      c.table = table, c.heads_wide = 2, c.edge = .1, c.thick = 4, c.base = true, c.place = 0, c.radius = 1;
-      pkg->composition->nodes[i]->kind.AsDensity()->cloud = std::make_unique<S::CloudOfT>(c);
-      base(i, P::Translation, constant({40. * k - 20, far, 0}));
-    }
+    for (int k = 0; k < 2; ++k) clouds[std::size_t(k)] = cloud(40. * k - 20, far, 0);
+  }
+  std::uint32_t cloud(double x, double y, double z) {
+    const auto i = density(S::DensityKind::Cloud, true);
+    S::CloudOfT c;
+    c.table = table, c.heads_wide = 2, c.edge = .1, c.thick = 4, c.base = true, c.place = 0, c.radius = 1;
+    pkg->composition->nodes[i]->kind.AsDensity()->cloud = std::make_unique<S::CloudOfT>(c);
+    base(i, P::Translation, constant({x, y, z}));
+    return i;
   }
   struct Opened {
     std::unique_ptr<Built> built;
@@ -77,14 +79,14 @@ TEST(SceneWalked, AFrameTakesTheTwoMomentsAboutIt) {
       continue;
     }
     ASSERT_EQ(w.at.size(), 2u) << f;
-    // The middles of the frames 0, 8, 16: where the camera was then tells which they are.
+    // The middles of the frames 0, 16, 32: where the camera was then tells which they are.
     const auto x = [](const FrameDescription& of) { return -double(of.view->steps[0].view_from_world[12]) + of.scene3->origin[0]; };
-    const std::int64_t before = (f - 1) / 8 * 8;
+    const std::int64_t before = (f - 1) / 16 * 16;
     EXPECT_NEAR(x(*w.at[0]), std::min(before + .5, 40.), 1e-3) << f;
-    EXPECT_NEAR(x(*w.at[1]), std::min(before + 8.5, 40.), 1e-3) << f;
-    EXPECT_NEAR(w.on[0], (double(f) - double(before) - .5) / 8, 1e-6) << f;
+    EXPECT_NEAR(x(*w.at[1]), std::min(before + 16.5, 40.), 1e-3) << f;
+    EXPECT_NEAR(w.on[0], (double(f) - double(before) - .5) / 16, 1e-6) << f;
   }
-  EXPECT_EQ(moments.size(), 6u) << "of 40 frames";
+  EXPECT_EQ(moments.size(), 4u) << "of 40 frames";
   EXPECT_FALSE(described(a.scene, 50)->walked) << "nothing moves: its own walk is every frame's";
   const auto plain = without_walked(described(a.scene, 13));
   EXPECT_FALSE(plain->walked);
@@ -101,7 +103,7 @@ TEST(SceneWalked, AShutterHasATimeForEachStep) {
   const auto d = described(a.scene, 12, {4, 180});
   ASSERT_TRUE(d->walked);
   ASSERT_EQ(d->walked->on.size(), 4u);
-  for (std::size_t k = 0; k < 4; ++k) EXPECT_NEAR(d->walked->on[k], (12 + (k + .5) / 8 - 8.5) / 8, 1e-5);
+  for (std::size_t k = 0; k < 4; ++k) EXPECT_NEAR(d->walked->on[k], (12 + (k + .5) / 8 - .5) / 16, 1e-5);
 }
 
 TEST(SceneWalked, NearerMomentsWhereTheCameraIsNear) {
@@ -114,10 +116,27 @@ TEST(SceneWalked, NearerMomentsWhereTheCameraIsNear) {
     const auto x = [](const FrameDescription& of) { return -double(of.view->steps[0].view_from_world[12]) + of.scene3->origin[0]; };
     return std::round((x(*d->walked->at[1]) - x(*d->walked->at[0])) / metres_a_frame);
   };
-  EXPECT_EQ(apart(.1), 8);
-  EXPECT_EQ(apart(1.2), 4);
-  EXPECT_EQ(apart(2), 2);
+  EXPECT_EQ(apart(.1), 16);
+  EXPECT_EQ(apart(1.2), 8);
+  EXPECT_EQ(apart(2.4), 4);
+  EXPECT_EQ(apart(4), 2);
   EXPECT_EQ(apart(9), 0) << "it is walked through as it is";
+}
+
+TEST(SceneWalked, WhatIsOutOfSightIsNotNear) {
+  const auto apart = [](double x, double y, double z) {
+    Sky s;
+    s.cloud(x, y, z);
+    s.tween(s.eye, P::Translation, s.span(0, 40), constant({0, 0, 0}), constant({20, 0, 0}));  // half a metre a frame
+    const auto a = s.open(40);
+    const auto d = a.scene ? described(a.scene, 5) : nullptr;
+    if (!d || !d->walked || d->walked->at.size() != 2) return 0.;
+    const auto at = [](const FrameDescription& of) { return -double(of.view->steps[0].view_from_world[12]) + of.scene3->origin[0]; };
+    return std::round((at(*d->walked->at[1]) - at(*d->walked->at[0])) / .5);
+  };
+  EXPECT_EQ(apart(0, 0, 25), 16) << "overhead";
+  EXPECT_EQ(apart(0, -40, 0), 16) << "behind";
+  EXPECT_EQ(apart(0, 25, 0), 4) << "before the camera";
 }
 
 TEST(SceneWalked, CloudsThatPartAreWalkedThroughAsTheyAre) {

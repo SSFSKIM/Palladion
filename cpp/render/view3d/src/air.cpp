@@ -687,11 +687,13 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
     std::ranges::fill(many, 0);
     for (const auto& [tile, k] : met) a.met[at[tile] + many[tile]++] = k;
   }
-  const bool shared = step && steps[step - 1].step == step;  // the middle of several has one of them before it
-  for (U y = 0; y < down && !a.nothing; ++y)
+  // Of several the middle has one of them before it. And one that is kept for other frames sees more than its own picture.
+  const bool shared = p.margin || (step && steps[step - 1].step == step);
+  if (a.nothing) walked[0] = true;
+  for (U y = 0; y < down && (!a.nothing || p.margin); ++y)
     for (U x = 0; x < a.across; ++x) {
       if (walked[std::size_t(y) * a.across + x]) continue;
-      bool beside = shared;  // another step may ask for any of them
+      bool beside = shared;  // another step, another frame may ask for any of them
       for (U j = y ? y - 1 : 0; j <= std::min(y + 1, down - 1); ++j)
         for (U i = x ? x - 1 : 0; i <= std::min(x + 1, a.across - 1); ++i) beside = beside || walked[std::size_t(j) * a.across + i];
       if (beside) a.list.push_back(y * a.across + x);

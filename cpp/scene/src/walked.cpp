@@ -172,11 +172,11 @@ InSight in_sight(const FrameDescription& d, const Clouds& own, std::size_t step)
   return out;
 }
 
-/// How far a frame's step is from a moment, of as far as it may be: up to 1. And whether the moment's walk sees each of the places along the
-/// picture's edges.
+/// How far a frame's step is from a moment, of as far as it may be: up to 1. And which places along the picture's edges the moment's walk
+/// sees, sixteen as near as anything in sight comes and sixteen as far as it goes.
 struct Apart {
   double by = 0;
-  std::array<bool, 16> sees{};
+  std::array<bool, 32> sees{};
 };
 Apart apart(const Clouds& own, const InSight& seen, std::size_t step, const FrameDescription& key, const Clouds& others, const WalkRules& r) {
   Apart out;
@@ -209,16 +209,13 @@ Apart apart(const Clouds& own, const InSight& seen, std::size_t step, const Fram
       }
     if (!back) back = way;
   }
-  if (!back) return out;  // nothing in sight: whatever it is read from shows none
-  // Along the picture's edges, at the least and at the greatest distance of what is in sight.
+  if (!back) return out;  // nothing is in sight, and a walk of its own costs nothing
   for (std::size_t n = 0; n < out.sees.size(); ++n) {
-    const double t = double(n % 4) / 4, x = n < 4 ? -1 + 2 * t : n < 8 ? 1 : n < 12 ? 1 - 2 * t : -1, y = n < 4 ? -1 : n < 8 ? -1 + 2 * t : n < 12 ? 1 : 1 - 2 * t;
-    out.sees[n] = true;
-    const double deep = a->perspective ? 1 / length(a->place(x, y, 1) - a->at) : 1;  // how far along the view something this near is there
-    for (const double s : {std::max(seen.near * deep, 1e-6), std::max(seen.far, 1e-6)}) {
-      const D3 q = b->shows((*back)(a->place(x, y, s)));
-      out.sees[n] = out.sees[n] && q[2] > 0 && std::fabs(q[0]) <= 1 + 2 * r.rim / b->wide && std::fabs(q[1]) <= 1 + 2 * r.rim;
-    }
+    const std::size_t e = n % 16;
+    const double t = double(e % 4) / 4, x = e < 4 ? -1 + 2 * t : e < 8 ? 1 : e < 12 ? 1 - 2 * t : -1, y = e < 4 ? -1 : e < 8 ? -1 + 2 * t : e < 12 ? 1 : 1 - 2 * t;
+    const double deep = a->perspective ? 1 / length(a->place(x, y, 1) - a->at) : 1;  // how far along the view something at the distance 1 is there
+    const D3 q = b->shows((*back)(a->place(x, y, std::max(n < 16 ? seen.near * deep : seen.far, 1e-6))));
+    out.sees[n] = q[2] > 0 && std::fabs(q[0]) <= 1 + 2 * r.rim / b->wide && std::fabs(q[1]) <= 1 + 2 * r.rim;
   }
   return out;
 }
@@ -327,7 +324,7 @@ std::shared_ptr<const Walked> walked_of(const FrameDescription& d, std::int64_t 
     }
     // Those that it can be read from.
     double most = 0;
-    std::array<bool, 16> sees{};
+    std::array<bool, 32> sees{};
     std::vector<std::vector<Apart>> how;
     for (std::size_t k = 0; k < out.at.size(); ++k) {
       if (!alike(own, clouds[k])) return nullptr;
