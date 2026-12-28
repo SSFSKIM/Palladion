@@ -694,6 +694,34 @@ void described(const Given& g, gpu::Device& device, const std::string& package, 
   require(engine.settle(std::chrono::seconds(60)), "the engine did not settle");
 }
 
+// `count` pictures of a package, each described as an edit's is: by workers and a source of its own. `serial`: as one of two frames,
+// whose neighbours are described one after another. The time until it is there, and all threads' together.
+void alone(const Given& g, gpu::Device& device, const std::string& package, U first, U count) {
+  ir::Diagnostics said;
+  const Scene scene = scene::OpenedScene::open_file(package, said);
+  require(scene && !said.has_errors(), "no such package: " + package);
+  loop::Engine engine(device, {});
+  Jobs jobs(device);
+  const auto stores = source::OverlayStores::make();
+  const auto made = jobs.of(g, source::SceneWorkers(scene).brought, false, false);
+  std::vector<double> wall[2], cpu[2];
+  for (U i = 0; i < count + 4; ++i)
+    for (const int serial : {int(i % 2), int(1 - i % 2)}) {
+      std::vector<std::int64_t> frames{std::int64_t(first) + i * 3};
+      if (serial) frames.push_back(frames[0] + 1);
+      const auto t0 = Clock::now();
+      const double c0 = process_ms();
+      source::PackageSource from(std::make_shared<source::SceneWorkers>(scene), frames, made.job.registry, made.job.preset, engine.residents(), roots_of(g, graph::OutputKind::Rgba8),
+                                 source::ViewBounds::Whole, source::Positions::Frames, std::span<const ir::Hash>{}, stores, nullptr, made.flat);
+      const auto d = from.describe(0, 0);
+      if (!d->refusal.empty()) return void(std::cout << "refused " << d->refusal << std::endl);
+      if (i >= 4) wall[serial].push_back(ms(Clock::now() - t0)), cpu[serial].push_back(process_ms() - c0);
+    }
+  std::cout << "ALONE " << package.substr(package.rfind('/') + 1) << " steps " << g.steps << (g.film ? " film" : "") << ": one after another " << median(wall[1]) << " ms (processor " << median(cpu[1])
+            << "), at once " << median(wall[0]) << " ms (processor " << median(cpu[0]) << ")" << std::endl;
+  require(engine.settle(std::chrono::seconds(60)), "the engine did not settle");
+}
+
 // Every frame of each package planned twice over by one memo, each time with a registry of its own, as a daemon that keeps the
 // memo meets a package again: what the memo gives is lowered again and compared (PlanMemo, under self_check). Nothing is drawn.
 void compared(const Given& g, gpu::Device& device, const std::vector<std::string>& packages) {
@@ -855,14 +883,14 @@ int main(int argc, char** argv) try {
     compared(g, *device, {argv + 6, argv + argc});
     return 0;
   }
-  if (argc >= 9 && std::string(argv[1]) == "described") {  // described vulkan_core|apple_tile W H STEPS PACKAGE FIRST COUNT
+  if (argc >= 9 && (std::string(argv[1]) == "described" || std::string(argv[1]) == "alone")) {  // described vulkan_core|apple_tile W H STEPS PACKAGE FIRST COUNT
     const std::string on = argv[2], steps = argv[5];
     Given g{.mode = "described", .width = U(std::stoul(argv[3])), .height = U(std::stoul(argv[4]))};
     g.film = steps == "film", g.two_views = g.film || steps.ends_with('v'), g.steps = g.film ? 8 : U(std::stoul(steps));
     gpu::DeviceOptions o;
     o.rays = true;
     const auto device = gpu::trace::TraceDevice::running(on == "apple_tile" ? gpu::DeviceClass::AppleTile : gpu::DeviceClass::VulkanCore, o);
-    described(g, *device, argv[6], U(std::stoul(argv[7])), U(std::stoul(argv[8])));
+    (std::string(argv[1]) == "alone" ? alone : described)(g, *device, argv[6], U(std::stoul(argv[7])), U(std::stoul(argv[8])));
     return 0;
   }
   // One device for all that a program asks for, made at the first line that draws.

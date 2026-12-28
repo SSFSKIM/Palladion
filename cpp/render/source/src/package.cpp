@@ -5,9 +5,12 @@
 #include <array>
 #include <bit>
 #include <deque>
+#include <functional>
+#include <future>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
 
 #include "palladion/eval/watch.h"
@@ -498,7 +501,17 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     return refused("no package frame at stream " + std::to_string(stream) + ", position " + std::to_string(pos));
   const std::int64_t frame = runs_[pos].first;
   if (!maker_.blur().beside) return own(frame);
-  const auto it = kept(frame);
+  // One picture that somebody waits for, while the pool's other threads have nothing to do: those beside it are made on threads of
+  // their own, from when its own description says that it reads them. Else one after another here, and here too what no thread has
+  // begun. A film's frames are described on several threads as it is, and find most of theirs.
+  std::vector<std::future<void>> others;
+  const auto it = kept(frame, runs_.size() > 1 ? std::function<void()>() : [&] {
+    for (const std::int64_t at : frames_beside(*workers_->scene, frame))
+      if (at != graph::kNoFrame) try {
+          others.push_back(std::async(std::launch::async, [this, at] { kept(at); }));
+        } catch (const std::system_error&) {  // the system has no thread for it
+        }
+  });
   if (!it->refusal.empty() || !graph::has_record(*it->graph)) return it;
   std::vector<std::shared_ptr<const loop::Described>> frames;
   for (const std::int64_t at : frames_beside(*workers_->scene, frame)) {
@@ -511,7 +524,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   return maker_.beside(*it, frames, frame);
 }
 
-std::shared_ptr<const loop::Described> PackageSource::kept(std::int64_t frame) {
+std::shared_ptr<const loop::Described> PackageSource::kept(std::int64_t frame, const std::function<void()>& reads) {
   // Those that the frames being described read, for as many threads as describe at once.
   constexpr std::size_t kKept = 32;
   std::promise<std::shared_ptr<const loop::Described>> making;
@@ -529,7 +542,7 @@ std::shared_ptr<const loop::Described> PackageSource::kept(std::int64_t frame) {
   }
   if (made.valid()) return made.get();
   try {
-    auto out = own(frame);
+    auto out = own(frame, reads);
     making.set_value(out);
     return out;
   } catch (...) {
@@ -538,7 +551,7 @@ std::shared_ptr<const loop::Described> PackageSource::kept(std::int64_t frame) {
   }
 }
 
-std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame) {
+std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame, const std::function<void()>& reads) {
   auto refused = [](std::string why) {
     auto result = std::make_shared<loop::Described>();
     result->refusal = std::move(why);
@@ -554,7 +567,9 @@ std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame) {
       name,
       [&](ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) {
         const graph::probe::Span described("describe");
-        return workers_->describe(frame, maker_.blur(), diagnostics, drawn);
+        auto d = workers_->describe(frame, maker_.blur(), diagnostics, drawn);
+        if (reads && drawn.empty() && d && reads_beside(*d, maker_.blur())) reads();
+        return d;
       },
       resources_of(workers_->scene, workers_->footage), workers_->brought, runs_.size() == 1);
   result->sizedAs = workers_->name;

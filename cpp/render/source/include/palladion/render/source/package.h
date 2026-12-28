@@ -312,10 +312,10 @@ class PackageSource final : public loop::JobSource {
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return maker_.outlines(); }
 
  private:
-  // A frame without those beside it.
-  std::shared_ptr<const loop::Described> own(std::int64_t frame);
+  // A frame without those beside it. `reads`: told once it is known that it reads those, before the rest of it is made.
+  std::shared_ptr<const loop::Described> own(std::int64_t frame, const std::function<void()>& reads = {});
   // The same, kept for the frames that read it: made once in a job whose frames follow one another.
-  std::shared_ptr<const loop::Described> kept(std::int64_t frame);
+  std::shared_ptr<const loop::Described> kept(std::int64_t frame, const std::function<void()>& reads = {});
 
   const std::shared_ptr<SceneWorkers> workers_;
   const FrameMaker maker_;
