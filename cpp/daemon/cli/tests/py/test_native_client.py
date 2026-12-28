@@ -427,18 +427,18 @@ def test_a_job_that_loses_a_second_daemon_is_not_run_a_third_time(rt):
     release, marker = rt.dir / "release", rt.dir / "release.started"
     c = Probe(rt, "call", "test.hold", release)
     victims = []
-    for _ in range(2):
+    for end in ("[gpu] device lost: vulkan x (y/-4)", "[gpu][metal] the machine is short of memory: x\n[gpu][metal] watchdog: y"):
         k3.wait_for(marker.exists, "the job to start")
         marker.unlink()
         victims.append(the_daemon(rt))
         for log in rt.dir.rglob("*.log"):
             with open(log, "a") as f:
-                f.write("palladiond: drawing with the package's shaders Grade, Paper\n[gpu] device lost: vulkan x (y/-4)\n")
+                f.write(f"palladiond: drawing with the package's shaders Grade, Paper\n{end}\n")
         os.kill(victims[-1], signal.SIGKILL)
         k3.wait_dead(victims[-1])
     r = c.result()
     assert r["kind"] == "DaemonDied", r
-    assert "; it lost the GPU while it drew with the shaders Grade, Paper ([gpu] device lost: vulkan x (y/-4))" in r["error"]
+    assert "; its work on the GPU stood still while it drew with the shaders Grade, Paper ([gpu][metal] the machine is short of memory: x [gpu][metal] watchdog: y)" in r["error"]
     assert f"palladiond pid {victims[1]} went away while running job test.hold" in r["error"]
     assert f"palladiond pid {victims[0]} went away running" in r["error"]
     assert not marker.exists()  # not run a third time
@@ -965,8 +965,16 @@ def test_the_two_clients_remember_build_ids_by_one_rule_in_one_format(rt, monkey
     monkeypatch.setenv("PALLADION_RUNTIME_DIR", str(runtime))
     the_id = "c" * 64
     exe, calls = rt.dir / "fake palladiond", rt.dir / "calls"  # a space: the path ends the entry's line
-    exe.write_text(f'#!/bin/sh\necho run >> "{calls}"\nprintf "%s\\n" {the_id}\n')
-    exe.chmod(0o755)
+
+    def install() -> None:
+        exe.write_text(f'#!/bin/sh\necho run >> "{calls}"\nprintf "%s\\n" {the_id}\n')
+        exe.chmod(0o755)
+
+    def rebuild() -> None:
+        with open(exe, "ab") as f:
+            f.write(b"# rebuilt\n")
+
+    install()
     entry = py._entry_path(exe.resolve(), runtime)
 
     def runs() -> int:
@@ -977,44 +985,56 @@ def test_the_two_clients_remember_build_ids_by_one_rule_in_one_format(rt, monkey
                              env={**os.environ, "PALLADION_RUNTIME_DIR": str(runtime)}, timeout=WAIT)
         return out.stdout.strip()
 
-    def settle() -> None:
+    def settled() -> bool:
         probe = rt.dir / "now"
-        while True:
-            probe.write_bytes(b"")
-            st = exe.stat()
-            if probe.stat().st_ctime_ns > max(st.st_mtime_ns, st.st_ctime_ns) + py.RACY_MARGIN_NS:
+        probe.write_bytes(b"")
+        st = exe.stat()
+        return probe.stat().st_ctime_ns > max(st.st_mtime_ns, st.st_ctime_ns) + py.RACY_MARGIN_NS
+
+    def kept() -> bytes | None:
+        return entry.read_bytes() if entry.exists() else None
+
+    def changed(write) -> None:
+        """Neither client remembers a binary that `write` has just changed. Only a try that ended within the margin says so:
+        a full machine can take longer over the two, and then remembering it is right."""
+        before = kept()
+        for _ in range(10):
+            write()
+            calls.unlink(missing_ok=True)
+            assert native() == the_id and build_id_of(exe) == the_id
+            if not settled():
+                assert runs() == 2 and kept() == before
+                calls.unlink()
                 return
-            time.sleep(0.05)
+            entry.unlink(missing_ok=True) if before is None else entry.write_bytes(before)
+        pytest.fail("ten times the two clients took longer than the margin")
 
     def corrupt() -> None:
         entry.write_text(entry.read_text().replace(the_id, the_id.upper()))
 
     # just written: neither remembers it
-    assert native() == the_id and build_id_of(exe) == the_id and runs() == 2
+    changed(install)
     assert not entry.exists()
-    settle()
+    while not settled():
+        time.sleep(0.05)
     # Python writes, C++ reads
-    assert build_id_of(exe) == the_id and runs() == 3
+    assert build_id_of(exe) == the_id and runs() == 1
     written_by_python = entry.read_bytes()
-    assert native() == the_id and runs() == 3
+    assert native() == the_id and runs() == 1
     # C++ writes the same bytes, Python reads
     entry.unlink()
-    assert native() == the_id and runs() == 4
+    assert native() == the_id and runs() == 2
     assert entry.read_bytes() == written_by_python
-    assert build_id_of(exe) == the_id and runs() == 4
+    assert build_id_of(exe) == the_id and runs() == 2
     # a miss in either rewrites an entry the other accepts
     corrupt()
-    assert native() == the_id and runs() == 5
-    assert build_id_of(exe) == the_id and runs() == 5
+    assert native() == the_id and runs() == 3
+    assert build_id_of(exe) == the_id and runs() == 3
     corrupt()
-    assert build_id_of(exe) == the_id and runs() == 6
-    assert native() == the_id and runs() == 6
-    # a rebuild in place: each hashes again, and neither remembers the fresh binary
-    with open(exe, "ab") as f:
-        f.write(b"# rebuilt\n")
-    assert native() == the_id and runs() == 7
-    assert build_id_of(exe) == the_id and runs() == 8
-    assert entry.read_bytes() == written_by_python  # the stale entry stays, refused by its key
+    assert build_id_of(exe) == the_id and runs() == 4
+    assert native() == the_id and runs() == 4
+    # a rebuild in place: each hashes again, and neither remembers the fresh binary; the stale entry stays, refused by its key
+    changed(rebuild)
 
 
 # ------------------------------------------------------------- palladion storyboard

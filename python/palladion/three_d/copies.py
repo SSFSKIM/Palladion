@@ -83,6 +83,28 @@ class Copy:
                 f"{self._number}, P.RED, P.BLUE), and by the thing that is copied, lambda r: P.Sphere(color=r.tint).")
 
 
+def stand(node: CopiesNode, which: int | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """How the copies of a node lie in its space: the turn and size of each, and its place, a row for each that is there; of the child `which` alone, where there are several. A TypeError where a function or samples say it."""
+    def of(name: str, otherwise):
+        column = node.by[name]
+        c = None if column is None else next(c for c in node.table.columns if c.name == column)
+        if c is None:
+            return np.broadcast_to(np.asarray(otherwise, float), (node.table.rows, len(otherwise)))
+        if c.values is None:
+            raise TypeError(f"the copies' {name!r} goes by a function or by samples")
+        return c.values.astype(float)
+
+    place, turn, size = of("place", (0.0,) * 3), of("turn", (0.0, 0.0, 0.0, 1.0)), of("size", (1.0,) * 3)
+    shown = of("shown", (1.0,))[:, 0] >= 0.5
+    if which is not None:
+        shown = shown & (np.floor(of("which", (0.0,))[:, 0] + 0.5) == which)
+    place, turn, size = place[shown], turn[shown], np.broadcast_to(size[shown], (int(shown.sum()), 3))
+    x, y, z, w = (turn / np.linalg.norm(turn, axis=1, keepdims=True)).T
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]).transpose(2, 0, 1) * size[:, None, :], place
+
+
 def _is(value, number: int, same: bool = True):
     """Whether a row's number is `number` to the nearest, or isn't exactly: a bool, or 1 or 0 at each moment where it goes with time."""
     if is_live(value):
@@ -224,24 +246,11 @@ class Copies(Owner):
         return super()._member_groups(member, self._everywhere(member, groups) if self._spread else groups)
 
     def _everywhere(self, member, groups: list) -> list:
-        def of(name: str, otherwise):
-            c = next((c for c in self.rows.table.columns if c.name == name), None)
-            if c is None:
-                return np.broadcast_to(np.asarray(otherwise, float), (len(self.rows), len(otherwise)))
-            if c.values is None:
-                raise TypeError(f"{self!r}: its copies stand where a function or samples put them, so they have no one place or "
-                                "size together: read one of them, field[17].get_center(), or place the whole by numbers")
-            return c.values.astype(float)
-
-        place, turn, size = of("place", (0.0,) * 3), of("turn", (0.0, 0.0, 0.0, 1.0)), of("size", (1.0,) * 3)
-        shown = of("shown", (1.0,))[:, 0] >= 0.5
-        if len(self._submobjects) > 1:
-            shown = shown & (np.floor(of("which", (0.0,))[:, 0] + 0.5) == [m is member for m in self._submobjects].index(True))
-        place, turn, size = place[shown], turn[shown], np.broadcast_to(size[shown], (int(shown.sum()), 3))
-        x, y, z, w = (turn / np.linalg.norm(turn, axis=1, keepdims=True)).T
-        M = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-                      [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]).transpose(2, 0, 1) * size[:, None, :]
+        try:
+            M, place = stand(self.node, [m is member for m in self._submobjects].index(True) if len(self._submobjects) > 1 else None)
+        except TypeError:
+            raise TypeError(f"{self!r}: its copies stand where a function or samples put them, so they have no one place or "
+                            "size together: read one of them, field[17].get_center(), or place the whole by numbers") from None
         out = []
         for a, off in groups:
             if any(o is not None for o in off) or np.asarray(a).dtype == object:

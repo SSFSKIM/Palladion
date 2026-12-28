@@ -20,7 +20,7 @@ from palladion import expr as X
 from palladion.core import Group as GroupNode
 from palladion.ir import schema_fb as fb
 
-from . import effects
+from . import effects, inside
 from . import stepping as _stepping
 from .along import maker_of
 from .animate import FLOWS
@@ -251,10 +251,28 @@ class Layer(OwnTimeMixin, Owner):
     def fade(self, darkness: float = .5, family: bool = True) -> Layer:
         return self.set_opacity((1. - darkness) * self.get_opacity())
 
+    # -- what goes by another part of it ---------------------------------------------------
+    def _hold_inside(self, moves: bool = False) -> None:
+        """Before it moves: what goes by another part of it does so in it (`inside`)."""
+        from .at_line import script
+
+        if self.node.children and "_real" not in self.__dict__ and (left := inside.say(self)) and moves and script() is None:
+            whose = {id(m.node): m for m in self.get_family()}
+            n, part = (repr(whose[id(x)]) if id(x) in whose else type(x).__name__ for x in left[0][:2])
+            raise NotImplementedError(
+                f"{self!r} is moved, in which {n} goes by the box of {part}, another part of it, and that was said while the layer was "
+                f"turned: a box lies along the scene's axes, so it cannot go with the layer. Say what {n} goes by before the layer is turned")
+
+    def _frame_edit(self, L, about, v) -> None:
+        self._hold_inside(True)
+        super()._frame_edit(L, about, v)
+
     # -- what comes and goes -------------------------------------------------------------
     def _members_moving(self, entering: list, leaving: list):
         if "_filling" in self.__dict__:
             return None
+        for h, dst in leaving:
+            inside.unsay(self, [h.node], None if dst is None else dst.node)
         from palladion.glyphs.typeset import _apply, _converted, _snapshot, _undo
 
         def undo() -> None:

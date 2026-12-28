@@ -245,7 +245,7 @@ def _whose(target):
     h = getattr(target, "group", None)
     if h is not None and h.node is None:
         h = next((m for m in h.get_family() if m.node is target.node), None)
-    return h or getattr(target.node, "_palladion_owner", None)
+    return h if h is not None else getattr(target.node, "_palladion_owner", None)  # whether a typeset is empty asks for its measure
 
 
 def both(node) -> tuple:
