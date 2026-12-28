@@ -7,7 +7,7 @@
 //   PLD_N5_VIDEOS  the directory of packages.py's packages: the frames of
 //                  video_frames.h at 1080p and 4K, and three at eight steps
 //   PLD_N5_DRAWS   lists of draws (draws_file.h), by ':', at 1080p
-//   PLD_N5_WIRES   packages that aren't built (wire_file.h), by ':', their first frames at 1080p and 4K
+//   PLD_N5_WIRES   packages that aren't built, by ':', their first frames or those said as `file@frame` (wire_file.h), at 1080p and 4K
 //   PLD_N5_ONLY    of the made frames those with one of these, by '|', in their names
 //   PLD_N5_SCALES  of the captures: 1 is 1080p (default "1,2")
 //   PLD_N5_FRAMES  most frames of a capture, spread over it (default 2)
