@@ -38,7 +38,7 @@ def test_a_fill_is_automatic_in_the_first_picture_where_it_is_in_the_film(colour
     def scene():
         s = P.Scene()
         ball = P.ParametricSurface(lambda u, v: (u, v, u * v), key="ball")
-        late = [P.ParametricSurface(lambda u, v, k=k: (u, v, k), key=f"late{k}") for k in range(20)]
+        late = [P.ParametricSurface(lambda u, v, k=k: (u, v, k), key=f"late{k}") for k in range(20)] + [P.Square() for _ in range(9)]  # the drawings are left out
         fill = Light(kind="fill", key="fill")
         holder = P.Mobject(fill)
         s.add(P.Mobject(Camera()), ball, holder)
