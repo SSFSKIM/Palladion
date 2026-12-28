@@ -235,7 +235,7 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         sRef[i] = ref;
     }
     GroupMemoryBarrierWithGroupSync();
-    uint images = 0u, room = 0u, held_ = 0u, rounds = sNot == 0u ? 1u : 0u;
+    uint images = 0u, room = 0u, holds = 0u, rounds = sNot == 0u ? 1u : 0u;
     bool stays = sNot != 0u;  // the tile, as it is: lane 0 finds that out, and says so once (lavapipe goes on with what it read before the loop)
     if (lane == 0u) sMade = 0u, sRounds = 1u;
     if (lane < kSets) sBent[lane] = 0u;
@@ -261,8 +261,8 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         GroupMemoryBarrierWithGroupSync();
         if (round == 0u && lane == 0u && !stays) {
             const uint sets = sMade >> 16;
-            held_ = min(sets, (kPool - room) / EVEN_ROOM);  // that a group which draws the tile has room for; the others are laid by pixel too
-            uint rough = ((1u << sets) - 1u) & ~((1u << held_) - 1u);
+            holds = min(sets, (kPool - room) / EVEN_ROOM);  // that a group which draws the tile has room for: of the others a pixel reads the points
+            uint rough = 0u;
             uint2 wild = uint2(0u), needed = uint2(0u);
             [loop] for (uint i = 0u; i < count; ++i)
                 if ((sWhat[i] & 1024u) != 0u) wild |= i < 32u ? uint2(1u << i, 0u) : uint2(0u, 1u << (i - 32u));
@@ -307,7 +307,7 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         sAt = stays ? kNowhere : from;
         if (list == 0u) {
             joinedAt(J_LISTS + 4u * g.begin + slot)[0] = from;
-            ((uint4*)programsAt())[from] = uint4(ops, sets | held_ << 16, images, sRough);
+            ((uint4*)programsAt())[from] = uint4(ops, sets | holds << 16, images, sRough);
             [loop] for (uint k = 0u; k < parts; ++k) joinedAt(J_LISTS + 5u * g.begin + at + k)[0] = slot | k << 24;
         } else {
             InterlockedAdd(joinedAt(9u)[0], 1u);
@@ -324,9 +324,22 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
 
 // The pixels' side.
 groupshared uint4 sOps[2u * kOps];
-static uint rough_;  // sRough of the tile
-float4 evenRaw(uint set, uint q) {  // of 65535ths
+static uint rough_, held_;  // of the tile: sRough, and how many sets the group holds
+static uint2* sets_;
+// A set at a pixel, of 65535ths: by the tile's program,
+float4 evenThere(uint set, uint q) {
     if (((rough_ >> set) & 1u) != 0u) return unpacked16(roughOf((rough_ >> kSets) + countbits(rough_ & ((1u << set) - 1u)))[q]);
+    const uint2 at = uint2(q & 15u, q >> 4);
+    const float3 across = softWeights(at.x & 7u), down = softWeights(at.y & 7u);
+    uint2* from = sets_ + (kPoints * set + 10u * (at.y >> 3) + 2u * (at.x >> 3));
+    float4 sum = float4(0.0f);
+    [ForceUnroll] for (uint y = 0u; y < 3u; ++y)
+        sum += down[y] * ((across.x * unpacked16(from[5u * y]) + across.y * unpacked16(from[5u * y + 1u])) + across.z * unpacked16(from[5u * y + 2u]));
+    return sum;
+}
+// and by what the group holds of it.
+float4 evenRaw(uint set, uint q) {
+    if (set >= held_ || ((rough_ >> set) & 1u) != 0u) return evenThere(set, q);
     const uint at = EVEN_ROOM * set + 5u * (q >> 4) + 2u * ((q >> 3) & 1u);
     const float3 along = softWeights(q & 7u);
     return (along.x * heldRaw(at) + along.y * heldRaw(at + 1u)) + along.z * heldRaw(at + 2u);
@@ -347,12 +360,13 @@ void joinedTile<let FLAT : bool>(uint3 group, uint q) {
     const uint3 head = program[0].xyz;
     rough_ = program[0].w;
     const uint ops = head.x, sets = head.y >> 16, images = head.z, beyond = EVEN_ROOM * sets;  // `sets`: that are held
-    uint2* values = setsOf(program, ops);
+    held_ = sets;
+    sets_ = setsOf(program, ops);
     ++program;
     if (q < 2u * ops) sOps[q] = program[q];
     [loop] for (uint n = q; n < kPoints * sets; n += 256u) {
         const uint k = n % kPoints;
-        sPool[EVEN_ROOM * (n / kPoints) + 20u * (k / 5u) + k % 5u] = values[n];
+        sPool[EVEN_ROOM * (n / kPoints) + 20u * (k / 5u) + k % 5u] = sets_[n];
     }
     [loop] for (uint n = q; n < 32u * countbits(images); n += 256u) {  // along each image's two axes
         const uint j = nthSetBit(images, n >> 5), at = beyond + placeIn(program[2u * j].x), axis = 1u - ((n >> 4) & 1u), i = n & 15u;
@@ -444,17 +458,7 @@ void coverage_joined(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { joinedT
 [numthreads(256, 1, 1)]
 void coverage_joined_flat(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { joinedTile<true>(group, q); }
 
-// The same of the points themselves, and of an image's texels.
-float4 evenThere(uint2* values, uint set, uint q) {
-    if (((rough_ >> set) & 1u) != 0u) return unpacked16(roughOf((rough_ >> kSets) + countbits(rough_ & ((1u << set) - 1u)))[q]);
-    const uint2 at = uint2(q & 15u, q >> 4);
-    const float3 across = softWeights(at.x & 7u), down = softWeights(at.y & 7u);
-    uint2* from = values + (kPoints * set + 10u * (at.y >> 3) + 2u * (at.x >> 3));
-    float4 sum = float4(0.0f);
-    [ForceUnroll] for (uint y = 0u; y < 3u; ++y)
-        sum += down[y] * ((across.x * unpacked16(from[5u * y]) + across.y * unpacked16(from[5u * y + 1u])) + across.z * unpacked16(from[5u * y + 2u]));
-    return sum;
-}
+// The same of an image's texels.
 float4 imageThere(Row row, uint2 p) {
     uint4* place = g.places + row.at();
     const uint4 head = place[0];
@@ -566,7 +570,7 @@ void joinedPieces<let FLAT : bool>(uint3 group, uint lane) {
     uint4* program = programOf(slot);
     const uint ops = program[0].x;
     rough_ = program[0].w;
-    uint2* values = setsOf(program, ops);
+    sets_ = setsOf(program, ops);
     ++program;
     Pieces top, below[kMostBelow + 1u];  // the last that ended stands above the present one
     top.reset(unitOf(baseColor()), based() ? 0.0f : 1.0f);
@@ -581,8 +585,8 @@ void joinedPieces<let FLAT : bool>(uint3 group, uint lane) {
             continue;
         }
         if (kind == P_LINE || kind == P_BENT) {
-            const float3 a = kHeld * evenThere(values, set, q).xyz, b = (kind == P_BENT ? 2.0f * kHeld : kHeld) * evenThere(values, set + 1u, q).xyz;
-            const float3 u = kind == P_BENT ? 4.0f * kHeld * evenThere(values, set + 2u, q).xyz - 2.0f : float3(0.0f);
+            const float3 a = kHeld * evenThere(set, q).xyz, b = (kind == P_BENT ? 2.0f * kHeld : kHeld) * evenThere(set + 1u, q).xyz;
+            const float3 u = kind == P_BENT ? 4.0f * kHeld * evenThere(set + 2u, q).xyz - 2.0f : float3(0.0f);
             [ForceUnroll] for (uint f = 0u; f < kFragments; ++f)
                 top.color[f] = float4(clamp((a + b * top.color[f].xyz) + u * max(top.color[f].xyz - 0.5f, float3(0.0f)), float3(0.0f), float3(1.0f)), 1.0f);
             top.keep = float4(0.0f);
@@ -598,11 +602,11 @@ void joinedPieces<let FLAT : bool>(uint3 group, uint lane) {
             const uint hit = w.next((word.x & 512u) << 22);
             if (hit == 0u) continue;
             if (hit != 1u) m = uint2(w.record[hit], w.record[hit + 1u]);
-            if (kind == P_SOFT) c = evenOf(evenThere(values, set, q), (word.x & 256u) != 0u);
+            if (kind == P_SOFT) c = evenOf(evenThere(set, q), (word.x & 256u) != 0u);
             else if (kind == P_IMAGE) c = imageThere(rowOf(own.x), p);
             else if (kind == P_MADE) c = madeAt(own.x, q, (word.x & 256u) != 0u);
             else c = asfloat(own);
-            if (word.y != 0u) c *= kHeld * evenThere(values, word.y - 1u, q).x;
+            if (word.y != 0u) c *= kHeld * evenThere(word.y - 1u, q).x;
             if (!any2(m) || (kind != P_PLAIN && all(c == 0.0f))) continue;
             if (!FLAT) top.keep *= lets(hit != 1u ? pointBits(m) : 15u, float4(kind == P_PLAIN && word.y == 0u ? asfloat(word.z) : BLEND_KEEPS(mode) ? 1.0f : 1.0f - c.w));
         }
