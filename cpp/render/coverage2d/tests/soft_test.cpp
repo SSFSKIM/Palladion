@@ -13,6 +13,9 @@
 #include "palladion/render/tier0/pattern.h"
 #include "palladion/scene/pictures.h"
 #include "palladion/scene/rest.h"
+#include "palladion/render/coverage2d/grid.h"
+#include "palladion/render/coverage2d/layer_view.h"
+#include "paint_scenes.h"
 #include "tiles_told.h"
 
 namespace palladion::render::coverage2d {
@@ -445,6 +448,76 @@ TEST(Soft, OverASceneABlurThatGrowsIsReadAtTheSamples) {
         most = std::max(most, std::fabs(alpha - c.at(px, py)) * 255);
       }
   EXPECT_LT(most, 3.5);  // the four are read at the pixel's own width
+}
+
+// The longest side that anything made for `d` is drawn on, in a frame of W x H pixels, its units.
+uint32_t longest(const Draw2& d, int W, int H, SoftStore& store) {
+  std::vector<PlacedPicture> placed;
+  paint_picture(d, {1, 0, 0, -1, .5 * W, .5 * H}, W, H, {}, store, placed);
+  std::vector<std::shared_ptr<const PictureWords>> all;
+  uint32_t most = 0;
+  for (const PlacedPicture& at : placed) {
+    for (const auto& of : {at.kept, at.narrow})
+      if (of) most = std::max({most, of->width, of->height});
+    for (const auto& of : at.sources())
+      if (of) all.push_back(of);
+  }
+  if (const auto drawn = DrawnSoft::make(all, {}, store, nullptr))
+    for (const auto& picture : drawn->pictures()) most = std::max({most, uint32_t(picture.width), uint32_t(picture.height)});
+  return most;
+}
+
+TEST(Soft, NothingIsDrawnOnMoreThanAFrameMayBe) {
+  // Each asks for more cells of its blur's own than that: a pixel's blur over a frame of 8000, one that grows a little there, and one
+  // seen nearly from its edge, whose cells are a fortieth of a pixel high: in the rows that hold its ends, across which the blur is a twentieth
+  // of a pixel, it is off by what a pixel allows (ANarrowBlurIsWithinWhatThePixelsAllow).
+  SoftStore store;
+  const auto off = [&](const std::string& name, const Case& c, int W, int H) {
+    const auto& r = c.rect;
+    const uint32_t most = longest(soft({box(float(r[0]), float(r[1]), float(r[2]), float(r[3]))}, c.sigma, c.m, Vec4{0, 0, 0, 1}, S::Interpolation::Encoded, false, c.growth), W, H, store);
+    EXPECT_LE(most, uint32_t(kGridLimit)) << name;
+    const Overlay got = grown(c, W, H, &store);
+    double worst = 0, ends = 0;
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x < W; ++x)
+        if (double& to = W < H && std::fabs(std::fabs(c.back(0, .5 * H - y - .5)[1]) - r[3]) * c.m[3] < 1 ? ends : worst; (x < 128 || x >= W - 128 || x % 31 == 0) && (y < 128 || y >= H - 128 || y % 31 == 0)) to = std::max(to, std::fabs(pixel(got, W, x, y)[3] - c.mean(W, H, x, y)) * 255);
+    printf("%-20s: %u cells on its longest side, %.2f of 255 off, %.2f at its ends\n", name.c_str(), most, worst, ends);
+    EXPECT_LT(ends, 26) << name;
+    return std::pair{most, worst};
+  };
+  const std::array<double, 4> rect{-3900.3, -9.1, 3890.2, 11.4};
+  for (const auto& [name, c] : {std::pair{"even", Case{rect, {1.1, 1.1}, turned(0, 1, 1, .37, .21)}}, {"grows", Case{rect, {1, 1}, turned(0, 1, 1, .37, .21), {{1.2, .00003, 0}, {}}}}}) {
+    const auto [most, worst] = off(name, c, 8000, 48);
+    EXPECT_GT(most, 8000u) << name;
+    EXPECT_LT(worst, 4) << name;
+  }
+  for (const double lies : {0., 1.}) {
+    const auto [most, worst] = off(lies ? "on a floor" : "nearly from its edge", Case{{-20.3, -30000, 15.2, 30000}, {2, 2}, turned(0, 1, .025, .37, .21), {{1, .002, 0}, {0, lies / 80000}}}, 64, 1600);
+    EXPECT_GT(most, 8000u) << lies;
+    EXPECT_LT(worst, 3) << lies;
+  }
+  // And drawings of several, one in another, four cells to a pixel, as a card's are for one that is seen from near.
+  for (uint32_t seed = 701; seed < 704; ++seed) {
+    const auto frame = testing::PaintScenes(seed).scene("", 160, 96, 6, true, false, true).frame;
+    std::vector<Draw2> draws;
+    for (const Draw2* d : frame->overlay[0]->draws) draws.push_back(*d);
+    const auto content = scene::make_picture_content(std::move(draws));
+    const auto flat_at = [&](uint32_t fine) {
+      constexpr uint32_t kWide = 3 * 160 + 32;
+      return drawn_cells({content, {double(fine), 0, 0, -double(fine), .5 * kWide * fine, .5 * kWide * fine}, kWide * fine, kWide * fine, {true, false, 0}, {}, {}}, {}, store);
+    };
+    const Cells one = flat_at(1), four = flat_at(4);
+    double sum = 0;
+    for (uint32_t y = 0; y < one.height; ++y)
+      for (uint32_t x = 0; x < one.width; ++x) {
+        double mean = 0;
+        for (uint32_t k = 0; k < 16; ++k) mean += four.at(4 * x + k % 4, 4 * y + k / 4, 3);
+        sum += (mean / 16 - one.at(x, y, 3)) * (mean / 16 - one.at(x, y, 3)) / (257. * 257);
+      }
+    const double rms = std::sqrt(sum / (one.width * one.height));
+    printf("blurs %u: %.3f of 255 rms between one cell a pixel and four\n", seed - 700, rms);
+    EXPECT_LT(rms, 3) << seed;
+  }
 }
 
 TEST(Soft, OfABlurThatGrowsLittleIsMade) {

@@ -806,13 +806,15 @@ struct Blurred {
 struct Asked {
   PlacedPicture at;
   std::optional<CellsJob> kept, narrow, points;
-  double laid = 0;  // `kept` lies on cells of this size, and not on those of its own blur
+  std::array<double, 2> laid{};  // `kept` lies on cells of this size, and not on those of its own blur
 };
 // The grid that a kept picture lies on: how large a cell is, and whether the blur is sqrt(2) times as wide as its kSoftCells.
 struct Grid {
   std::array<double, 2> cell;
   bool wider;
 };
+// What a picture is drawn on is a frame of its own, with a frame's largest side; and no picture has more cells than this in view.
+constexpr double kLongest = kGridLimit, kMostInView = 0x1p26;
 // Its place under `sigma`, with its bits in `what` and the pixels that it can show in added to `reach`. `strip`: the part of the
 // picture's space that is read of it, if that is less than all in the frame.
 Asked place_blurred(const Blurred& of, const std::array<double, 2>& sigma, const Grid& grid, const std::optional<Box>& strip, uint32_t& what, Box& reach) {
@@ -827,16 +829,18 @@ Asked place_blurred(const Blurred& of, const std::array<double, 2>& sigma, const
   // picture's own space, up to 1.4 of them a pixel there or twice that of hardly a blur, and each pixel reads all that it spans. So is
   // the sharp step of a blur that grows on a net that bends in the frame, which reads it at one place.
   // No more of them than 2^23 for all that is seen: a floor's nearest row alone may show each as large as a pixel, so there
-  // a blur whose own cells are finer than that is laid in these as well.
-  const double rest = widths(m[0], m[1], m[2], m[3])[0] * (wide > 1.5 ? 1 : 2);  // cells of a pixel, to a unit
+  // a blur whose own cells are finer than that is laid in these as well. On a net that doesn't lean a step of a blur that grows
+  // (`strip`) is laid where its own cells would be finer than half a pixel: narrow ones are read over much of the frame.
+  const double rest = widths(m[0], m[1], m[2], m[3])[0] * (wide > 1.5 && net && net->leans ? 1 : 2);  // cells of a pixel, to a unit
   const double finest = !net ? 0 : [&] {
     Box all = widened(box, ir::kSoftReach * sx, ir::kSoftReach * sy);
     const Box in = mapped(back, frame);
     if (strip) for (size_t k = 0; k < 2; ++k) all[k] = std::max(all[k], (*strip)[k]), all[k + 2] = std::min(all[k + 2], (*strip)[k + 2]);
     const double x = std::min(all[2], in[2]) - std::max(all[0], in[0]), y = std::min(all[3], in[3]) - std::max(all[1], in[1]);
-    return std::max({1 / rest, std::sqrt(std::max(0., x) * std::max(0., y) * 0x1p-23), std::max(x, y) / 60000});
+    return std::max(1 / rest, std::sqrt(std::max(0., x) * std::max(0., y) * 0x1p-23));
   }();
-  const bool laid = net && (!(sx > 0 && sy > 0) || (net->leans && (!even || wide < ir::kSoftCells || std::min(sx, sy) / ir::kSoftCells < finest)));
+  const bool finer = std::min(sx, sy) / ir::kSoftCells < finest;
+  const bool laid = net && (!(sx > 0 && sy > 0) || (net->leans ? !even || wide < ir::kSoftCells || finer : strip && finer));
   // To 2^-20, so that no rounding of a map asks for a picture that nothing is seen of.
   const double share = net ? 1 : even ? std::round(std::clamp((wide - kKeptFrom) / (kKeptAlone - kKeptFrom), 0., 1.) * 0x1p20) * 0x1p-20 : 0;
   const bool colour = !soft.alpha, linear = colour && soft.light == schema::Interpolation::Linear;
@@ -861,24 +865,36 @@ Asked place_blurred(const Blurred& of, const std::array<double, 2>& sigma, const
   if (share > 0) {
     auto [u, v] = grid.cell;
     if (laid) u = v = std::exp2(.5 * std::floor(2 * std::log2(finest) + (finest * rest > 1 ? 1 : 0)));  // in steps, so that a picture is made once for many frames
-    // The window in cells, y down: all that the kernel reaches; of a very large picture what this frame can read.
-    const double kAround = (laid ? std::ceil(3 * std::max(sx, sy) / u) + 1 : grid.wider ? kWiderTaps : ir::kSoftTaps) + kEmptyAround;
-    Box cells{std::floor(box[0] / u) - kAround, std::floor(-box[3] / v) - kAround,
-              std::ceil(box[2] / u) + kAround, std::ceil(-box[1] / v) + kAround};
-    const Affine2d down{1 / u, 0, 0, -1 / v, 0, 0}, to_cells = after(down, back);  // a pixel's place in cells
-    constexpr double kLarge = 1 << 22, kLongest = 65535;  // a side is kept in 16 bits
-    const double kBlock = strip ? 16 : 256;  // so that a window stands while what is asked for moves a little
-    if (strip || (cells[2] - cells[0]) * (cells[3] - cells[1]) > kLarge || std::max(cells[2] - cells[0], cells[3] - cells[1]) > kLongest) {
-      const double margin = kAround + 4 + std::fabs(to_cells[0]) + std::fabs(to_cells[2]) + std::fabs(to_cells[1]) + std::fabs(to_cells[3]);
-      const Box seen = widened(strip ? mapped(down, *strip) : mapped(to_cells, frame), margin, margin);
-      for (size_t k = 0; k < 2; ++k) {
-        cells[k] = std::max(cells[k], std::floor(seen[k] / kBlock) * kBlock);
-        cells[k + 2] = std::min(cells[k + 2], std::ceil(seen[k + 2] / kBlock) * kBlock);
+    // The window in cells, y down: all that the kernel reaches; of a very large picture what this frame can read. One of more
+    // cells than a drawing may have is laid in coarser ones, along the axis that is too long, or that has more of them to a pixel.
+    bool coarser = false;
+    Box cells{};
+    Affine2d down{}, to_cells{};  // a pixel's place in cells
+    double W = 0, H = 0;
+    for (;; coarser = true) {
+      const double cell[2] = {u, v};
+      double around[2];
+      for (size_t k = 0; k < 2; ++k)
+        around[k] = (coarser ? std::ceil(3 * sigma[k] / cell[k]) + 1 : laid ? std::ceil(3 * std::max(sx, sy) / u) + 1 : grid.wider ? kWiderTaps : ir::kSoftTaps) + kEmptyAround;
+      cells = {std::floor(box[0] / u) - around[0], std::floor(-box[3] / v) - around[1], std::ceil(box[2] / u) + around[0], std::ceil(-box[1] / v) + around[1]};
+      down = {1 / u, 0, 0, -1 / v, 0, 0}, to_cells = after(down, back);
+      constexpr double kLarge = 1 << 22;
+      const double kBlock = strip ? 16 : 256;  // so that a window stands while what is asked for moves a little
+      if (strip || (cells[2] - cells[0]) * (cells[3] - cells[1]) > kLarge || std::max(cells[2] - cells[0], cells[3] - cells[1]) > kLongest) {
+        const double margin = std::max(around[0], around[1]) + 4 + std::fabs(to_cells[0]) + std::fabs(to_cells[2]) + std::fabs(to_cells[1]) + std::fabs(to_cells[3]);
+        const Box seen = widened(strip ? mapped(down, *strip) : mapped(to_cells, frame), margin, margin);
+        for (size_t k = 0; k < 2; ++k) {
+          cells[k] = std::max(cells[k], std::floor(seen[k] / kBlock) * kBlock);
+          cells[k + 2] = std::min(cells[k + 2], std::ceil(seen[k + 2] / kBlock) * kBlock);
+        }
       }
+      W = cells[2] - cells[0], H = cells[3] - cells[1];
+      const bool all = W > 0 && H > 0 && W * H > kMostInView, across = std::hypot(to_cells[0], to_cells[2]) >= std::hypot(to_cells[1], to_cells[3]);
+      if (!(W > kLongest || H > kLongest || all)) break;
+      if (W > kLongest || (H <= kLongest && across)) u *= std::numbers::sqrt2;
+      if (H > kLongest || (W <= kLongest && !across)) v *= std::numbers::sqrt2;
     }
-    const double W = cells[2] - cells[0], H = cells[3] - cells[1];
     if (W >= kEmptyAround && H >= kEmptyAround) {  // else all of it is empty, or not in the frame
-      if (W * H > 0x1p26 || W > 65535 || H > 65535) throw std::invalid_argument("coverage2d: a blurred picture of more than 2^26 cells in view");
       const Affine2d& t = to_cells;
       const double A = t[0] * t[0] + t[2] * t[2], B = t[0] * t[1] + t[2] * t[3], C = t[1] * t[1] + t[3] * t[3];
       const double most = (A + C) / 2 + std::hypot((A - C) / 2, B), turn = .5 * std::atan2(2 * B, A - C);
@@ -907,13 +923,13 @@ Asked place_blurred(const Blurred& of, const std::array<double, 2>& sigma, const
       part(0, A / 24 - less * lx * lx), part(1, C / 24 - less * ly * ly), part(2, B / 12 - 2 * less * lx * ly);
       if (near) {  // else it lies far outside, or is seen so nearly from its edge that nothing of it is left
         CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(W), uint32_t(H), {colour, linear, 0}, kept_pass(false, linear, grid.wider), kept_pass(true, linear, grid.wider), true};
-        if (laid) {
+        if (laid || coarser) {
           // The spline that reads it adds a quarter of a cell's square along each axis, where the cells are not made for it.
-          const auto var = [&](double s) { return std::max(0., s * s / (u * u) - (linear ? 0 : .25)); };
-          job.along = pass(bell(var(sx), 3), false, 0), job.across = pass(bell(var(sy), 3), true, 0);  // as a kept picture's are
-          const double s = std::min(1., std::max(sx, sy) / u);
+          const auto var = [&](double s, double cell) { return std::max(0., s * s / (cell * cell) - (linear ? 0 : .25)); };
+          job.along = pass(bell(var(sx, u), 3), false, 0), job.across = pass(bell(var(sy, v), 3), true, 0);  // as a kept picture's are
+          const double s = std::min(1., std::max(sx / u, sy / v));
           if (linear) job.mean.encoded = 65536 - whole(s * s * (3 - 2 * s));
-          at.laid = u;
+          at.laid = {u, v};
         }
         w[PICTURE_SIZE] = job.width | job.height << 16;
         at.kept = std::move(job), what |= PICTURE_KEPT;
@@ -935,8 +951,10 @@ Asked place_blurred(const Blurred& of, const std::array<double, 2>& sigma, const
       for (size_t k = 0; k < 2; ++k) cells[k] = std::max(cells[k], std::floor(read[k])), cells[k + 2] = std::min(cells[k + 2], std::ceil(read[k + 2]));
     }
     if (cells[0] < cells[2] && cells[1] < cells[3]) {
+      // Of a frame that is itself about as large as one may be, less of what lies beside it.
+      for (size_t k = 0; k < 2; ++k)
+        if (const double over = cells[k + 2] - cells[k] - kLongest; over > 0) cells[k] += std::floor(over / 2), cells[k + 2] -= std::ceil(over / 2);
       job.to[4] -= cells[0], job.to[5] -= cells[1];
-      if (cells[2] - cells[0] > 65535 || cells[3] - cells[1] > 65535) throw std::invalid_argument("coverage2d: a blurred picture of more than 65535 pixels a side");
       job.width = uint32_t(cells[2] - cells[0]), job.height = uint32_t(cells[3] - cells[1]);
       w[PICTURE_EXTENT] = job.width | job.height << 16;
       at.narrow = job;
@@ -1002,7 +1020,7 @@ void share(std::span<const Sharing> all, const Box& box) {
         window = {std::min(window[0], own[0]), std::min(window[1], own[1]), std::max(window[2], own[2]), std::max(window[3], own[3])};
       const bool any = window[0] < window[2];
       const double W = any ? window[2] - window[0] : 1, H = any ? window[3] - window[1] : 1, cells = W * H + kDrawing + best[k + 1].cells;
-      if (k > i && (W > 65535 || H > 65535 || W * H > kMostCells)) break;
+      if (k > i && (W > kLongest || H > kLongest || W * H > kMostCells)) break;
       if (cells < best[i].cells) best[i] = {k + 1, cells, any ? window : Box{0, 0, 1, 1}};
     }
   }
@@ -1098,11 +1116,11 @@ bool place_grown(const Blurred& of, std::vector<PlacedPicture>& pictures, Box& r
   // The content is drawn once for those on the frame's own pixels, and once or a few times for the others, whose cells are twice
   // as large with every second step: the wider ones take means of what a narrower one is drawn on.
   std::vector<Sharing> narrow, kept;
-  std::map<double, std::vector<Sharing>> laid;  // by the cells' size, which steps of a few widths have alike
+  std::map<std::array<double, 2>, std::vector<Sharing>> laid;  // by the cells' size, which steps of a few widths have alike
   for (size_t i = 0; i < steps.size(); ++i) {
     const int k = first + int(i) - int(sharp);
     if (auto& job = steps[i].narrow; job && !(job->mean.colour && job->mean.linear)) narrow.push_back({&*job, 0});  // (in linear light each is a mean of its own)
-    if (auto& job = steps[i].kept; job && steps[i].laid) {
+    if (auto& job = steps[i].kept; job && steps[i].laid[0] > 0) {
       if (!(job->mean.colour && job->mean.linear)) laid[steps[i].laid].push_back({&*job, 0});
     } else if (job) kept.push_back({&*job, uint32_t((k >> 1) - (first >> 1))});
   }
