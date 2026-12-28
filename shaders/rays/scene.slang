@@ -9,6 +9,7 @@
 //   csFlat     the triangles of a grid of points that lie in a plane, one apart: what a large surface of as many points is
 //              refitted from in every frame.
 import palladion.gpu.rays;
+import palladion.gpu.push;
 
 struct PlacePush {
     uint* placed;          // 14 words each: rows of the transform; index and mask; structure and flags

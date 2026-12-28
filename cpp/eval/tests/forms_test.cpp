@@ -136,6 +136,7 @@ TEST(CopiedForms, WhatIsNotDrawnYetIsRefusedByName) {
          S::ParametricSurfaceT p;
          p.x = s.b.param(0).id, p.y = s.b.param(1).id, p.z = s.b.constant(0).id, p.u_max = p.v_max = 1, p.u_samples = p.v_samples = 4;
          s.surface().source.Set(std::move(p));
+         std::erase_if(s.pkg->composition->nodes[s.reed]->properties, [](const auto& of) { return of->id == P::SampleTime; });
        }},
       {"something reads the box round all of the copies", [](Reeds& s) {
          s.formula(s.table, "sway", {s.b.time() + s.b.param(0)});

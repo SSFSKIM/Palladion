@@ -251,15 +251,27 @@ def test_what_is_copied_may_be_a_bent_group(monkeypatch) -> None:
     assert sum(bool(getattr(m, "bend", ())) for m in bending._below(n)) == 2
 
 
-@pytest.mark.parametrize("many, edges", [(5, 64), (4096, 16), (100000, 4)])
-def test_copies_that_bend_by_their_rows_are_cut_the_coarser_the_more_there_are(monkeypatch, many, edges) -> None:
+def _copied(monkeypatch, at, faces, many: int) -> int:
+    """How many triangles a mesh is cut into that is copied for so many rows and bends by them."""
     scene = P.Scene()
-    at, faces = np.array([(0, 0, 0), (.3, 0, 0), (0, 0, .4)]), np.array([(0, 1, 2)])
     blade = P.Mesh(at, faces)
     rows = P.Rows(place=np.zeros((many, 3)), lean=np.linspace(0, 1, many))
     scene.add(P.Copies(lambda r: blade.copy().bent_by(lambda x, y, z: (x + r.lean * z * z, y, z)), rows))
-    n = next(n for n in written(scene, monkeypatch) if isinstance(n, Surface))
-    assert len(n.shape.constant.numbers) == len(divided(at, faces, [], .5 / edges)[0])
+    return len(next(n for n in written(scene, monkeypatch) if isinstance(n, Surface)).shape.constant.indices)
+
+
+@pytest.mark.parametrize("many, edges", [(5, 64), (4000, 16), (100000, 16)])
+def test_copies_that_bend_by_their_rows_are_few_triangles_together(monkeypatch, many, edges) -> None:
+    at, faces = np.array([(0, 0, 0), (.3, 0, 0), (0, 0, .4)]), np.array([(0, 1, 2)])
+    assert _copied(monkeypatch, at, faces, many) == len(divided(at, faces, [], .5 / edges)[1])
+
+
+def test_of_very_many_copies_the_mesh_stays_as_its_author_divided_it(monkeypatch) -> None:
+    up = np.linspace(0, 1, 7)
+    at = np.concatenate([np.c_[-.02 * np.ones(7), 0 * up, up], np.c_[.02 * np.ones(7), 0 * up, up]])
+    faces = np.array([t for k in range(6) for t in ((k, k + 7, k + 8), (k, k + 8, k + 1))])
+    assert _copied(monkeypatch, at, faces, 60000) == 12
+    assert _copied(monkeypatch, at, faces, 4000) > 60
 
 
 def test_each_thing_is_cut_as_fine_as_its_own_bend_asks(monkeypatch) -> None:
