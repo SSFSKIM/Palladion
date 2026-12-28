@@ -187,3 +187,11 @@ So copies longer than 16 px whose depth isn't one all over are cut along one gri
 | smoke | 22.9, 23.0 | 206.5, 206.6 |
 
 The bay is no faster yet, and leaves, bay and smoke are far from the study's 2.9, 3.0 and 0.7 ms for the copies alone. Which pass takes it isn't measured yet.
+
+## Next: copies that an author's shader paints (stopped 2026-12-28 with the owner's pause)
+
+Branch `c12/painted-copies` (b62acd6174, on `c12/soft-copies`). **It is written and wired, and has never been built as it stands.** C5's bay is what it is for: of its 376 ms a frame at eight steps, 205 are the strokes' shader, asked anew at every step for every fragment (`c12/n6-marks-once`, plan M16).
+
+- **How it goes.** `engine.crowd.marks` gives each painted copy that is seen a tile of texels, about one for each pixel that it takes in the middle of the shutter; where all of them don't fit, all are as much coarser. `engine.materials.tiles` (N6's, on `main`) asks the author's shader once for each texel, once a frame. The slabs then read a copy's picture out of its tile, along its way, as they read an image.
+- **Which copies:** see-through ones whose shader is a painted surface's, reads neither colours nor values of the vertices, and either looks at no light or says where its light is asked (`ILitAtPlace`). One that looks at the light of its own points stays with the views, since nothing tells a tile what hides a lamp from them.
+- **To do next, in this order:** build it; `pld_materials_gpu_test --gtest_filter='PaintedCopies.*'` holds it against 64 moments (written, not run); measure what room the texels and their points take (the first guess is about 100 bytes a texel, 800 MB for 1080p, likely too much); the bay's films against today's, for picture and time, both cameras; then a review and an offer of its own.
