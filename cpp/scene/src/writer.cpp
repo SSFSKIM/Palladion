@@ -474,7 +474,7 @@ std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const
   const eval::NodePrep::CopiesPrep& c = *prep(rows.node).copies;
   auto out = std::make_shared<Copied>();
   out->child = prep(i).child, out->thins = c.thins;
-  if (const auto* m = prep(i).mesh) {
+  if (const auto* m = prep(i).mesh; m && m->indices()) {
     out->triangles = m->indices()->size() / 3;
     out->vertices = m->normals() && m->normals()->size() ? m->positions()->size() / 3 : m->indices()->size();
   }
