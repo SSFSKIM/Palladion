@@ -2448,8 +2448,8 @@ struct Lined : IPaint {
     EXPECT_NEAR(most(10, 0.01, 2e-2, 0, 0, pixel), 1, 1e-6) << pixel;
     EXPECT_EQ(most(10, 0.01, 5e-5, 0, 0, pixel), 0) << pixel;
     // Air at sea level in Pa, whose numbers go in steps of a 128th: what their rounding does is no slope, and told nothing of it a line would be drawn.
-    EXPECT_EQ(most(100, 101300.1, 0, 0x1p-7, 0x1p-7, pixel, 200), 0) << pixel;
-    EXPECT_GT(most(100, 101300.1, 0, 0x1p-7, 0, pixel, 200), 0.3) << pixel;
+    EXPECT_EQ(most(10, 101300 + 0x1p-7, 0, 0x1p-7, 0x1p-7, pixel, 200), 0) << pixel;
+    EXPECT_GT(most(10, 101300 + 0x1p-7, 0, 0x1p-7, 0, pixel, 200), 0.3) << pixel;
   }
 }
 
