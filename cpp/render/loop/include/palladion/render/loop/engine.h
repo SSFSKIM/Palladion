@@ -472,7 +472,7 @@ class Engine {
   graph::Instantiated instantiate(const Effect& e, const graph::InstanceContext& ctx, Resolver&);
   // Whether as many such frames as the job needs at once fit the room its class can always count on. `gpuNs` is the time
   // of one, 0 while nothing has measured it.
-  bool fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job, bool withAhead = false) const;  // ... beside what makes products ahead of them
+  bool fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job, const Asks* ahead = nullptr) const;  // `ahead`: beside as many such, that make products ahead of them
   // Event::enough, for a job whose frames take the GPU so long (0: not known). Under eM_.
   struct AtOnce {
     std::uint32_t frames = 0, packs = 0;  // and of what makes products ahead of so many

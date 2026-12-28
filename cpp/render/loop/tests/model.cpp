@@ -129,6 +129,16 @@ const JobPlan& World::jobPlan(JobId j) const {
   return cfg.jobs.front();
 }
 
+// The core numbers the streams of all jobs in one row, as the jobs arrive: in their order here.
+const PositionPlan& World::planOf(const Effect& e) const {
+  std::uint32_t before = 0;
+  for (const JobPlan& p : cfg.jobs) {
+    if (p.spec.id == e.job) break;
+    before += std::uint32_t(p.spec.streams.size());
+  }
+  return positionPlan(e.job, e.stream - before, e.pos);
+}
+
 const PositionPlan& World::positionPlan(JobId j, std::uint32_t stream, std::uint32_t pos) const {
   const JobPlan& p = jobPlan(j);
   const auto own = p.own.find(stream);
@@ -154,7 +164,7 @@ const PositionPlan& World::planOf(const Core& core, const Core::PositionKey& k) 
 const PositionPlan& World::planOf(const Core& core, AttemptId att) const { return planOf(core, positionOf(core, att)); }
 
 Event World::description(const Effect& e) const {
-  const PositionPlan& pp = positionPlan(e.job, e.stream, e.pos);
+  const PositionPlan& pp = planOf(e);
   Event d;
   d.kind = Event::Kind::Described;
   d.stream = e.stream;
@@ -211,7 +221,7 @@ void World::absorb(std::vector<Effect>& out) {
           if (!fresh && it->second != mine && violation.empty())
             violation = "placement: frame " + std::to_string(e.frame) + " has two placements open at once";
         }
-        if (e.kind == Effect::Kind::Describe && !positionPlan(e.job, e.stream, e.pos).describedLate) {
+        if (e.kind == Effect::Kind::Describe && !planOf(e).describedLate) {
           // The demand pass runs ahead of the window: a description is there when the core asks (a modelling choice).
           post(description(e));
           break;
@@ -2067,7 +2077,7 @@ void World::execPool(Core& core, const Effect& e) {
         s.continues = inst.continues[u];
         d.units.push_back(s);
       }
-      if (e.kind == Effect::Kind::Instantiate && inst.plans.size() > 1 && !makesAhead(positionOf(core, e.att)) && positionPlan(e.job, e.stream, e.pos).hosting)  // Engine::fitsLater
+      if (e.kind == Effect::Kind::Instantiate && inst.plans.size() > 1 && !makesAhead(positionOf(core, e.att)) && planOf(e).hosting)  // Engine::fitsLater
         d.over = std::accumulate(inst.plans.begin(), inst.plans.end(), std::uint64_t(0),
                                  [](std::uint64_t s, const UnitPlan& p) { return s + p.bytes; }) > cfg.core.frameLimit &&
                  !mayHost(core, e.att, inst);
@@ -2745,7 +2755,7 @@ void World::execStream(Core& core, const Effect& e) {
         }
         commits.push_back(Commit{e.job, e.stream, e.pos, e.att, steps});
         ++witness_.commits;
-        if (!positionPlan(e.job, e.stream, e.pos).frame.outputs.empty() && !keepsOutput(e.att))
+        if (!planOf(e).frame.outputs.empty() && !keepsOutput(e.att))
           violation = "output: a commit with no readback hold of its output";
       }
       post(c);

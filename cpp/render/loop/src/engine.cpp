@@ -440,6 +440,7 @@ struct Engine::JobRt {
     std::uint32_t views = 0;
     bool timed = false;      // judged with the frame's measured times
     bool leave = false;      // memory was refused for good at them: the next instance needs less
+    std::uint32_t era = 0;   // up as the choice begins anew (Beside::crowded): one made before that says nothing of this
   };
   std::map<std::uint64_t, Views> views;
   // Under eM_: the pool's processor time for each position that is not committed yet, and for a whole one, as the last few took
@@ -456,15 +457,20 @@ struct Engine::JobRt {
     std::uint32_t told = 0, asked = 0, least = 0;
   };
   std::map<std::uint64_t, Enough> enough;
-  // Under eM_: of late, how many frames were instantiated and how many attempts that make products ahead of them, how long the
-  // GPU takes for all of those, and what one holds.
+  // Under eM_: of late, how many frames were instantiated and how many attempts that make products ahead of them, and how long the
+  // GPU takes for all of those.
   struct Packs {
     double frames = 0, packs = 0, ns = 0;
-    std::uint64_t bytes = 0;
     double each() const { return packs / std::max(frames, 1.0); }  // to a frame
   } packs;
-  // Under eM_, by the plan's hash: the shapes of frame that leave no room beside them for what would be made ahead. Nothing more is.
-  std::set<std::uint64_t> crowded;
+  // Under eM_, by the plan's hash: of the attempts that made products ahead of a shape of frame, how many there were and what the last
+  // asks for; and whether such frames leave no room beside them for more: then nothing more is made ahead of them.
+  struct Beside {
+    std::uint32_t packs = 0;
+    Asks last{};
+    bool crowded = false;
+  };
+  std::map<std::uint64_t, Beside> beside;
   // The commit check's state, under the job's lock (S7): written by the scheduler's Guard and Stop effects.
   std::mutex lock;
   bool stopped = false;
@@ -1282,7 +1288,7 @@ std::uint64_t framesAtOnce(const JobSpec& spec) {
 }
 }  // namespace
 
-bool Engine::fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job, bool withAhead) const {
+bool Engine::fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job, const Asks* ahead) const {
   std::lock_guard cl(coreM_);
   std::lock_guard l(eM_);
   const Config& c = core_.config();
@@ -1294,8 +1300,9 @@ bool Engine::fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job, boo
   const AtOnce all = enoughFrames(gpuNs, of);
   const std::uint64_t n = std::min<std::uint64_t>(framesAtOnce(spec), all.frames);
   // What makes products ahead of them has what they leave: they are drawn as they would be without it.
-  if (withAhead) room = std::min(room, dev_.frameBudget().bound()), room -= std::min(room, std::min<std::uint64_t>(all.packs, n) * of.packs.bytes);
-  return !n || (need.shared <= room && need.own <= (room - need.shared) / n);
+  std::uint64_t shared = need.shared;  // what the queue's work uses in turn, once for all of them
+  if (ahead) room = std::min(room, dev_.frameBudget().bound()), room -= std::min(room, std::min<std::uint64_t>(all.packs, n) * ahead->own), shared = std::max(shared, ahead->shared);
+  return !n || (shared <= room && need.own <= (room - shared) / n);
 }
 
 graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::InstanceContext& ctx, Resolver& resolver,
@@ -1380,10 +1387,11 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
   if (chooser->picked < most)
     chosen.undo = [&j, &kept, was, where = std::pair{e.stream, e.pos}, usedBefore = used, now = at.views] {
       if (const auto it = j.picks.find(where); it != j.picks.end()) it->second.views = usedBefore;  // or it is committed by now
-      if (kept.views == now) kept = was;  // or another position has left these since
+      if (kept.views == now && kept.era == was.era) kept = was;  // or another position has left these since
     };
   used = chooser->picked;
   // Another position of this shape may have left these views meanwhile, found that they are to be left, or timed them.
+  if (at.era != kept.era) return made;
   if (at.views == kept.views) {
     kept.timed |= at.timed;
     kept.leave &= !leave;
@@ -3056,7 +3064,7 @@ void Engine::execPool(const Effect& e) {
           }
           if (makes) {
             std::lock_guard l(eM_);
-            if (in.job->crowded.contains(d.shape)) makes = nullptr;
+            if (const auto b = in.job->beside.find(d.shape); b != in.job->beside.end() && b->second.crowded) makes = nullptr;
           }
           if (makes) {
             std::vector<std::uint32_t> made;
@@ -3711,26 +3719,38 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
       if (++packs.frames > 16) packs.frames /= 2, packs.packs /= 2, packs.ns /= 2;
     } else if (timed && gpuNs) {
       ++packs.packs, packs.ns += double(gpuNs);
-      packs.bytes = 0;
-      for (const UnitSpec& u : d.units) packs.bytes += u.continues < 0 ? u.bytes : 0;
     }
   }
-  if (timed && gpuNs && !retry && !makes) {
+  if (makes && timed && gpuNs && !retry) {
     std::uint64_t shape = 0;
     {
       std::lock_guard l(estM_);
       shape = planHash(desc->plan);
     }
-    bool ahead = false;  // the first of a job makes for all the frames beside its own, and says nothing of the others' size
+    const Asks asks = asksOf(*inst);
+    std::lock_guard l(eM_);
+    JobRt::Beside& b = jobs_.at(e.job)->beside[shape];
+    ++b.packs, b.last = asks;
+  } else if (timed && gpuNs && !retry) {
+    std::uint64_t shape = 0;
+    {
+      std::lock_guard l(estM_);
+      shape = planHash(desc->plan);
+    }
+    const Asks asks = asksOf(*inst);
+    std::optional<Asks> ahead;  // the first of a shape makes for all the frames beside its own, and says nothing of the others' size
     {
       std::lock_guard l(eM_);
       const JobRt& j = *jobs_.at(e.job);
-      ahead = j.workNs && j.packs.packs >= 2 && !j.crowded.contains(shape);
+      if (const auto b = j.beside.find(shape); j.workNs && b != j.beside.end() && b->second.packs >= 2 && !b->second.crowded) ahead = b->second.last;
     }
-    const bool crowded = ahead && !fitsItsFrames(asksOf(*inst), gpuNs, e.job, true);
+    const bool crowded = ahead && !fitsItsFrames(asks, gpuNs, e.job, &*ahead);
     std::lock_guard l(eM_);
     JobRt& j = *jobs_.at(e.job);
-    if (crowded) j.crowded.insert(shape), j.views[shape] = {}, j.packs = {};  // its frames hold more now: how much is judged anew
+    if (crowded && !std::exchange(j.beside[shape].crowded, true)) {  // its frames hold more now: with how many views is judged anew
+      JobRt::Views& v = j.views[shape];
+      v = {.era = v.era + 1};
+    }
     JobRt::Enough& of = j.enough[shape];
     const AtOnce all = enoughFrames(gpuNs, j);
     const std::uint32_t n = all.frames + all.packs;

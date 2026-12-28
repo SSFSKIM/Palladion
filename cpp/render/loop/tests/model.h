@@ -866,6 +866,7 @@ class World {
   bool makesAhead(const Core::PositionKey& k) const;
   const PositionPlan& planOf(const Core& core, const Core::PositionKey& k) const;
   const PositionPlan& planOf(const Core& core, AttemptId att) const;
+  const PositionPlan& planOf(const Effect& e) const;
   std::uint32_t streamOfJob(JobId j) const;
 };
 
