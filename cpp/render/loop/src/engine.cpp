@@ -1684,9 +1684,16 @@ void Engine::learnFits(const Event& e) {
     if (const graph::ProductAnswer& p = inst.answers[q]; p.asked && p.answer == graph::Answer::Keep && !p.elided) learn(q);
 }
 
+// Measurement only: PLD_LOOPLOG=file: how each frame is first drawn, and each overflow.
+static void loopLog(const char* what, long long pos) {
+  static std::FILE* const out = std::getenv("PLD_LOOPLOG") ? std::fopen(std::getenv("PLD_LOOPLOG"), "w") : nullptr;
+  if (out) std::fprintf(out, "%lld %s %lld\n", (long long)std::chrono::steady_clock::now().time_since_epoch().count(), what, pos);
+}
+
 void Engine::learnSettled(const Event& e) {
   if (!dev_.options().shareMemory) return;
   const bool again = e.kind == Event::Kind::SegmentDone && e.retry;
+  if (again) loopLog("overflow", e.pos);
   if (!again && !(e.kind == Event::Kind::RecordingDone && e.outcome == Outcome::Completed && !e.retry && e.round == 0)) return;
   std::shared_ptr<const Described> of;
   {
@@ -3384,6 +3391,9 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     std::lock_guard l(eM_);
     const auto was = settled_.find(shape);
     ctx.keep_roots_only = was != settled_.end() && was->second;
+    static const bool rootsAlways = std::getenv("PLD_TRY_ROOTS");  // measurement only
+    loopLog(ctx.keep_roots_only ? "settled" : was == settled_.end() ? "unseen" : "overflowed", e.pos);
+    if (rootsAlways) ctx.keep_roots_only = true;
   }  // a retry goes as its attempt does
   if (!wants.empty()) resolver->readAhead(std::move(wants));
   struct HandBack {  // whatever way this ends

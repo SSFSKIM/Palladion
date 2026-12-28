@@ -1239,6 +1239,8 @@ void giveRange(Arena& a, uint64_t offset, uint64_t size) {
 // beyond the frame's arenas, else of the block's size.
 uint64_t newChunk(uint64_t size, uint64_t physical, uint64_t reserved) {
     const uint64_t chunk = framepool::placedSize(size);
+    static const bool byClass = std::getenv("PLD_TRY_CLASS");  // measurement only
+    if (byClass) return chunk;
     return satAdd(physical, chunk) > reserved ? size : chunk;
 }
 
