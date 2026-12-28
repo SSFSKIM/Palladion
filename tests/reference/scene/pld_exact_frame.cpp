@@ -39,7 +39,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 41";
+constexpr const char* kRenderer = "exact-3d 43";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -92,9 +92,14 @@ const char* kUsage =
     "  --fill-rule N         the fill and the light that is sent on by the page as it is since the 54th (3), as it was for the 53rd (2: what a\n"
     "                        near thing leaves of the fill steps to all of it at the reach), or before 27 December 2026 (1)\n"
     "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
-    "  --without LIGHTS      as if these gave no light: sent (what is measured of the light that surfaces send on), fill, sky, lamps,\n"
+    "  --fill-light K        with all the light: so many times as much of what surfaces send on, in place of what the package says\n"
+    "                        (its automatic fill's strength). One that says nothing is refused without this, since a scene that wants\n"
+    "                        none (fill_light=0) and one that doesn't speak of it are written alike: 0 for the first, 1 for the second\n"
+    "  --without LIGHTS      as if these gave no light: sent (the light that surfaces send on, by the page or all of it), fill, sky, lamps, glow,\n"
     "                        lamp:NAME; what the picture then lacks is theirs. The daylight of an automatic fill is in sent where\n"
     "                        something is measured, else in fill, and with all the light in the sky\n"
+    "  --hide A,B            as if the surfaces of these names weren't there, for the eye, in mirrors and in light's way; shader:TYPE: all that wear\n"
+    "                        that shader. What the page's rules measure beforehand of what is sent on still counts them\n"
     "  --mirror neighbours   a mirrored direction brings the light of what stands there (sky: the sky's alone, and what\n"
     "                        stands there is black)\n"
     "  --mirror-steps N      so many times over: what stands in a mirror shows its own neighbours with one step less (1)\n"
@@ -226,11 +231,16 @@ int finish_of_parts(const std::string& from, const std::string& out, int threads
 
 /// Takes lights out of a scene, to see what each of them brings.
 void put_out(scene::World& w, const std::set<std::string>& lights) {
-  if (lights.contains("sent")) w.fill.places.clear();
+  if (lights.contains("sent")) w.fill.places.clear(), w.surfaces_send = 0;
   if (lights.contains("fill")) {
     w.fill.radiance = {};
     if (w.fill_mirrored) w.fill_mirrored = scene::Vec{};
   }
+  if (lights.contains("glow"))
+    for (scene::Body& b : w.bodies) {
+      if (b.written) throw std::invalid_argument("--without glow: " + b.name + " may glow as its shader says, which isn't put out");
+      b.emission = b.cut_emission = {};
+    }
   if (lights.contains("sky")) {
     w.sky = {};
     if (w.sky_mirrored) w.sky_mirrored = scene::Sky{};
@@ -354,9 +364,12 @@ int run(int argc, char** argv) {
     } else if (a == "--without") {
       std::istringstream all(next());
       for (std::string w; std::getline(all, w, ',');) {
-        if (w != "sent" && w != "fill" && w != "sky" && w != "lamps" && !(w.starts_with("lamp:") && w.size() > 5)) throw std::invalid_argument("--without takes sent, fill, sky, lamps and lamp:NAME");
+        if (w != "sent" && w != "fill" && w != "glow" && w != "sky" && w != "lamps" && !(w.starts_with("lamp:") && w.size() > 5)) throw std::invalid_argument("--without takes sent, fill, glow, sky, lamps and lamp:NAME");
         unlit.insert(w);
       }
+    } else if (a == "--hide") {
+      std::istringstream all(next());
+      for (std::string w; std::getline(all, w, ',');) choices.hidden.insert(w);
     } else if (a == "--mirror") {
       const std::string m = next();
       if (m != "neighbours" && m != "sky") throw std::invalid_argument("--mirror takes neighbours or sky");
@@ -366,6 +379,9 @@ int run(int argc, char** argv) {
       const std::string of = next();
       if (of != "page" && of != "all") throw std::invalid_argument("--light takes page or all");
       choices.all_light = of == "all";
+    } else if (a == "--fill-light") {
+      choices.surfaces_send = std::stod(next());
+      if (!(*choices.surfaces_send >= 0 && std::isfinite(*choices.surfaces_send))) throw std::invalid_argument("--fill-light takes 0 and up");
     } else if (a == "--fill-whole") choices.fill_whole = true;
     else if (a == "--fill-rule") {
       const std::string of = next();
@@ -417,6 +433,7 @@ int run(int argc, char** argv) {
   if (mirror_steps && (*mirror_steps < 1 || *mirror_steps > 64)) throw std::invalid_argument("--mirror-steps takes 1 to 64");
   if (neighbours) choices.mirror_steps = mirror_steps.value_or(1);
   if (choices.all_light && neighbours) throw std::invalid_argument("--light all is more than --mirror neighbours: takes one of them");
+  if (choices.surfaces_send && !choices.all_light) throw std::invalid_argument("--fill-light goes with --light all");
   // Powers of two, and all of a pixel's places in each batch.
   ask.least = std::bit_ceil(std::max(ask.least, std::uint32_t(ask.places.size())));
   ask.most = std::max(ask.least, std::bit_floor(std::max(1u, most / scene::kBatches)));
@@ -433,6 +450,7 @@ int run(int argc, char** argv) {
   if (!package) refuse_with(said);
   const eval::SceneEvaluator* evaluator = package->evaluator(said);
   if (!evaluator) refuse_with(said);
+  scene::refuse_read_otherwise(package->container());
   const scene::ShaderPaints paints(ask.threads);
   const reference::Views views(package);
   const scene::Clips clips(choices.blobs);
@@ -441,7 +459,7 @@ int run(int argc, char** argv) {
   std::vector<std::string> as_asked;
   for (int i = 0; i < argc; ++i) {
     const std::string a = argv[i];
-    static const std::set<std::string> with_value{"--frame", "--size", "--out", "--finish", "--output", "--tolerance", "--crop", "--only", "--view", "--laid", "--threads", "--leave-out"};
+    static const std::set<std::string> with_value{"--frame", "--size", "--out", "--finish", "--output", "--tolerance", "--crop", "--only", "--view", "--laid", "--threads", "--leave-out", "--hide"};
     if (with_value.contains(a)) ++i;
     else if (a != "--linear" && a != "--fronts") as_asked.push_back(a);
   }
@@ -571,13 +589,14 @@ int run(int argc, char** argv) {
     std::vector<std::shared_ptr<const scene::Over>> fixed;     // and of what lies over the finish
   };
   scene::Reading told;
+  std::set<double> sends;  // World::surfaces_send at its instants
   const auto stages_of = [&](int many, scene::Choices with) {
     if (exact) {  // the views that lie on it have its instants
       with.open.since.clear();
       for (const std::int64_t t : times_of(many)) with.open.since.push_back(t - opens);
     }
     scene::Reader reader(package->container(), *evaluator, with);
-    told = {};
+    told = {}, sends.clear();
     std::vector<scene::World> worlds;
     std::set<std::uint32_t> around;
     Instants all;
@@ -588,15 +607,19 @@ int run(int argc, char** argv) {
       worlds.push_back(std::move(one.world)), around.merge(one.around_the_eye);
       all.overlays.push_back(one.overlay), all.fixed.push_back(one.fixed);
       told.departure = std::max(told.departure, one.departure), told.chords = std::max(told.chords, one.chords);
-      told.stated_fills = one.stated_fills;
+      told.stated_fills = one.stated_fills, told.says_what_surfaces_send = one.says_what_surfaces_send, sends.insert(one.world.surfaces_send);
       if (!one.shaders.types.empty()) told.shaders = one.shaders;
-      told.traced = std::max(told.traced, one.traced), told.traced_departure = std::max(told.traced_departure, one.traced_departure), told.formulas = one.formulas;
+      told.traced = std::max(told.traced, one.traced), told.traced_departure = std::max(told.traced_departure, one.traced_departure), told.hidden = one.hidden, told.formulas = one.formulas, told.curves = one.curves, told.steps = one.steps;
       for (auto& [kind, nodes] : one.undrawn) told.undrawn[kind] = nodes;
     }
     std::string refused;
     for (const auto& [kind, nodes] : told.undrawn)
       if (!choices.leave_out.contains(kind)) refused += "\n  " + kind + ": " + joined(nodes);
     if (!refused.empty()) throw Refused("this frame holds what is not drawn yet:" + refused);
+    for (const std::string& one : choices.hidden)
+      if (!told.hidden.contains(one)) throw std::invalid_argument("--hide " + one + ": no surface that shows is called so or wears such a shader");
+    if (choices.all_light && !choices.surfaces_send && !told.says_what_surfaces_send && !unlit.contains("sent"))
+      throw Refused("the package doesn't say how much of what surfaces send on it wants (no automatic fill): --fill-light 1 where its script says nothing of fill_light, else that number");
     if (look.empty()) look = worlds[0].look;
     for (scene::World& w : worlds) scene::seen_within(w, around), scene::stand_apart(w);
     const scene::Trees trees(worlds);
@@ -990,7 +1013,7 @@ int run(int argc, char** argv) {
     if (!flat && ask.look_at == scene::LookAt::Place) j.key("look_bias").obj().kv("mean", shown.look_bias).kv("most", shown.look_bias_most).end();
     if (!flat && ask.look_at == scene::LookAt::Place) j.kv("shown_before_light", "keeps its part");  // root I4 with F and V, of 2026-12-25
     j.kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
-    if (choices.all_light) j.kv("stated_fills_left_out", reading.stated_fills.size()).kv("color_past_range", "matte");
+    if (choices.all_light) j.kv("stated_fills_left_out", reading.stated_fills.size()).kv("fill_light", *sends.rbegin()).kv("fill_light_least", *sends.begin()).kv("fill_light_said_by", choices.surfaces_send ? "the caller" : reading.says_what_surfaces_send ? "the package" : "nobody").kv("color_past_range", "matte");
     else if (!all.stages.empty()) j.kv("fill_rule", "measured-" + std::to_string(int(choices.fill_rule) + 1)).kv("fill_reach", all.stages[0]->world().fill.reach).kv("fill_whole", choices.fill_whole).kv("sent_light_places", all.stages[0]->world().fill.places.size()).kv("color_past_range", "matte");
     std::set<std::uint32_t> past_range;  // the surfaces whose stated colour, or a corner's, is so at an instant; palettes are not looked into
     for (const auto& stage : all.stages)
@@ -1024,6 +1047,7 @@ int run(int argc, char** argv) {
     for (const Change& c : changes[l]) j.kv(c.name, c.rms).kv(c.name + "_largest", c.largest).kv(c.name + "_noise", c.noise);
     j.end();
     j.kv("formula_surfaces", reading.formulas).kv("formula_departure_pixels", reading.departure).kv("formula_finer", choices.finer);
+    j.kv("samples_read_as_curves", reading.curves).kv("tables_read_as_steps", reading.steps);
     j.kv("flat", flat).kv("traced_curves", reading.traced).kv("traced_departure_pixels", reading.traced_departure);
     j.kv("overlay", flat || std::any_of(all.overlays.begin(), all.overlays.end(), [](const auto& p) { return p != nullptr; }));
     if (!all.stages.empty()) j.kv("camera_exposure", all.stages[0]->world().camera.exposure());
@@ -1042,6 +1066,11 @@ int run(int argc, char** argv) {
         return all;
       };
       j.key("shaders").obj().kv("types", list(own.types)).kv("compiler", scene::Code::compiler()).kv("module", own.module).kv("shared", list(own.shared)).end();
+    }
+    if (!reading.hidden.empty()) {
+      std::string all;
+      for (const auto& [one, many] : reading.hidden) all += (all.empty() ? "" : ",") + one + " " + std::to_string(many);
+      j.kv("hidden", all);
     }
     if (!unlit.empty()) {
       std::string all;

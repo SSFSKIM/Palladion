@@ -17,6 +17,7 @@
 #include "palladion/eval/finish.h"
 #include "palladion/eval/inside.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/resources.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/eval/copies.h"
 #include "palladion/eval/shaders.h"
@@ -443,6 +444,16 @@ std::optional<Body::Clear> clear_of(const Surface& surface) {
     if (const auto* c = surface.clear()) return Body::Clear{c->ior(), c->depth(), c->thin()};
   return {};
 }
+/// Whether something clear is there: a liquid may be nowhere at an instant.
+bool is_clear(const Body& b) { return b.clear && !(b.clear->flows && b.shape && b.shape->triangles.empty()); }
+/// The faces that a sample of a mesh brings itself (a flip book, a liquid), of a package that knows such: their blob, and their points.
+template <class Sample>
+std::optional<std::array<std::uint32_t, 2>> own_faces(const schema::SampledMesh& of, const Sample& sample) {
+  if constexpr (requires { sample.count(); })
+    if (!of.mesh()) return std::array<std::uint32_t, 2>{sample.mesh(), sample.count()};
+  if (!of.mesh()) throw Refused("samples of points without a mesh");
+  return {};
+}
 /// From a surface's own space to that of its body at rest, in metres.
 Place at_rest(const schema::Surface& surface, const eval::EvaluatedNode& node) {
   const Vec size = vec(node[PropertyId::RestSize]);
@@ -776,17 +787,40 @@ bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator
   return true;
 }
 
+namespace {
+/// What the package says of samples between two of them. Of numbers that a shader makes it says nothing.
+SaysBetween says_between(const ir::Container& package) {
+  const auto* reads = package.package()->composition()->column_reads();
+  const auto* nodes = package.package()->composition()->nodes();
+  return {.of_field = [reads, nodes](std::uint32_t entry, std::uint32_t column) { return nodes->Get(reads->Get(entry)->table())->kind_as_SampledField()->columns()->Get(column)->between(); },
+          .of_table = [resources = resources_of(package)](std::uint32_t resource) { return flatbuffers::GetRoot<schema::SampledFunction>(resources.bytes(resource).data())->between(); }};
+}
+void refuse(const eval::Graph& graph, const SaysBetween& says) {
+  if (const std::string which = read_otherwise(graph, says); !which.empty()) throw Refused(which + ", which cpp/eval of this build does not read as the package says it is between its samples");
+}
+}  // namespace
+
+void refuse_read_otherwise(const ir::Container& package) {
+  eval::Graph graph = eval::package_graph(*package.package(), resources_of(package));
+  std::string error;
+  auto facts = eval::validate(graph, error);
+  if (!error.empty()) throw std::runtime_error(error);
+  eval::find_made(graph, facts);
+  refuse(graph, says_between(package));
+}
+
 struct Reader::Kept {
   /// Of a mesh whose points move, as it was at the last instant read.
   struct Moved {
     double along = -1;
+    std::uint32_t shown = 0;  // which sample, where each has faces of its own
     std::vector<float> bent;
     std::shared_ptr<const Shape> shape;
     std::map<std::uint32_t, std::shared_ptr<const ShapeAt>> samples;  // those beside that instant
     std::vector<std::uint8_t> divided;                                // the skin whose last stage divides faces, with that worked out
   };
   std::map<std::uint32_t, Moved> moves;  // by node
-  std::shared_ptr<const Shape> moved(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::uint32_t node, const eval::NodeGeometry& now, const Choices& choices);
+  std::shared_ptr<const Shape> moved(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::uint32_t node, const eval::NodeGeometry& now, double middle, const Choices& choices);
   std::map<ir::Hash, std::shared_ptr<const Image>> images;
   Shaders::Kept shaders;
   std::map<std::uint32_t, std::shared_ptr<const SkyPicture>> skies;  // by node
@@ -798,7 +832,16 @@ struct Reader::Kept {
     facts = eval::validate(*graph, error);
     if (!error.empty()) throw std::runtime_error(error);
     eval::find_made(*graph, facts);
+    says = says_between(package);
+    for (const auto& [entry, reading] : graph->fields) curves += says.of_field(entry, reading->column) == schema::SamplesBetween::Curve;
+    for (const auto& [resource, table] : graph->tables) {
+      const auto between = says.of_table(resource);
+      curves += between == schema::SamplesBetween::Curve, steps += between == schema::SamplesBetween::Nearest;
+    }
+    refuse(*graph, says);
   }
+  SaysBetween says;
+  std::size_t curves = 0, steps = 0;  // how many readings of samples are of a curve, and tables of steps
   std::optional<eval::RowTables> rows;
   std::map<std::pair<ir::Hash, std::uint32_t>, std::shared_ptr<const Shape>> meshes;  // the node where a colour reads its numbers, else ~0
   struct Traced {
@@ -809,7 +852,8 @@ struct Reader::Kept {
     double departure = 0;
     std::vector<std::shared_ptr<const void>> made;  // the numbers that shaders made for it
   };
-  eval::EvaluatedScene held;
+  eval::EvaluatedScene held, middle;  // at the opening, and at the middle of the shutter
+  std::optional<std::int64_t> middle_at;
   std::map<std::int64_t, eval::EvaluatedScene> moments;  // of the frame's shutter, which held lines are asked at
   std::optional<std::int64_t> held_at;
   std::map<std::uint32_t, Traced> formulas;  // by node, as it was at the last instant read
@@ -823,15 +867,55 @@ struct Reader::Kept {
   std::shared_ptr<const Laid> overlay, fixed;
 };
 
-std::shared_ptr<const Shape> Reader::Kept::moved(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::uint32_t node, const eval::NodeGeometry& now, const Choices& choices) {
+/// A file of the package's that lies in the store beside it.
+static std::vector<std::uint8_t> blob(const ir::Container& package, std::uint32_t index, const Choices& choices) {
+  const schema::Blob& blob = *package.package()->blobs()->Get(index);
+  static const char* hex = "0123456789abcdef";
+  std::string name;
+  for (const std::uint8_t b : *blob.digest()->bytes()) name += hex[b >> 4], name += hex[b & 15];
+  const std::string path = choices.blobs + "/sha256/" + name.substr(0, 2) + "/" + name;
+  std::ifstream file(path, std::ios::binary | std::ios::ate);
+  if (!file) throw std::runtime_error("the points of a mesh that changes over time are not at " + path + " (--blobs)");
+  std::vector<std::uint8_t> data(std::size_t(file.tellg()));
+  if (data.size() != blob.size()) throw std::runtime_error(path + " is not of the size that the package says");
+  file.seekg(0);
+  if (!file.read(reinterpret_cast<char*>(data.data()), std::streamsize(data.size()))) throw std::runtime_error("cannot read " + path);
+  return data;
+}
+
+std::shared_ptr<const Shape> Reader::Kept::moved(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::uint32_t node, const eval::NodeGeometry& now, double middle, const Choices& choices) {
   const schema::Surface& surface = *package.package()->composition()->nodes()->Get(node)->kind_as_Surface();
   Moved& kept = moves[node];
   const bool bends = now.bent != nullptr;
+  const schema::ColorBy* by = surface.color_by();
+  const std::uint32_t which = by && by->value() == schema::SurfaceValue::Vertex ? by->of() : 0;
+  if (const schema::SampledMesh* of = surface.source_as_SampledMesh(); of && own_faces(*of, *of->samples()->Get(0))) {
+    // That of the samples which is nearest to the middle of the shutter, for all of it: each point as far along its speed as the time is.
+    const std::uint32_t k = std::uint32_t(std::clamp(std::ceil(middle - .5), 0., of->samples()->size() - 1.));
+    if (kept.shape && kept.along == now.along && kept.shown == k) return kept.shape;
+    const auto [faces, points] = *own_faces(*of, *of->samples()->Get(k));
+    const std::vector<std::uint8_t> file = blob(package, faces, choices), block = blob(package, of->samples()->Get(k)->points(), choices);
+    if (const std::string why = eval::shape_mesh_problem(file); !why.empty()) throw std::runtime_error("the faces of a sample of a mesh: " + why);
+    const schema::ShapeMesh& mesh = *flatbuffers::GetRoot<schema::ShapeMesh>(file.data());
+    if (mesh.points() != points) throw std::runtime_error("the faces of a sample of a mesh are of other points than the package says");
+    ShapeAt at = read_shape(block, points, of->values() ? of->values()->size() : 0, which);
+    const double since = (now.along - k) * eval::FrameGrid::seconds(of->sample_step());
+    Posed posed{std::move(at.places), std::move(at.normals), std::move(at.values)};
+    for (std::size_t p = 0; p < posed.places.size(); ++p) posed.places[p] = posed.places[p] + at.speeds[p] * since;
+    if (by && by->value() != schema::SurfaceValue::Vertex) {
+      posed.values.clear();
+      for (const Vec& p : posed.places) posed.values.push_back(p[int(by->value())]);
+    }
+    auto shape = shape_of(mesh, posed);
+    // Faces without a size say that nothing is there.
+    if (std::ranges::all_of(shape->triangles, [&](const auto& t) { return cross(shape->points[t[1]] - shape->points[t[0]], shape->points[t[2]] - shape->points[t[0]]) == Vec{}; })) shape->triangles.clear();
+    kept.along = now.along, kept.shown = k;
+    return kept.shape = shape;
+  }
   if (kept.shape && (bends ? kept.bent == *now.bent : kept.along == now.along)) return kept.shape;
   const auto bytes = evaluator.resource(now.resource);
   if (!bytes) throw std::runtime_error("a mesh whose points move, which the package does not hold");
   const schema::ShapeMesh& mesh = *flatbuffers::GetRoot<schema::ShapeMesh>(bytes->data());
-  const schema::ColorBy* by = surface.color_by();
   Posed posed;
   if (bends) {
     const auto held = package.resource(surface.source_as_SkinnedMesh()->skin()->index());
@@ -852,18 +936,7 @@ std::shared_ptr<const Shape> Reader::Kept::moved(const ir::Container& package, c
     for (const std::uint32_t k : {first, last}) {
       if (const auto had = kept.samples.find(k); had != kept.samples.end()) beside[k] = had->second;
       if (beside[k]) continue;
-      const schema::Blob& blob = *package.package()->blobs()->Get(of.samples()->Get(k)->points());
-      static const char* hex = "0123456789abcdef";
-      std::string name;
-      for (const std::uint8_t b : *blob.digest()->bytes()) name += hex[b >> 4], name += hex[b & 15];
-      const std::string path = choices.blobs + "/sha256/" + name.substr(0, 2) + "/" + name;
-      std::ifstream file(path, std::ios::binary | std::ios::ate);
-      if (!file) throw std::runtime_error("the points of a mesh that changes over time are not at " + path + " (--blobs)");
-      std::vector<std::uint8_t> data(std::size_t(file.tellg()));
-      if (data.size() != blob.size()) throw std::runtime_error(path + " is not of the size that the package says");
-      file.seekg(0);
-      if (!file.read(reinterpret_cast<char*>(data.data()), std::streamsize(data.size()))) throw std::runtime_error("cannot read " + path);
-      beside[k] = std::make_shared<const ShapeAt>(read_shape(data, mesh.points(), of.values() ? of.values()->size() : 0, by && by->value() == schema::SurfaceValue::Vertex ? by->of() : 0));
+      beside[k] = std::make_shared<const ShapeAt>(read_shape(blob(package, of.samples()->Get(k)->points(), choices), mesh.points(), of.values() ? of.values()->size() : 0, which));
     }
     kept.samples = std::move(beside);
     posed = between(*kept.samples.at(first), *kept.samples.at(last), now.along - first, eval::FrameGrid::seconds(of.sample_step()), of.between() == schema::ShapeBetween::Carried);
@@ -907,7 +980,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   const ir::Container& package = package_;
   const eval::SceneEvaluator& evaluator = evaluator_;
   const Choices& choices = choices_;
+  if (!kept_->graph) kept_->open(package);
   Reading out;
+  out.curves = kept_->curves, out.steps = kept_->steps;
   World& world = out.world;
   const schema::Composition& scene = *package.package()->composition();
   const auto& nodes = *scene.nodes();
@@ -968,7 +1043,6 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     }
     const bool lined = std::any_of(nodes.begin(), nodes.end(), [](const auto* n) { return n->kind_type() == schema::NodeKind::Lines; });
     if ((lined || !children.empty()) && !kept_->rows) {
-      if (!kept_->graph) kept_->open(package);
       std::string error;
       kept_->rows = eval::RowTables::open(*package.package(), *kept_->graph, resources_of(package), error);
       if (!kept_->rows) throw std::runtime_error(error);
@@ -1190,7 +1264,12 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         // Copies may each have an opacity of their own, beside that of what they stand in.
         const std::uint32_t faint = below[i].copies != ~0u ? kept_->rows->own(i, PropertyId::Opacity) : eval::kNone;
         const double around = node.parent() >= 0 ? then[std::size_t(node.parent())].opacity : 1;
-        const bool gone = !eval::opacity_shows(surface.lines() ? fade : faint != eval::kNone ? around : m.opacity);
+        bool hidden = false;
+        for (const std::string& one : choices.hidden) {
+          const schema::Shader* worn = one.starts_with("shader:") && surface.shader() < nodes.size() ? nodes.Get(surface.shader())->kind_as_Shader() : nullptr;
+          if (one == name || (worn && worn->type_name()->str() == one.substr(7))) hidden = true, ++out.hidden[one];
+        }
+        const bool gone = hidden || !eval::opacity_shows(surface.lines() ? fade : faint != eval::kNone ? around : m.opacity);
         // The first of those that bound a body together; the first of them that is drawn stands for it.
         const std::uint32_t leader = surface.body() ? i : surface.body_with();
         if (gone && (cut_by[i].empty() || !together.contains(leader))) break;
@@ -1204,6 +1283,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         if (!cut_by[i].empty() && below[i].copies != ~0u) not_drawn("copies that a cutter cuts open");
         if (surface.source_type() > schema::SurfaceSource::SkinnedMesh) not_drawn("surface of a kind this renderer does not know");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel, moving = e.geometry.kind == eval::NodeGeometry::Kind::Shape;
+        const schema::SampledMesh* sampled = surface.source_as_SampledMesh();
+        const bool own = moving && sampled && own_faces(*sampled, *sampled->samples()->Get(0)).has_value();
         if (moving && below[i].copies != ~0u) not_drawn("copies of a mesh whose points move");
         if (!formula && !moving && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
         if (moving && !cut_by[i].empty()) not_drawn("mesh whose points move that a cutter cuts open");
@@ -1318,7 +1399,11 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         if (gone) body.opacity = 0, body.lines.reset();
         if (formula) formulas.push_back({i, world.bodies.size()});  // once the camera is known
         else if (moving) {
-          body.shape = kept_->moved(package, evaluator, i, e.geometry, choices);
+          // Which of several samples a frame shows goes by the middle of its shutter.
+          const std::int64_t middle = choices.shutter ? (*choices.shutter)[0] + ((*choices.shutter)[1] - (*choices.shutter)[0]) / 2 : flicks;
+          if (own && middle != flicks && kept_->middle_at != middle) kept_->middle = evaluator.evaluate(middle), kept_->middle_at = middle;
+          body.shape = kept_->moved(package, evaluator, i, e.geometry, own && middle != flicks ? kept_->middle.nodes[i].geometry.along : e.geometry.along, choices);
+          if (body.clear) body.clear->flows = own;
           if (by && !body.shape->colors.empty()) throw Refused("a palette on a mesh with colours of its corners");
           if (reads & eval::kReadsValue && body.shape->values.empty()) not_drawn("material that reads a number at each point, on a mesh that has none");
           if (reads & eval::kReadsColor && body.shape->colors.empty()) not_drawn("material that reads a colour at each corner, on a mesh that has none");
@@ -1513,7 +1598,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const eval::EvaluatedScene& drawings = opening ? kept_->held : now;
     // Their boxes tell how large each is seen; then each is drawn four times as large, so that its chords cannot show.
     std::map<double, std::vector<std::uint32_t>> scales;
-    const bool mirrors = choices.mirror_steps || choices.all_light || std::ranges::any_of(world.bodies, [](const Body& b) { return b.clear.has_value(); });
+    const bool mirrors = choices.mirror_steps || choices.all_light || std::ranges::any_of(world.bodies, is_clear);
     for (const reference::Card& c : cards(package, evaluator, drawings, 1, choices.under_finish)) {
       if (!choices.cards_mirror && mirrors) out.undrawn["mirrored-card"].push_back(name_of(*nodes.Get(c.node), c.node));  // also behind the camera
       const double seen = seen_scale(c, Place::of(now.nodes[c.node].world), world.camera, choices);
@@ -1745,7 +1830,6 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const schema::Surface& surface = *nodes.Get(node)->kind_as_Surface();
     const schema::ParametricSurface& p = *surface.source_as_ParametricSurface();
     const schema::ColorBy* by = surface.color_by();
-    if (!kept_->graph) kept_->open(package);
     const bool numbered = by && by->value() == schema::SurfaceValue::Formula;
     std::vector<std::uint32_t> outputs{p.x(), p.y(), p.z()};
     if (numbered) outputs.push_back(by->formula());
@@ -1764,9 +1848,21 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         world.bodies[at].shape = std::make_shared<Shape>();
         continue;
       }
+    // And samples that are a curve or steps are read as the page has it.
+    const WrittenOut written(*graph, outputs, {.of_field = [&](std::uint32_t entry, std::uint32_t column) {
+                                                 return graph->fields.at(entry) == kept_->graph->fields.at(entry) ? kept_->says.of_field(entry, column) : schema::SamplesBetween::Straight;
+                                               },
+                                               .of_table = [&](std::uint32_t resource) {
+                                                 return kept_->graph->tables.contains(resource) ? kept_->says.of_table(resource) : schema::SamplesBetween::Straight;
+                                               }});
+    if (!written.outputs.empty()) graph = &written.graph, facts = written.facts, outputs = written.outputs;
     Reader::Kept::Traced& kept = kept_->formulas[node];
-    std::vector<double> inputs = evaluator.surface_inputs(node, now);
-    if (kept.shape && inputs == kept.inputs && made == kept.made && !(numbered && (kept_->facts[by->formula()].has_time || kept_->facts[by->formula()].has_read))) {
+    // By all that it takes of the instant. (SceneEvaluator::surface_inputs says of samples over time only how far it is between two.)
+    std::vector<double> inputs;
+    const TakesOf takes = takes_of(*graph, outputs);
+    if (takes.time) inputs.push_back(double(flicks));
+    for (const std::uint32_t r : takes.reads) inputs.push_back(now.reads[r]);
+    if (kept.shape && inputs == kept.inputs && made == kept.made) {
       // The same surface, but perhaps larger or nearer than when it was cut.
       const double off = most_of(departure(p, *(kept.shape->formula ? kept.shape->formula : kept.formula), world.bodies[at].place, world.camera, choices, kept.cells));
       if (choices.grid || off <= std::max(kDeparture, kept.departure)) {
@@ -1780,7 +1876,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     if (!program) throw std::runtime_error(world.bodies[at].name + ": " + error);
     auto shape = std::make_shared<Shape>();
     std::optional<Expression::Lit> lit;
-    if (const Smoothed smooth(*graph, facts, std::span(outputs).first(3), std::uint32_t(now.reads.size())); !smooth.outputs.empty()) {
+    if (const Smoothed smooth(*graph, facts, std::span(outputs).first(3), std::uint32_t(now.reads.size()), written.own); !smooth.outputs.empty()) {
       auto held = eval::Program::compile(smooth.graph, smooth.held, 2, error, smooth.facts), with = eval::Program::compile(smooth.graph, smooth.outputs, 2, error, smooth.facts);
       if (!held || !with) throw std::runtime_error(world.bodies[at].name + ": " + error);
       lit.emplace(Expression::Lit{std::move(*held), std::move(*with)});
@@ -1857,12 +1953,12 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       if (below_of(world.air[a].node, light.stands_in())) lamp.stands_in_air.push_back(a), world.air[a].pictures = true;
   }
   // What is not drawn beside a clear body, and what no clear body is.
-  const bool clears = std::ranges::any_of(world.bodies, [](const Body& b) { return b.clear.has_value(); });
+  const bool clears = std::ranges::any_of(world.bodies, is_clear);
   if (clears) {
     for (const Body& b : world.bodies) {
       if (b.strand) out.undrawn["hair beside a clear body"].push_back(b.name);
       if (b.written && b.written->painted()) out.undrawn["painted surface beside a clear body"].push_back(b.name);
-      if (!b.clear || b.clear->thin) continue;
+      if (!b.clear || b.clear->thin || b.shape->triangles.empty()) continue;
       const auto [it, first] = kept_->closed.try_emplace(b.shape, true);
       if (first) it->second = closed(*b.shape);
       if (!it->second) out.undrawn["clear body with an open edge, and not thin"].push_back(b.name);
@@ -1894,8 +1990,11 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       if (l.kind == Lamp::Kind::Sun) suns += luminance(l.color, choices.primaries) * l.lux * l.diffuse;
     far = lit_in(choices.primaries, {0.70, 1.036, 1.53}) * (suns / 8 / kPi);
   }
+  out.says_what_surfaces_send = automatic;
   if (choices.all_light) {
-    for (Sky* sky : {&world.sky, &sky_mirrored}) sky->overhead += far * scale, sky->horizon += far * scale, sky->ground += far * scale;
+    world.surfaces_send = choices.surfaces_send.value_or(automatic ? scale : 1);
+    far = far * world.surfaces_send;
+    for (Sky* sky : {&world.sky, &sky_mirrored}) sky->overhead += far, sky->horizon += far, sky->ground += far;
   } else {
     const Vec stated_light = world.fill.radiance;
     sent_on(world, package, evaluator, now, then, given, scale, far);
