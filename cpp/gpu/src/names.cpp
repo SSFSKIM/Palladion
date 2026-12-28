@@ -8,6 +8,11 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -295,9 +300,44 @@ Reservation leastOf(const PassGraph& g, DeviceClass c) {
     return r;
 }
 
+namespace {
+
+// PALLADION_GPU_FILL_SLOTS (gpu.h, fillOf): a tool outside the process says which slots take another pattern, and reads which there were.
+// None where the file doesn't say it.
+std::function<uint32_t(const std::string&)> fillsNamedIn(const std::string& path, uint32_t rest) {
+    struct Asked {
+        std::mutex m;
+        std::set<std::string> named, filled;
+        std::ofstream to;
+        uint32_t pattern = 0;
+    };
+    auto asked = std::make_shared<Asked>();
+    std::ifstream from(path);
+    std::string line;
+    char* end = nullptr;
+    if (!std::getline(from, line) || (asked->pattern = uint32_t(std::strtoul(line.c_str(), &end, 0)), end == line.c_str() || *end)) return {};
+    asked->to.open(path + ".filled", std::ios::app);
+    if (!asked->to) return {};
+    while (std::getline(from, line)) asked->named.insert(line);
+    return [asked, rest](const std::string& slot) {
+        const std::lock_guard<std::mutex> l(asked->m);
+        if (asked->filled.insert(slot).second) asked->to << slot << std::endl;
+        return asked->named.contains(slot) ? asked->pattern : rest;
+    };
+}
+
+}  // namespace
+
 std::unique_ptr<Device> Device::create(const DeviceOptions& given, std::string* error) {
     DeviceOptions options = given;
     if (const char* v = std::getenv("PALLADION_GPU_FILL_LIVES"); v && *v) options.fillLives = uint32_t(std::strtoul(v, nullptr, 0));
+    if (const char* v = options.fillLives && !options.fillOf ? std::getenv("PALLADION_GPU_FILL_SLOTS") : nullptr; v && *v) {
+        options.fillOf = fillsNamedIn(v, *options.fillLives), options.shareMemory = false;
+        if (!options.fillOf) {
+            if (error) *error = std::string("PALLADION_GPU_FILL_SLOTS: '") + v + "' can't be read, begins with no pattern, or has no place beside it for the names of what is filled";
+            return nullptr;
+        }
+    }
     if (const char* v = std::getenv("PALLADION_GPU_SHARE_MEMORY"); v && *v && !options.fillOf) options.shareMemory = *v != '0';
     if (std::string why = detail::mutationRefusal(options); !why.empty()) {
         if (error) *error = why;
