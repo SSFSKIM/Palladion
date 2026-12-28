@@ -772,62 +772,72 @@ class Figure:
         S = self._so_far(out, n)
         if not (wants := self._wanted(S, values, n)):
             return None, steps
-        short, much = 0.0, 1e-6
+        walks = (1.0 - steps.get(("held", ""), 0.0)) * np.ones(n)  # who walks gets there first
+        free = 1.0 - (np.clip(sits, 0.0, 1.0) if sits is not None else 0.0 * np.ones(n)) if "foot" in c else 0.0 * np.ones(n)
+        at = lambda b: S.matrix(b)[:, :3, 3]  # noqa: E731
+        first = at(c["hips"]) if "leg" not in c else (at(self.card.side(c["leg"], "left")) + at(self.card.side(c["leg"], "right"))) / 2
+        mid, top = at(c["chest"]), (at(self.card.side(c["arm"], "left")) + at(self.card.side(c["arm"], "right"))) / 2
+        tall, leg = np.sqrt(((top - first) ** 2).sum(-1)), self._leg
+        turn = lambda R, v: np.einsum("nij,nj->ni", R, v)  # noqa: E731
+        parts = lambda leans: (_rolled(BY_HIPS * leans), _rolled((1 - BY_HIPS) * leans))  # noqa: E731
+        feet = [x for x in self.legs if x.name in self._controls.feet] if "foot" in c else []
+        feet = feet if len(feet) == 2 else []
+
+        def does(short):
+            """What it does that is so far from where it is to reach, all of it: the trunk's lean, how far the hips go over the feet, how far down, and each foot's heel up."""
+            flat = np.sqrt(short[:, 0] ** 2 + short[:, 1] ** 2 + 1e-8)
+            way = np.stack([short[:, 0] / flat, (short[:, 1] - 1e-5) / flat, 0.0 * flat], 1)
+            down = np.maximum(-short[:, 2], 0.0)
+            lean = _up_to((LEANS[0] * flat + (LEANS[1] * free + 1.3 * (1.0 - free)) * down) / tall, LEANS_MOST)
+            leans = lean[:, None] * np.stack([-way[:, 1], way[:, 0], 0.0 * flat], 1)
+            if "foot" not in c:
+                return leans, 0.0 * leans, 0.0 * flat, [], 0.0 * flat
+            low, high = parts(leans)
+            came = turn(low, mid - first) + turn(low @ high, top - mid) - (top - first)
+            hips = short - came
+            size = np.sqrt(hips[:, 0] ** 2 + hips[:, 1] ** 2 + 1e-12)
+            over = (free * _up_to(size, OVER_FEET * leg) / size)[:, None] * hips * np.array([1.0, 1.0, 0.0])
+            deep = _up_to(np.maximum(-hips[:, 2], 0.0) * free, SQUATS * leg)
+            up = np.maximum(hips[:, 2] - .7 * flat / (flat + np.maximum(short[:, 2], 0.0) + 1e-3) * np.abs(came[:, 2]), 0.0) * free  # who bends over a thing is lower by that and may be
+            out_ = flat / np.sqrt(flat * flat + down * down + (.1 * tall) ** 2)
+            on = SQUATS_ON[0] * np.clip((deep / leg - SQUATS_ON[1]) / .4, 0.0, 1.0)
+            aside = [1.0 - (.5 - .5 * np.tanh(-6 * out_ * way[:, 0] * (1.0 if x.side == 0 else -1.0))) * np.clip(1.5 * np.abs(way[:, 0]) * out_ - .3, 0.0, .8) for x in feet]  # it is the foot that it leaves
+            return leans, over, deep, [_up_to(up / max(x.ball, 1e-3), TIPTOE) * behind + on for x, behind in zip(feet, aside)], np.clip(up / (.02 * leg), 0.0, 1.0)
+
+        all_, much = None, 1e-6
         for rows, long, wrist in wants.values():
-            by = 0.0
+            by, to = 0.0, sum(v for v, _ in rows)
             for v, p in rows:
                 r = np.linalg.norm(p, axis=1)
                 over = r / long
                 over = over - BEYOND[0] - (BEYOND[4] * (np.maximum(-p[:, 1], 0.0) / np.maximum(r, 1e-6)) ** 2 + BEYOND[1] * (1 - wrist)) * np.exp(-(np.maximum(over - BEYOND[2], 0.0) / BEYOND[3]) ** 2)
                 by = by + (v * .5 * long * (over + np.sqrt(over * over + .004)) / np.maximum(r, 1e-6))[:, None] * p
-            size = np.sqrt((by * by).sum(-1) + 1e-12)
-            short, much = short + size[:, None] * by, much + size
-        short = short / (much * np.ones(n))[:, None] * ((1.0 - steps.get(("held", ""), 0.0)) * np.ones(n))[:, None]  # who walks gets there first
-        free = 1.0 - (np.clip(sits, 0.0, 1.0) if sits is not None else 0.0 * np.ones(n)) if "foot" in c else 0.0 * np.ones(n)
-        at = lambda b: S.matrix(b)[:, :3, 3]  # noqa: E731
-        first = at(c["hips"]) if "leg" not in c else (at(self.card.side(c["leg"], "left")) + at(self.card.side(c["leg"], "right"))) / 2
-        mid, top = at(c["chest"]), (at(self.card.side(c["arm"], "left")) + at(self.card.side(c["arm"], "right"))) / 2
-        tall = np.sqrt(((top - first) ** 2).sum(-1))
-        flat = np.sqrt(short[:, 0] ** 2 + short[:, 1] ** 2 + 1e-8)
-        way = np.stack([short[:, 0] / flat, (short[:, 1] - 1e-5) / flat, 0.0 * flat], 1)
-        down = np.maximum(-short[:, 2], 0.0)
-        lean = (LEANS[0] * flat + (LEANS[1] * free + 1.3 * (1.0 - free)) * down) / tall
-        lean = _up_to(lean, LEANS_MOST)
-        axis = np.stack([-way[:, 1], way[:, 0], 0.0 * flat], 1)
-        low = _rolled((BY_HIPS * lean)[:, None] * axis)
-        high = _rolled(((1 - BY_HIPS) * lean)[:, None] * axis)
-        turn = lambda R, v: np.einsum("nij,nj->ni", R, v)  # noqa: E731
-        came = turn(low, mid - first) + turn(low @ high, top - mid) - (top - first)
-        hips = short - came
+            there = np.clip(to, 0.0, 1.0)  # as far as the hand is on its way to all of them the whole body is: what it does for one that is far off is done bit by bit, not all of it at the last
+            by = by / np.maximum(to, 1e-6)[:, None]
+            size, (leans, over, deep, heels, rise) = there * np.sqrt((by * by).sum(-1) + 1e-12), does(by * walks[:, None])
+            got = [leans, over, deep, *heels, rise]
+            got = [size.reshape(-1, *(1,) * (np.ndim(v) - 1)) * there.reshape(-1, *(1,) * (np.ndim(v) - 1)) * v for v in got]
+            all_, much = got if all_ is None else [x + y for x, y in zip(all_, got)], much + size
+        leans, over, deep, *heels, rise = [v / (much * np.ones(n)).reshape(-1, *(1,) * (np.ndim(v) - 1)) for v in all_]
+        low, high = parts(leans)
         for bone, R in ((c["hips"], low), (c["chest"], high)):  # each turned as the scene has it
             above = self.rig.bones[bone]["parent"]
             A = S.matrix(above)[:, :3, :3] @ self.rig.bones[above]["rest"][:3, :3].T if above else np.repeat(np.eye(3)[None], n, 0)
             self._turn(out, bone, np.swapaxes(A, 1, 2) @ R @ A)
         if "foot" in c:
-            leg, room = self._leg, OVER_FEET * self._leg
-            size = np.sqrt(hips[:, 0] ** 2 + hips[:, 1] ** 2 + 1e-12)
-            over = (free * _up_to(size, room) / size)[:, None] * hips * np.array([1.0, 1.0, 0.0])
-            deep = np.maximum(-hips[:, 2], 0.0) * free
-            deep = _up_to(deep, SQUATS * leg)
-            up = np.maximum(hips[:, 2] - .7 * flat / (flat + np.maximum(short[:, 2], 0.0) + 1e-3) * np.abs(came[:, 2]), 0.0) * free  # who bends over a thing is lower by that and may be
-            legs = [x for x in self.legs if x.name in self._controls.feet]
-            if len(legs) == 2:
+            if feet:
                 steps, rises = dict(steps), 0.0
-                out_ = flat / np.sqrt(flat * flat + down * down + (.1 * tall) ** 2)
-                on = SQUATS_ON[0] * np.clip((deep / leg - SQUATS_ON[1]) / .4, 0.0, 1.0)
-                stands = self._feet_free(values, legs, n)
-                for x in legs:
-                    long = max(x.ball, 1e-3)
-                    behind = 1.0 - (.5 - .5 * np.tanh(-6 * out_ * way[:, 0] * (1.0 if x.side == 0 else -1.0))) * np.clip(1.5 * np.abs(way[:, 0]) * out_ - .3, 0.0, .8)  # aside it is the foot that it leaves
-                    heel = stands[x.side] * (_up_to(up / long, TIPTOE) * behind + on)
+                stands = self._feet_free(values, feet, n)
+                for x, heel in zip(feet, heels):
+                    heel = stands[x.side] * heel
                     ball = np.array([0.0, -x.ball, x.low - float(x.end[2])])
                     by = ball - np.einsum("nij,j->ni", turned(0.0 * heel, -heel, 0.0 * heel), ball)
                     rises = rises + by / 2
                     for k, v in {"x": by[:, 0], "y": by[:, 1], "z": by[:, 2], "nod": -heel, "toes": heel}.items():
                         steps[x.name, k] = steps.get((x.name, k), 0.0) + v
-                over = over + rises * (free * np.clip(up / (.02 * leg), 0.0, 1.0))[:, None]
+                over = over + rises * (free * rise)[:, None]
             self._shift(out, c["hips"], over - deep[:, None] * np.array([0.0, 0.0, 1.0]))
-        return lean[:, None] * axis, steps
+        return leans, steps
 
     def _reaches(self, out, values, n, stands=1.0):
         """What the body does for its hands: shoulder and chest go along wherever a hand goes, and set out before it; and the further away something of the
@@ -858,8 +868,8 @@ class Figure:
             palm = .2 * (1.0 - np.clip(np.asarray(values.get((limb, ("with", "wrist")), 0.0), float), 0.0, 1.0))  # what the hand is longer than the wrist
             size = np.sqrt((to * to).sum(-1) + 1e-9) / long
             far = size - COMES_ALONG[0] - palm
-            after = .5 * long * np.clip(total, 0.0, 1.0) * (far + np.sqrt(far * far + COMES_ALONG[1] ** 2))
-            after = (after / np.sqrt(1 + (after / (.45 * long)) ** 2))[:, None] * T.unit(to + 1e-9 * hangs)
+            after, there = .5 * long * (far + np.sqrt(far * far + COMES_ALONG[1] ** 2)), np.clip(total, 0.0, 1.0)
+            after = (there * after / np.sqrt(1 + (after / (.45 * long)) ** 2))[:, None] * T.unit(to + 1e-9 * hangs)
             by = after + GOES * long * goes
             went = went + by
             to = to + 0.0 * hangs
@@ -880,7 +890,7 @@ class Figure:
                     turn = np.einsum("nji,nj->ni", A, np.cross(r, share * (by - ahead[:, None] * A[:, :, 1] if part == "chest" else by))) / np.maximum((r * r).sum(-1, keepdims=True), .02)
                     if part == "chest":  # it turns with that shoulder more than it bows
                         ahead = ahead / long
-                        chest.append(turn + np.stack([-BOWS_ALONG * ahead, 0.0 * ahead, TURNS_ALONG[0] * x * ahead / np.sqrt(ahead * ahead + TURNS_ALONG[1] ** 2)], 1))
+                        chest.append(turn + np.stack([-BOWS_ALONG * ahead, 0.0 * ahead, TURNS_ALONG[0] * x * ahead / np.sqrt((ahead / np.maximum(there, 1e-6)) ** 2 + TURNS_ALONG[1] ** 2)], 1))
                     else:
                         self._turn(out, bone, _rolled(turn))
         if S is None:
@@ -3343,13 +3353,17 @@ class Carried:
             if not (go or p or q):
                 continue
             u = numpy.minimum(numpy.maximum((t - a) / long, 0.0), 1.0)
-            if not (p or q) and long > .1:  # from stop to stop
-                v = v + (go / long * 60.0 * u * u * (1 - u) * (1 - u) * (1 - u) if self.rate else go * (u * u * u * (20.0 + u * (-45.0 + u * (36.0 - 10.0 * u)))))
-            elif self.rate:
-                on, pace = (t > a) & (t <= a + long), 6 * go / long * u * (1 - u) + p * (1 - u * (4 - 3 * u)) + q * u * (3 * u - 2)
-                v = v + (X.where(on, pace, 0.0) if isinstance(t, X.Expr) else pace * on)
+            soft = long > .1  # one way for all that a hand goes to in the same time, whether it halts there or passes: what it leaves goes as what it comes to comes
+            if self.rate:
+                pace = go / long * (60.0 * u * u * (1 - u) * (1 - u) * (1 - u) if soft else 6 * u * (1 - u))
+                if p or q:
+                    more = p * (1 - u * (4 - 3 * u)) + q * u * (3 * u - 2)
+                    pace = pace + (X.where((t > a) & (t <= a + long), more, 0.0) if isinstance(t, X.Expr) else more * ((t > a) & (t <= a + long)))
+                v = v + pace
             else:
-                v = v + u * (long * p + u * (3 * go - long * (2 * p + q) + u * (long * (p + q) - 2 * go)))
+                v = v + go * (u * u * u * (20.0 + u * (-45.0 + u * (36.0 - 10.0 * u))) if soft else u * u * (3 - 2 * u))
+                if p or q:
+                    v = v + long * u * (1 - u) * (p * (1 - u) - q * u)
         return v
 
 
