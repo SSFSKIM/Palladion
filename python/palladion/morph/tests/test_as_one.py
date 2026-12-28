@@ -472,7 +472,7 @@ def _exe(name: str, *where: str) -> str:
 class Film:
     """A scene as the engine has it. `ask`: values by name, given at every frame."""
 
-    def __init__(self, scene, tmp_path, **ask):
+    def __init__(self, scene, tmp_path, *, pictures_only=False, **ask):
         self.seats = {}
         for name, v in ask.items():
             its = [Tracker(key=f"{name} {k}") for k in range(len(v))]
@@ -483,6 +483,8 @@ class Film:
         self.wire = scene.to_wire()
         self.at = tmp_path / f"{len(list(tmp_path.iterdir()))}.pldn"
         (wire := self.at.with_suffix(".wire")).write_bytes(self.wire)
+        if pictures_only:  # the picture tool runs the full build, including typesetting; pld-ir does not
+            return
         self._ask("build", wire, "-o", self.at)
         self.ids = {n.get("key"): str(n["id"]) for n in json.loads(self._ask("dump", self.at))["composition"]["nodes"]}
         self.frames = self.evaluated()
@@ -769,10 +771,171 @@ def _after_parts(art):
     return s
 
 
-def _words(art):
-    s = scene_of(a := P.Text("Hello"))
-    s.play(P.Transform(a, art(SHIP), as_one=True))
-    return s
+@pytest.mark.parametrize("kind", ["light", "text", "formula"])
+def test_a_picture_bends_what_has_no_bendable_paint(kind, tmp_path):
+    if kind == "light":
+        a = disc().set_light(P.Lamp(direction=(-1, 1, .5)))
+    else:
+        a = P.Text("Fine") if kind == "text" else P.MathTex("x^2")
+    s = scene_of(a)
+    s.wait(.2)
+    s.play(P.Transform(a, disc(2), as_one=True), run_time=1, rate_func=P.linear)
+    s.wait(.2)
+    film = Film(s, tmp_path, pictures_only=True)
+    before, first, bent, last = [film.picture(k, 1920)[..., :3] for k in (3, 4, 8, 24)]
+    assert before.max() > .1 and bent.max() > .1 and last.max() > .1
+    assert np.abs(first - before).sum() < .08 * before.sum()
+    assert np.abs(first - bent).sum() > .05 * before.sum()
+    assert np.array_equal(bent, film.picture(8, 1920)[..., :3])
+
+
+def a_lit_room(lamp, *on):
+    """A floor and a wall in the light of a lamp, which give it on, and what is in there."""
+    ground = P.Ground(-1.7, horizon=1.2)
+    floor, wall = (P.Rectangle(width=14.4, height=h, fill_color=c, fill_opacity=1, stroke_width=0).move_to((0, y, 0)) for h, c, y in ((2.6, "#8d6a4a", -2.7), (5.6, "#c9c2b4", 1.4)))
+    P.VGroup(floor, wall).set_light(lamp, form={"#8d6a4a": ground, "#c9c2b4": ground.wall(-1.4)})
+    s = scene_of(wall, floor, *on)
+    s.wait(.2)
+    return s, ground
+
+
+@pytest.mark.parametrize("where", ["room", "ground"])
+def test_a_lit_figure_goes_by_its_parts_and_keeps_its_light(where, art, tmp_path, monkeypatch):
+    """In a room by a far lamp, and standing on a painted ground by a near one; the other pose is on no scene."""
+    from palladion.morph.as_one import stage
+
+    figures, between = [], stage.between
+    monkeypatch.setattr(stage, "between", lambda *a: figures.append(between(*a)) or figures[-1])
+
+    def film(lit: bool):
+        lamp = P.Lamp(direction=(-.7, .5, .5)) if where == "room" else P.Lamp((-3, 2), front=1.5)
+        a, b = art(boy((262, 195))), art(boy((300, 60), -6)).shift((.6, 0, 0))
+        for h in (a, b) if lit else ():
+            h.set_light(lamp)
+        s, ground = a_lit_room(lamp, a)
+        if where == "ground":
+            a.stand_on(ground)
+            b.stand_on(ground)
+        s.play(P.Transform(a, b, as_one=True), run_time=1, rate_func=P.linear)
+        s.wait(.2)
+        return Film(s, tmp_path, pictures_only=True)
+
+    lit = film(True)
+    assert isinstance(figures[0], stage.Figure) and len(figures[0].paints) >= 2 * len(figures[0].got.pairs) >= 10
+    looks = [lit.picture(k, 960)[..., :3] for k in (3, 4, 14, 23, 24)]
+    flat = film(False).picture(14, 960)[..., :3]
+    own = np.abs(looks[2] - looks[0]).sum()
+    assert np.abs(looks[1] - looks[0]).sum() < .12 * own and np.abs(looks[4] - looks[3]).sum() < .15 * own  # it begins and ends as it is drawn
+    assert np.abs(looks[2] - flat).sum() > .3 * own  # lit all the way
+    assert np.array_equal(looks[2], lit.picture(14, 960)[..., :3])
+
+
+def test_a_landed_light_survives_the_next_change(tmp_path):
+    s = scene_of(a := disc())
+    s.play(P.Transform(a, disc(1).set_light(P.Lamp(direction=(-1, 1, .5))), as_one=True), run_time=.5)
+    s.wait(.2)
+    s.play(P.Transform(a, disc(2), as_one=True))
+    film = Film(s, tmp_path, pictures_only=True)
+    before, first = [film.picture(k)[..., :3] for k in (13, 14)]
+    assert before.max() > .1 and np.abs(first - before).sum() < .08 * before.sum()
+
+
+def test_an_interrupted_block_keeps_its_captured_ink(tmp_path):
+    s = scene_of(a := P.Text("Fine lines"))
+    first = P.Transform(a, P.Text("Letters"), as_one=True, run_time=1, rate_func=P.linear)
+    second = P.Transform(a, P.Text("More words"), as_one=True, run_time=1, rate_func=P.linear)
+    s.play(P.AnimationGroup(first, P.Succession(P.Wait(.3), second)))
+    film = Film(s, tmp_path, pictures_only=True)
+    # The first stage would've switched its source off on frame 12.
+    ink = [film.picture(k, 960)[..., 0].sum() for k in (5, 6, 11, 12, 13)]
+    assert min(ink) > .65 * max(ink) > 0
+
+
+@pytest.mark.parametrize("block", [True, False])
+def test_the_sheet_margin_includes_a_soft_edge(tmp_path, block):
+    a = P.Square(side_length=1, fill_opacity=1, stroke_width=0).set_edge(soft=.9)
+    s = scene_of(a)
+    s.wait(.2)
+    s.play(P.Transform(a, P.Text("Fine lines") if block else disc(), as_one=True))
+    film = Film(s, tmp_path, pictures_only=True)
+    before, first = [film.picture(k, 1280)[..., :3] for k in (3, 4)]
+    assert before.max() > .1 and np.abs(first - before).max() < .05
+
+
+def test_a_caster_block_is_refused_too():
+    a = disc()
+    s = scene_of(disc(.4).set_light(P.Lamp((2, 1), front=1), casts=a), a)
+    s.play(P.Transform(a, P.Text("Fine lines"), as_one=True))
+    with pytest.raises(DiagnosticError, match="casts="):
+        s.to_wire()
+
+
+def test_a_trimmed_letter_is_refused():
+    s = scene_of(a := P.Text("Fine"))
+    a[0].node.trim_end = .5
+    s.play(P.Transform(a, disc(), as_one=True))
+    with pytest.raises(DiagnosticError, match="drawn in part"):
+        s.to_wire()
+
+
+def test_the_sheet_margin_includes_an_offset_shadow(tmp_path):
+    a = P.Layer(disc().set_shadow([P.Shadow(color="#fa9000", opacity=1, offset=(1.5, 0), blur=.05)]))
+    s = scene_of(a)
+    s.wait(.2)
+    s.play(P.Transform(a, P.Text("Fine lines"), as_one=True))
+    film = Film(s, tmp_path, pictures_only=True)
+    before, first = [film.picture(k, 1280)[..., :3] for k in (3, 4)]
+    assert before[:, 790:, :].sum() > 50
+    assert np.abs(first - before).sum() < .05 * before.sum()
+
+
+def test_a_piece_with_no_partner_does_not_pull_the_clear_border_across_the_frame(tmp_path):
+    s = scene_of(a := P.Text("Fine lines", font_size=42))
+    s.wait(.2)
+    s.play(P.Transform(a, P.MathTex("x^2+y^2"), as_one=True), run_time=1, rate_func=P.linear)
+    s.wait(.2)
+    film = Film(s, tmp_path, pictures_only=True)
+    # The word keeps its counters: early on, the sum of ink goes with the size of its box,
+    # rather than swelling as the spaces between letters are filled in.
+    def density(k):
+        a = film.picture(k, 1280)[..., 0]
+        y, x = np.nonzero(a > .5)
+        return a.sum() / ((np.ptp(x) + 1) * (np.ptp(y) + 1))
+
+    assert abs(density(10) / density(4) - 1) < .15
+    for k in (5, 6, 8, 21, 22, 23):
+        rgb = film.picture(k, 1280)[..., :3]
+        assert not np.any(rgb[:250]) and not np.any(rgb[470:])  # no ink anywhere near these rows
+
+
+def test_the_light_moves_in_a_bent_drawing_and_its_frame_alone(tmp_path):
+    from fractions import Fraction
+
+    def made(moves):
+        lamp = P.Lamp(direction=(-1, .35, .5))
+        a = disc().set_light(lamp)
+        s = scene_of(a)
+        s.wait(.2)
+        light = [lamp.direction.animate.set_value((1, .35, .5))] if moves else []
+        s.play(P.Transform(a, disc(.4).set_light(lamp), as_one=True), *light, run_time=1, rate_func=P.linear)
+        s.wait(.2)
+        return s
+
+    static = Film(made(False), tmp_path, pictures_only=True).picture(12)
+    moving = Film(made(True), tmp_path, pictures_only=True)
+    frame = moving.picture(12)
+    assert np.abs(frame - static).max() > .1
+    moving.wire = made(True).to_wire(at=Fraction(12, 20))
+    assert np.array_equal(frame, moving.picture(12))
+
+
+def test_a_shadow_cast_on_another_drawing_is_not_silently_dropped():
+    lamp = P.Lamp((2, 1), front=1)
+    a = disc().set_light(lamp)
+    s = scene_of(disc(.4).set_light(lamp, casts=a), a)
+    s.play(P.Transform(a, disc(-1), as_one=True))
+    with pytest.raises(DiagnosticError, match="casts="):
+        s.to_wire()
 
 
 def _nothing(art):
@@ -804,7 +967,6 @@ def _a_computed_curve(art):
     (_part_meanwhile, "no parts on its way"),
     (_parts_inside, "as_one=True too"),
     (_after_parts, "as_one=True too"),
-    (_words, "FadeTransform"),
     (_nothing, "draws nothing"),
     (_all_clear, "nothing of it is seen"),
     (_no_size, "with <Square>: nothing of it is seen"),

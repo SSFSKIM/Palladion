@@ -218,7 +218,7 @@ class Figure:
         self.parts = [v * g for v in shares(r, self.moved.shares)]
         self.moves = xy(self.parts)
         self.sizes = 1.0 if self.grows == 1.0 else g, 1.0 if self.grows == 1.0 else X.exp((r - 1.0) * math.log(self.grows))
-        self.nets = N.Group(type_name="Nets")
+        self.nets, self.paints, self.sources = N.Group(type_name="Nets"), {}, self._sources()
         shares_ = [tops_of(d)[1] for d in self.drawings]
         for k, name in enumerate(_SHARES):
             a, b = shares_[0][k], shares_[1][k]
@@ -297,15 +297,16 @@ class Figure:
         weights = told.reshape(len(told), -1).astype(np.float32)
         line = lambda name: N.LinearPath(verbs, moving(weights, self.moves), type_name=name)  # noqa: E731
         kinds = bool(a.wide) == bool(b.wide)
-        if a.plain and b.plain and kinds:
+        lit = any(d.needs(p.piece) for d, p in zip(self.drawings, (a, b)))
+        if a.plain and b.plain and kinds and not lit:
             return [self._mixed(line("Part"), a, b)]
-        if a.plain and b.plain:  # a line in the one, a shape in the other
+        if a.plain and b.plain and not lit:  # a line in the one, a shape in the other
             return [self._mixed(line("Part"), a, b, True)]
         both = N.Group(type_name="Part")
         both.isolate = True
         for of, p in ((0, a), (1, b)):
             much = self.over if of else 1.0 - self.over
-            made = self._copy(p, of, lambda x, of=of: self.moved.along(k, x, of), line if not p.formed and bool(p.wide) == (not limb.strands[0].closed or bool(a.wide and b.wide)) else None)
+            made = self._copy(p, of, lambda x, of=of: self.moved.along(k, x, of), k, None, line if not p.formed and bool(p.wide) == (not limb.strands[0].closed or bool(a.wide and b.wide)) else None)
             if made is None:
                 continue
             g = N.Group(type_name="Side")
@@ -352,11 +353,13 @@ class Figure:
                 setattr(g, name, mixed((share[0][k],), (share[1][k],))[0])
         return g
 
-    def _copy(self, p: Part, of: int, way, line=None, sized=1.0, moves=None) -> N.Node | None:
-        """A part of one of the two as it is painted there, bent by `way`: where places of it are at each of the shares. `line(name)`: its own outline, where that is another."""
+    def _copy(self, p: Part, of: int, way, limb: int, held=None, line=None, sized=1.0, moves=None) -> N.Node | None:
+        """A part of one of the two as it is painted there, bent by `way`: where places of it are at each of the shares; it goes with a `limb`, `held` stiffly at a place of it or not. `line(name)`: its own outline, where that is another."""
         from .stage import _MARGIN, flat
 
         moves = moves or self.moves
+        if self.drawings[of].needs(p.piece):
+            return self._pictured(p, of, way, moves, limb, held)
         flatten = lambda x: (lambda w: w.reshape(len(w), -1).astype(np.float32))(way(x))  # noqa: E731
         cell = self.looks[of].size / 488
         nets: dict = {}
@@ -385,11 +388,61 @@ class Figure:
                 setattr(made, name, getattr(made, name) * v)
         return made
 
+    def _sources(self) -> dict:
+        """What can't be bent by its outlines, light, soft edges, letters, films, as a source for each part that has such: by which of the two, the part, and the limb that it goes with."""
+        out = {}
+        for of, drawing in enumerate(self.drawings):
+            its = {(of, p[of], k): None for k, p in enumerate(self.got.pairs)} | {(of, k, limb): None for o, k, limb, *_ in self.riders if o == of}
+            its = [x for x in its if drawing.needs(self.looks[of].parts[x[1]].piece)]
+            its.sort(key=lambda x: x[1])  # from the back to the front, as what throws a shadow is before what it falls on
+            if its:
+                out |= zip(its, drawing.of_pieces([self.looks[of].parts[k].piece for _, k, _ in its]), strict=True)
+        return out
+
+    def _pictured(self, p: Part, of: int, way, moves, limb: int, held) -> N.Node:
+        """A part as a picture of itself that lies on a net. Its source is turned and moved as the part is, so its lamps light it where it is."""
+        from .picture import carried
+        from .stage import _MARGIN, flat, shares, xy
+
+        cell = self.looks[of].size / 488
+        flatten = lambda x: (lambda w: w.reshape(len(w), -1).astype(np.float32))(way(x))  # noqa: E731
+        beyond = _MARGIN * cell + max((q.wide for q in p.leaves), default=0.0) / 2 + max((q.margin() for q in p.piece.all()), default=0.0)
+        places, triangles = self._sheet(p, way, beyond)
+        k = next(i for i, q in enumerate(self.looks[of].parts) if q is p)
+        if (of, k, limb) not in self.paints:
+            source, told = self.sources[of, k, limb], self.moved.shares
+            near = np.vstack([x for x, _ in p.lines])
+            w = self.moved.along(limb, near, of) if held is None else self.moved.carried(limb, held, near, of)[0]
+            u, v = near - near.mean(0), w - w.mean(0)
+            turns = np.unwrap(np.arctan2((u[:, :1] * v[..., 1] - u[:, 1:] * v[..., 0]).sum(0), (u[:, :1] * v[..., 0] + u[:, 1:] * v[..., 1]).sum(0)))
+            turns -= turns[0 if of == 0 else -1]
+            angle = sum(float(a) * s for a, s in zip(turns, shares(self.r, told)))
+            x, y = (sum(s * float(a) for s, a in zip(self.parts, w.mean(0)[:, d])) for d in (0, 1))
+            size, m = self.sizes[of], near.mean(0)
+            c, s = X.cos(angle) * size, X.sin(angle) * size
+            source.angle, source.scale = angle, (size, size, 1.0)
+            source.translation = (x - c * float(m[0]) + s * float(m[1]), y - s * float(m[0]) - c * float(m[1]), 0.0)
+            source.group_part = fb.Part.Source
+            self.paints[of, k, limb] = paint = N.SoftPicture(source)
+            paint._like = tuple(map(float, p.colour))
+            self.nets.add(source, paint)
+        net_ = N.RestMesh(places, triangles, moving(flatten(places), moves))
+        self.nets.add(net_)
+        out = carried(net_, self.paints[of, k, limb], flatten(places), moves)
+        q = p.leaves[0]
+        verbs, at, _ = flat(q, cell)[0][1]
+        out._like = verbs, N.LinearPath(verbs, moving(flatten(at), moves)).terms, beyond
+        out.blend = p.piece.node.blend
+        for name, v in zip(_SHARES, p.share):
+            setattr(out, name, v)
+        return out
+
     def _sheet(self, p: Part, way, margin: float) -> tuple[np.ndarray, np.ndarray]:
         """The net that a part's paints lie on: one square, where the part goes by one map; else as fine as it bends."""
         q = np.concatenate([x.points for x in p.leaves])
         low, high = q.min(0) - margin, q.max(0) + margin
-        near = np.vstack([x[np.linspace(0, len(x) - 1, min(24, len(x))).astype(int)] for x, _ in p.lines[:3]])
+        near = np.concatenate([even(x, closed, 48) for x, closed in p.lines[:3]])
+        near = np.stack([near.real, near.imag], 1)
         w = way(near)
         ones = np.column_stack([near, np.ones(len(near))])
         fit, *_ = np.linalg.lstsq(ones, w.reshape(len(w), -1), rcond=None)
@@ -405,7 +458,8 @@ class Figure:
         from .stage import shares, xy
 
         outlines = [(x.line.verbs, x.points) for x in p.leaves]
-        got = net(outlines, Bends, moves=[np.array(xy(shares(t, self.moved.shares)), float) for t in (0.0, .25, .5, .75, 1.0)], margin=margin)
+        told = len(self.moved.shares)  # of what draws back too, the places it goes to come after those: it is bent the most while none of it has
+        got = net(outlines, Bends, moves=[np.array(xy([*shares(t, self.moved.shares), *[0.0] * (w.shape[1] - told)]), float) for t in (0.0, .25, .5, .75, 1.0)], margin=margin)
         return got.places, got.triangles
 
     def _rider(self, of: int, k: int, limb: int, held, middle) -> list:
@@ -423,7 +477,7 @@ class Figure:
             return np.concatenate([w, np.broadcast_to(back, w.shape)], 1)
 
         moves = xy([*(v * much for v in self.parts), *(v * (1.0 - much) for v in self.parts)])
-        made = self._copy(p, of, way, None, much, moves)
+        made = self._copy(p, of, way, limb, held, None, much, moves)
         if made is None:
             return []
         g = N.Group(type_name="Alone")

@@ -353,7 +353,7 @@ inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffs
 inline constexpr schema::PropertyId kFieldProps[] = {schema::PropertyId::FieldOffset, schema::PropertyId::FieldSoftness};
 inline constexpr schema::PropertyId kSetProps[] = {schema::PropertyId::FieldWeight};
 /// The same of a FormPaint, of its Form (whose marks are its geometry step's), of each FormLight under it, and of a FormLamp.
-inline constexpr schema::PropertyId kFormPaintProps[] = {schema::PropertyId::FillColor, schema::PropertyId::Opacity, schema::PropertyId::Shade};
+inline constexpr schema::PropertyId kFormPaintProps[] = {schema::PropertyId::FillColor, schema::PropertyId::Opacity, schema::PropertyId::Shade, schema::PropertyId::LightGain};
 inline constexpr schema::PropertyId kFormProps[] = {schema::PropertyId::FormMelt};
 inline constexpr schema::PropertyId kLightProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LightAt, schema::PropertyId::LightSoftness, schema::PropertyId::LightShadowed};
 inline constexpr schema::PropertyId kLampProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LampReach, schema::PropertyId::FillColor};
@@ -383,7 +383,7 @@ inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
          k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint ||
           k == schema::NodeKind::FieldPaint || k == schema::NodeKind::FieldSet || k == schema::NodeKind::Table || k == schema::NodeKind::Rig || k == schema::NodeKind::RestMesh || k == schema::NodeKind::Edge || k == schema::NodeKind::EdgePlace ||
-         k == schema::NodeKind::Footage || k == schema::NodeKind::ColorScale || is_shader(k) || is_form(k) || is_bake(k);
+         k == schema::NodeKind::Footage || k == schema::NodeKind::ColorScale || k == schema::NodeKind::WideLight || is_shader(k) || is_form(k) || is_bake(k);
 }
 /// Whether a node stands before the camera in ways of its own (package.fbs Node.world): a layer.
 inline bool has_layers(const schema::Node& n) { return n.world() && n.world()->size() > 0; }

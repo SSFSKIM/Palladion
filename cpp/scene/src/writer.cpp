@@ -27,6 +27,7 @@
 #include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/trail.h"
 #include "cloud_rows.h"
+#include "palladion/eval/wide_selection.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
@@ -409,9 +410,18 @@ void Writer::gather(std::size_t from, const Scene& sc) {
           }
         };
         if (*use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft) shown(**use);
-        if (*use && (*use)->form)
-          for (const auto& c : (*use)->form->casters)
+        if (*use && (*use)->form) {
+          const auto& form = *(*use)->form;
+          for (const auto& c : form.casters)
             if (c.picture) shown(*c.picture);
+          if (form.wide != eval::kNone) {
+            std::vector<eval::IncompleteDraw> loose;
+            auto* before = std::exchange(content_loose_, &loose);
+            wide_use(form.wide, i, (*use)->place, form.standing, sc);
+            content_loose_ = before;
+            for (auto y : loose) y.time = time, incomplete_.push_back(y);
+          }
+        }
       }
     if (incomplete_.size() == none) incomplete_.push_back({.node = i, .time = time});
   }
@@ -1243,12 +1253,16 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const Evaluated
   }
   // At rest the paint's places stand, and the net is re-based in their stead.
   const std::array<double, 2>* const posed = q0;
-  if (g.net) d.rest = at_rest(g, q0), q0 = nullptr;
+  if (g.net) {
+    if (g.kind != K::Soft) d.rest = at_rest(g, q0);
+    q0 = nullptr;
+  }
   if (g.kind == K::Soft || g.kind == K::Image) {
     Affine2d place = g.place;
     if (q0) place[4] -= (*q0)[0], place[5] -= (*q0)[1];
     if (g.kind == K::Soft) {
       blurred(d, i, g, place, own, alpha, *picture_scene_);
+      if (g.net) d.rest = at_rest(g, posed);  // paint_with replaces the previous paint, including its net
       return true;
     }
     auto use = std::make_shared<PictureUse>();
@@ -1300,6 +1314,8 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const Evaluated
     FormUse f;
     f.form = scene::make_form(from.melt, std::move(pieces));
     f.place = g.place;
+    f.wide_gain = from.wide_gain;
+    if (!direct_ && from.wide != eval::kNone) f.wide = wide_use(from.wide, i, g.place, from.standing, *picture_scene_);
     f.base = {f32(g.color[0]), f32(g.color[1]), f32(g.color[2]), f32(g.color[3])};
     std::vector<std::uint32_t> lamps;  // of each of those lights
     for (const auto& l : from.lights)
@@ -1464,8 +1480,141 @@ namespace {
 std::uint32_t followed_at(const eval::EvaluatedPaint& g) { return g.shades == eval::EvaluatedPaint::kNone ? g.source : g.shades; }
 }  // namespace
 
+// Only called with a complete step. In particular the room's own picture can include a receiver,
+// which has its ordinary FormLights here, but whose room is never entered from inside a picture.
+std::shared_ptr<const WideUse> Writer::wide_use(std::uint32_t id, std::uint32_t user, const Affine2d& place,
+                                                const std::array<double, 4>& standing, const Scene& frame) {
+  const Scene own = e_.seen_by(frame, user);
+  // seen_by changes only the clock and the reads. A picture needs all
+  // its nodes at that instant, not the film's nodes with a different time.
+  const auto view = [&]() -> Scene {
+    if (own.reader == frame.state.domain) return frame;
+    auto [it, fresh] = room_views_.try_emplace(std::pair{own.reader, own.time});
+    if (fresh) it->second = e_.evaluate(own.time, e_.activation_at(frame, user, {}), own.reader);
+    return it->second;
+  };
+  const Scene sc = view();
+  const auto& comp = *e_.pkg->composition();
+  const auto& w = *comp.nodes()->Get(id)->kind_as_WideLight();
+  const auto at = [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); };
+  // Compose the locals, not a world matrix which can be carried by the view group.
+  const auto world_of = [&](std::int32_t i) {
+    eval::Mat4 m = kIdentity;
+    for (; i >= 0; i = prep(std::uint32_t(i)).parent) m = eval::multiply(e_.local_in(sc, std::uint32_t(i)), m);
+    return m;
+  };
+  const auto m = eval::affine2(world_of(prep(id).parent));
+  const double det = m[0] * m[3] - m[1] * m[2];
+  if (!std::isfinite(det) || det == 0) return {};
+  auto back = kIdentity;
+  back[0] = m[3] / det, back[1] = -m[1] / det, back[4] = -m[2] / det, back[5] = m[0] / det;
+  back[12] = (m[2] * m[5] - m[3] * m[4]) / det, back[13] = (m[1] * m[4] - m[0] * m[5]) / det;
+  if (!std::ranges::all_of(back, [](double x) { return std::isfinite(x); })) return {};
+  const auto into = [&](std::uint32_t i) { return eval::multiply(back, world_of(std::int32_t(i))); };
+  auto& made = rooms_[{id, sc.reader, sc.time}];
+  if (!made) {
+    const auto& values = at(id).geometry.path->points;
+    const auto value = [&](std::uint32_t k) { return std::isfinite(values[k]) ? std::max(0., values[k]) : 0.; };
+    auto room = std::make_shared<WideRoom>();
+    room->factor = value(w.factor()), room->closed = w.closed();
+    const eval::Beside beside(e_.ordered, at);
+    const auto* previous = std::exchange(picture_scene_, &sc);
+    direct_ = true;
+    const auto drawing = [&](WideSheet::Kind kind, std::uint32_t sheet, const auto& nodes, double strength,
+                             const flatbuffers::Vector<std::uint32_t>* shares) {
+      const auto& marks = at(sheet).geometry.path->points;
+      const auto& piece = *comp.nodes()->Get(sheet)->kind_as_Form()->pieces()->Get(0);
+      WideSheet plane{kind};
+      std::copy_n(marks.data() + 4 * piece.from(), 4, plane.sheet.data());
+      std::copy_n(marks.data() + 4 * piece.to(), 16, plane.sheet.data() + 4);
+      if (!std::ranges::all_of(plane.sheet, [](double x) { return std::isfinite(x); })) plane.sheet = {};
+      plane.strength = strength;
+      const eval::WideSelection selected(comp, nodes);
+      eval::GroupRuns runs(e_, beside);
+      std::vector<Draw2> draws;
+      std::vector<eval::IncompleteDraw> loose;
+      auto* before = std::exchange(content_loose_, &loose);
+      eval::paint_in_order(e_.roots, beside, at,
+          [&](std::uint32_t i) { return painted_below(i); },
+          [&](std::uint32_t i) { return selected.of[i] == eval::WideSelection::skipped ? S::Part::Source :
+                                     prep(i).part == S::Part::Source ? S::Part::Content : prep(i).part; },
+          [&](std::uint32_t i) { return at(i).visible; },
+          [&](std::uint32_t i) {
+            const auto which = selected.of[i];
+            if (which < eval::WideSelection::mask) return;
+            const auto& n = at(i);
+            const auto first = draws.size();
+            // A carried view may leave the composed stroke scale stale. As in content_walk,
+            // take the local factors instead; an ancestor of the room scales the room as a whole.
+            double stroke = 1;
+            for (auto m = std::int32_t(i); m >= 0 && m != prep(id).parent; m = prep(std::uint32_t(m)).parent)
+              stroke *= at(std::uint32_t(m))[P::StrokeScale][0];
+            const Passed from{into(i), prep(i).fades ? 1. : n.within, n.brightness, stroke};
+            if (prep(i).flat_copies()) {
+              // A copied receiver may be in the middle of its own shape walk.
+              auto outer = std::exchange(shapes_, {});
+              auto places = std::exchange(copied_places_, {});
+              copies(i, {Place::Direct, from.place, {}}, from, sc, false, nullptr, draws);
+              shapes_ = std::move(outer);
+              copied_places_ = std::move(places);
+            } else content_draws(i, {}, from, sc, nullptr, draws);
+            const auto count = std::uint32_t(draws.size() - first);
+            if (!e_.grouped.empty()) runs.add(e_.group_of[i], count);
+            if (shares) plane.gives.insert(plane.gives.end(), count, which < 0 ? -1. : value(shares->Get(std::uint32_t(which))));
+          });
+      content_loose_ = before;
+      auto groups = listed(runs.made(at, [&](std::uint32_t i) { return at(i).visible; }, [&](std::uint32_t i) { return at(i).within; }));
+      plane.picture = make_picture_content(std::move(draws), std::move(groups), std::move(loose), true);
+      room->sheets.push_back(std::move(plane));
+    };
+    for (const auto* g : *w.gives()) {
+      if (const auto* s = g->kind_as_WideSurface()) drawing(WideSheet::Kind::Surface, g->stands(), *s->nodes(), 1., s->gives());
+      if (const auto* p = g->kind_as_WidePicture()) drawing(WideSheet::Kind::Picture, g->stands(), *p->nodes(), value(p->strength()), nullptr);
+      if (const auto* sky = g->kind_as_WideSky()) {
+        auto& ways = room->skies.emplace_back();
+        for (auto k : *sky->ways()) {
+          std::array<double, 6> way;
+          std::copy_n(values.data() + k, 6, way.data());
+          if (std::ranges::all_of(way, [](double x) { return std::isfinite(x); })) ways.push_back(way);
+        }
+      }
+    }
+    if (w.stoppers()) for (const auto* s : *w.stoppers()) drawing(WideSheet::Kind::Stopper, s->stands(), *s->nodes(), 1., nullptr);
+    direct_ = false;
+    picture_scene_ = previous;
+    room->hash = wide_room_hash(*room);
+    made = std::move(room);
+  }
+  for (const auto& s : made->sheets) {
+    const auto& loose = s.picture->loose;
+    if (content_loose_) content_loose_->insert(content_loose_->end(), loose.begin(), loose.end());
+    else if (!loose.empty()) {
+      // Records remember the receiver; gather() resolves its sources
+      // anew at the step being replayed, including on a resident hit.
+      unresolved_.emplace_back(user, frame.time);
+      break;
+    }
+  }
+  WideUse use{made,eval::after(eval::affine2(into(user)),place),standing,{}};
+  std::uint32_t index=0;
+  const auto skip = [&](const auto* nodes) {
+    for (auto m=std::int32_t(user); m>=0; m=prep(std::uint32_t(m)).parent)
+      if (std::find(nodes->begin(),nodes->end(),std::uint32_t(m))!=nodes->end()) {
+        use.omit.push_back(index);
+        break;
+      }
+    ++index;
+  };
+  for (const auto* g : *w.gives()) {
+    if (g->kind_as_WideSurface()) ++index;
+    else if (const auto* p = g->kind_as_WidePicture()) skip(p->nodes());
+  }
+  if (w.stoppers()) for (const auto* s : *w.stoppers()) skip(s->nodes());
+  return std::make_shared<const WideUse>(std::move(use));
+}
+
 KeptPicture* Writer::kept_picture(std::uint32_t node) const {
-  return ctx_.oracle || ctx_.pictures.empty() ? nullptr : &ctx_.pictures[std::size_t(o_.picture_slot[node])];
+  return direct_ || ctx_.oracle || ctx_.pictures.empty() ? nullptr : &ctx_.pictures[std::size_t(o_.picture_slot[node])];
 }
 
 KeptPicture* Writer::kept_picture(const eval::EvaluatedPaint& g) const {
@@ -1479,7 +1628,7 @@ std::uint64_t Writer::content_ran(std::uint32_t node) const {
 }
 
 std::shared_ptr<const PictureContent> Writer::content_of(const eval::EvaluatedPaint& g, const Scene& sc, KeptPicture* kept) {
-  if (g.source == eval::EvaluatedPaint::kNone) return make_picture_content({}, {}, {});
+  if (g.source == eval::EvaluatedPaint::kNone) return make_picture_content({}, {}, {}, direct_);
   if (!kept || !ctx_.clock) return make_content(g, sc, nullptr);
   if (kept->content && content_ran(followed_at(g)) <= kept->made_at) {
     if (ctx_.check && make_content(g, sc, nullptr)->hash != kept->content->hash) memo_defect(ctx_, "picture", followed_at(g));
@@ -1599,7 +1748,7 @@ std::shared_ptr<const PictureContent> Writer::make_content(const eval::Evaluated
     ~Within() { to = before, covers = covered, black = blackened; }
   } restored{content_loose_, std::exchange(content_loose_, &loose), covers_, std::exchange(covers_, g.shades != eval::EvaluatedPaint::kNone), black_, std::exchange(black_, g.shades != eval::EvaluatedPaint::kNone && g.tinted)};
   std::vector<DrawGroup> groups = content_drawn(g.source, sc, kept, out);
-  return make_picture_content(std::move(out), std::move(groups), std::move(loose));
+  return make_picture_content(std::move(out), std::move(groups), std::move(loose), direct_);
 }
 
 std::vector<DrawGroup> Writer::content_drawn(std::uint32_t source, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out,

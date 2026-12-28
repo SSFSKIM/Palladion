@@ -17,6 +17,7 @@ from typing import NamedTuple, Sequence
 
 import numpy as np
 
+from palladion.core import nodes as N
 from palladion.ir import schema_fb as fb
 from palladion.morph.laid.outline import area
 from palladion.rig.bend import cubics
@@ -108,18 +109,23 @@ def _length(q: np.ndarray, closed: bool) -> float:
 
 def _whole(p: Piece) -> bool:
     """Whether what a piece holds shows only as one."""
-    if p.line is not None and p.kids or p.clip is not None or p.mask is not None:
+    if p.line is not None and p.kids or p.clip is not None or p.mask is not None or _bound(p):
         return True
     several = sum(len(k.leaves()) for k in p.kids) > 1
     return several and (float(p.value("layer_opacity")[0]) != 1 or p.node.blend != fb.BlendMode.Normal) or any(
         k.node.blend != fb.BlendMode.Normal for k in p.kids)
 
 
+def _bound(p: Piece) -> bool:
+    """Whether it is writing, or holds the shadow or the glow of something in it."""
+    return isinstance(p.node, (N.Text, N.Equation)) or any(k.node.casts is not None or isinstance(k.node, N.WholePicture) for k in p.kids)
+
+
 def tops_of(drawing: Drawn) -> tuple[list[Piece], tuple, Piece | None]:
     """The outermost pieces of a drawing that hold several, how much of all of it is there by what holds those, and the edge of the page that it is cut at, if it is."""
     its, share, page = drawing.tops, (1.0, 1.0, 1.0), None
     while len(its) == 1 and its[0].line is None and its[0].mask is None and its[0].node.blend == fb.BlendMode.Normal and its[0].kids:
-        if any(k.node.blend != fb.BlendMode.Normal for k in its[0].kids):  # what is painted into what lies behind it stays with that
+        if _bound(its[0]) or any(k.node.blend != fb.BlendMode.Normal for k in its[0].kids):  # what is painted into what lies behind it stays with that
             break
         if (clip := its[0].clip) is not None:
             if page is not None or not len(clip.points) or len(cubics(clip.line.verbs, clip.points)) != 1:
@@ -251,7 +257,7 @@ def looked(drawing: Drawn, names: dict | None = None) -> Looks:
             if q.line is None or not len(q.points):
                 continue
             if float(q.value("fill_opacity")[0]) > 0 or p.whole:
-                a = np.maximum(a, cover(q.line.verbs, q.points, low, cell, (n, n), q.node.fill_rule))
+                a = np.maximum(a, cover(q.line.verbs, q.points, low, cell, (n, n), getattr(q.node, "fill_rule", fb.FillRule.NonZero)))
             if float(q.value("stroke_opacity")[0]) > 0 and q.wide > .5 * cell:
                 a = np.maximum(a, stroked(q.line, q.points, q.wide, low, cell, (n, n)))
         if p.wide and a.max() < .5:

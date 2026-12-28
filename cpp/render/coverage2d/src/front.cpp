@@ -271,7 +271,7 @@ bool fits(const FitContext& c, uint64_t from, bool folds) {
     if (!front) return c.within("a step the frame does not have", 1, 0);
     const Upload& u = front->upload;
     if (!u) return c.within(u.refusal, 1, 0);
-    if (u.paints.places.size() > kMostPlaces) return c.within("pictures", u.paints.places.size(), kMostPlaces);
+    if (u.paints.place_count() > kMostPlaces) return c.within("pictures", u.paints.place_count(), kMostPlaces);
     if (u.folds != folds) return c.within(folds ? "a step of solid draws without groups" : "a step with groups or paints", 1, 0);
     return c.within(front_counts(u));
   } catch (const std::exception&) {
@@ -453,7 +453,7 @@ Sizes card_sizes(const SizeContext& c) {
     const auto all = card_places(of).back();
     s.slots.assign(all.begin(), all.begin() + layer_slot(LayerPixels, of.folds) + kLayerSlots);
     uint64_t places = 0;
-    for (const auto& one : of.all) places += one.upload->paints.places.size();
+    for (const auto& one : of.all) places += one.upload->paints.place_count();
     s.counts = several_counts(of);
     if (places > kMostPlaces) s.error = "coverage2d: more than " + std::to_string(kMostPlaces) + " pictures in the parts";
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
@@ -505,7 +505,7 @@ bool fits_pictures(const FitContext& c, bool folds) {
       const Upload& u = data.front_picture(i, ctx).upload;
       if (!u) return c.within(u.refusal, 1, 0);
       if (u.folds != folds) return c.within("a picture with groups or paints among those without", 1, 0);
-      if (u.paints.places.size() > kMostPlaces) return c.within("pictures", u.paints.places.size(), kMostPlaces);
+      if (u.paints.place_count() > kMostPlaces) return c.within("pictures", u.paints.place_count(), kMostPlaces);
       if (c.hard_ceiling_ps) join_counts(together, front_counts(u));
     }
     return !c.hard_ceiling_ps || c.within(together);
@@ -524,7 +524,7 @@ Sizes sizes_pictures(const SizeContext& c) {
       const Upload& u = data.front_picture(i, ctx).upload;
       if (!u) s.error = "coverage2d: " + u.refusal;
       if (!s.error.empty()) return s;
-      places += u.paints.places.size();
+      places += u.paints.place_count();
       const auto own = front_counts(u);
       join_counts(s.counts, own);
     }
@@ -818,6 +818,7 @@ void record_soft(RecordContext& c, const std::vector<Drawing>& all) {
     if (along) p.pixels = at(0, slot(LayerPixels)), p.tiles = at(1, slot(LayerTiles)), p.mid = at(2, slot(HalfBlurred)), p.report = at(3, d.at[Report]);
     else p.mid = at(0, slot(HalfBlurred)), p.out = at(1, d.out);
     p.width = d.width, p.height = d.height, p.colour = d.soft->mean.colour;
+    p.weights[0] = 65536;  // of no taps: an edge that is hard, or a sharp sheet, whose cells stay as they are
     for (const Tap& t : along ? d.soft->along : d.soft->across) p.weights[size_t(std::abs(along ? t.x : t.y))] = t.weight;
     if (along) e->dispatch(c.pipelines[SoftAlong], &p, sizeof p, (d.width + 63) / 64, d.height);
     else e->dispatch(c.pipelines[SoftAcross], &p, sizeof p, (d.width + 1) / 2, (d.height + 31) / 32);
@@ -1112,6 +1113,9 @@ Implementation front(Implementation i, const Options& o, bool folds, What what) 
   else if (what == What::Soft) i.exec.fits = fits_soft, i.exec.sizes = soft_sizes, i.exec.outputs = soft_outputs;
   else if (what == What::Pictures) i.exec.fits = [folds](const FitContext& c) { return fits_pictures(c, folds); }, i.exec.sizes = sizes_pictures, i.exec.outputs = layers2d_outputs;
   else i.exec.fits = [from = front_from(o), folds](const FitContext& c) { return fits(c, from, folds); }, i.exec.sizes = sizes;
+  if (folds) i.exec.sizes = [measure = std::move(i.exec.sizes)](const SizeContext& c) {
+    return size_gathers(c, measure(c));
+  };
   i.exec.cpu = cpu;
   i.exec.record = [o](RecordContext& c) { record(c, o); };
   i.exec.judge = what == What::Cards || what == What::Parts ? judge_cards : what == What::Pictures || what == What::Soft ? judge_pictures : layer ? judge_layer : judge;

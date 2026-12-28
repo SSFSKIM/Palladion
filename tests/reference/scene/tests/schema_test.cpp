@@ -98,7 +98,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"NodeKind",
        {"NONE", "Group", "FlexContainer", "GridContainer", "Tracker", "Camera", "Light", "Surface", "Path2D", "Text", "Equation", "Glyph",
         "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
-        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "Inside", "SampledField", "Density", "FrameFinish", "ColorScale", "Lines", "Wind", "Pin", "Bake", "Vent",
+        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "WideLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "Inside", "SampledField", "Density", "FrameFinish", "ColorScale", "Lines", "Wind", "Pin", "Bake", "Vent",
         "Footage",  // its picture, which no package holds, is refused where a surface wears it
         "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode",  // refused
         "Rig"}},

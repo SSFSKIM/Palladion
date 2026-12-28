@@ -6,6 +6,7 @@
 #include <random>
 
 #include "paint_scenes.h"
+#include "rest_scenes.h"
 #include "palladion/render/coverage2d/plane_draw.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/scene/hashes.h"
@@ -323,15 +324,19 @@ struct Leaning {
   Cells flat;
   static std::span<const uint8_t> images(const ir::Hash& h) { return testing::scene_images(h); }
 
-  explicit Leaning(std::span<const scene::Draw2> draws) {
-    auto made = std::make_shared<scene::PictureContent>();
-    auto ground = fill({0, 1, 1, 1}, {{-900, -900}, {900, -900}, {900, 900}, {-900, 900}});
-    ground.color = {.4f, .3f, .6f, 1};
-    made->draws.push_back(ground);
-    made->draws.insert(made->draws.end(), draws.begin(), draws.end());
-    made->hash = scene::card_content_hash(made->draws, {});
-    content = std::move(made);
-    flat = draw_cells({content, {double(kFine), 0, 0, -double(kFine), .5 * kFlat * kFine, .5 * kFlat * kFine}, kFlat * kFine, kFlat * kFine, {true, false, 0}, {}, {}}, images, soft);
+  // `as`: other draws that show the same, of which the flat drawing is.
+  explicit Leaning(std::span<const scene::Draw2> draws, std::span<const scene::Draw2> as = {}) {
+    const auto over_ground = [](std::span<const scene::Draw2> all) {
+      auto made = std::make_shared<scene::PictureContent>();
+      auto ground = fill({0, 1, 1, 1}, {{-900, -900}, {900, -900}, {900, 900}, {-900, 900}});
+      ground.color = {.4f, .3f, .6f, 1};
+      made->draws.push_back(ground);
+      made->draws.insert(made->draws.end(), all.begin(), all.end());
+      made->hash = scene::card_content_hash(made->draws, {});
+      return made;
+    };
+    content = over_ground(draws);
+    flat = draw_cells({as.empty() ? content : over_ground(as), {double(kFine), 0, 0, -double(kFine), .5 * kFlat * kFine, .5 * kFlat * kFine}, kFlat * kFine, kFlat * kFine, {true, false, 0}, {}, {}}, images, soft);
   }
   // How far it is, rms in 255ths, from many places of each pixel looked up in the flat drawing; `far`: the share of the pixels that
   // are off by more than 6. Values are of encoded colours here; the kernels mix what a pixel's edges part in light.
@@ -396,6 +401,35 @@ TEST(PlaneDraw, APaintIsThatOfThePlaceThatIsSeen) {
       const double rms = is.off(pitch, std::string(names[kind]) + "-" + std::to_string(k / 7), far);
       if (pitch == 0) level = rms;
       EXPECT_LT(rms, 1.3 * level + (kind == 4 ? 3.5 : .7)) << names[kind] << " " << k / 7 << " at " << pitch << ": " << 100 * far << " % are off by more than 6 of 255";
+    }
+  }
+}
+
+// A drawing painted as a picture and bent on a net that lies on a leaning plane goes through both maps: it is where the drawing
+// is whose corners were moved by hand, and its edges are as even.
+TEST(PlaneDraw, APictureBentOnALeaningPlaneIsTheDrawingBentByHand) {
+  const auto to = [](const testing::Point& p) { return p[0] < 0 ? testing::Point{p[0], p[1]} : testing::Point{1.6 * p[0], p[1] + .4 * p[0]}; };
+  std::vector<scene::Draw2> source, moved;
+  for (int k = -8; k < 8; ++k) {
+    const double x = 6 * k + 1, wide = 4, high = 40 - 2 * std::abs(k);
+    auto bar = fill({0, 1, 1, 1, 4}, {{float(x), float(-high)}, {float(x + wide), float(-high)}, {float(x + wide), float(high)}, {float(x), float(high)}});
+    bar.color = k % 3 ? scene::Vec4{.9f, .3f, .1f, 1} : scene::Vec4{.1f, .8f, .5f, 1};
+    std::vector<scene::Vec2> corners;
+    for (const auto& p : bar.geometry.path->points) corners.push_back({float(to({p[0], p[1]})[0]), float(to({p[0], p[1]})[1])});
+    auto by_hand = fill({0, 1, 1, 1, 4}, corners);
+    by_hand.color = bar.color;
+    source.push_back(bar), moved.push_back(by_hand);
+  }
+  for (const double sigma : {0., .001}) {
+    auto bent = fill({0, 1, 1, 1, 4}, {{-60, -60}, {90, -60}, {90, 90}, {-60, 90}});
+    scene::paint_with(bent, scene::make_soft_picture(scene::make_picture_content(source), {sigma, sigma}, schema::Interpolation::Encoded, false), {1, 0, 0, 1, 0, 0}, {}, 1, false);
+    bent.rest = testing::grid(4, 60, to);
+    Leaning is(std::array{bent}, moved);
+    for (const double pitch : {0., .8, 1.15}) {
+      double far = 0;
+      const double rms = is.off(pitch, "bent-" + std::to_string(sigma), far);
+      std::printf("[bent] %.3f at %.2f: %.3f of 255 rms, %.1f %% off by more than 6\n", sigma, pitch, rms, 100 * far);
+      EXPECT_LT(rms, 2.2) << sigma << " at " << pitch;  // with a read for every four cells it is 4.3 at .8, its edges ragged
     }
   }
 }

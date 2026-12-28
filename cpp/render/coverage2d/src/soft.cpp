@@ -14,6 +14,7 @@
 #include <tuple>
 
 #include "palladion/ir/soft_reach.h"
+#include "palladion/render/coverage2d/grid.h"
 #include "palladion/render/coverage2d/paint_tiles.h"
 #include "palladion/render/coverage2d/layer_read.h"
 #include "palladion/render/coverage2d/layer_view.h"
@@ -26,6 +27,8 @@
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/scene/rest.h"
 #include "form.h"
+#include "wide.h"
+#include "sheet.h"
 #include "path_input.h"
 
 namespace palladion::render::coverage2d {
@@ -264,15 +267,40 @@ std::optional<Box> draw_box(const scene::Draw2& d, const CpuResources& resources
 
 std::optional<Box> content_box(const scene::PictureContent& content, const CpuResources& resources) {
   std::optional<Box> all;
-  std::vector<uint8_t> shown(content.draws.size(), 1);
+  std::vector<float> shown(content.draws.size(), 1);
+  std::vector<std::pair<double,Box>> extents;
+  const auto include = [&](size_t i, Box b) {
+    if (!content.direct) join(all,b);
+    else extents.emplace_back(double(shown[i]) * content.draws[i].color[3] * content.draws[i].opacity,b);
+  };
   for (const auto& g : content.groups) {  // neither a clip nor a mask shows anything
+    if (content.direct && g.opacity != 1)
+      for (size_t i=g.first; i<g.last; ++i) shown[i] *= g.opacity;
     if (g.clipped) shown[g.first] = 0;
     if (g.mask != scene::MaskKind::None) std::fill(shown.begin() + g.mask_first, shown.begin() + g.last, uint8_t(0));
   }
   for (size_t i = 0; i < content.draws.size(); ++i) {
     const auto& d = content.draws[i];
     if (!shown[i] || !(d.color[3] * d.opacity > 0)) continue;
-    if (const auto b = draw_box(d, resources)) join(all, *b);
+    if (const auto b = draw_box(d, resources)) include(i, *b);
+  }
+  // A vanishing, distant part must not change a light's resolution or
+  // contact width in the last frame of a fade. Average the bounds of
+  // alpha cuts over the lowest code, relative to this picture's peak so
+  // fading a whole picture scales its light without shrinking the sheet.
+  if (!extents.empty()) {
+    std::ranges::sort(extents, [](const auto& a,const auto& b) { return a.first>b.first; });
+    std::optional<Box> support;
+    Box weighted{};
+    double previous=1;
+    for (size_t i=0; i<extents.size(); ++i) {
+      join(support,extents[i].second);
+      const double a=i+1==extents.size()?0:std::min(1.,255.*extents[i+1].first/extents[0].first);
+      const double next=a*a*(3-2*a);
+      for (size_t j=0;j<4;++j) weighted[j]+=(*support)[j]*(previous-next);
+      previous=next;
+    }
+    all=weighted;
   }
   if (all && !std::ranges::all_of(*all, [](double v) { return std::isfinite(v); })) throw std::invalid_argument("coverage2d: a blurred content without bounds");
   return all;
@@ -288,6 +316,7 @@ ir::Hash CellsJob::name() const {
   };
   add(along), add(across);
   if (points) add(points->along), add(points->across), e.u32(points->sharp);
+  if (keep_linear) e.u8(1);
   return e.done();
 }
 
@@ -372,6 +401,7 @@ struct SoftStore::Impl {
   std::shared_ptr<OutlineStore> outlines = std::make_shared<OutlineStore>();
   ImageStore images;
   NetStore nets;
+  std::shared_ptr<WideCache> wide;
   std::mutex boxes_mutex;
   std::unordered_map<ir::Hash, std::optional<Box>, NameHash> boxes;
   struct Alphas {
@@ -403,6 +433,11 @@ struct SoftStore::Impl {
 
 SoftStore::SoftStore(size_t bytes) : impl_(std::make_shared<Impl>()) { impl_->limit = bytes; }
 uint64_t SoftStore::made() const { return impl_->made; }
+WideCache& SoftStore::wide() {
+  std::lock_guard lock(impl_->mutex);
+  if (!impl_->wide) impl_->wide = make_wide_cache();
+  return *impl_->wide;
+}
 ImageStore& SoftStore::images() { return impl_->images; }
 NetStore& SoftStore::nets() { return impl_->nets; }
 size_t SoftStore::bytes() const {
@@ -610,7 +645,7 @@ std::shared_ptr<const Cells> SoftStore::get(const CellsJob& job, const CpuResour
   const auto make = [&]() -> Cells {
     if (job.points) return points_of(job, resources, *this);
     Cells made = blurred(draw_cells(job, resources, *this), job.along, job.across);
-    return job.mean.linear ? encoded(std::move(made), job.kept) : std::move(made);
+    return job.mean.linear && !job.keep_linear ? encoded(std::move(made), job.kept) : std::move(made);
   };
   std::shared_ptr<Impl::Entry> entry;
   {
@@ -747,20 +782,38 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   const bool even = std::max(sx, sy) <= kUneven * std::min(sx, sy) && sx > 0 && sy > 0;
   // To 2^-20, so that no rounding of a map asks for a picture that nothing is seen of.
   const Box frame = net ? net->box : Box{0, 0, double(width), double(height)};
-  // At rest there are no pixels of the output's own to draw it on: a blur too narrow for cells of its own width, or none, is
-  // drawn in cells of the picture's own space, up to 1.4 of them a pixel there or twice that of hardly a blur, and read alike.
+  // At rest there are no pixels of the output's own to draw it on. A picture that the blur's own cells don't serve is, on a net that
+  // bends in the frame, a sheet, whose cells are as fine as each triangle asks (sheet.h), and on a plane that leans, bent there by a
+  // net or not, one picture laid as fine as its nearest part asks, of which each pixel reads all that it spans.
+  const bool leans = net && net->leans;
+  // A broad blur keeps cells of its own on a net, as long as they are few: by zero they would be arbitrarily finer than a pixel.
+  const auto few = [&] {
+    if (!(sx > 0 && sy > 0)) return false;
+    constexpr double around = 2 * (ir::kSoftTaps + kEmptyAround + 1);
+    const double w = ((*box)[2] - (*box)[0]) * ir::kSoftCells / sx + around;
+    const double h = ((*box)[3] - (*box)[1]) * ir::kSoftCells / sy + around;
+    return w * h <= std::min(0x1p22, std::max(0x1p18, 8. * width * height)) && std::max(w, h) <= 16384;
+  };
+  if (net && !leans && !few()) {
+    p.gradient = uint32_t(pictures.size());
+    if (!sheet(soft, *net, *back, *box, width, height, store, resources, pictures)) return everywhere();
+    p.what |= PICTURE_SHEET | PICTURE_KEPT | (soft.alpha ? 0 : PICTURE_COLOUR) | (use.inverse ? PICTURE_INVERSE : 0);
+    for (size_t k = 0; k < 3; ++k) p.color[k] = use.tinted ? d.color[k] * a : a;
+    return p;
+  }
+  // On a plane that leans, cells of the picture's own space, up to 1.4 of them a pixel there or twice that of hardly a blur.
   // No more of them than 2^23 for all that is seen: a floor's nearest row alone may show each as large as a pixel, so there
   // a blur whose own cells are finer than that is laid in these as well.
   const double rest = widths(m[0], m[1], m[2], m[3])[0] * (wide > 1.5 ? 1 : 2);  // cells of a pixel, to a unit
-  const double finest = !net ? 0 : [&] {
+  const double finest = !leans ? 0 : [&] {
     const Box all = widened(*box, ir::kSoftReach * sx, ir::kSoftReach * sy), in = mapped(*back, frame);
     const double x = std::min(all[2], in[2]) - std::max(all[0], in[0]), y = std::min(all[3], in[3]) - std::max(all[1], in[1]);
     return std::max({1 / rest, std::sqrt(std::max(0., x) * std::max(0., y) * 0x1p-23), std::max(x, y) / 60000});
   }();
-  const bool laid = net && (!(sx > 0 && sy > 0) || (net->leans && (!even || wide < ir::kSoftCells || std::min(sx, sy) / ir::kSoftCells < finest)));
+  const bool laid = leans && (!even || wide < ir::kSoftCells || std::min(sx, sy) / ir::kSoftCells < finest);  // no blur is not `even`
   const double share = net ? 1 : even ? std::round(std::clamp((wide - kKeptFrom) / (kKeptAlone - kKeptFrom), 0., 1.) * 0x1p20) * 0x1p-20 : 0;
   const bool colour = !soft.alpha, linear = colour && soft.light == schema::Interpolation::Linear;
-  p.what |= (colour ? PICTURE_COLOUR : 0) | (use.inverse ? PICTURE_INVERSE : 0);
+  p.what |= (colour ? PICTURE_COLOUR : 0) | (use.inverse ? PICTURE_INVERSE : 0) | (laid && net->within ? PICTURE_SHEET : 0);
   w[PICTURE_SHARE] = real(share);
   p.what |= share < 1 ? PICTURE_OWN : 0;
   w[PICTURE_READS] = 1;
@@ -880,23 +933,65 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   return p;
 }
 
-std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store, double coarser) {
+std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store, const SeenBy& seen, double coarser) {
   const scene::SoftPicture& soft = *use.soft;
   auto box = store.box(*soft.content, resources);
   const auto back = inverse(use.place);
   if (nothing && !(box && ((*box)[2] > (*box)[0] || (*box)[3] > (*box)[1]))) box = {{0, 0, 1, 1}};  // cells in which nothing is
   if (!box || !back) return std::nullopt;
-  constexpr double kMost = 1024;  // cells a side: one with less of a blur is as sharp as these are
-  const double least = std::max((*box)[2] - (*box)[0], (*box)[3] - (*box)[1]) / kMost;
+  const Affine2d read = after(*back, into);  // to the picture's space
+  const std::array<double, 2> size{(*box)[2] - (*box)[0], (*box)[3] - (*box)[1]};
+  constexpr double kMost = 1024;  // cells a side: one whose own are no finer is laid in those, whoever reads it
+  const double least = std::max(size[0], size[1]) / kMost;
   if (!(least > 0) || !std::isfinite(least)) return std::nullopt;
-  const double u = coarser * std::max(soft.sigma[0] / ir::kSoftCells, least), v = coarser * std::max(soft.sigma[1] / ir::kSoftCells, least);
-  constexpr double kAround = ir::kSoftTaps + kEmptyAround;
-  const Box cells{std::floor((*box)[0] / u) - kAround, std::floor(-(*box)[3] / v) - kAround, std::ceil((*box)[2] / u) + kAround, std::ceil(-(*box)[1] / v) + kAround};
   const bool linear = !use.tinted && soft.light == schema::Interpolation::Linear;
-  CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(cells[2] - cells[0]), uint32_t(cells[3] - cells[1]), {!use.tinted, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
+  constexpr double kAround = ir::kSoftTaps + kEmptyAround;
+  std::array<double, 2> cell, wide;  // how large one is, and how wide the blur then is
+  for (size_t k = 0; k < 2; ++k) cell[k] = std::max(soft.sigma[k] / ir::kSoftCells, least), wide[k] = ir::kSoftCells * cell[k];
+  CellsJob job{soft.content, {}, 0, 0, {!use.tinted, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
+  // A sharper one has cells of its own space as large as what the frame's pixels read of it asks for: about .8 of a pixel, so that a pixel
+  // reads an edge a pixel wide, and nothing narrow is lost between two. In steps of a quarter of an octave, so that one is made for
+  // many frames of a camera that comes nearer; and larger ones where a frame full of them were more than `most`.
+  const double most = use.tinted ? 0x1.8p23 : 0x1.8p22;
+  std::optional<Seen> by;
+  if (std::min(soft.sigma[0], soft.sigma[1]) / ir::kSoftCells < least && seen) by = seen(read, *box);
+  double u = 0, v = 0;
+  Box cells;
+  for (double larger = 1;; larger *= std::exp2(.25)) {
+    if (by) {
+      const std::array<double, 2> shows{std::min(size[0], by->box[2] - by->box[0]), std::min(size[1], by->box[3] - by->box[1])};
+      const double crowd = std::sqrt(shows[0] * shows[1] / (by->pixel[0] * by->pixel[1]) / most);
+      for (size_t k = 0; k < 2; ++k) {
+        const double pixel = by->pixel[k], fits = std::max({crowd * pixel, shows[k] / (.75 * kGridLimit), 0x1p-60});
+        const double fine = std::max(std::exp2(.25 * std::floor(4 * std::log2(pixel) - 1)), std::exp2(.25 * std::ceil(4 * std::log2(fits))));
+        cell[k] = larger * std::max(fine, soft.sigma[k] / 2);
+        // A cell is the mean over itself, and the spline that reads it adds a quarter of its square.
+        constexpr double kOwn = 1. / 12 + 1. / 4;
+        const double s = soft.sigma[k] / cell[k];
+        wide[k] = cell[k] * std::sqrt(std::max(s * s, kOwn));
+        (k ? job.across : job.along) = bell_pass(std::max(0., s * s - kOwn), k);
+      }
+      const double s = std::min(1., std::max(soft.sigma[0] / cell[0], soft.sigma[1] / cell[1]));
+      job.mean.linear = linear && s > 0, job.kept = !job.mean.linear;  // else sharpened for the spline, which an edge would ring with
+      if (job.mean.linear) job.mean.encoded = 65536 - whole(s * s * (3 - 2 * s));
+    }
+    u = coarser * cell[0], v = coarser * cell[1];
+    cells = {std::floor((*box)[0] / u) - kAround, std::floor(-(*box)[3] / v) - kAround, std::ceil((*box)[2] / u) + kAround, std::ceil(-(*box)[1] / v) + kAround};
+    const auto many = [&] { return (cells[2] - cells[0]) * (cells[3] - cells[1]) > 4. / 3 * most || std::max(cells[2] - cells[0], cells[3] - cells[1]) > kGridLimit; };
+    if (!by || !many()) break;
+    // Of a very large one what this frame reads, in steps, and some more.
+    constexpr double kBlock = 256;
+    const Box all = cells;
+    const Box& b = by->box;
+    const Box in = widened({b[0] / u, -b[3] / v, b[2] / u, -b[1] / v}, kAround + (b[2] - b[0]) / u / 32, kAround + (b[3] - b[1]) / v / 32);
+    for (size_t k = 0; k < 2; ++k) cells[k] = std::max(all[k], std::floor(in[k] / kBlock) * kBlock), cells[k + 2] = std::min(all[k + 2], std::ceil(in[k + 2] / kBlock) * kBlock);
+    if (!(cells[2] - cells[0] >= kEmptyAround && cells[3] - cells[1] >= kEmptyAround)) cells = {all[0], all[1], all[0] + kEmptyAround, all[1] + kEmptyAround};  // of its empty margin
+    if (!many()) break;  // else in larger ones, that it stays within what one may take
+  }
+  job.to = {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, job.width = uint32_t(cells[2] - cells[0]), job.height = uint32_t(cells[3] - cells[1]);
   PlacedCoverage out;
-  out.more = (*box)[2] - (*box)[0] > u || (*box)[3] - (*box)[1] > v;
-  out.sigma = ir::kSoftCells * std::sqrt(u * v * std::fabs(use.place[0] * use.place[3] - use.place[1] * use.place[2]));
+  out.more = size[0] > u || size[1] > v;
+  out.sigma = coarser * std::sqrt(wide[0] * wide[1] * std::fabs(use.place[0] * use.place[3] - use.place[1] * use.place[2]));
   out.picture.place[PICTURE_SIZE] = job.width | job.height << 16, out.picture.place[PICTURE_READS] = 1, out.picture.place[PICTURE_SHARE] = real(1);
   out.picture.kept = store.later(std::move(job), resources);
   out.to = after(after(Affine2d{1 / u, 0, 0, -1 / v, -cells[0] - 1, -cells[1] - 1}, *back), into);
