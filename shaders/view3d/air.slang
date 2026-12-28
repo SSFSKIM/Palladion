@@ -19,7 +19,8 @@ struct AirHead {
     float2 half_;           // the picture's half sides at distance 1
     uint perspective;
     uint own;               // the number that stands for the air's own shown light among the draws
-    uint look;              // developed.slang's, by which scene light is developed where it meets what is shown as it is
+    uint look;              // developed.slang's, by which scene light is developed where it meets what is shown as it is; above bit 15 as a half
+                            // the exposure that the finish gives all of the picture after that, by which the look sees the light, or 0 for 1
     uint bodies;            // the word of the view's table from which on it has its bodies' products
 };
 struct AirLayer {
@@ -42,21 +43,28 @@ static const uint AIR_TILE = 16u, AIR_KIND = 255u, AIR_COVERS = 1u << 8, AIR_SHO
 [SpecializationConstant] const bool kAirBodies = true;
 static const uint AIR_BALL = 0u, AIR_HALO = 1u, AIR_HAZE = 2u, AIR_CONE = 3u, AIR_SHAFT = 4u, AIR_BODY = 5u;  // a cone and a shaft: light alone
 // Of a body the layer's numbers are others: `colour` the least distance, its range's step and where all of it ends, `gain` the
-// texels a pixel, and as words `a` which of the view's bodies it is, `b` its tiles in a row and in all, `start` its last texel.
+// texels a pixel, and as words `a` which of the view's bodies it is and from bit 12 on how many of its tiles were walked, `b` its tiles in a row and in all, `start` its last texel.
 BodyTexels airBody(AirLayer l) {
     const uint b = asuint(l.b), last = asuint(l.start);
     BodyTexels o;
-    o.body = viewBodies()[asuint(l.a)];
+    o.body = viewBodies()[asuint(l.a) & 0xfffu];
     o.scale = l.gain, o.across = b & 0xfffu, o.tiles = b >> 12, o.last = int2(last & 0xffffu, last >> 16);
     o.range.least = l.colour.x, o.range.per = l.colour.y, o.far = l.colour.z;
     return o;
+}
+// From where to where in the walk what is seen in a texel's tile lies.
+float2 airBodyLies(AirLayer l, BodyTexels body, float2 texel) {
+    const uint2 at = uint2(clamp(int2(floor(texel)), int2(0), body.last)) / BODY_SIDE;
+    const uint word = body.body.places[bodyLies(body.tiles, asuint(l.a) >> 12) + at.y * body.across + at.x];
+    return (word & 0xffffu) == BODY_NOWHERE ? float2(1e30, 0.0) : float2(body.range.at(word & 0xffffu), body.range.at(word >> 16));
 }
 // A step of the shutter may read the walk of another one (air.h, BodyArea::way): its places and distances to that one's.
 struct BodyWay {
     float4 row[3];
     float middle;     // how far away its middle is; 0: the walk is this step's own
-    float near, far;  // where the slabs begin and end that it is read by, as thick as each other to the eye (in 1 / s)
-    uint slabs;       // 1: all of it by one place
+    float near, far;  // from where to where it may lie
+    uint slabs;       // by how many slabs at the most it is read, between where what is seen there of it begins and ends, as thick as each other to the
+                      // eye (in 1 / s). 1: all of it by one place
     uint turn;        // which step of a shutter of many this is, from 1 on; 0: of a few
     __init(AirRow r) {
         row[0] = float4(r.p, r.at), row[1] = float4(r.px, r.inv), row[2] = float4(r.py, r.pad0);
@@ -138,6 +146,8 @@ float2 airTurn(float2 place, uint turn) {
     const float2 from = frac(52.9829189 * frac(float2(dot(at, float2(0.06711056, 0.00583715)), dot(at + 47.0, float2(0.00583715, 0.06711056)))));
     return frac(from + float(reversebits(turn - 1u) >> 8) * (1.0 / 16777216.0) * float2(1.0, 3.0));
 }
+static const float kSlabApart = 1.5;  // px of the picture between the places of a slab's two ends
+static const uint kMostSlabs = 8u;
 BodySeen bodySeenFrom(AirHead* air, AirLayer l, AirRow r, float2 place, float2 q) {
     BodySeen o;
     o.body = airBody(l), o.place = place, o.add = 0.0, o.times = 1.0, o.slabs = 1u;
@@ -152,20 +162,36 @@ BodySeen bodySeenFrom(AirHead* air, AirLayer l, AirRow r, float2 place, float2 q
         per[k] = way.row[k].z + (deep ? side : 0.0), rest[k] = way.row[k].w + (deep ? 0.0 : side);
     }
     o.add = rest.z, o.times = per.z;
-    if (way.slabs > 1u) {
-        o.slabs = way.slabs, o.deep = deep, o.ends = deep ? 1.0 / float2(way.near, way.far) : float2(way.near, way.far);
-        o.per = per, o.rest = rest, o.first = air->first, o.inScale = 1.0 / air->scale;
+    // The line of sight goes over so many of the walk's texels, from the nearest place where the body may be to the farthest. What is seen in their tiles
+    // tells where along it there is something: most of a wide box is empty, and what lies at one distance goes one way.
+    o.deep = deep, o.per = per, o.rest = rest, o.first = air->first, o.inScale = 1.0 / air->scale;
+    const float2 begins = o.placeOf(way.near) * o.body.scale, ends = o.placeOf(way.far) * o.body.scale, over = abs(ends - begins);
+    const float tiles = max(over.x, over.y) * (2.0 / float(BODY_SIDE));
+    float2 lies = float2(way.near, way.far);
+    if (tiles < 8.0) {
+        const uint last = uint(ceil(tiles));
+        float2 walked = float2(1e30, 0.0);
+        [loop] for (uint k = 0u; k <= last; ++k) {
+            const float2 there = airBodyLies(l, o.body, lerp(begins, ends, float(k) / float(max(last, 1u))));
+            walked = float2(min(walked.x, there.x), max(walked.y, there.y));
+        }
+        lies = walked.x <= walked.y ? clamp(float2(o.back(walked.x), o.back(walked.y)), way.near, way.far) : float2(way.near);  // where nothing is, any place says so
+    }
+    o.ends = deep ? 1.0 / lies : lies;
+    o.slabs = clamp(uint(ceil(length(o.placeOf(lies.y) - o.placeOf(lies.x)) / kSlabApart)), 1u, kMostSlabs);
+    if (o.slabs > 1u) {
         if (way.turn != 0u) o.one = true, o.by = airTurn(place, way.turn);
         return o;
     }
-    float s = way.middle;
+    const float u = 0.5 * (o.ends.x + o.ends.y), middle = deep ? 1.0 / u : u;
+    float s = middle;
     for (uint k = 0u; k < 2u; ++k) {  // where most of it is seen, once that is known
         const float3 h = rest + s * per;
         const float2 to = deep ? h.xy / max(h.z, 1e-20) : h.xy;
         o.place = (to - air->first) / air->scale;
         if (k == 0u) {
             const float2 all = o.body.around(o.place, float2(0.5 * o.body.seen(o.place)));
-            if (all.x < o.body.far) s = max(o.back(all.x), 1e-3 * way.middle);
+            if (all.x < o.body.far) s = max(o.back(all.x), 1e-3 * middle);
         }
     }
     return o;
@@ -608,8 +634,9 @@ AirMeets airMeets(uint look, float3 S, float W, float o) {
     AirMeets m;
     m.black = m.white = float3(0), m.open = 1.0 / max(1.0 - W, 1e-6);
     if (any(S > 0.0)) {
-        m.black = o * developed(look, S / max(o, 1e-6));
-        if (W > 1e-4) m.white = abs(o - W) < 1e-4 ? m.black : W * developed(look, S / W);
+        const float much = look >> 16 != 0u ? unpackHalf2(look >> 16).x : 1.0;
+        m.black = o * developed(look & 0xffffu, S * (much / max(o, 1e-6))) / much;
+        if (W > 1e-4) m.white = abs(o - W) < 1e-4 ? m.black : W * developed(look & 0xffffu, S * (much / W)) / much;
     }
     return m;
 }
