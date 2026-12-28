@@ -134,6 +134,35 @@ TEST(GlowBodies, MoreThanThereIsRoomForIsInLargerCells) {
   EXPECT_NEAR(450 / (m.body(n)->side * m.body(n)->side), m.glows->cells, .5 * m.glows->cells) << "as many as its area has";
 }
 
+// So many that no cell is small enough: the cells grow to what holds them all, and no further.
+TEST(GlowBodies, MoreCopiesThanCellsShareThem) {
+  Stage s;
+  const U many = 20000, table = s.table(many);
+  std::vector<double> place;
+  for (U k = 0; k < many; ++k) place.insert(place.end(), {double(k % 200) * 2, double(k / 200) * 2, 0});
+  s.constants(table, "place", S::ColumnKind::Place, 3, place);
+  S::CopiesT c;
+  c.table = table, c.place = 0;
+  S::NodeKindUnion k;
+  k.Set(std::move(c));
+  const U n = s.shining(s.add(std::move(k), 0, "Copies"));
+  const Made m(s);
+  ASSERT_TRUE(m.body(n));
+  EXPECT_LE(m.glows->cells, ir::kMostGlowCells);
+  EXPECT_GT(m.body(n)->side, 2) << "a cell of a copy each is more than there are";
+  EXPECT_LT(m.body(n)->side, 32);
+}
+
+TEST(GlowBodies, WhatFlashesBetweenTheMomentsThatAreLookedAtIsOne) {
+  Stage s;
+  const U n = s.shining(0), still = s.shining(0, {30, 0, 0});
+  const auto now = s.b.time(), on = select(lt(now, s.b.constant(1.9 / 60)), s.b.constant(0), select(lt(now, s.b.constant(2.9 / 60)), s.b.constant(5), s.b.constant(0)));
+  s.base(n, P::Emission, expr({on.id, on.id, on.id}));
+  const Made m(s);
+  ASSERT_TRUE(m.body(still));
+  ASSERT_TRUE(m.body(n)) << "in its third frame alone";
+}
+
 TEST(GlowFrames, SayWhichDrawsShineAndWhereTheirBodiesStand) {
   Stage s;
   const U cart = s.group();

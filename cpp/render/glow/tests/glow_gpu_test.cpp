@@ -311,6 +311,35 @@ TEST(GlowGpu, WhereThereIsNoRoomItsCellsAreLarger) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// No size holds more bodies than cells: the last cell then has all that is left, and none of the light is lost.
+TEST(GlowGpu, MoreBodiesThanCellsLoseNoLight) {
+  PLD_GLOW_OPEN(dev);
+  Fixture f(*dev);
+  ASSERT_NO_FATAL_FAILURE(f.w.open());
+  std::vector<scene::Draw3> draws;
+  std::vector<scene::Glow::Body> bodies;
+  std::vector<scene::Glow::Of> of;
+  for (U k = 0; k < 90; ++k) {
+    const float x = 1.5f * float(k % 10), y = 1.5f * float(k / 10);
+    draws.push_back(shining(meshes().cube, turned(0, x, y, 0, .5f), {1, 1, 1}));
+    bodies.push_back(body(k, .25f, 4, turned(0, x - 1, y - 1, -1))), of.push_back({k, k});
+  }
+  ASSERT_NO_FATAL_FAILURE(f.frame(frame(std::move(draws), glow(std::move(bodies), std::move(of), 64))));
+  const Layout l = layout_of(f.shining->room);
+  const auto& head = f.at<cells::abi::Head>(l.tree.head, 1)[0];
+  EXPECT_LE(head.cells, 64u);
+  EXPECT_EQ(head.leaves, head.cells);
+  const auto pieces = f.at<abi::Piece>(l.pieces, head.items);
+  double all = 0;
+  for (const abi::Piece& p : pieces) {
+    const auto d = [&](int i, int c) { return double(p.corner[i][c]) - p.corner[0][c]; };
+    all += std::hypot(d(1, 1) * d(2, 2) - d(1, 2) * d(2, 1), d(1, 2) * d(2, 0) - d(1, 0) * d(2, 2), d(1, 0) * d(2, 1) - d(1, 1) * d(2, 0)) / 2 * p.light[0];
+  }
+  EXPECT_GT(all, 0);
+  EXPECT_NEAR(f.at<abi::Cell>(l.cells, cells::numbers(f.shining->room))[head.root].light[0], all, 1e-3 * all);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A formula's points are made on the GPU: what it gives off in all is what its own rings of circles add up to.
 TEST(GlowGpu, AFormulaShinesAsItIsAtItsMoment) {
   PLD_GLOW_OPEN(dev);
