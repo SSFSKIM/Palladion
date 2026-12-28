@@ -293,6 +293,9 @@ class PropertyId(object):
     Slack = 98
     Heat = 99
     Outward = 100
+    GlowColor = 107
+    GlowSize = 108
+    GlowStrength = 109
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -643,6 +646,15 @@ class ColumnSource(object):
     Sampled = 1
     Formula = 2
     Made = 3
+
+
+# Light round a line, spread over the picture: what a glow is in 2D (two blurred pictures of the line, added to it), and as light, so
+# that glows add up, what stands before one hides it place by place, and it goes with its line in the shutter. It lights nothing.
+class LineGlow(object):
+    None_ = 0
+    Own = 1
+    Stated = 2
+    Alone = 3
 
 
 class LineWidth(object):
@@ -11288,6 +11300,13 @@ class Lines(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # Lines
+    def Glow(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
     # Its lines are strands of a material that light goes round and through. How many rows each has, the same for all, 2 at least:
     # rows 0 to strand - 1 are the first, from its root to its tip. 0: they are no strands. Their look is the node's BaseColor
     # (times each row's color), Roughness and Specular, as a Surface has them, and their light the scene's: they have no Emission.
@@ -11296,7 +11315,7 @@ class Lines(object):
     # them, copies counted. They have no `line` (these are the lines), `light`, `closed` or `dots`, and a color of 3 numbers.
     # Lines
     def Strand(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
@@ -11304,7 +11323,7 @@ class Lines(object):
     # By how much their glints lean from the mirrored way towards the root, in radians, as the scales of a hair tilt.
     # Lines
     def ScaleTilt(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.035
@@ -11314,13 +11333,13 @@ class Lines(object):
     # body is as good as endless. None: they grow from nothing.
     # Lines
     def Ground(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(44))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
 def LinesStart(builder):
-    builder.StartObject(20)
+    builder.StartObject(21)
 
 def LinesAddTable(builder, table):
     builder.PrependUint32Slot(0, table, 0)
@@ -11373,14 +11392,17 @@ def LinesAddEnd(builder, end):
 def LinesAddAlong(builder, along):
     builder.PrependUint32Slot(16, along, 4294967295)
 
+def LinesAddGlow(builder, glow):
+    builder.PrependUint8Slot(17, glow, 0)
+
 def LinesAddStrand(builder, strand):
-    builder.PrependUint32Slot(17, strand, 0)
+    builder.PrependUint32Slot(18, strand, 0)
 
 def LinesAddScaleTilt(builder, scaleTilt):
-    builder.PrependFloat64Slot(18, scaleTilt, 0.035)
+    builder.PrependFloat64Slot(19, scaleTilt, 0.035)
 
 def LinesAddGround(builder, ground):
-    builder.PrependUint32Slot(19, ground, 4294967295)
+    builder.PrependUint32Slot(20, ground, 4294967295)
 
 def LinesEnd(builder):
     return builder.EndObject()

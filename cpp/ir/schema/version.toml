@@ -131,6 +131,7 @@
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
 # 87: a window far away: Light.width and Light.height of a Directional, in radians.
 #     Clear solids: Surface.clear (ClearBody).
+#     A line's own glow: Lines.glow (LineGlow), GlowColor, GlowSize and GlowStrength.
 #     Strands, which the scene's light goes round and through: Lines.strand, scale_tilt and ground. Specular is theirs too.
 version = 87
-fingerprint = "0"
+fingerprint = "6bd3261914b34e3e19d05c291420905bacbc67efd6816a89b58e95d661c449df"

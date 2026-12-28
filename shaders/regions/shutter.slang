@@ -1088,14 +1088,14 @@ float4 inQuarters(float from, float to) {
     const float4 begins = float4(0.0, 0.25, 0.5, 0.75), has = max(min(to, begins + 0.25) - max(from, begins), 0.0);
     return has / max(has.x + has.y + has.z + has.w, 1e-20);
 }
-// A view's own layer at a place, `share` of it.
+// A view's own layer at a place, `share` of it; and last how much that hides.
 Parts layerThere(ViewRef r, float2 at, float share) {
     const int3 p = clamped(at);
     if (r.near1.Load(p).x <= 0.0) return { float4(0.0), float4(0.0) };
     float4 display = float4(0);
     if ((g.flags & DISPLAY_GLASS) != 0u) display = r.display.Load(p);
     const Layer l = layerOf(r.glass.Load(p), display);
-    return { share * l.ow, share * float4(l.s, 0.0) };
+    return { share * l.ow, share * float4(l.s, 1.0 - l.through) };
 }
 void linesBegin() { if (lined()) linesBehind = linesBefore = float4(0.0), linesFront = { float4(0.0), float4(0.0) }; }
 // The pixel has got `light` for the time `lasts` about `t` from view `r`, with the layer that lies over its place `at` there, of which it shows `share`.
@@ -1105,7 +1105,7 @@ void linesPass(uint2 xy, float t, float lasts, float light, float share, ViewRef
     if (r.layered == 0u || over == Over.Nothing) return;
     if (linesGlassy < 0) linesGlassy = behindOf(linedAt(linedRef(), int2(xy - g.p->margin), float2(0.0, 1.0))) > 0.0 ? 1 : 0;
     if (linesGlassy == 0) return;
-    Parts one = { share * layer.ow, share * float4(layer.s, 0.0) };
+    Parts one = { share * layer.ow, share * float4(layer.s, 1.0 - layer.through) };
     if (over != Over.Found) one = layerThere(r, at, share);
     linesBefore += when * min(seenOf(one), light);
     gather(linesFront, one);
@@ -1169,10 +1169,10 @@ float linesOver(inout Parts p, inout float4 over, float m, uint2 xy) {
     if (!here.any) return 1.0;
     const float behind = behindOf(here);
     if (all <= 0.0 && behind > 0.0 && g.views[0].layered != 0u) front = layerThere(g.views[0], float2(xy) + 0.5, m);  // nothing moves
-    here.front = { behind / m * front.ow, behind / m * front.s.xyz };
+    here.front = { behind / m * front.ow, behind / m * front.s.xyz, 1.0 - saturate(behind / m * front.s.w) };
     float4 cards, sent, before = float4(0.0);
-    if (linesAmong(xy, here, cards, sent)) {
-        here.front = { float4(cards.xyz, 0.0) + cards.w * here.front.ow, cards.w * here.front.s };
+    if ((here.lines || here.glowAway != 0.0) && linesAmong(xy, here, cards, sent)) {
+        here.front = { float4(cards.xyz, 0.0) + cards.w * here.front.ow, cards.w * here.front.s, cards.w * here.front.through };
         before = min(float4(cards.xyz, 1.0 - cards.w), over);
     }
     [ForceUnroll] for (uint which = 0; which < kLined; ++which) {
@@ -1240,6 +1240,12 @@ struct AmongPlaces : IPlaces {
         if (lined()) linesOver(p, 1.0, xy);
         return p;
     }
+    bool one() { return false; }
+};
+// Those with the lines over them already.
+struct LaidPlaces : IPlaces {
+    Parts of[4];
+    Parts place(uint j) { return of[j]; }
     bool one() { return false; }
 };
 // What a run of steps sums of a place that holds still, by as many additions as where it moves.
@@ -1828,12 +1834,26 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         hide(xy);
         return;
     }
-    if (!moved && (kind == AMONG_CARDS || kind == AMONG_STILL)) {
-        const AmongPlaces still = { samplesAmong(xy, tile), xy };
-        leave(out, closeRun(still, 1.0, ov, meanOf(still, sampleShares(ov), 1.0)));
-        return;
-    }
-    if (!moved) {
+    if (kind == AMONG_CARDS || kind == AMONG_STILL) {
+        // The pixel's four places where nothing moves, or the light of all. The lines are laid over either in one place of the kernel, since that walks
+        // through the cards too: at three it was 3.25 MB of SPIR-V for 1.06.
+        Samples of;
+        if (!moved) of = samplesAmong(xy, tile);
+        else sentAllAlong(sum, 1.0);
+        LaidPlaces still;
+        [loop] for (uint j = 0; j < (moved ? 1u : 4u); ++j) {
+            Parts p = sum.all;
+            float4 front = sum.front;
+            if (!moved) p = placeWith(of.ow[j], of.s[j]), front = float4(0.0);
+            if (lined()) linesOver(p, front, 1.0, xy);
+            still.of[j] = p;
+            if (moved) sum.all = p, sum.front = front;
+        }
+        if (!moved) {
+            leave(out, closeRun(still, 1.0, ov, meanOf(still, sampleShares(ov), 1.0)));
+            return;
+        }
+    } else if (!moved) {
         linesBegin();
         const Mean mean = meanOf(stillPlaces(kind != PLAIN && kind != ALONG && kind != GENERAL, tile, xy, cardsLieOver<kind>(tile)), sampleShares(ov), 1.0);
         sum = unexposed();

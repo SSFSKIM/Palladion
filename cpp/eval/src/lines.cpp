@@ -52,6 +52,7 @@ void check_strands(const S::Composition& comp, std::uint32_t i, const S::Lines& 
   not_theirs(l.line() != kNone, "names a column for which row is of which line: every `strand` rows that follow one another are one strand");
   not_theirs(l.light() != kNone, "names a column of how much light each row sends: a strand has no light of its own, and is lit by the scene's");
   not_theirs(drawn, "is DisplayReferred, a drawing that no light is on: strands are lit by the scene's");
+  not_theirs(l.glow() != S::LineGlow::None, "glows: a strand has no light of its own to glow by");
   not_theirs(!drawn && states(comp, i, S::PropertyId::Emission), "has an emission over 0: a strand has no light of its own, and is lit by the scene's");
   if (!(std::fabs(l.scale_tilt()) < std::numbers::pi / 2))
     check.refuse(kInvalid, i, "has a scale_tilt of " + std::to_string(l.scale_tilt()) + ", which is no angle of less than a quarter turn, in radians");

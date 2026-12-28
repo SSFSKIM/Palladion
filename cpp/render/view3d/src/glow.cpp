@@ -49,7 +49,7 @@ struct Params {
   std::uint64_t lines_at = 0, cards = 0;
   LinedRef lines;  // which that says the address of
 };
-static_assert(sizeof(Params) == 360 && offsetof(Params, lines) == 232);
+static_assert(sizeof(Params) == 376 && offsetof(Params, lines) == 232);
 struct Push {
   std::uint64_t params = 0;
   U row0 = 0, rows = 0;
@@ -79,7 +79,7 @@ Implementation implementation(bool two) {
   i.kind = kGlowLight;
   i.id = "view3d.glow";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {loop::kGlowSource, "", {{kStoredView}, {kStoredView}, {two ? kGlassForm : kStoredView}, {regions::kOverlay, regions::kOverlayTiled}, {two ? kShutterForm : kStoredView}, {coverage2d::kLayerForm}, {kLinesDrawnForm}}};
+  i.forms = {loop::kGlowSource, "", {{kStoredView}, {kStoredView}, {two ? kGlassForm : kStoredView}, {regions::kOverlay, regions::kOverlayTiled}, {two ? kShutterForm : kStoredView}, {coverage2d::kLayerForm}, {kLinesDrawnForm, kLinesDrawnGlowForm}}};
   const auto module = loop::shaders::finish_light();
   i.exec.modules = {module};
   for (const char* entry : {"csGlowLight", "csGlowLightVeil", "csGlowMoved", "csGlowMovedVeil", "csGlowMovedCards", "csGlowMovedCardsVeil", "csGlowClear", "csGlowCollect"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("view3d.glow.") + entry});
@@ -143,7 +143,8 @@ Implementation implementation(bool two) {
       read(Motion, ViewNear);
       p.uses.push_back({SlotRef::own(Away), gpu::Access::Read, gpu::kStageCompute});
       p.uses.push_back({SlotRef::own(Sums), gpu::Access::ReadWrite, gpu::kStageCompute});
-      for (U k = 0; k < n.inputs[Lined].size() * kLinePictures; ++k) p.uses.push_back({SlotRef::input(Lined, std::int32_t(k / kLinePictures), k % kLinePictures), gpu::Access::Read, gpu::kStageCompute});
+      for (U e = 0; e < n.inputs[Lined].size(); ++e)
+        for (U k = 0; k < line_pictures(n.inputs[Lined][e].form); ++k) p.uses.push_back({SlotRef::input(Lined, std::int32_t(e), k), gpu::Access::Read, gpu::kStageCompute});
       if (cards) card_uses(p);
       f.passes.push_back(std::move(p));
       f.passes.push_back(pass("glow collect", "glow.cells", 100));
@@ -254,7 +255,7 @@ Implementation implementation(bool two) {
     }
     if (moves) p.sums = e->address(c.uses[use++][0]);
     if (pass == Light && moves && !n.inputs[Lined].empty()) {
-      p.lines = lined_ref(lined_of(*f.description), [&](U, U) { return handle(); });  // in the order that the pass names them
+      p.lines = lined_ref(lined_of(*f.description), halos_of(*f.description), [&](U, U) { return handle(); });  // in the order that the pass names them
     }
     if (cards && pass == Light) p.cards = by.address(card(1));
     else if (use < c.uses.size()) p.records = e->address(c.uses[use][0]);

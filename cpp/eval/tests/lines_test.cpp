@@ -114,6 +114,7 @@ TEST(SpaceLines, WhatStrandsMayNotHaveIsRefusedOnce) {
       {"is of strands, and names a column for which row is of which line", [](Coat& s) { s.of().line = Threads::kLine; }},
       {"is of strands, and names a column of how much light", [](Coat& s) { s.of().light = Threads::kWide; }},
       {"is of strands, and is DisplayReferred", [](Coat& s) { s.node().domain = S::RadiometricDomain::DisplayReferred; }},
+      {"is of strands, and glows", [](Coat& s) { s.of().glow = S::LineGlow::Own; }},
       {"is of strands, and has an emission over 0", [](Coat& s) { s.base(s.threads, P::Emission, constant({0, 0, 1})); }},
       {"has a scale_tilt of 1.6", [](Coat& s) { s.of().scale_tilt = 1.6; }},
       {"has a scale_tilt of nan", [](Coat& s) { s.of().scale_tilt = std::nan(""); }},
@@ -234,12 +235,18 @@ TEST(SpaceLines, WhatIsNotDrawnYetIsSaidByName) {
 }
 
 TEST(SpaceLines, WhatIsTheirsIsOnNothingElse) {
-  Threads s;
-  s.base(s.mesh(0), P::MotionBlur, constant({.5}));
-  const std::string text = refusal(s);
-  EXPECT_TRUE(has(text, "PACKAGE_INVALID", "motion_blur")) << text;
+  const std::pair<P, const char*> theirs[] = {{P::MotionBlur, "motion_blur"}, {P::GlowColor, "glow_color"}, {P::GlowSize, "glow_size"}, {P::GlowStrength, "glow_strength"}};
+  for (const auto& [id, name] : theirs) {
+    Threads s;
+    s.base(s.mesh(0), id, constant(id == P::GlowColor ? std::vector<double>{1, 1, 1} : std::vector<double>{.5}));
+    const std::string text = refusal(s);
+    EXPECT_TRUE(has(text, "PACKAGE_INVALID", name)) << text;
+  }
   Threads own;
+  own.of().glow = S::LineGlow::Stated;
   own.base(own.threads, P::MotionBlur, constant({.5}));
+  own.base(own.threads, P::GlowColor, constant({1, .5, 0}));
+  own.base(own.threads, P::GlowSize, constant({.3}));
   own.base(own.threads, P::TrimEnd, constant({.5}));
   EXPECT_TRUE(build(own));
 }

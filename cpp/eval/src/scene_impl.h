@@ -666,6 +666,7 @@ struct NodePrep : SourcePrep {
     std::uint32_t strand = 0;  // package.fbs Lines.strand: over 0, they are strands of so many rows each
     float scale_tilt = 0;
     bool casts_shadows = false;
+    S::LineGlow glow = S::LineGlow::None;
   };
   std::shared_ptr<const SpaceLinesPrep> space_lines;
   const RowsPrep* by_rows() const { return copies ? static_cast<const RowsPrep*>(copies.get()) : space_lines.get(); }

@@ -133,6 +133,10 @@ struct TodayRoots {
   /// And the one that says how its strands are drawn (strands::kStrands), of a frame that has some.
   std::function<NodeRef(GraphBuilder&)> strands{};
   std::uint32_t strand_rounds = 4;  // of the order of their pieces, by the picture's size: strands::rounds_for
+  /// And the light round those that glow (view3d::kLinesHalo), of the lines that are light, `shown` 0, or of those that are shown as they are, 1; none where none
+  /// of them does. `asks`: of a frame whose shutter is looked up in two views, which tiles of `solids` that asks.
+  std::function<std::optional<NodeRef>(GraphBuilder&, bool shown)> halo{};
+  std::function<NodeRef(GraphBuilder&, bool shown, NodeRef halo, const Input& solids)> halo_asks{};
   /// Adds what is laid over the frame's finished picture, and gives that back; `view`: its 3D, by the shutter's step. For
   /// tests of what frames share, by kinds of their own. None: nothing.
   std::function<NodeRef(GraphBuilder&, const scene::FrameDescription&, std::span<const Input> view, NodeRef picture)> over{};

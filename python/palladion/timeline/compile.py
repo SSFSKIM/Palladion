@@ -169,6 +169,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             from palladion.mobject.effects import gather, settle_shadows
             from palladion.rig import joined, sheet
             from palladion.theme import tokens
+            from palladion.three_d import sparks
 
             if at is not None and bakes.moves(core.root):
                 raise NotImplementedError("the frames of a simulation follow from those before them, so the scene is written whole")
@@ -200,6 +201,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             joined.settle(core)
             bakes.settle(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
+            sparks.written(compiler)  # by the seconds that its moments are
             if at is None:
                 cuts.check(compiler)
             tokens.settle(scene, compiler)
@@ -859,10 +861,13 @@ class Compiler(PresenceMixin):
         light.stand(self)
 
     def _flows(self) -> None:
-        """How far what flows along a line has gone, once every clip is written (`flow/settle.py`)."""
+        """How far what flows along a line has gone, and from when sparks fly, once every clip is written (`flow/settle.py`,
+        `three_d/sparks.py`)."""
         from palladion.flow.settle import settle
+        from palladion.three_d import sparks
 
         settle(self)
+        sparks.settle(self)
 
     def _root_children(self) -> tuple[list, set]:
         """`(children, flattened)`: the root children in order, and the ids of the root and

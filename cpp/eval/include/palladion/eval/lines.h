@@ -26,7 +26,8 @@ std::array<std::uint32_t, kLineValues> line_columns(const schema::Lines& lines);
 
 /// What is read of a Lines at the frame's instant, beside its paint step. The last three are strands'.
 inline constexpr schema::PropertyId kLineLooks[] = {schema::PropertyId::StrokeColor, schema::PropertyId::StrokeOpacity, schema::PropertyId::StrokeWidth,
-                                                    schema::PropertyId::Emission, schema::PropertyId::MotionBlur, schema::PropertyId::BaseColor,
+                                                    schema::PropertyId::Emission, schema::PropertyId::MotionBlur, schema::PropertyId::GlowColor,
+                                                    schema::PropertyId::GlowSize, schema::PropertyId::GlowStrength, schema::PropertyId::BaseColor,
                                                     schema::PropertyId::Roughness, schema::PropertyId::Specular};
 inline constexpr bool is_line_look(schema::PropertyId id) { return std::ranges::find(kLineLooks, id) != std::end(kLineLooks); }
 

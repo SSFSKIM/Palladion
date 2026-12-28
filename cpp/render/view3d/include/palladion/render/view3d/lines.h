@@ -52,7 +52,10 @@ struct LineDraw {
   std::uint32_t first, count, rows, flags;
   float color[4];
   float width, most, blur;
-  std::uint32_t shown, lies, pad[3];
+  std::uint32_t shown, lies, glows;
+  float glow_size;
+  std::uint32_t pad;
+  float glow[4];
 };
 struct LineStep {
   float space[3][4], below[3][4];
@@ -68,9 +71,9 @@ struct LinesSort {
   std::uint32_t base, end, level, round;
 };
 static_assert(sizeof(LinesSort) == 56);
-static_assert(sizeof(LinesHead) == 80 && sizeof(LineCamera) == 112 && sizeof(LineDraw) == 160 && sizeof(LineStep) == 112 && sizeof(LinesPush) == 48);
-inline constexpr std::uint32_t kLinePointWords = 19, kLineSlidWords = 12;  // LinePoint, LineSlid
-inline constexpr std::uint32_t kLineDots = 1, kLineClosed = 2, kLineCovers = 4, kLineSpace = 8, kLineLit = 16, kLineEncoded = 32, kLineAlpha = 64, kLineComes = 128, kLineCapFrom = 8;
+static_assert(sizeof(LinesHead) == 80 && sizeof(LineCamera) == 112 && sizeof(LineDraw) == 176 && sizeof(LineStep) == 112 && sizeof(LinesPush) == 48);
+inline constexpr std::uint32_t kLinePointWords = 20, kLineSlidWords = 12;  // LinePoint, LineSlid
+inline constexpr std::uint32_t kLineDots = 1, kLineClosed = 2, kLineCovers = 4, kLineSpace = 8, kLineLit = 16, kLineEncoded = 32, kLineAlpha = 64, kLineComes = 128, kLineCapFrom = 8, kLineDark = 1024;
 /// lines_draw.slang's.
 struct LinesDrawn {
   std::uint64_t head, air, bodies;
