@@ -1267,10 +1267,7 @@ bool sendOwn(Asking v, Mirrors m, uint2 p, uint k, uint which, out Sent o, out C
     u.i = at, u.seed = seedOf(g.frame->set, 1u), u.pair = 0u;
     o.moment = v.moves ? g.frame->alone : momentOf(at * 5u);
     float density;
-    // A mirror's lobe has a faint tail that goes far. One ray of so few that went there would be a dot: they share out what is nearer.
-    float2 lobe = u.next();
-    if (alone(v.s.width)) lobe.y *= 1.0 - .5 / float(g.frame->mine);
-    if (!wayOf(m, v.s, lobe, o.way, o.share, density)) return false;
+    if (!wayOf(m, v.s, u.next(), o.way, o.share, density)) return false;
     const float2 place = float2(kPlaces[k & 7u]) / 16.0;
     const float3 aside = v.across * place.x + v.down * place.y;
     for (uint n = 0u; n < 2u; ++n) {
