@@ -65,13 +65,14 @@ struct MirrorTable {
   A material_rest, material_first;
   U material_room, round_size;  // the last: of the picture, for the knots, width | height << 16
   A knots;                      // the round's, or 0
+  A sent, linear;               // handles
   A moved;
   A marks, news, cells, stops;
   std::array<A, 4> lit;
   std::array<U, 4> had;
   A rows;
 };
-static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 192);
+static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 208);
 
 /// A kind with those ports and params, and an output as large as the surfaces.
 graph::NodeKind kind(const graph::Registry&);
@@ -104,8 +105,8 @@ struct Reads {
   A address(const graph::SlotRef&) const, handle(const graph::SlotRef&) const, bytes(const graph::SlotRef&) const;
   const gpu::SlotDecl& slot(U use) const;
 };
-/// Of the ports above; the rest of it is the node's.
-MirrorTable table(const Reads&);
+/// Of the ports above; the rest of it is the node's. `sent`: the last of Round is the grid of what surfaces send on (view3d/sent_grid.h).
+MirrorTable table(const Reads&, bool sent);
 inline A table_bytes(const graph::Node& n) { return sizeof(MirrorTable) + sizeof(A) * n.inputs[Rows].size(); }
 graph::TableRow put_table(const Reads&, MirrorTable);
 

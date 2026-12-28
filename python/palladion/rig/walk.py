@@ -83,6 +83,11 @@ class Gait:
         grown = {n: by * getattr(self, n) for n in ("lift", "bounce", "lean", "rock", "curve", "head", "nod", "swing", "flex", "twist", "toes_up")}
         return replace(self, **grown, toes_off=min(by * self.toes_off, 1.35), stride=self.stride * by ** .35, drag=self.drag * by ** .5)
 
+    def backward(self) -> "Gait":
+        """The same manner of one who walks backward and sees no ground there: short steps, the toes feel for it and come down first and the heel after, and it is the heel that leaves it last; the trunk stays before the hips."""
+        return replace(self, stride=.66 * self.stride, pace=.92 * self.pace, double=min(self.double + .06, .4), lift=.7 * self.lift, toes_up=-.38 - .1 * max(self.toes_up, 0), toes_off=-.16,
+                       lean=abs(self.lean) + .05, swing=.45 * self.swing, twist=.5 * self.twist, flex=.6 * self.flex, bounce=.8 * self.bounce)
+
 
 NATURAL = Gait()
 #: What a figure walks like when nothing is said: past life, so that it reads at a glance, and short of a manner (the owner's
@@ -264,7 +269,7 @@ class _Part:
         for s in self.swings[side]:
             before = (q >= s.off - s.took) & (q < s.off)
             roll[before] = np.minimum(roll[before], 0) + s.leave * _smooth((q[before] - s.off + s.took) / s.took) ** 1.2
-            toes[before] = -roll[before]
+            toes[before] = np.maximum(-roll[before], 0)
             up = (q >= s.off) & (q < s.on)
             u = (q[up] - s.off) / (s.on - s.off)
             x[up], y[up] = self._way(s, u)
@@ -272,11 +277,11 @@ class _Part:
             # A foot first folds away behind, then opens towards the ground.
             roll[up] = _through([0, .22, .62, .86, 1], [s.leave, s.leave * s.behind, s.leave * .12, s.land, s.land], u)
             air[up] = np.minimum(q[up] - s.off, s.on - q[up])
-            toes[up] = _through([0, .3, .8, 1], [-s.leave, .3 * s.leave, .5 * s.land, .3 * s.land], u)
+            toes[up] = _through([0, .3, .8, 1], [max(-s.leave, 0), .3 * min(s.leave, 0), .5 * s.land, .3 * s.land if s.leave <= 0 else -s.land], u)
             after = q >= s.on
             x[after], y[after], tilt[after] = s.b
-            roll[after] = s.land * np.clip(1 - (q[after] - s.on) / .2, 0, 1) ** 2
-            toes[after] = .3 * roll[after]
+            roll[after] = s.land * np.clip(1 - (q[after] - s.on) / (.2 if s.leave <= 0 else .5), 0, 1) ** 2  # who goes backward lets himself down onto the heel
+            toes[after] = .3 * roll[after] if s.leave <= 0 else -roll[after]
         # The sole turns about the heel while the toes are up and about the ball while the heel is. In the air it goes from
         # the one to the other with its pitch, smoothly.
         ball, over = self.walk.ball  # which is as high over the ground as the joint of the toes, where there is one

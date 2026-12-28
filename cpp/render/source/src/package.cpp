@@ -1,4 +1,5 @@
 #include "palladion/render/source/package.h"
+#include "palladion/render/view3d/sent_grid.h"
 
 #include <algorithm>
 #include <array>
@@ -879,31 +880,35 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     }
     roots.around = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest,
                        const graph::TodayRoots::FirstView* first) { return lit->add(b, surfaces, step, whole, opacity, nearest, first, copied); };
-    const auto along = [&](auto made) {
-      return [&, made](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around,
-                       const std::vector<graph::Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
-        std::vector<std::array<std::optional<graph::NodeRef>, 2>> by_node;
-        for (const shadows::CastScenes& s : add_casters(b)) by_node.push_back({s.opaque, s.translucent});
-        return made(*lit, b, formulas, surfaces, shares, around, materials, step, light, whole, by_node);
-      };
+    const auto by_node = [&](graph::GraphBuilder& b) {
+      std::vector<std::array<std::optional<graph::NodeRef>, 2>> out;
+      for (const shadows::CastScenes& s : add_casters(b)) out.push_back({s.opaque, s.translucent});
+      return out;
     };
-    if (registry_->kind(sky::kSkyMirror)) roots.mirrored = along([](sky::Lit& l, auto&&... of) { return l.mirror(of...); });
+    if (registry_->kind(sky::kSkyMirror))
+      roots.mirrored = [&, by_node](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around,
+                                    const std::vector<graph::Input>& sent, const std::vector<graph::Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
+        return lit->mirror(b, formulas, surfaces, shares, around, sent, materials, step, light, whole, by_node(b));
+      };
     if (const std::string_view by = registry_->kind(traced::kLightArrived) ? preset.group(traced::kLightArrived) : std::string_view(); !by.empty()) {
       things = traced::Things::of(description, mesh_bytes);
       if (!things->seen) things.reset();
-      else roots.arrived = [&, ways = traced::paths_of(by)](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around,
+      else roots.arrived = [&, by_node, ways = traced::paths_of(by)](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around,
                                                              const std::vector<graph::Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
-        std::vector<std::array<std::optional<graph::NodeRef>, 2>> by_node;
-        for (const shadows::CastScenes& s : add_casters(b)) by_node.push_back({s.opaque, s.translucent});
         const std::uint32_t cell = sky::gather_cell(settings.output_height);
         const std::optional<graph::NodeRef> known = arrivals ? std::optional(arrivals->kept(b, *description, surfaces, step, copied)) : std::nullopt;
         const graph::NodeRef found = traced::add_arrived(b, *description, *things, formulas, graph::Input::of(surfaces), step, {cell, ways}, known ? std::optional(graph::Input::of(*known)) : std::nullopt);
-        return lit->arrived(b, formulas, surfaces, shares, around, materials, step, light, whole, by_node, kept::add_arrived_joined(b, surfaces, found, cell, step, known));
+        return lit->arrived(b, formulas, surfaces, shares, around, materials, step, light, whole, by_node(b), kept::add_arrived_joined(b, surfaces, found, cell, step, known));
       };
     } else if (registry_->kind(sky::kGather)) {
-      roots.arrived = along([](sky::Lit& l, auto&&... of) { return l.arrived(of...); });
+      roots.arrived = [&, by_node](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around,
+                                   const std::vector<graph::Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
+        return lit->arrived(b, formulas, surfaces, shares, around, materials, step, light, whole, by_node(b));
+      };
     }
   }
+  if (!roots.sums && description->scene3 && view3d::sends(*description->scene3) && registry_->kind(view3d::kSentGrid))
+    roots.sent = [&](graph::GraphBuilder& b, std::uint32_t light) { return view3d::add_sent_grid(b, *description->scene3, light); };
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
   const bool copies = roots.two_views && description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->copied; });
   const bool apple = preset.table.device_class == schema::DeviceClass::apple_tile;  // where engine.lit3d alone asks what lies in the air
@@ -1003,7 +1008,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // each, too.
   std::shared_ptr<const shapes::Residents> samples;
   if (has_shapes(*description)) {
-    const bool asked = lit || std::ranges::any_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; });
+    const bool asked = lit || things || std::ranges::any_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; });
     if (const std::string why = shapes::refusal(*description, brought.blobs != nullptr); !why.empty()) return refuse("SHAPE_UNSUPPORTED: " + why);
     try {
       samples = shapes_of(*description, *store_, resources, brought.blobs, asked);

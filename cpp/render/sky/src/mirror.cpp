@@ -23,6 +23,7 @@
 #include "palladion/render/shapes/groups.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
+#include "palladion/render/view3d/sent_grid.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_mirror_shaders.h"
 
@@ -206,6 +207,7 @@ Sizes sizes(const SizeContext& c, const MirrorQuality& q) {
   const bool tells = makes_record(*c.nodes[0]);
   const Grid grid = places_of(c.width, c.height);
   const A places_all = grid.count(), pixels = A(c.width) * c.height, own = own_room(c), rest = tells ? 0 : rest_room(c);
+  if (view3d::sends(*f.source->scene3) > c.nodes[0]->inputs[Round].size()) s.error = "sky mirror: no grid of what the frame's surfaces send on (engine.sent_grid)";
   if (f.view3d.around.size() <= c.nodes[0]->params[kLight].u) s.error = "sky mirror: the frame has no light from all round";
   s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], sends::places(*c.nodes[0], f).bytes, kOwnHead + 8 * own, tells ? kRay * q.first * places_all : 16, std::max<A>(tells ? kRay * q.own * own : (kPiece + 2 * kSays) * pieces_room(c) + (kApart + 2 * kShown) * own, 16), kOwnHead, sends::table_bytes(*c.nodes[0]), (tells ? 1 : 2) * kKept * places_all, kSide * places_all + (tells ? 0 : 4 * pixels), view.slots[view3d::raster_step::kMeshes], kTilesHead + 4 * ((A(grid.width) + 7) / 8) * ((A(grid.height) + 7) / 8), 16, 16, 16, 16};
   if (tells) {
@@ -256,7 +258,7 @@ void record(RecordContext& c, bool own) {
   const sends::Reads of{c, *e};
   const auto address = [&](const SlotRef& at) { return of.address(at); };
   const auto out = [](U part) { return SlotRef::output(graph::Port::Main, part); };
-  MirrorTable to = sends::table(of);
+  MirrorTable to = sends::table(of, view3d::sends(*sends::view_of(c.frame).source->scene3));
   to.marks = address(SlotRef::own(Marks)), to.news = address(SlotRef::own(News)), to.stops = address(SlotRef::own(Stops));
   if (makes_record(n)) {
     to.record = address(SlotRef::output()), to.cells = address(SlotRef::output(graph::Port::Main, 1));
@@ -343,18 +345,20 @@ void add_members(Registry& r, bool worn) {
 
 std::string mirror_group(const MirrorQuality& q) { return std::to_string(q.first) + "." + std::to_string(q.own) + "." + std::to_string(q.times) + "." + std::to_string(q.steps) + "." + std::to_string(q.least) + "." + std::to_string(q.seen); }
 
-std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters) {
+std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& sent, const std::vector<Input>& materials, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters) {
   if (!all_at_) return std::nullopt;  // with nothing in the way the closed form is all
   if (!kEvery && !scene::may_mirror(*d_->scene3, !materials.empty())) return std::nullopt;
   auto [params, inputs] = sends::made(b, *d_, formulas, surfaces, all_at_, materials, step, light, whole, casters);
-  std::vector<Input> told;
+  std::vector<Input> told, lit_by{Input::of(around)};
+  lit_by.insert(lit_by.end(), sent.begin(), sent.end());
   const auto rays_of_it = [&](bool shared, std::vector<Input> asked) {
     // Its rays are lit as the view has it where that says how much arrives. One for other frames to read is made of the scene alone:
     // each of those would else have to know what arrives in this one.
     Params record = params;
     record.push_back(Value::u32(0));
     std::vector<std::vector<Input>> reads = inputs;
-    if (!shared) reads[Shares] = shares, reads[Round] = {Input::of(around)}, reads.push_back(std::move(asked));
+    reads[Round] = sent;
+    if (!shared) reads[Shares] = shares, reads[Round] = lit_by, reads.push_back(std::move(asked));
     return shared ? b.add(kRecord, std::move(record), std::move(reads), kRecordPlace) : b.add(kMirrorRays, std::move(record), std::move(reads));
   };
   if (!record_) record_ = {rays_of_it(beside_, {}), step};
@@ -362,7 +366,7 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
   // places ask the first view's before they send rays.
   else if (record_->second != step) told.push_back(Input::of(rays_of_it(false, {Input::of(record_->first)})));
   told.push_back(Input::of(record_->first));
-  inputs[Shares] = shares, inputs[Round] = {Input::of(around)}, inputs.push_back(std::move(told)), inputs.emplace_back();
+  inputs[Shares] = shares, inputs[Round] = std::move(lit_by), inputs.push_back(std::move(told)), inputs.emplace_back();
   return b.add(kSkyMirror, std::move(params), std::move(inputs));
 }
 

@@ -549,6 +549,47 @@ struct Fixed : SurfaceAnswers {
   std::shared_ptr<const Call> call(std::uint32_t, const EvaluatedScene&) override { return std::make_shared<Same>(); }
 };
 
+// What a shader answers comes of what was looked at before, and nobody asks it who finds what is kept: a film whose moments are chosen
+// as it is measured is found again also where a shader glows.
+TEST(Lights, WhatWasMeasuredWithAGlowingShaderIsFoundAgain) {
+  struct Glows : SurfaceAnswers {
+    struct One : Call {
+      void at(std::span<const SurfacePoint>, std::span<SurfaceAnswer> to) const override {
+        for (SurfaceAnswer& a : to) a = {true, {.2f, .2f, .2f}, {0, 0, 0}, {30, 12, 3}, .5f, 1, 10};
+      }
+      std::shared_ptr<const Call> with(std::span<const Own>) const override { return {}; }
+    };
+    std::shared_ptr<const Call> call(std::uint32_t, const EvaluatedScene&) override { return std::make_shared<One>(); }
+  };
+  Package s;
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  s.base(s.mesh(0), P::Scale, constant({8, 8, 1}));
+  const auto ember = s.mesh(0), thing = s.mesh(0);
+  const auto shader = s.shader(S::ShaderPoint::SurfaceMaterial, "Ember", "ember");
+  s.pkg->composition->nodes[ember]->kind.AsSurface()->shader = shader;
+  s.base(ember, P::Translation, constant({0, 0, 3})), s.base(ember, P::Rotation, constant({0, 1, 0, 0}));
+  s.base(thing, P::BaseColor, constant({.9, .1, .1})), s.base(thing, P::Scale, constant({2, 2, 1}));
+  s.tween(thing, P::Translation, s.frames(100), constant({-9, 0, 1}), constant({9, 0, 1}));
+  s.t().root = s.frames(100);
+  s.light();
+  const auto b = build(s, [](ir::PackageBuild& pb) { add_shaders(pb, {{"Ember", {}}}); });
+  ASSERT_TRUE(b) << refusal(s);
+  KeptSentLight kept;
+  std::array<std::optional<SentLight>, 2> out;
+  std::array<SentLightOptions::Times, 2> t;
+  for (std::size_t k = 0; k < 2; ++k) {
+    ir::Diagnostics d;
+    out[k] = bake_sent_light(*b->container, d, {.kept = &kept, .threads = 3, .answers = [](const auto&, const auto&) { return std::make_unique<Glows>(); }, .most_places = 4, .still = 1024, .moving = 256, .times = &t[k]});
+    ASSERT_TRUE(out[k]) << messages(d);
+  }
+  EXPECT_GT(t[0].answers, 0u);
+  EXPECT_GT(out[0]->frames.size(), 2u);
+  EXPECT_FALSE(t[0].kept);
+  EXPECT_TRUE(t[1].kept);
+  EXPECT_EQ(out[0]->numbers, out[1]->numbers);
+  EXPECT_EQ(out[0]->frames, out[1]->frames);
+}
+
 // Two copies in the same place take turns being the one of nonzero size. Neither tint changes
 // in its own row. Only the shader arguments of the body that is there tell the frames apart.
 TEST(SceneWatch, TheCopyOfNonzeroSizeGivesItsShaderArguments) {
@@ -631,8 +672,8 @@ TEST(SceneWatch, EachCopyChangesWhenItsOwnColumnSays) {
 TEST(SceneWatch, IsFoundAgainWhereNothingThatMovesIsAnother) {
   struct Of {
     std::array<double, 3> still{.5, .5, .5}, moves{.2, .4, .8};
-    double far = 2, glow = 0;
-    bool turns_red = false;
+    double far = 2, glow = 0, paint = .5, behind = 0;
+    bool turns_red = false, paint_turns = false;
   };
   KeptSentLight kept;
   const auto watch = [&](const Of& of, bool look = true) {
@@ -644,9 +685,13 @@ TEST(SceneWatch, IsFoundAgainWhereNothingThatMovesIsAnother) {
     s.base(moves, P::BaseColor, constant({of.moves[0], of.moves[1], of.moves[2]}));
     s.base(moves, P::Translation, expr({(s.b.time() * of.far).id, s.b.constant(0).id, s.b.constant(1).id}));
     light_of(s, s.light()).casts_shadows = false;  // so that nothing is measured, not of what shines either
+    const auto shader = s.shader(S::ShaderPoint::SurfaceMaterial, "Crate", "crate"), paint = s.shader_value(shader, "paint", {of.paint, .2, .2, 1});
+    s.pkg->composition->nodes[s.mesh(0)]->kind.AsSurface()->shader = shader;
+    if (of.paint_turns) s.tween(paint, P::ShaderElement, s.frames(40), constant({.5, .2, .2, 1}), constant({1, 0, 0, 1}));
+    s.pkg->composition->background = std::make_unique<S::Vec3>(of.behind, 0, 0);
     if (of.turns_red) s.tween(still, P::BaseColor, s.frames(40), constant({.5, .5, .5}), constant({1, 0, 0}));
     s.t().root = s.frames(80);
-    const auto b = build(s);
+    const auto b = build(s, [](ir::PackageBuild& pb) { add_shaders(pb, {{"Crate", {shader_field("paint", S::ShaderFieldType::Float, 4)}}}); });
     EXPECT_TRUE(b) << refusal(s);
     if (!b) return SceneWatch{};
     const SceneWatch out = watch_scene(*b->container, 2, {}, nullptr, look ? &kept : nullptr), own = watch_scene(*b->container, 2);
@@ -657,13 +702,15 @@ TEST(SceneWatch, IsFoundAgainWhereNothingThatMovesIsAnother) {
   const SceneWatch first = watch({});
   EXPECT_EQ(kept.counts().watches, 1u);
   EXPECT_EQ(watch({.still = {1, 0, 0}}).moved, first.moved);
-  watch({.moves = {0, 1, 0}}), watch({.glow = 2});
+  watch({.moves = {0, 1, 0}}), watch({.glow = 2}), watch({.paint = .9}), watch({.behind = .3});
   EXPECT_EQ(kept.counts().watches, 1u);
   EXPECT_NE(watch({.far = 3}).moved, first.moved);
   EXPECT_EQ(kept.counts().watches, 2u);
   EXPECT_NE(watch({.turns_red = true}).moved, first.moved);
   watch({.still = {0, 1, 0}, .turns_red = true});  // by its base before the clip that turns it
   EXPECT_EQ(kept.counts().watches, 4u);
+  watch({.paint_turns = true});  // what a shader is asked with changes: its surface is another then
+  EXPECT_EQ(kept.counts().watches, 5u);
 }
 
 // A view through another camera goes by that camera's cuts and not by the film's, and the film not by its.

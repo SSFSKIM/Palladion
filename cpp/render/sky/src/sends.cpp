@@ -17,6 +17,7 @@
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shapes/groups.h"
 #include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/sent_grid.h"
 #include "palladion/render/view3d/surfaces.h"
 
 namespace palladion::render::sky::sends {
@@ -48,7 +49,7 @@ NodeKind kind(const Registry& r) {
   return k;
 }
 std::vector<std::vector<std::string>> forms() {
-  return {view3d::surface_forms(), {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm, view3d::kManySharesForm}, {view3d::kAroundForm, view3d::kKnottedForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {view3d::kMaterialsForm}, {rows::kForm}};
+  return {view3d::surface_forms(), {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm, view3d::kManySharesForm}, {view3d::kAroundForm, view3d::kKnottedForm, view3d::kSentGridForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {view3d::kMaterialsForm}, {rows::kForm}};
 }
 Made made(GraphBuilder& b, const scene::FrameDescription& d, const std::vector<Input>& formulas, NodeRef surfaces, const std::optional<NodeRef>& scene, const std::vector<Input>& materials, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters) {
   // The scenes of the lamps' nodes, each once.
@@ -173,9 +174,13 @@ std::vector<UseTemplate> uses(const NodeShape& n, SlotRef addresses, SlotRef val
   if (!n.inputs[Formulas].empty()) p.uses.push_back({SlotRef::input(Seen, 0, view3d::SurfacesMoved), Read, cs});
   for (U e = 0; e < n.inputs[Shares].size(); ++e)
     for (U part = 0; part < (n.inputs[Shares][e].form == view3d::kManySharesForm ? 3 : 2); ++part) p.uses.push_back({SlotRef::input(Shares, std::int32_t(e), part), Read, cs});
-  if (!n.inputs[Round].empty())
-    for (const U part : {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB, view3d::AroundRest}) p.uses.push_back({SlotRef::input(Round, 0, part), Read, cs});
-  if (!n.inputs[Round].empty() && n.inputs[Round][0].form == view3d::kKnottedForm) p.uses.push_back({SlotRef::input(Round, 0, view3d::AroundKnots), Read, cs});
+  for (U e = 0; e < n.inputs[Round].size(); ++e) {
+    const std::string& form = n.inputs[Round][e].form;
+    if (form == view3d::kSentGridForm) p.uses.push_back({SlotRef::input(Round, std::int32_t(e), 0), Read, cs});
+    else
+      for (const U part : {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB, view3d::AroundRest}) p.uses.push_back({SlotRef::input(Round, std::int32_t(e), part), Read, cs});
+    if (form == view3d::kKnottedForm) p.uses.push_back({SlotRef::input(Round, std::int32_t(e), view3d::AroundKnots), Read, cs});
+  }
   if (!n.inputs[Materials].empty())
     for (const U part : {view3d::MaterialsFirst, view3d::MaterialsRest}) p.uses.push_back({SlotRef::input(Materials, 0, part), Read, cs});
   for (const U port : {U(Scene), U(Casters), U(Veils)})
@@ -199,16 +204,18 @@ A Reads::bytes(const SlotRef& at) const {
   const U u = find(at);
   return u < c.tmpl.uses.size() ? slot(u).bytes : 0;
 }
-MirrorTable table(const Reads& r) {
+MirrorTable table(const Reads& r, bool sent) {
   RecordContext& c = r.c;
   const Node& n = *c.nodes[0];
   const auto seen = [](U part) { return SlotRef::input(Seen, 0, part); };
-  const auto round = [](U part) { return SlotRef::input(Round, 0, part); };
+  // The last of that port is the grid; before it, or not, how much of the light arrives.
+  const bool lit = n.inputs[Round].size() > sent;
+  const auto round = [&](U part) { return SlotRef::input(Round, lit ? 0 : -1, part); };
   MirrorTable to{};
   to.others = r.address(seen(view3d::SurfacesRest)), to.k = r.handle(seen(view3d::SurfacesK)), to.s = r.handle(seen(view3d::SurfacesS)), to.more = r.handle(seen(view3d::SurfacesMore));
   to.round_rest = r.address(round(view3d::AroundRest)), to.part = r.handle(round(view3d::AroundLightPart)), to.a = r.handle(round(view3d::AroundA)), to.b = r.handle(round(view3d::AroundB)), to.knots = r.address(round(view3d::AroundKnots));
   if (!n.inputs[Scene].empty()) to.scene = r.handle(SlotRef::input(Scene, 0));
-  const bool lit = !n.inputs[Round].empty();
+  if (sent) to.sent = r.handle(SlotRef::input(Round, std::int32_t(n.inputs[Round].size()) - 1, 0)), to.linear = view_of(c.frame).smooth();
   if (!n.inputs[Materials].empty()) {
     const auto made = [](U part) { return SlotRef::input(Materials, 0, part); };
     to.material_rest = r.address(made(view3d::MaterialsRest)), to.material_first = r.handle(made(view3d::MaterialsFirst)), to.material_room = U(r.bytes(made(view3d::MaterialsRest)) / 16);

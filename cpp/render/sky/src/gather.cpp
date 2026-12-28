@@ -147,7 +147,7 @@ void record(RecordContext& c, bool joins) {
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   const sends::Reads of{c, *e};
-  const TableRow row = sends::put_table(of, sends::table(of));
+  const TableRow row = sends::put_table(of, sends::table(of, false));
   const bool goes = goes_on(n), join = !seen && pass == (goes ? 2 : 1 + kBands);
   const auto known = [&](U part) { return goes ? of.address(SlotRef::input(Known, 0, part)) : A(0); };
   const A found = of.address(seen ? SlotRef::input(Places) : joins || goes ? SlotRef::own(Found) : SlotRef::output());
