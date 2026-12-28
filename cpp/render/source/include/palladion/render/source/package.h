@@ -18,6 +18,7 @@
 #include <tuple>
 #include <vector>
 
+#include "palladion/graph/neighbours.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/residency.h"
@@ -97,6 +98,8 @@ bool has_3d(const scene::FrameDescription&);
 // Whether the frame's picture is made from those at graph::kRecordOffsets too. By its description alone, since a frame that
 // is, is named by what those show as well: where one is outside the scene, by itself in its place.
 bool reads_beside(const scene::FrameDescription&, const Blur&);
+// Which those are, of frame `frame` of the scene (graph::frames_beside).
+std::array<std::int64_t, graph::kRecordOffsets.size()> frames_beside(const scene::OpenedScene&, std::int64_t frame);
 // Whether a preset's frames read kept pictures of what stands still on the overlay, wherever a scene has it; and whether it
 // has the nodes for any kept picture, a card's or a layer's in the world.
 bool keeps_layers(const graph::ResolvedPreset&);
@@ -143,8 +146,8 @@ class SceneWorkers final {
   explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {}, std::string name = {}, Ahead ahead = {},
                         std::shared_ptr<const ir::PictureSource> footage = {});
   const std::shared_ptr<const scene::OpenedScene> scene;
-  // The pictures of its videos (package.fbs Footage); null for a scene without, or who has no blob store: a frame that shows
-  // one then fails by name.
+  // The pictures that it has as files, and those of its videos (package.fbs Footage), where there is a blob store: a frame that
+  // shows one else fails by name.
   const std::shared_ptr<const ir::PictureSource> footage;
   const std::string name;
   // brought_by(scene), once.
@@ -224,7 +227,7 @@ class FrameMaker final {
 
   // Tells whoever asked what the views of a scene that it draws leave out (InSteps::white).
   void tell_white(const scene::OpenedScene& scene) const;
-  // `own`, the scene's frame `frame` as it made it, which has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null outside the scene.
+  // `own`, the scene's frame `frame` as it made it, which has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null where frames_beside has none.
   std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames, std::int64_t frame) const;
 
   const graph::TodayRoots& roots() const { return roots_; }

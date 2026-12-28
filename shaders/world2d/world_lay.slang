@@ -57,7 +57,7 @@ void lookAt(inout Look look, uint partsAt, uint2 parts, uint first, uint side, f
             // A kept picture's kinds are numbers, a copy's word is as this shader's own.
             const bool kept = side == uint(LAYER_PART), shows = kept ? (word & 7u) != LAYER_EMPTY : (word & SEEN_SHOWS) != 0u;
             look.shows = look.shows || shows;
-            look.fine = look.fine || (kept ? (word & 7u) == LAYER_FULL : (word & SEEN_FINE) != 0u);
+            look.fine = look.fine || (kept ? layerFine(word) : (word & SEEN_FINE) != 0u);
             look.hides = look.hides && shows && (word & 8u) != 0u;
         }
 }

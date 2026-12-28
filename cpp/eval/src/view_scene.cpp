@@ -593,7 +593,7 @@ std::vector<std::uint32_t> views_shown(const S::Composition& comp, std::optional
     if (std::ranges::find(over, v) != over.end()) return false;
     const std::vector<char> by = showing(t, v);
     for (std::uint32_t i = 0; i < count; ++i)
-      if (seen[i] && by[i]) return false;
+      if (seen[i] && by[i] && draws(t.node(i))) return false;  // as seen_of's: by its paint alone two would show each other for ever
     return true;
   });
   return out;

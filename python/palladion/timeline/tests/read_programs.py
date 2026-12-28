@@ -357,16 +357,22 @@ def _run(doc, exe, tmp, blobs):
             dots += new
             observed = _reads(objects)
             replaced = {x["subject"] for play in doc["plays"][:i + 1] for x in _items(play) if x.get("what") == "replace"}
-            for name in [name for name in observed if name[0] in replaced]:
-                observed[name] = False
             if doc["group"] == "flex" and not replaced:  # a layout's box is its slots', not its items'
                 observed = {name: got for name, got in observed.items() if name[0] not in GROUPS}
             follow = dict((x["subject"], x["new"]) for play in doc["plays"][:i + 1] for x in _items(play)
                           if x.get("what") == "replace")
-            occupant = "a"
-            while occupant in follow:
-                occupant = follow[occupant]
-            members.append((occupant, "b"))
+            now = {}  # the name of what went -> what stands for it; two in one play need not follow one another
+            if any(sum(x.get("what") == "replace" for x in _items(play)) > 1 for play in doc["plays"][:i + 1]):
+                observed = {name: got for name, got in observed.items() if name[0] not in follow and name[0] not in GROUPS}
+            for name in follow:
+                now[name] = follow[name]
+                while now[name] in follow:
+                    now[name] = follow[now[name]]
+            # what took a place and then left the screen gives the name back, which is not followed here
+            faded = {x["subject"] for play in doc["plays"][:i + 1] for x in _items(play) if x.get("what") == "fade"}
+            faded |= {now.get(name, name) for name in (now if faded & {*GROUPS} else faded)}
+            observed = {name: got for name, got in observed.items() if name[0] not in now or now[name[0]] not in faded}
+            members.append((now.get("a", "a"), "b", now))
             answers.append(observed)
             s.play(P.Add(*(d[0] for d in new)), P.Wait(1 / doc["fps"]))
         s.play(*moves())
@@ -395,15 +401,13 @@ def _run(doc, exe, tmp, blobs):
     for i, (cut, answer) in enumerate(zip(cuts[:len(answers)], answers, strict=True)):
         frame = int(solved[cut]["end"])
         for (key, read), got in answer.items():
-            if key not in GROUPS and key not in ev.ids:  # a target no play brought in
+            if key not in GROUPS and members[i][2].get(key, key) not in ev.ids:  # a target no play brought in
                 continue
-            if got is False:
-                continue  # a source now worn by its target, or a changed collection
             if got is None:
                 counts["refused"] += 1
                 continue
             counts["answered"] += 1
-            want = np.asarray(_package_value(ev, key, read, frame, members[i]), dtype=float).reshape(-1)
+            want = np.asarray(_package_value(ev, members[i][2].get(key, key), read, frame, members[i][:2]), dtype=float).reshape(-1)
             got = np.asarray(got, dtype=float).reshape(-1)
             if got.shape != want.shape or not np.allclose(got, want, atol=2e-7):
                 wrong.append((i, key, read, got.tolist(), want.tolist(), frame))
