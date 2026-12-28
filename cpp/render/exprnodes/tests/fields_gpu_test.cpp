@@ -72,7 +72,12 @@ class SurfaceFields : public testing::Test {
     eval::Builder& b = s.b;
     const E u = b.param(0), v = b.param(1);
     std::vector<E> at;
-    for (const auto& [from, du, dv] : r.place) at.push_back(b.constant(from) + u * du + v * dv);
+    for (const auto& [from, du, dv] : r.place) {
+      E place = b.constant(from);
+      if (du) place = place + u * du;  // a way that it doesn't go by isn't in it
+      if (dv) place = place + v * dv;
+      at.push_back(place);
+    }
     at.push_back(r.seconds ? b.constant(*r.seconds) : b.time());
     if (r.width) at.push_back(b.constant(r.width));
     E z = b.field(nullptr, U(all.size() - 1), at);
@@ -143,6 +148,7 @@ class SurfaceFields : public testing::Test {
           for (const auto& [from, du, dv] : r.place) at.push_back(from + u * du + v * dv);
           const auto word = [&](U k) { return double(std::bit_cast<float>(words[p.layout.draw_offset(step) / 4 + 6 * j + k])); };
           std::array<double, 2> slope{};
+          std::vector<std::array<double, 2>> also;  // of folded numbers those of the cells about the place, which may be rounded into either
           double want = 0;
           if (r.width) {
             want = mean(*field, column, r, at, moment);
@@ -155,6 +161,12 @@ class SurfaceFields : public testing::Test {
               const double seconds = r.seconds ? *r.seconds : eval::FrameGrid::seconds(times[p.layout.steps == 1 ? 0 : step]);
               field->value(column, {q.data(), at.size()}, {seconds, {}}, {d.data(), field->width(column)});
               slope = {d[r.component].d[0], d[r.component].d[1]};
+              for (U corner = 0; field->folded(r.column) && corner < 1u << at.size(); ++corner) {
+                auto near = q;
+                for (U a = 0; a < at.size(); ++a) near[a].v += (corner >> a & 1 ? 1e-4 : -1e-4) * field->axis(a).step;
+                field->value(column, {near.data(), at.size()}, {seconds, {}}, {d.data(), field->width(column)});
+                also.push_back({d[r.component].d[0], d[r.component].d[1]});
+              }
             } else if (r.slopes)
               for (U a = 0; a < at.size(); ++a) {
                 const double along = slope_at(*field, value, at, a);
@@ -203,9 +215,15 @@ class SurfaceFields : public testing::Test {
             continue;
           }
           if (!r.slopes || r.width) continue;
-          const double length = std::sqrt(1 + slope[0] * slope[0] + slope[1] * slope[1]);
-          EXPECT_NEAR(word(3), -slope[0] / length, 2e-3) << j;
-          EXPECT_NEAR(word(4), -slope[1] / length, 2e-3) << j;
+          const auto lean = [](const std::array<double, 2>& by) {
+            const double length = std::sqrt(1 + by[0] * by[0] + by[1] * by[1]);
+            return std::array{-by[0] / length, -by[1] / length};
+          };
+          const auto off = [&](const std::array<double, 2>& by) { return std::max(std::fabs(word(3) - lean(by)[0]), std::fabs(word(4) - lean(by)[1])); };
+          for (const auto& by : also)
+            if (off(by) < off(slope)) slope = by;
+          EXPECT_NEAR(word(3), lean(slope)[0], 2e-3) << j;
+          EXPECT_NEAR(word(4), lean(slope)[1], 2e-3) << j;
           turn = std::max(turn, std::fabs(slope[0]));
         }
         if (HasFailure()) return;
