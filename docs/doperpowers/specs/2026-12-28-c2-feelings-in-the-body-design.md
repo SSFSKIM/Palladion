@@ -14,7 +14,7 @@ It adds two general things: a trunk that a drawing without joints has as well (a
 
 | | where | |
 |---|---|---|
-| what each feeling does to chest, head, shoulders and breath | `rig/feels.py`, `HOW`, `given` | in numbers for 34 feelings; goes in and out on its own clock |
+| what each feeling does to chest, head, shoulders and breath | `rig/feels.py`, `HOW`, `given` | in numbers for 33 feelings; goes in and out on its own clock |
 | the same on a drawn figure's joints | `rig/felt.py`, `body`; `rig/breath.py`; `stance.breathing`, `filled` | works |
 | how people stir and look round, measured | `rig/people.py`, `STIRS`, `LOOKS`; `figures/standing.py` | a table of the time by a seed; drawn and solid figures |
 | who stands and waits: weight from leg to leg, a small step, the chest against the hip, ways of standing by name (`{"stands": {"tired": .6}}`) | `rig/waiting.py`, `rig/answering.py` (`_waiting`, `_to_its_left`), on `c2/answers` | only with `answers=1` |
