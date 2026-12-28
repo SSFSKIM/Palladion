@@ -74,7 +74,7 @@ def test_a_curve_is_a_drawing_in_its_very_colour_as_wide_everywhere():
     assert P.Curve3D(helix, (0, 6), stroke_width=2.5).node.base("stroke_width") == pytest.approx(.025)
     at = column(c)
     assert at[0] == pytest.approx((1, 0, 0)) and at[-1] == pytest.approx((math.cos(6), math.sin(6), 1.5))
-    assert c.width == pytest.approx(2, abs=1e-3) and c.depth == pytest.approx(1.5)
+    assert c.width == pytest.approx(2, abs=1e-3) and c.height == pytest.approx(1.5)
 
 
 def test_with_a_light_of_its_own_it_is_light():
@@ -104,7 +104,7 @@ def test_a_line_is_the_cylinder_of_manim_unless_it_has_a_strokes_width():
     n = line.node
     assert isinstance(n, Lines) and n.base("stroke_width") == pytest.approx(.03) and n.table.rows == 32
     assert line.get_start() == pytest.approx((0, 0, 0)) and line.get_end() == pytest.approx((0, 2, 0))
-    assert (line.width, line.height, line.depth) == pytest.approx((0, 2, 0), abs=1e-9)
+    assert (line.width, line.depth, line.height) == pytest.approx((0, 2, 0), abs=1e-9)
     glows = P.Line3D((0, 0, 0), (0, 2, 0), stroke_width=3, emission=P.YELLOW, opacity=.5)
     assert glows.node.domain != SHOWN and glows.get_opacity() == .5
     v = P.ValueTracker(2)

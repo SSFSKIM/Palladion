@@ -231,6 +231,7 @@ void visit(int2 p, bool ours, uint lane) {
 }
 #endif
 
+#ifndef VIEW_SHEETS  // whose cards go over a view that another module has resolved
 // From firstRow's origin, its columns in eights, to width's end, its rows in the high half.
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -249,6 +250,8 @@ void csTilePixels(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane
     const uint2 p = uint2(tile % across, tile / across) * 8 + at.xy;
     visit(int2(p), p.x < width && p.y >= (gRes.width & 0xffffu) && p.y < gRes.width >> 16, lane);
 }
+
+#endif
 
 #ifdef VIEW_CARDS
 // Before the resolve: where a pixel has a list, its cards join it. The push block is csPixels'.

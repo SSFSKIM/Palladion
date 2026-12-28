@@ -18,6 +18,7 @@
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/shapes/form.h"
 #include "palladion/render/shapes/groups.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
@@ -442,7 +443,7 @@ void add_members(Registry& r, bool worn) {
     i.group = mirror_group(quality), i.id = worn ? i.group + ".materials" : i.group;
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {tells ? kRecordForm : view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm, view3d::kManySharesForm}, {view3d::kAroundForm, view3d::kKnottedForm, view3d::kSentGridForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {view3d::kMaterialsForm}, {rows::kForm}, {view3d::kHiddenForm}}};
+    i.forms = {tells ? kRecordForm : view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm, view3d::kManySharesForm}, {view3d::kAroundForm, view3d::kKnottedForm, view3d::kSentGridForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {view3d::kMaterialsForm}, {rows::kForm, shapes::kTableForm}, {view3d::kHiddenForm}}};
     if (!tells) i.forms.inputs.insert(i.forms.inputs.end(), 2, {kRecordForm});
     auto& x = i.exec;
     x.modules = worn ? decltype(x.modules){addresses.module, shaders::mirror_materials(), shaders::mirror_materials_glass()} : decltype(x.modules){addresses.module, shaders::mirror(), shaders::mirror_glass()};
@@ -500,7 +501,7 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
       which[sheer] |= U(at + 1) << 4 * k;
     }
   const Params params{Value::of(d_->view->hash), Value::of(d_->scene3->hash), Value::u32(step), Value::u32(light), Value::boolean(whole), Value::of(taken_by(*d_->scene3).hash), Value::f32(d_->around->reach), Value::u32(which[0]), Value::u32(which[1])};
-  const std::vector<Input> rows = rays::met::add_looks(b, *d_->scene3);
+  const std::vector<Input> rows = rays::met::add_looks(b, *d_);
   std::vector<Input> told, lit_by{Input::of(around)};
   lit_by.insert(lit_by.end(), sent.begin(), sent.end());
   const auto rays_of_it = [&](bool shared) {

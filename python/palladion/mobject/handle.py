@@ -54,6 +54,7 @@ from palladion.core.nodes import _Path2D
 from . import at_line, in_frame
 from . import manim_math as mm
 from . import cuts
+from .bending import BendMixin
 from .cuts import CutsMixin
 from .effects import EffectsMixin
 from .membership import about_to, follow, link, linked, reading
@@ -78,7 +79,7 @@ def lamp_of(m) -> bool | None:
     return m.node.size is not None if type(m.node).__name__ == "Light" else None
 
 
-class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
+class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin, BendMixin):
     """A handle standing for one node; `Mobject(node)` wraps a core node.
 
     A wrapped node's geometry is the build's: Python edits its transform (a shift
@@ -197,6 +198,10 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
     def _carries(self) -> bool:
         """Whether a base edit of the family reaches this handle's own geometry."""
         return self.node is not None
+
+    def _shaped(self) -> bool:
+        """Whether what an edit reaches of it is there to be seen, and not a place alone (`bending.py`)."""
+        return True
 
     def _shift_own(self, v) -> None:
         if _IN_CALL and (call := CALL.get()) is not None:  # reached around the placement verbs, which journal
@@ -807,11 +812,12 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
         places the family, so the copy sits where the original is: a subclass whose
         attributes reach such a handle names it here. The values that belong to it are among them."""
         distance = self.__dict__.get("_distance")
+        rest = [*(() if distance is None else (distance,)), *(b.share for b in self.__dict__.get("_bent_by", ()))]
         if "_on_plane" in self.__dict__:
             from .planes import companions
 
-            return [*self.trackers, *(() if distance is None else (distance,)), *companions(self)]
-        return [*self.trackers, *(() if distance is None else (distance,))]
+            rest += companions(self)
+        return [*self.trackers, *rest]
 
     def _copied(self) -> None:
         """Called on a copy once its attributes are copied (not on an unpickled handle,

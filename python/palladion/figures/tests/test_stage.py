@@ -28,6 +28,13 @@ def file(tmp_path_factory):
     return str(d / "small")
 
 
+def test_a_figures_height_is_along_z(file):
+    girl = P.Figure(file, alive=0)
+    _, depth, height = np.ptp(girl.plain.points, axis=0)
+    assert height != depth
+    assert (girl.height, girl.depth) == pytest.approx((height, depth))
+
+
 def spots(rows, girl, name) -> np.ndarray:
     """Where a part of it is at every frame, in the figure's own coordinates."""
     girl[name]

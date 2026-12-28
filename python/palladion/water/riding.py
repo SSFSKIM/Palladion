@@ -7,6 +7,7 @@ settled: every edit and animation of the thing stays what it is, and whatever re
 from __future__ import annotations
 
 import math
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -15,12 +16,14 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import Light
 from palladion.core import nodes as N
+from palladion.core.tables import Copies as CopiesNode
 from palladion.mobject.membership import reachable
 from palladion.mobject.values import is_expr
 
 from .afloat import Body
 
 _asked = False  # whether anything floats yet: a copy of a thing that does is not told from here
+_told = weakref.WeakKeyDictionary()  # what is asked of one copy afloat: by the tracker that has it, what works it out and which number of that it is
 EASE = 1.0  # seconds in which the waves take hold of what comes to float while the film runs
 
 
@@ -52,7 +55,10 @@ def _extent(m) -> tuple:
 
 def body_of(thing, draught: float | None) -> Body:
     """How `thing` lies in still water, as its script has it at this line."""
-    boxes = [_extent(m) for m in _parts(thing)]
+    return _body([_extent(m) for m in _parts(thing)], draught)
+
+
+def _body(boxes: list, draught: float | None) -> Body:
     half = []
     for k in (0, 1):
         ends = [(a[k], b[k]) for a, b in boxes if a[k] is not None and b[k] is not None]
@@ -65,6 +71,7 @@ def body_of(thing, draught: float | None) -> Body:
 def ride(thing, water, draught, drifts: bool) -> None:
     from palladion.mobject import at_line
     from palladion.mobject.handle import Mobject, is_view
+    from palladion.three_d.copies import Copies
 
     if is_view(thing):
         raise TypeError("x.always.float_on(water): it floats from that line on, no animation of it")
@@ -78,7 +85,15 @@ def ride(thing, water, draught, drifts: bool) -> None:
         state._scene()._at_line(since)
     global _asked
     _asked = True
-    thing.__dict__["_rides"] = Ride(water, body_of(thing, draught), bool(drifts), since)
+    if isinstance(thing, Copies):
+        if thing._of_points:
+            raise TypeError("copies.always.float_on(water): points of light are drawn one by one and not by a table; float each, or say their place by a formula")
+        if draught is not None:
+            raise TypeError("copies.always.float_on(water, draught=...): copies follow the water at once, however deep they lie; one heavy thing floats by itself")
+        body = _body([_extent(m) for one in thing._submobjects for m in _parts(one)], 0.0)
+    else:
+        body = body_of(thing, draught)
+    thing.__dict__["_rides"] = Ride(water, body, bool(drifts), since)
 
 
 def shaped(formula: Callable, x, y) -> tuple:
@@ -94,8 +109,8 @@ def slopes_of(formula: Callable, x, y, half: tuple) -> tuple:
     """How what `formula` gives leans under a body of these half sides: along x and along y, from its one end to its other."""
     out = []
     for k in (0, 1):
-        h = max(half[k], .02)
-        (a, b) = (shaped(formula, x + s * h * (k == 0), y + s * h * (k == 1)) for s in (1, -1))
+        h = X.maximum(half[k], .02) if is_expr(half[k]) else max(half[k], .02)
+        (a, b) = (shaped(formula, x + (s * h if k == 0 else 0.0), y + (s * h if k == 1 else 0.0)) for s in (1, -1))
         out.append((a[2] - b[2]) / X.maximum(2 * h + a[k] - b[k], .2 * h))
     return tuple(out)
 
@@ -109,13 +124,43 @@ class _Formula:
     def _bears(self, x, y, body: Body, drifts: bool, seconds) -> tuple:
         return (*shaped(self.formula, x, y), *slopes_of(self.formula, x, y, body.half))
 
+    def _bears_rows(self, x, y, across, drifts: bool, seconds) -> tuple:
+        return (*shaped(self.formula, x, y), *slopes_of(self.formula, x, y, (.5 * across,) * 2))
+
+
+def _afloat(scene) -> list:
+    return [(h, how) for h in reachable([*scene._handles, *scene._timeline_handles()]) if (how := h.__dict__.get("_rides")) is not None]
+
+
+def place(scene) -> None:
+    """Copies that float are placed by formulas before the timeline is compiled, which brings to the scene what those read
+    (`timeline.whole`). `taken_away` puts back what a script has said."""
+    if not _asked:
+        return
+    said = scene.__dict__["_as_afloat"] = []
+    for h, how in _afloat(scene):
+        if isinstance(h.node, CopiesNode):
+            node, table = h.node, h.rows.table
+            said += [(node, "by", node.by), (table, "columns", table.columns)]
+            _carry_rows(h, how)
+    for node, (ask, k) in list(_told.items()):
+        said.append((node, "value", node.value))
+        node.value = ask.answered()[k], 0.0  # a tracker's number has two parts
+
+
+def taken_away(scene) -> None:
+    for node, name, was in reversed(scene.__dict__.pop("_as_afloat", ())):
+        setattr(node, name, was)
+    for ask, _ in _told.values():
+        ask.answer = None
+
 
 def settle(scene) -> None:
     """Puts what floats on its waves (`timeline.whole`)."""
     if not _asked:
         return
-    for h in reachable([*scene._handles, *scene._timeline_handles()]):
-        if (how := h.__dict__.get("_rides")) is not None:
+    for h, how in _afloat(scene):
+        if not isinstance(h.node, CopiesNode):
             _carry(h, how)
 
 
@@ -128,6 +173,122 @@ def _tops(thing) -> list:
             n = n.parent
         out.setdefault(id(n), n)
     return list(out.values())
+
+
+def _begun(how: Ride, seconds, waves: tuple) -> tuple:
+    """How much of the waves there is `seconds` after the thing came to float."""
+    if how.since is None:
+        return waves
+    s = X.minimum(seconds / EASE, 1.0)
+    s = s * s * (3.0 - 2.0 * s)
+    return tuple(v * s for v in waves)
+
+
+def _turned(lean_x, lean_y) -> tuple:
+    """What a lean along x and along y turns a thing by, about y and then about x: the vector and the number of its quaternion, and
+    where that takes (0, 0, 1)."""
+    a, b = -.5 * X.arctan(lean_x), .5 * X.arctan(lean_y)
+    sa, ca, sb, cb = X.sin(a), X.cos(a), X.sin(b), X.cos(b)
+    sin_a, cos_a, sin_b, cos_b = 2 * sa * ca, ca * ca - sa * sa, 2 * sb * cb, cb * cb - sb * sb
+    return (sb * ca, cb * sa, sb * sa), cb * ca, (sin_a, -cos_a * sin_b, cos_a * cos_b)
+
+
+def _size_of(M: list):
+    """How much larger a thing is in the scene than in the space that `M` takes from: along its three axes together."""
+    return X.sqrt(sum(M[j][k] * M[j][k] for j in range(3) for k in range(3)) / 3)
+
+
+def _carry_rows(copies, how: Ride) -> None:
+    """Many things, the rows of a table: where each stands and how it is turned become formulas of its row, which the card works out,
+    where it reads the water too."""
+    node, table = copies.node, copies.rows.table
+    widths = {c.name: c.width for c in table.columns}
+
+    def of(what: str, otherwise: tuple) -> list:
+        name = node.by[what]
+        return list(otherwise) if name is None else [table.cell(name, k) for k in range(widths[name])]
+
+    place, turn, size = of("place", (0.0, 0.0, 0.0)), of("turn", (0.0, 0.0, 0.0, 1.0)), of("size", (1.0,))
+    M = [[node.read_world(4 * k + j) for k in range(4)] for j in range(3)]  # rows of it
+    x, y, z = (sum((M[j][k] * place[k] for k in range(3)), M[j][3]) for j in range(3))
+    scale = _size_of(M)
+    seconds = X.time() if how.since is None else X.maximum(X.time(since=how.since), 0.0)
+    water = how.water if hasattr(type(how.water), "_bears") else _Formula(how.water)
+    dx, dy, up, *lean = _begun(how, seconds, water._bears_rows(x, y, copies._across() * scale * _wider(size), how.drifts, seconds))
+    if not how.drifts:
+        dx = dy = 0.0
+    v, w, above = _turned(*lean)
+    to = [c - M[j][3] for j, c in enumerate((x + dx + z * above[0], y + dy + z * above[1], up + z * above[2]))]
+    # Into the copies' own space, which may be turned, stretched and mirrored: by the cofactors, whose sign an axis goes by too.
+    inverse = [[M[(k + 1) % 3][(j + 1) % 3] * M[(k + 2) % 3][(j + 2) % 3] - M[(k + 1) % 3][(j + 2) % 3] * M[(k + 2) % 3][(j + 1) % 3]
+                for k in range(3)] for j in range(3)]
+    whole = sum(M[0][k] * inverse[k][0] for k in range(3))
+    whole = X.where(X.eq(whole, 0.0), 1.0, whole)  # shrunk to nothing: it is not seen
+    square = X.maximum(scale * scale, 1e-30)
+    q = *(sum(inverse[j][k] * v[k] for k in range(3)) / square for j in range(3)), w
+    long = X.sqrt(sum(c * c for c in q))  # 1 but where the copies' space is stretched, in which a lean is a turn only nearly
+    (qx, qy, qz, w), (px, py, pz, pw) = [c / long for c in q], turn
+    placed, turned = (_unused(f"{what} afloat", widths) for what in ("place", "turn"))
+    table.formula(placed, [sum(inverse[j][k] * to[k] for k in range(3)) / whole for j in range(3)], "place")
+    table.formula(turned, (w * px + qx * pw + qy * pz - qz * py, w * py - qx * pz + qy * pw + qz * px, w * pz + qx * py - qy * px + qz * pw,
+                           w * pw - qx * px - qy * py - qz * pz), "turn")
+    node.by = {**node.by, "place": placed, "turn": turned}
+
+
+def _unused(name: str, names) -> str:
+    """Two fleets may stand by one table."""
+    return next(n for i in range(len(names) + 1) if (n := f"{name} {i}" if i else name) not in names)
+
+
+def _wider(size: list):
+    return size[0] if len(size) == 1 else X.maximum(size[0], size[1])
+
+
+class _Ask:
+    """Where one copy is that would stand at `at` on still water, `across` wide in the scene: worked out on the processor when the
+    whole script has said what the water is. `about`: how wide it is as a number, under the scales of `node` and what holds it, which
+    the waves of a sea are chosen by."""
+
+    def __init__(self, how: Ride, at: list, across, about: float, node):
+        self.how, self.at, self.across, self.about, self.node, self.answer = how, at, across, about, node, None
+
+    def answered(self) -> tuple:
+        if self.answer is None:
+            how, (x, y, z) = self.how, self.at
+            seconds = X.time() if how.since is None else X.maximum(X.time(since=how.since), 0.0)
+            if hasattr(type(how.water), "_bears"):
+                got = how.water._bears(x, y, Body((.5 * self.about * _scaled(self.node),) * 2), how.drifts, seconds)
+            else:
+                got = _Formula(how.water)._bears_rows(x, y, self.across, how.drifts, seconds)
+            dx, dy, up, *lean = _begun(how, seconds, got)
+            if not how.drifts:
+                dx = dy = 0.0
+            _, _, above = _turned(*lean)
+            self.answer = tuple(X.lift(v) for v in (dx + z * above[0], dy + z * above[1], up + z * above[2] - z))
+        return self.answer
+
+
+def _scaled(node) -> float:
+    """How much larger a node is in the scene, as far as its own scale and those above it are numbers."""
+    out = 1.0
+    while node is not None:
+        given = [s for s in getattr(node, "scale", ()) if not is_expr(s)]
+        out *= abs(math.prod(map(float, given))) ** (1 / len(given)) if given else 1.0
+        node = node.parent
+    return max(round(out, 3), 1e-3)
+
+
+def carried(copies, how: Ride, at: list, world: list, size) -> list:
+    """Where the copy is that would stand at `at` on still water, for who reads one of them."""
+    from palladion.mobject import ValueTracker
+
+    size = [1.0] if size is None else list(size) if isinstance(size, (tuple, list, np.ndarray)) else [size]
+    wide = _wider(size)
+    ask = _Ask(how, at, copies._across() * _size_of(world) * wide, 2 * max(how.body.half) * (1.0 if is_expr(wide) else float(wide)), copies.node)
+    moved = [ValueTracker(0.0) for _ in range(3)]
+    for k, t in enumerate(moved):
+        _told[t.node] = ask, k
+    return [v + t.get_value() for v, t in zip(at, moved)]
 
 
 def _carry(thing, how: Ride) -> None:
@@ -159,10 +320,7 @@ def _carry(thing, how: Ride) -> None:
     along, across, up, lean_x, lean_y = water._bears(x, y, how.body, how.drifts, seconds)
     if not how.drifts:
         along = across = 0.0
-    if how.since is not None:
-        s = X.minimum(seconds / EASE, 1.0)
-        s = s * s * (3.0 - 2.0 * s)
-        along, across, up, lean_x, lean_y = (v * s for v in (along, across, up, lean_x, lean_y))
+    along, across, up, lean_x, lean_y = _begun(how, seconds, (along, across, up, lean_x, lean_y))
     # turned about y, then about x, both about the place where the thing meets still water
     a, b = -.5 * X.arctan(lean_x), .5 * X.arctan(lean_y)
     sa, ca, sb, cb = X.sin(a), X.cos(a), X.sin(b), X.cos(b)

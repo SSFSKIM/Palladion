@@ -41,6 +41,9 @@ class Group(Mobject):
             self.add(*mobjects)
 
     def _carries(self) -> bool:
+        return self.node is not None  # the frame of one that is bent (`bending.py`): it goes where the members are taken
+
+    def _shaped(self) -> bool:
         return False
 
     def _point_groups(self, anchors: bool) -> list:
