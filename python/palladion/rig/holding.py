@@ -77,7 +77,9 @@ class Thing:
     def __init__(self, of):
         self.of = of.__dict__.get("_real", of)
         worn(self.of)
-        Lay.named.add(self.of)
+        if self.of not in Lay.named:
+            Lay.named.add(self.of)
+            Lay.names += 1
 
     def __eq__(self, other) -> bool:
         return isinstance(other, Thing) and other.of is self.of
@@ -127,7 +129,9 @@ class Lay:
     #: `{a handle: [(how many such points had been said, which time of asking it was, its own points in its own place then)]}`.
     stood: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
     named: weakref.WeakSet = weakref.WeakSet()  # what poses have hands hold
-    said, asked, times = 0, (0, 0), 0  # how many such points there were; by how many of them, and of how many that were named, all has been asked; and how often
+    #: How many such points there were, and how many were named: ever, for those of an earlier scene go whenever Python throws them away, which is no news to this one.
+    said, names = 0, 0
+    asked, times = (0, 0), 0  # by how many of both all has been asked; and how often
 
     def __init__(self):
         from palladion.ir.diagnostics import DiagnosticError
@@ -156,7 +160,7 @@ class Lay:
 
 def _about_to() -> None:
     """Something is to be edited, or a play begins (`membership.CHANGES`)."""
-    if Lay.asked == (said := (Lay.said, len(Lay.named))):
+    if Lay.asked == (said := (Lay.said, Lay.names)):
         return
     Lay.asked, Lay.times = said, Lay.times + 1
     for h in _family([*Lay.named, *(h for h in staged() if not getattr(h, "_SETS_VALUES", False))]):
@@ -515,6 +519,10 @@ class Held:
         for i, (f, h) in enumerate(self.hands, 1):
             if f() is figure and h == hand:
                 return i
+        with membership.one_edit():
+            return self._another(figure, hand)
+
+    def _another(self, figure, hand: str) -> int:
         self.hands.append((weakref.ref(figure), hand))
         n = len(self.hands)
         self.values |= {(n, k, i): ValueTracker(v) for k, vs in self.rest.items() for i, v in enumerate(vs)}
