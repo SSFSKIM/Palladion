@@ -1214,7 +1214,9 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       const auto stand = [&](const auto& a) {
         Card& c = scene->cards.emplace_back();
         for (const Pose& p : a.pose) c.plane.push_back(seen_from(p, d.scene3->origin));
-        c.domain = a.domain, c.content = std::make_shared<const CardContent>(), c.entity = a.entity;
+        // As light where the view develops light because of them, which gives it its look: a line that is drawn may have a glow.
+        c.domain = d.scene3->develops() ? schema::RadiometricDomain::SceneReferred : a.domain;
+        c.content = std::make_shared<const CardContent>(), c.entity = a.entity;
         if (!scene->lamps_of.empty()) scene->lamps_of.push_back(0);
       };
       std::ranges::for_each(d.scene3->densities, stand);
