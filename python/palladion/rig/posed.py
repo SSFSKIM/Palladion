@@ -18,6 +18,7 @@ from palladion.mobject import stepping as _stepping
 from palladion.mobject.copying import SHADOW, _copy_value
 from palladion.mobject.handle import Mobject, _guard_edit, is_view, settling
 from palladion.mobject.layer import Layer
+from palladion.mobject.membership import about_to
 from palladion.mobject.stepping import CALL, TRACING
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point, fold
@@ -85,7 +86,9 @@ class Posable(Mobject):
         nothing yet): after a play the line is a play of its own (`at_line`), and an updater can't make it."""
         if TRACING.traces or _IN_CALL and CALL.get() is not None:
             raise NotImplementedError(self._by_values(via))
-        if not is_view(via):
+        if is_view(via):
+            about_to()  # before any of it is said: the values that it makes on the way are edits too, and there it stands as half of the line has it
+        else:
             _guard_edit(self._itself)
 
     def _by_values(self, via: Mobject) -> str:

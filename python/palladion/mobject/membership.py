@@ -167,6 +167,12 @@ HELD = [False]  # whether anything lies in a hand of a figure at some time of th
 CHANGES: list = []  # who is told that something is about to be edited, or that a play begins: `[f()]` (`rig.holding.Lay`)
 
 
+def about_to() -> None:
+    """Something is about to be edited, or a play begins."""
+    for told in CHANGES:
+        told()
+
+
 def alone(handle) -> bool:
     """Whether nothing round it places it: no owner, and no hand."""
     return owner_of(handle) is None and not (HELD[0] and "_lent" in handle.__dict__)
