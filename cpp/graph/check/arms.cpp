@@ -1164,7 +1164,7 @@ void absent_arm(const Exec& base) {
   }
 }
 
-void holds_arm(const Exec& base) {
+void holds_arm(const Exec& base, bool fills) {
   std::string error;
   Exec ex = lifetime_exec(base, &error);
   ASSERT_TRUE(ex.pipelines) << error;
@@ -1200,7 +1200,7 @@ void holds_arm(const Exec& base) {
     const Outcome says = outcome(kind, true, 1), silent = outcome(kind + ".false", true, 1);
     if (kind == "g.led") EXPECT_EQ(says.own_byte_slots, silent.own_byte_slots + 1);
     const std::vector<std::uint8_t>* p = picture(silent, kind + ".false");
-    if (p && ex.kernels && kind == "g.led") EXPECT_NE(wrong(*p), 0u) << "a table that doesn't say what it holds gives the same picture";
+    if (p && ex.kernels && (fills || kind == "g.led")) EXPECT_NE(wrong(*p), 0u) << "a table that doesn't say what it holds gives the same picture";
   }
 }
 

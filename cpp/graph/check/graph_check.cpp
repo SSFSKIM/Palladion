@@ -101,6 +101,19 @@ PLD_ARM(AFrameWithoutAnOwnSlot, absent_arm)
 
 PLD_ARM(WhatIsFoundThroughAnAddress, holds_arm)
 
+// And where the device fills what lies in a slot outside its declared uses, by each of two patterns.
+TEST(GraphCheck, WhatIsFoundThroughAnAddressAsTheLivesAreFilled) {
+  for (const std::uint32_t pattern : {0xDEADBEEFu, 0x3E800001u}) {
+    gpu::DeviceOptions o = graphCheckOptions();
+    o.fillLives = pattern;
+    PLD_GRAPH_OPEN(d, o);
+    if (testkit::options().backend != gpu::Backend::Vulkan) GTEST_SKIP() << "Vulkan alone fills the lives";
+    const Exec ex = exec(*d);
+    if (ex.device) holds_arm(ex, true);
+    EXPECT_TRUE(testkit::noErrors(*d));
+  }
+}
+
 // The recycling row's GPU cells (recycle_cells.h) on real kernels: recycled against staged at zero tolerance, the
 // overflows at the first and the last step retried, recycling applied in every attempt (recycle_arm).
 void recycle_cells(const Exec& ex) { recycle_arm(ex); }
