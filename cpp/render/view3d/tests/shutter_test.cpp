@@ -346,6 +346,39 @@ TEST(Shutter, WhatHasNoSizeAtAnEndGoesOnAsItWentWhereItHasOne) {
   }
 }
 
+TEST(Shutter, TheSecondHalfOfATurnIsAdmittedPastTheFirstTangent) {
+  const Meshes meshes;
+  const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  TestStore store(*d);
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {12, 12};
+  v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Orthographic, 0, 12, .1f, 100.f});
+  b.view(v);
+  scene::Draw3 blade;
+  blade.mesh = meshes.cube;
+  blade.material = {{1, 1, 1, 1}, 0, 1, {}};
+  for (float angle : {-.262f, .262f}) {
+    const float c = std::cos(angle), s = std::sin(angle);
+    blade.model.push_back(scene::Mat4{4 * c, 4 * s, 0, 0, -.1f * s, .1f * c, 0, 0, 0, 0, .1f, 0, 0, 0, 0, 1});
+  }
+  b.draw3(blade);
+  schema::PresetSettingsT s;
+  s.output_width = 1200, s.output_height = 1200, s.shutter_steps = 8, s.samples_3d = 4;
+  const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
+  const auto frame = std::make_shared<const FrameData>(b.finish(), s, resources, store);
+  for (bool wide : {false, true}) {
+    const ShutterData data(frame, wide);
+    const auto covered = [&](U x, U y) {
+      const U tile = ((y + data.margin) / 16) * ((1200 + 2 * data.margin + 15) / 16) + (x + data.margin) / 16;
+      return tile / 32 < data.swept.size() && (data.swept[tile / 32] & (1u << (tile % 32))) != 0;
+    };
+    EXPECT_TRUE(covered(960, 400));
+    EXPECT_TRUE(covered(960, 800));
+    EXPECT_FALSE(covered(600, 40)) << "a small turn does not open a whole view";
+  }
+}
+
 TEST(Shutter, TheMarginHoldsWhatComesIn) {
   const Meshes meshes;
   const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
