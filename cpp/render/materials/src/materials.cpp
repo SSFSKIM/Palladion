@@ -203,6 +203,7 @@ struct CopiedPush {
 };
 static_assert(sizeof(CopiedPush) == view3d::shaders::push::copied_materials::g::size);
 constexpr U kPickAcross = 1024;  // csPick's groups
+constexpr Bytes kEdgesPs = 1'000'000'000;  // what a film's places aside may take in a view, by their shaders' prices, however little is seen of those
 constexpr U kTables = 8;  // the words of Tables before its codes
 // After the counts of runs, one for each code. After all of these how many points the list of each code has,
 // and then how many of each are asked again, how many it was that bend, and how many of those by how strongly (kStrengths).
@@ -1287,9 +1288,11 @@ void record(RecordContext& c, const Impl& im) {
                         e->handle(seen(view3d::SurfacesK)), e->handle(seen(view3d::SurfacesS)), e->handle(seen(view3d::SurfacesMore))};
     e->dispatch(c.pipelines[CsBends], &push, sizeof push, (c.width + 7) / 8, U(c.chunk.end - c.chunk.begin + 7) / 8);
   } else if (at == Pick) {
-    BendPush push{0, work + l.points, reported() + l.view, 0, 0, 0, 0, work + l.twice_at, e->address(c.uses[1][0]), work + l.again_runs, {0, c.width * c.height}, im.asking, U(l.codes.size()) | kTold << 16, 0, 0, 0};
-    for (U& code = push.origin[0]; code < l.codes.size(); ++code)
+    BendPush push{0, work + l.points, reported() + l.view, 0, 0, 0, 0, work + l.twice_at, e->address(c.uses[1][0]), work + l.again_runs, {0, 0}, im.asking, U(l.codes.size()) | kTold << 16, 0, 0, 0};
+    for (U& code = push.origin[0]; code < l.codes.size(); ++code) {
+      push.origin[1] = U(std::min<Bytes>(kEdgesPs / (l.codes.size() * point_ps(d, code, im.cls)), 1u << 30));
       if (l.twice[code].count) e->dispatch(c.pipelines[CsPick], &push, sizeof push, std::min((l.again_room + 63) / 64, kPickAcross), (l.again_room + 64 * kPickAcross - 1) / (64 * kPickAcross));
+    }
   } else {
     // Of the points of each slab, or where they are asked again of each slab of those.
     const Bytes slabs = e->address(c.uses[2][0]);

@@ -310,6 +310,23 @@ struct Board : IPaintedSurface {
     static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(seen(p, at.own.xy)); }
 };
 // The same drawn from what the corners of a mesh hold; by one who asks for one place a pixel; and as each pixel shows it.
+// Finer than any pixel, everywhere.
+struct Grain : IPaintedSurface {
+    struct Params { float none; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static float3 seen(float2 at) {
+        const float2 c = floor(at * 900.0);
+        return frac(sin(dot(c, float2(12.9898, 78.233))) * 43758.5453) < 0.5 ? 0.25 : 0.75;
+    }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(seen(at.own.xy)); }
+};
+struct GrainOnce : IPaintedSurface {
+    struct Params { float none; };
+    static const uint reads = kAskedOnce;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(Grain.seen(at.own.xy)); }
+};
 struct Contours : IPaintedSurface {
     struct Params { float bands, line; };
     static const uint reads = kReadsColor | kReadsValue;
@@ -1099,6 +1116,33 @@ TEST_F(Materials, AHardEdgeInAMaterialIsDrawnWithoutSteps) {
   ASSERT_NO_FATAL_FAILURE(draw(contours("ContoursOnce"), once));
   EXPECT_LE(apart("contours", drawn, exact), 6.5);
   EXPECT_GE(apart("contours, asked once", once, exact), 20);
+}
+
+// Where all of a material bends, a film gives it no more places than its first answers were, and still draws it no worse than those.
+TEST_F(Materials, AGrainFinerThanThePixelsIsAskedForLessInAFilm) {
+  const auto none = [](eval::test::Package&) -> std::vector<U> { return {}; };
+  const auto grain = [&](const char* type, materials::Often often, std::uint64_t dispatch_ns = 0) {
+    Pictures out;
+    draw({.dispatch_ns = dispatch_ns, .more = kPaint(type, Values{{"none", {0}}}, +none), .often = often}, out);
+    return out;
+  };
+  const Pictures once = grain("GrainOnce", materials::Often::Film), still = grain("Grain", materials::Often::Every), film = grain("Grain", materials::Often::Film);
+  ASSERT_FALSE(HasFatalFailure());
+  // How far beside each other's pixels lie, which is the grain that is left.
+  const auto rough = [&](const Pictures& p) {
+    const std::size_t each = p.at(0).size() / (kWide * kHigh);
+    double sum = 0;
+    for (std::size_t y = kHigh / 3; y < 2 * kHigh / 3; ++y)
+      for (std::size_t x = kWide / 3; x < 2 * kWide / 3; ++x) {
+        const std::size_t at = (y * kWide + x) * each;
+        sum += std::pow(double(p[0][at]) - p[0][at + each], 2);
+      }
+    return std::sqrt(sum / (double(kWide / 3) * (kHigh / 3)));
+  };
+  std::printf("[grain] asked once %.1f, in a film %.1f, in a still %.1f\n", rough(once), rough(film), rough(still));
+  EXPECT_LT(rough(film), 0.95 * rough(once));
+  EXPECT_LT(rough(still), 0.8 * rough(film));
+  EXPECT_EQ(grain("Grain", materials::Often::Film, 300'000), film);  // drawn in parts
 }
 
 TEST_F(Materials, APictureLiesUpright) {
