@@ -692,14 +692,14 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
         const uint side = wide[part];
         float3 light = 0.0;
         float2 at = 0.0;
-        float disc = 0.0, much = 0.0, most = 0.0, square = 0.0;
+        float disc = 0.0, much = 0.0, most = 0.0, square = 0.0, pixels = 0.0;
         uint2 from = 0u;
         [loop] for (uint j = 0; j < side * side; ++j) {
             const uint2 q = cell + uint2(j % side, j / side);
             const float4 x = sharedLamps[part][q.y * 16u + q.x];
             const float y = dot(x.rgb, kLuminance);
             if (y <= 0.0) continue;
-            light += x.rgb; at += y * (float2(group.xy * 16u + q) + 0.5); disc += y * x.a; much += y; square += y * dot(float2(q) + 0.5, float2(q) + 0.5);
+            light += x.rgb; at += y * (float2(group.xy * 16u + q) + 0.5); disc += y * x.a; much += y; pixels += 1.0; square += y * dot(float2(q) + 0.5, float2(q) + 0.5);
             if (y > most) { most = y; from = group.xy * 16u + q; }
         }
         if (much > 0.0) {
@@ -708,8 +708,9 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
             const float half_ = sqrt(1.5 * max(square / much - dot(in_, in_), 0.0) + 0.25);  // of a square as wide
             const float over_ = 1.0 / (kPi * disc * disc);
             // What a pixel gets of it alone is seen beside what is there. Of a cell that is small because the tile holds other discs too it is asked by as much less.
+            // And of what is hidden a smaller copy's cell shows what is known there for all of it (csLess), so a bright strip counts for as much, too.
             const float part_ = min(float(side) / float(sideOf(abs(disc))), 1.0);
-            if (much * over_ > 0.01 * (mean + 0.05) * part_ * part_) {
+            if (much * (part == 1u ? float(side * side) / pixels : 1.0) * over_ > 0.01 * (mean + 0.05) * part_ * part_) {
                 const uint2 sets = r->sets[from];
                 const uint set = part == 0u ? sets.x : sets.y;
                 const float deep = deepOf(disc);
@@ -2462,6 +2463,26 @@ float2 inCircle(float2 a, float2 b, float2 p, float r) {
 }
 // How exactly what stands before a lamp cuts its disc, as a share of that: by the lamp's own width, which makes that edge as soft as the disc's rim.
 float cutOf(Lamp x) { return clamp(x.half_ / max(abs(x.disc[1]), 1.0), 0.02, 0.2); }
+// How much of a place of the view is covered by what is nearer than that. A cell that is covered in part has the edge of something in it: a straight one there,
+// that lies as the cells about it say and leaves as much of the cell free as is free. For what stands before a lamp is seen large in its disc, a pixel of the
+// view many of the picture's. `soft`: over how much of the view it goes from all to nothing, px.
+float edgeAt(In4 discs, float2 at, uint l, float nearer, float soft) {
+    const float size = float(1u << l);
+    const int2 cell = int2(at) >> l, most = int2(whole() >> l) - 1;
+    float a[9];
+    [ForceUnroll] for (int k = 0; k < 9; ++k) coverAt(discs, (float2(clamp(cell + int2(k % 3, k / 3) - 1, int2(0), most)) + 0.5) * size, l, nearer, a[k]);
+    const float its = a[4];
+    if (its <= kNone || its >= 0.996) return its;
+    float2 to = { a[2] + 2.0 * a[5] + a[8] - a[0] - 2.0 * a[3] - a[6], a[6] + 2.0 * a[7] + a[8] - a[0] - 2.0 * a[1] - a[2] };  // where it is covered
+    const float steep = abs(to.x) + abs(to.y);
+    if (steep < 1.0) return its;  // something thin, with an edge on either side
+    to /= steep;
+    const float less = min(abs(to.x), abs(to.y)), more = 1.0 - less, part = min(its, 1.0 - its);
+    float deep = part < 0.5 * less / more ? sqrt(2.0 * less * more * part) : more * part + 0.5 * less;  // from its corner to the edge, of the way across the cell
+    if (its > 0.5) deep = 1.0 - deep;
+    const float beyond = dot(to, at / size - float2(cell) - 0.5) - 0.5 + deep, half_ = 0.5 * soft * length(to) / size;
+    return beyond >= 0.0 ? 0.5 + 0.5 * saturate(beyond / max(min(half_, deep), 1e-3)) : 0.5 - 0.5 * saturate(-beyond / max(min(half_, 1.0 - deep), 1e-3));
+}
 // How much of what stands at the disc `until` and beyond a pixel sees from the lens's point o at the moment t. `farthest`: nothing that stands before that
 // is farther (farthestOf).
 float seenPast(uint index, uint groups, bool several, float2 px, float2 o, float t, float until, float farthest, float cut) {
@@ -2482,7 +2503,9 @@ float seenPast(uint index, uint groups, bool several, float2 px, float2 o, float
         // Each by its own way, a line may go between two things that touch, a lid and its eye, and a lamp would shine through there.
         if (!x.some && x.other && turns == 0u) x = first<0u, true>(come, groups, several, place, px, cut, farthest, until + 1.0, gone, whom, true);
         if (!x.some) return left;
-        left *= 1.0 - x.a; gone = x.c; whom = x.set;
+        // As soft as the lamp is wide, seen from there; and a pixel of the picture at the least.
+        left *= 1.0 - (x.near && x.a < 1.0 ? edgeAt(r->discs, x.at, x.l, until + 1.0, max(2.0 * cut * abs(x.c), max(abs(1.0 - x.c / (abs(until) < 0.5 ? 0.5 : until)), 0.1))) : x.a);
+        gone = x.c; whom = x.set;
         // The rest of that pixel, where it shows something that touches this: the line is there still, but by the way of its group it may come out beside it.
         if (x.near && x.a < 1.0) {
             const int3 q = int3(levelAt(x.l) + x.cell, 0);
