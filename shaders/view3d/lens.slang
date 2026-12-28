@@ -2537,6 +2537,8 @@ float farthestOf(Come* come, uint poses, float until) {
     for (uint j = 0; j < poses; ++j) if (come->its[j].first > until) most = min(most, come->its[j].last);
     return max(most - 1.0, until);
 }
+// Four places of a round lamp of radius 1, two and two across from each other: seen along the picture's rows, its columns or between them they lie evenly apart.
+static const float2 kOnLamp[4] = { float2(0.554, 0.23), float2(-0.23, 0.554), float2(-0.554, -0.23), float2(0.23, -0.554) };
 uint momentsOf(float before, float way) { return before < 1.0 ? 1u : clamp(uint(ceil(max(before, way) / 3.0)), 1u, kMoments); }
 void lampAtMoment(Lamp x, float t, out float2 at, out float c) {
     const float on = 2.0 * t;
@@ -2650,7 +2652,14 @@ void csGlow(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID, uint lane : S
                         }
                     }
                 }
-                if (share > 0.002) light += share * (open ? 1.0 : seenPast(index, groups, poses > 1u, px, pointTo(to - px, c), t, until, groupFarthest[e], cut));
+                if (share <= 0.002) continue;
+                if (!open) {  // seen from the lamp's own places, whose mean is as soft an edge as the lamp is wide
+                    const uint step = x.half_ < 0.75 ? 4u : moments > 1u ? 2u : 1u;
+                    float seen = 0.0;
+                    for (uint j = k & (step - 1u) & 1u; j < 4u; j += step) seen += seenPast(index, groups, poses > 1u, px, pointTo(to + (step == 4u ? 0.0 : x.half_ * kOnLamp[j]) - px, c), t, until, groupFarthest[e], step == 4u ? cut : 0.5 * cut);
+                    share *= seen * 0.25 * float(step);
+                }
+                light += share;
             }
             const float3 its_ = min(x.light * (light / float(moments)), 1e6) * kLampParts;
             for (uint k = 0; k < 3u; ++k) sum[k] += uint64_t(its_[k]);
