@@ -4,6 +4,7 @@ import os
 
 import palladion as P
 from palladion.core import Light
+from palladion.figures.audition import food_of
 
 D = P.DEGREES
 who = P.Figure(os.environ["FIGURE"])
@@ -67,7 +68,7 @@ if person:
 else:
     places = who.plain.own_places
     mouth = next((n for n in ("mouth", "bill", "beak", "muzzle", "nose") if n in places), None)
-    food = P.Sphere(radius=.05 * big, color="#c23a1e", roughness=.35).move_to((0, float(low[1]) - 2.2 * long, .05 * big))
+    food = P.Sphere(radius=.05 * big, color="#c23a1e", roughness=.35).move_to((0, food_of(who.plain)[1] - 1.75 * long, .05 * big))
     scene.add(food)
     walk = P.Walk(who, to=(0, -1.75 * long, 0))
     sets_out = 1.6
