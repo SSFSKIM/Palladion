@@ -49,6 +49,13 @@ struct SaysBetween {
   std::function<std::optional<schema::SamplesBetween>(std::uint32_t resource)> of_table;
 };
 
+/// The entries of `Graph::fields`, numbers all, and the tables that eval was found to read as the package says, values and slopes.
+struct ReadAlike {
+  std::set<std::uint32_t> fields, tables;
+  std::size_t read = 0, written = 0;  // of the components of grids' and tables' numbers how many are eval's to read, and how many are written out for their slopes
+  double value = 0, slope = 0;        // the largest difference in a value at all, and in a slope of those that eval reads, as shares of the largest one met
+};
+
 /// The part of a graph that `outputs` reach, with every reading of a table or of numbers on a grid that the package says something of,
 /// and of what a flow carries which is a curve, as a formula over the numbers at whole places alone. So values and slopes go by the
 /// page and not by how eval reads such samples: straight ones are folded where they meet, and lit so. Colours and light on a grid stay
@@ -59,7 +66,8 @@ struct WrittenOut {
   std::vector<std::uint32_t> outputs;  // in it; none where nothing is read so
   std::vector<char> own;               // by node: a reading at whole places that such a formula has, which is no mix
 
-  WrittenOut(const eval::Graph& from, std::span<const std::uint32_t> outputs, const SaysBetween& says);
+  /// `alike`: readings that stay eval's own, which is many times as fast; they count to `own` too.
+  WrittenOut(const eval::Graph& from, std::span<const std::uint32_t> outputs, const SaysBetween& says, const ReadAlike& alike = {});
 };
 
 /// What of an instant `outputs` depend on: the reads, by number, and whether on the time.
@@ -71,7 +79,8 @@ TakesOf takes_of(const eval::Graph& graph, std::span<const std::uint32_t> output
 
 /// The first reading of `graph` that eval works out otherwise than `says` has it, in words; empty where there is none. What this renderer
 /// doesn't write out itself (a material's number, a copy's row, a place in the script) is as good as eval's reading.
-std::string read_otherwise(const eval::Graph& graph, const SaysBetween& says);
+/// `alike` gets those whose slopes are the page's as well, at every place that was compared.
+std::string read_otherwise(const eval::Graph& graph, const SaysBetween& says, ReadAlike* alike = nullptr);
 
 /// The graph whose slopes give the normal that a surface is lit by (the light page, "A formula that reads samples along the surface"):
 /// the same values, but where one that depends on the surface's place reads a column on a grid that is mixed between its places, its slope

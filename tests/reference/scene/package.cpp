@@ -795,8 +795,8 @@ SaysBetween says_between(const ir::Container& package) {
   return {.of_field = [reads, nodes](std::uint32_t entry, std::uint32_t column) { return nodes->Get(reads->Get(entry)->table())->kind_as_SampledField()->columns()->Get(column)->between(); },
           .of_table = [resources = resources_of(package)](std::uint32_t resource) { return flatbuffers::GetRoot<schema::SampledFunction>(resources.bytes(resource).data())->between(); }};
 }
-void refuse(const eval::Graph& graph, const SaysBetween& says) {
-  if (const std::string which = read_otherwise(graph, says); !which.empty()) throw Refused(which + ", which cpp/eval of this build does not read as the package says it is between its samples");
+void refuse(const eval::Graph& graph, const SaysBetween& says, ReadAlike* alike = nullptr) {
+  if (const std::string which = read_otherwise(graph, says, alike); !which.empty()) throw Refused(which + ", which cpp/eval of this build does not read as the package says it is between its samples");
 }
 }  // namespace
 
@@ -838,9 +838,10 @@ struct Reader::Kept {
       const auto between = says.of_table(resource);
       curves += between == schema::SamplesBetween::Curve, steps += between == schema::SamplesBetween::Nearest;
     }
-    refuse(*graph, says);
+    refuse(*graph, says, &alike);
   }
   SaysBetween says;
+  ReadAlike alike;
   std::size_t curves = 0, steps = 0;  // how many readings of samples are of a curve, and tables of steps
   std::optional<eval::RowTables> rows;
   std::map<std::pair<ir::Hash, std::uint32_t>, std::shared_ptr<const Shape>> meshes;  // the node where a colour reads its numbers, else ~0
@@ -983,6 +984,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   if (!kept_->graph) kept_->open(package);
   Reading out;
   out.curves = kept_->curves, out.steps = kept_->steps;
+  out.compared = {double(kept_->alike.read), double(kept_->alike.written), kept_->alike.value, kept_->alike.slope};
   World& world = out.world;
   const schema::Composition& scene = *package.package()->composition();
   const auto& nodes = *scene.nodes();
@@ -1854,7 +1856,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
                                                },
                                                .of_table = [&](std::uint32_t resource) {
                                                  return kept_->graph->tables.contains(resource) ? kept_->says.of_table(resource) : std::nullopt;
-                                               }});
+                                               }}, kept_->alike);
     if (!written.outputs.empty()) graph = &written.graph, facts = written.facts, outputs = written.outputs;
     Reader::Kept::Traced& kept = kept_->formulas[node];
     // By all that it takes of the instant. (SceneEvaluator::surface_inputs says of samples over time only how far it is between two.)

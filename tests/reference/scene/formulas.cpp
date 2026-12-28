@@ -537,7 +537,7 @@ struct Curves {
 
 }  // namespace
 
-WrittenOut::WrittenOut(const eval::Graph& from, std::span<const std::uint32_t> wanted, const SaysBetween& says) {
+WrittenOut::WrittenOut(const eval::Graph& from, std::span<const std::uint32_t> wanted, const SaysBetween& says, const ReadAlike& alike) {
   using Between = schema::SamplesBetween;
   std::vector<char> reached(from.nodes.size());
   for (const std::uint32_t o : wanted) reached[o] = 1;
@@ -566,8 +566,10 @@ WrittenOut::WrittenOut(const eval::Graph& from, std::span<const std::uint32_t> w
     for (std::uint32_t* o : {&n.a, &n.b, &n.c})
       if (*o != kNone) *o = to[*o];
     for (std::uint32_t& o : n.args) o = to[o];
-    if (!to_write(from.nodes[i])) {
+    const bool write = to_write(n), same = write && (n.op == Op::Sampled ? alike.tables.contains(n.resource) : alike.fields.contains(n.index));
+    if (!write || same) {
       to[i] = std::uint32_t(graph.nodes.size());
+      if (same) own.resize(graph.nodes.size() + 1), own[to[i]] = 1;
       graph.nodes.push_back(std::move(n));
     } else if (n.op == Op::Sampled) to[i] = curves.of(*from.tables.at(n.resource), n, *says.of_table(n.resource));
     else to[i] = curves.of(*from.fields.at(n.index), n, [&](std::uint32_t column) { return says.of_field(n.index, column); });
@@ -581,36 +583,56 @@ WrittenOut::WrittenOut(const eval::Graph& from, std::span<const std::uint32_t> w
 
 namespace {
 
-/// Whether the graph's last node, whose operands are its reads, has another value than `says` gives it at one of the places.
-bool differs(const eval::Graph& one, const SaysBetween& says, const std::vector<std::vector<double>>& places) {
+/// Whether a reading in the graph's last node has another value than `says` gives it at one of the places, and whether another slope along
+/// one of the first `ways` numbers of a place. Each place's numbers are the graph's first reads, and as many after them say which way to go.
+struct Differs {
+  double value = 0, slope = 0;  // the largest, as shares of the largest value and slope met
+  bool values() const { return !(value <= 1e-7); }
+  bool slopes() const { return !(slope <= 1e-6); }
+};
+Differs differs(const eval::Graph& one, const SaysBetween& says, const std::vector<std::vector<double>>& places, std::size_t ways) {
   const std::array outputs{std::uint32_t(one.nodes.size() - 1)};
   const WrittenOut written(one, outputs, says);
-  if (written.outputs.empty()) return false;
+  if (written.outputs.empty()) return {};
   std::string error;
-  const auto plain = eval::Program::compile(one, outputs, 0, error), ours = eval::Program::compile(written.graph, written.outputs, 0, error);
+  const auto plain = eval::Program::compile(one, outputs, 2, error), ours = eval::Program::compile(written.graph, written.outputs, 2, error);
   if (!plain || !ours) throw std::runtime_error(error);
-  double most = 0, off = 0;
-  for (const std::vector<double>& reads : places) {
-    double x = 0, y = 0;
-    plain->evaluate({.reads = reads}, std::span(&x, 1)), ours->evaluate({.reads = reads}, std::span(&y, 1));
-    if (!std::isfinite(x)) return true;
-    most = std::max({most, std::fabs(x), std::fabs(y)}), off = std::max(off, std::fabs(x - y));
-  }
-  return off > 1e-7 * most;
+  double most = 0, off = 0, steepest = 0, apart = 0;
+  const std::array params{0., 0.};
+  for (const std::vector<double>& place : places)
+    for (std::size_t way = 0; way < ways; ++way) {
+      std::vector<double> reads = place;
+      reads.resize(2 * place.size()), reads[place.size() + way] = 1;
+      eval::Dual x, y;
+      plain->evaluate({.params = params, .reads = reads}, std::span(&x, 1)), ours->evaluate({.params = params, .reads = reads}, std::span(&y, 1));
+      if (!std::isfinite(x.v)) return {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+      most = std::max({most, std::fabs(x.v), std::fabs(y.v)}), off = std::max(off, std::fabs(x.v - y.v));
+      steepest = std::max({steepest, std::fabs(x.d[0]), std::fabs(y.d[0])}), apart = std::max(apart, std::fabs(x.d[0] - y.d[0]));
+    }
+  return {most > 0 ? off / most : 0, steepest > 0 ? apart / steepest : apart};
 }
-bool field_differs(std::uint32_t entry, const std::shared_ptr<const eval::FieldReading>& reading, const SaysBetween& says, const std::vector<std::vector<double>>& places) {
+/// A number of a place that goes with the first parameter where its way is asked: nodes at the end of `one`.
+std::uint32_t along_a_way(eval::Graph& one, std::uint32_t number, std::uint32_t of) {
+  const std::uint32_t at = std::uint32_t(one.nodes.size());
+  one.nodes.push_back({.op = Op::Read, .index = number}), one.nodes.push_back({.op = Op::Read, .index = of + number}), one.nodes.push_back({.op = Op::Param, .index = 0});
+  one.nodes.push_back({.op = Op::Mul, .a = at + 1, .b = at + 2}), one.nodes.push_back({.op = Op::Add, .a = at, .b = at + 3});
+  return at + 4;
+}
+Differs field_differs(std::uint32_t entry, const std::shared_ptr<const eval::FieldReading>& reading, const SaysBetween& says, const std::vector<std::vector<double>>& places) {
   eval::Graph one;
   one.fields[entry] = reading;
   eval::ExprNode n{.op = Op::Field, .index = entry};
-  for (std::uint32_t a = 0; a <= reading->field->axes(); ++a) one.nodes.push_back({.op = Op::Read, .index = a}), n.args.push_back(a);
+  const std::uint32_t axes = reading->field->axes();
+  for (std::uint32_t a = 0; a <= axes; ++a) n.args.push_back(along_a_way(one, a, axes + 1));
   one.nodes.push_back(std::move(n));
-  return differs(one, says, places);
+  return differs(one, says, places, axes);
 }
-bool table_differs(std::uint32_t resource, const std::shared_ptr<const eval::SampledTable>& table, std::uint32_t component, const SaysBetween& says, const std::vector<std::vector<double>>& places) {
+Differs table_differs(std::uint32_t resource, const std::shared_ptr<const eval::SampledTable>& table, std::uint32_t component, const SaysBetween& says, const std::vector<std::vector<double>>& places) {
   eval::Graph one;
   one.tables[resource] = table;
-  one.nodes = {{.op = Op::Read, .index = 0}, {.op = Op::Sampled, .a = 0, .index = component, .resource = resource}};
-  return differs(one, says, places);
+  const std::uint32_t at = along_a_way(one, 0, 1);
+  one.nodes.push_back({.op = Op::Sampled, .a = at, .index = component, .resource = resource});
+  return differs(one, says, places, 1);
 }
 
 /// Whether eval reads a small table and a small grid of its own making as the page has it, at places between all of their samples:
@@ -626,7 +648,7 @@ bool knows(schema::SamplesBetween between) {
   if (!table) return false;
   const auto held = std::make_shared<const eval::SampledTable>(std::move(*table));
   for (const std::uint32_t c : {0u, 1u})
-    if (table_differs(0, held, c, says, places)) return false;
+    if (table_differs(0, held, c, says, places).values()) return false;
   if (between != schema::SamplesBetween::Curve) return true;
   schema::SampledFieldT f;
   for (const auto& [count, past] : {std::pair{4u, schema::Spread::Pad}, std::pair{3u, schema::Spread::Repeat}, std::pair{3u, schema::Spread::Reflect}}) {
@@ -640,7 +662,7 @@ bool knows(schema::SamplesBetween between) {
   const auto field = constant(std::move(f), std::move(grid));
   places.clear();
   for (int k = 0; k < 120; ++k) places.push_back({k % 13 * .47 - 1.1, k % 11 * .53 - 1.3, k % 7 * .61 - .9, 0});
-  return !field_differs(0, std::make_shared<const eval::FieldReading>(eval::FieldReading{field, 0, 0}), says, places);
+  return !field_differs(0, std::make_shared<const eval::FieldReading>(eval::FieldReading{field, 0, 0}), says, places).values();
 }
 
 }  // namespace
@@ -659,30 +681,117 @@ TakesOf takes_of(const eval::Graph& graph, std::span<const std::uint32_t> output
   return out;
 }
 
-std::string read_otherwise(const eval::Graph& graph, const SaysBetween& says) {
+namespace {
+/// Places at which a reading is compared, for samples along `axes`, the first the fastest, `number` of them: all about, past the ends too, and in
+/// every cell, or of a large grid in the first and last cells along each axis and on both sides of samples of each kind that the
+/// curve's rule tells apart: whose slope is held, that stand still beside a step, where the numbers turn back.
+std::vector<std::vector<double>> places_to_compare(std::span<const eval::GridField::Axis> axes, const std::function<double(std::size_t)>& number, std::mt19937& random) {
+  const auto any = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(random); };
+  std::vector<std::vector<double>> out;
+  const auto put = [&](const std::vector<double>& q) {
+    auto& p = out.emplace_back();
+    for (std::size_t a = 0; a < axes.size(); ++a) p.push_back(axes[a].first + axes[a].step * q[a]);
+  };
+  std::size_t places = 1;
+  for (const auto& a : axes) places *= a.count;
+  const auto sample = [&](std::size_t place) {
+    std::vector<double> q;
+    for (const auto& a : axes) q.push_back(double(place % a.count)), place /= a.count;
+    return q;
+  };
+  const auto beside = [&](std::size_t place, std::size_t axis) {  // on both sides of a sample along an axis
+    for (const double side : {-1., 1.}) {
+      std::vector<double> q = sample(place);
+      for (std::size_t a = 0; a < axes.size(); ++a) q[a] += a == axis ? side * any(.05, .95) : any(-.95, .95);
+      put(q);
+    }
+  };
+  for (int k = 0; k < 100; ++k) {
+    std::vector<double> q;
+    for (const auto& a : axes) q.push_back(any(-1.5, a.count + .5));
+    put(q);
+  }
+  if (places <= 2000) {
+    for (std::size_t p = 0; p < places; ++p) beside(p, p % axes.size());
+    return out;
+  }
+  for (std::size_t axis = 0; axis < axes.size(); ++axis) {
+    for (int k = 0; k < 40; ++k) {
+      std::vector<double> q = sample(random() % places);
+      q[axis] = (k % 2 ? axes[axis].count - 2. : 0.) + any(.05, .95);
+      for (std::size_t a = 0; a < axes.size(); ++a)
+        if (a != axis) q[a] += any(-.95, .95);
+      put(q);
+    }
+    std::size_t next = 1;
+    for (std::size_t a = 0; a < axis; ++a) next *= axes[a].count;
+    std::array<std::vector<std::size_t>, 3> kinds;
+    std::array<std::size_t, 3> met{};
+    for (std::size_t p = 0; p < places; ++p) {
+      const std::int64_t i = std::int64_t(p / next % axes[axis].count);
+      const auto at = [&](std::int64_t k) { return number(p + axes[axis].within(double(k)) * next - std::size_t(i) * next); };
+      const double before = at(i) - at(i - 1), after = at(i + 1) - at(i);
+      const std::size_t kind = before * after < 0 ? 0 : (before == 0) != (after == 0) ? 1 : std::max(std::fabs(before), std::fabs(after)) > 5 * std::min(std::fabs(before), std::fabs(after)) ? 2 : 3;
+      if (kind == 3) continue;
+      if (kinds[kind].size() < 60) kinds[kind].push_back(p);  // any 60 of all there are
+      else if (const std::size_t k = random() % (met[kind] + 1); k < 60) kinds[kind][k] = p;
+      ++met[kind];
+    }
+    for (const auto& of : kinds)
+      for (const std::size_t p : of) beside(p, axis);
+  }
+  return out;
+}
+}  // namespace
+
+std::string read_otherwise(const eval::Graph& graph, const SaysBetween& says, ReadAlike* alike) {
   std::mt19937 random(1);
   const auto any = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(random); };
   std::set<schema::SamplesBetween> kinds;
-  std::set<std::tuple<const eval::GridField*, std::uint32_t, std::uint32_t>> asked;
+  std::set<std::tuple<const eval::GridField*, std::uint32_t, std::uint32_t>> asked, same;
+  ReadAlike found;
+  const auto count = [&](const Differs& is) {
+    (is.slopes() ? found.written : found.read) += 1;
+    found.value = std::max(found.value, is.value);
+    if (!is.slopes()) found.slope = std::max(found.slope, is.slope);
+  };
   for (const auto& [entry, reading] : graph.fields) {
     const eval::GridField& field = *reading->field;
     if (field.made(reading->column) || !asked.insert({&field, reading->column, reading->component}).second) continue;
     for (const std::uint32_t c : {reading->column, field.flow(), field.rate(reading->column)})
       if (c != kNone && says.of_field(entry, c)) kinds.insert(*says.of_field(entry, c));
-    std::vector<std::vector<double>> places(40);
-    for (auto& p : places) {
-      for (std::uint32_t a = 0; a < field.axes(); ++a) p.push_back(field.axis(a).first + field.axis(a).step * any(-1.5, field.axis(a).count + .5));
-      p.push_back(field.rows().sampled(reading->column) ? field.rows().seconds() * any(-.2, field.rows().samples() - .8) : 0.);
+    std::vector<eval::GridField::Axis> axes;
+    for (std::uint32_t a = 0; a < field.axes(); ++a) axes.push_back(field.axis(a));
+    const eval::RowTable& rows = field.rows();
+    const bool sampled = rows.sampled(reading->column);
+    std::vector<std::vector<double>> places;
+    for (const std::uint32_t moment : sampled ? std::set<std::uint32_t>{0, rows.samples() / 2, rows.samples() - 1} : std::set<std::uint32_t>{0}) {
+      const auto numbers = rows.sample(reading->column, moment);
+      for (auto& p : places_to_compare(axes, [&](std::size_t at) { return double(numbers[at * field.width(reading->column) + reading->component]); }, random)) {
+        p.push_back(sampled ? rows.seconds() * (moment + any(-.7, .7)) : 0.);
+        places.push_back(std::move(p));
+      }
     }
-    if (field_differs(entry, reading, says, places)) return "column " + std::to_string(reading->column) + " of numbers on a grid";
+    const Differs is = field_differs(entry, reading, says, places);
+    if (is.values()) return "column " + std::to_string(reading->column) + " of numbers on a grid";
+    if (field.kind(reading->column) != schema::ColumnKind::Number) continue;
+    count(is);
+    if (!is.slopes()) same.insert({&field, reading->column, reading->component});
   }
   for (const auto& [resource, table] : graph.tables) {
     if (const auto between = says.of_table(resource)) kinds.insert(*between);
-    std::vector<std::vector<double>> places(40);
-    for (auto& p : places) p = {table->domain_min + (table->domain_max - table->domain_min) * any(-.1, 1.1)};
-    for (std::uint32_t c = 0; c < table->dims; ++c)
-      if (table_differs(resource, table, c, says, places)) return "the table that is resource " + std::to_string(resource);
+    const std::array axis{eval::GridField::Axis{std::uint32_t(table->count()), schema::Spread::Pad, table->domain_min, (table->domain_max - table->domain_min) / double(table->count() - 1)}};
+    bool slopes = false;
+    for (std::uint32_t c = 0; c < table->dims; ++c) {
+      const Differs is = table_differs(resource, table, c, says, places_to_compare(axis, [&](std::size_t at) { return table->values[at * table->dims + c]; }, random));
+      if (is.values()) return "the table that is resource " + std::to_string(resource);
+      count(is), slopes |= is.slopes();
+    }
+    if (!slopes) found.tables.insert(resource);
   }
+  for (const auto& [entry, reading] : graph.fields)
+    if (same.contains({&*reading->field, reading->column, reading->component})) found.fields.insert(entry);
+  if (alike) *alike = std::move(found);
   for (const auto between : {schema::SamplesBetween::Curve, schema::SamplesBetween::Nearest})
     if (kinds.contains(between) && !knows(between)) return between == schema::SamplesBetween::Curve ? "samples that are a curve" : "samples that are steps";
   return {};

@@ -1,6 +1,7 @@
 // A package's scene at one instant, taken from the package and the evaluator alone. What this renderer does not draw is
 // found here and named.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -27,6 +28,9 @@ struct Reading {
   /// Of the package's formulas: how many readings of samples (common.fbs SamplesBetween) are of a curve, and how many tables of steps. All
   /// others are mixed straight.
   std::size_t curves = 0, steps = 0;
+  /// Of numbers on grids and in tables, a component each: how many cpp/eval reads, having been found to do so as the page has it; how many this
+  /// renderer writes out, whose slopes it has otherwise; the largest difference of a value, and of a slope among the first, as shares.
+  std::array<double, 4> compared{};
   /// The 2D over the view, or none; the same one as an instant before that shows the same.
   std::shared_ptr<const Over> overlay;
   /// And with Choices::finished what of it is fixed to the frame, over the finished picture.
