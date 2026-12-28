@@ -341,9 +341,13 @@ def _under(v, wide):
     return _blurred(low, wide)
 
 
+def _stride(F) -> float:
+    """How long the strides on four legs are that a figure's own legs reach, against the usual ones: what its card says, `stride = .6`."""
+    return F.card.data.get("stride", 1.0)
+
+
 def _own_stride(F, gait):
-    """A way of going on four legs with the strides that a figure's own legs reach, where its card says how long those are against the usual ones, `stride = .6`."""
-    return gait.but(stride=F.card.data.get("stride", 1.0) * gait.stride) if isinstance(gait, Paces) else gait
+    return gait.but(stride=_stride(F) * gait.stride) if isinstance(gait, Paces) else gait
 
 
 class Way:
@@ -759,7 +763,7 @@ class Walk(Animation):
                 much *= way.seconds / (whole + behind)
             way.in_time(far[here], times)
         else:
-            way = Way(F, path, -path.long if back else path.long, [as_fast(h, fast, back, self._gait, own=lambda g: _own_stride(F, g)) for h in self._how], ends=float(ends), first=g["first"], ground=ground, lies=self._lies, keeps=(far[here], times))
+            way = Way(F, path, -path.long if back else path.long, [as_fast(h, fast, back, self._gait, _stride(F)) for h in self._how], ends=float(ends), first=g["first"], ground=ground, lies=self._lies, keeps=(far[here], times))
         self._comes(way, A, b)
 
     def _seed(self, A, b) -> int:
