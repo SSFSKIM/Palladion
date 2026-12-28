@@ -418,6 +418,36 @@ TEST(Holds, AWrongDeclarationIsRefusedByName) {
   }
 }
 
+// What is copied from a holder leads to the same, which is said of the copy: of the fragment's own, and of an input.
+TEST(Holds, ACopyOfAHolderSaysTheSame) {
+  const auto copied = [](bool input, int said) {  // said: 0 nothing, 1 the targets, 2 the copied one, 3 that nobody follows it
+    return [=](Fragment& f) {
+      const SlotRef table = SlotRef::own(Follows::Table), copy = SlotRef::own(Follows::Other + 1), in = SlotRef::input(0, 0, 0);
+      const SlotRef from = input ? in : table;
+      f.slots.push_back(bytes("copy"));
+      PassTemplate p = pass("copy", gpu::PassKind::Copy, {use(from, R, kCopy), use(copy, W, kCopy)});
+      p.uses[0].unfollowed = said == 3;
+      f.passes.insert(f.passes.begin() + 1, std::move(p));
+      f.passes.back().uses.push_back(use(copy, R, kC));
+      if (!input) f.holds = {{table, {in}}};
+      if (said == 1 || said == 2) f.holds.push_back({copy, {said == 1 ? in : from}});
+    };
+  };
+  for (const bool input : {false, true})
+    for (const int said : {0, 1, 2, 3}) {
+      Follows w(kPointsAtInput, copied(input, said));
+      const Planned p = plan_of(w.graph(), w.preset(), w.r);
+      if (said) {
+        EXPECT_TRUE(p.plan) << input << said << ": " << p.error;
+        continue;
+      }
+      const std::string want = input ? "pass 'copy' copies input 0 (component 0), which holds where others lie (Fragment::holds), to own slot 2 'copy', which isn't said to hold it"
+                                     : "holder own slot 0 'table' (Fragment::holds) is copied by pass 'copy' to own slot 2 'copy', which isn't said to hold input 0 (component 0) too";
+      defect_at(p, node_of(p, "t.follow"), want);
+      EXPECT_NE(p.error.find(want), std::string::npos) << p.error;
+    }
+}
+
 // A fragment that says nothing is planned as if there were nothing to say.
 TEST(Holds, AFragmentThatSaysNothingHasNothingAdded) {
   Follows w({});

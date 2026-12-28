@@ -384,6 +384,20 @@ std::string check_late(const Fragment& f, std::span<const NodeShape> shapes) {
   return {};
 }
 
+/// Whether a pass copies what a use names.
+bool copies(const UseTemplate& u) { return u.access != gpu::Access::Write && (u.stages & gpu::kStageCopy) && !u.unfollowed; }
+/// A slot that `pt`, a copy of a holder, writes and that isn't said to hold what `held` asks for, or none.
+const SlotRef* copied_unsaid(const Fragment& f, const PassTemplate& pt, const std::function<bool(const Holding&)>& held) {
+  for (const UseTemplate& u : pt.uses)
+    if (u.access != gpu::Access::Read && (u.stages & gpu::kStageCopy) &&
+        std::ranges::none_of(f.holds, [&](const Holding& h) {
+          return h.holder.space == u.slot.space && h.holder.index == u.slot.index && h.holder.link == u.slot.link &&
+                 (h.holder.component == u.slot.component || h.holder.component == SlotRef::kAll || u.slot.component == SlotRef::kAll) && held(h);
+        }))
+      return &u.slot;
+  return nullptr;
+}
+
 /// What a fragment's holders break of their declaration (exec.h, Fragment::holds), or "". `unknown` says what is wrong with
 /// a slot's name; `components` how many a named one has.
 std::string check_holds(const Fragment& f, std::span<const NodeShape> shapes, const std::function<std::string(const SlotRef&)>& unknown,
@@ -424,6 +438,13 @@ std::string check_holds(const Fragment& f, std::span<const NodeShape> shapes, co
             }))
           return holder + "has the target " + target + ", which no pass that writes it names ('" + writers.front()->name +
                  "' does not), so none could have its address";
+    }
+    // A copy of it holds the same, which is said of that slot too: the targets, or the copied one, which leads there.
+    for (const PassTemplate& pt : f.passes) {
+      if (std::ranges::none_of(pt.uses, [&](const UseTemplate& u) { return copies(u) && same_slot(u.slot, h.holder) && overlap(u.slot, h.holder); })) continue;
+      for (const SlotRef& t : h.targets)
+        if (const SlotRef* to = copied_unsaid(f, pt, [&](const Holding& to) { return std::ranges::contains(to.targets, t) || std::ranges::contains(to.targets, h.holder); }))
+          return holder + "is copied by pass '" + pt.name + "' to " + slot_ref_name(f, *to) + ", which isn't said to hold " + slot_ref_name(f, t) + " too";
     }
   }
   return {};
@@ -1549,6 +1570,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     }
   }
   // What the products hold (PlanProduct::holds), of every fragment that may make one.
+  bool held_outside = false;  // one does, by what a fragment says
   const auto held_by = [&](const Fragment& f, std::span<const std::uint32_t> nodes) -> std::string {
     for (const Holding& h : f.holds) {
       if (h.holder.space != SlotRef::Space::Output) continue;
@@ -1574,6 +1596,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
           return slot_ref_name(f, h.holder) + " is stored for others to read, and it holds where " + slot_ref_name(f, t.slot) +
                  " lies (Fragment::holds), which " + (held.product ? "nobody stores" : "is gone with the unit that makes it");
         if (!std::ranges::contains(pp.holds, held)) pp.holds.push_back(held);
+        held_outside = true;
       }
     }
     return {};
@@ -1597,6 +1620,32 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
       if (!f->holds.empty())
         if (std::string e = held_by(*f, c.nodes); !e.empty())
           return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e, c.nodes.back());
+  // Nor is a copy of such a product left unsaid (check_holds has the same of a fragment's own holders).
+  const auto copied = [&](const Fragment& f, std::span<const std::uint32_t> nodes) -> std::string {
+    for (const PassTemplate& pt : f.passes)
+      for (const UseTemplate& u : pt.uses) {
+        if (!copies(u) || u.slot.space != SlotRef::Space::Input) continue;
+        const std::vector<ShapeInput>& port = s.nodes[nodes[u.slot.link]].inputs[u.slot.index];
+        for (std::size_t k = 0; k < port.size(); ++k) {
+          if ((u.slot.element != SlotRef::kStep && std::size_t(u.slot.element) != k) || (port[k].from != InputShape::From::Node && !(port[k].from == InputShape::From::OtherFrame && port[k].present))) continue;
+          const std::optional<std::uint32_t> q = P.product(port[k].node, u.slot.product);
+          if (!q || std::ranges::none_of(P.products[*q].holds, [&](const PlanProduct::Held& h) { return h.component == u.slot.component || h.component == SlotRef::kAll || u.slot.component == SlotRef::kAll; })) continue;
+          const SlotRef* const to = copied_unsaid(f, pt, [&](const Holding& h) {
+            return std::ranges::any_of(h.targets, [&](const SlotRef& t) { return t.space == u.slot.space && t.index == u.slot.index && t.link == u.slot.link && t.product == u.slot.product && std::size_t(t.element) == k; });
+          });
+          if (to) return "pass '" + pt.name + "' copies " + slot_ref_name(f, u.slot) + ", which holds where others lie (Fragment::holds), to " + slot_ref_name(f, *to) + ", which isn't said to hold it";
+        }
+      }
+    return {};
+  };
+  if (held_outside) {
+    for (std::uint32_t i = 0; i < N; ++i)
+      for (const std::vector<Fragment>* made : {&P.nodes[i].fragments, &P.nodes[i].ids_fragments})
+        for (const Fragment& f : *made)
+          if (std::string e = copied(f, {&i, 1}); !e.empty()) return fail(who(i) + ": " + e, i);
+    for (const PlanChain& c : P.chains)
+      if (std::string e = copied(c.fragment, c.nodes); !e.empty()) return fail("fused form '" + c.id + "': " + e, c.nodes.back());
+  }
   // A regional declaration that cannot take effect is named beside its node: a node that writes Records has no rows,
   // whichever member of its group declares itself regional.
   for (std::uint32_t i = 0; i < N; ++i) {

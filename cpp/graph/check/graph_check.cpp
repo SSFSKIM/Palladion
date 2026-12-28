@@ -107,7 +107,7 @@ TEST(GraphCheck, WhatIsFoundThroughAnAddressAsTheLivesAreFilled) {
     gpu::DeviceOptions o = graphCheckOptions();
     o.fillLives = pattern;
     PLD_GRAPH_OPEN(d, o);
-    if (testkit::options().backend != gpu::Backend::Vulkan) GTEST_SKIP() << "Vulkan alone fills the lives";
+    if (graphCheckOptions().backend != gpu::Backend::Vulkan) GTEST_SKIP() << "Vulkan alone fills the lives";
     const Exec ex = exec(*d);
     if (ex.device) holds_arm(ex, true);
     EXPECT_TRUE(testkit::noErrors(*d));

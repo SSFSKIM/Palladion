@@ -290,7 +290,9 @@ struct UseTemplate {
   /// An accumulator: a Write at the run's first repetition and a ReadWrite at every later one.
   bool accumulate = false;
   /// Of a read of a slot that holds where others lie (Fragment::holds): this pass's kernel reads nothing through it, though it
-  /// reads the slot, or only hands it on. So it is no reader of what lies there. In the plan's print.
+  /// reads the slot, or only hands it on. So it is no reader of what lies there. Nothing checks that: where the kernel does read
+  /// through it, or writes what it found there into another slot that isn't said to hold it, the chain is cut here by hand, and
+  /// a review looks at each place that says this. In the plan's print.
   bool unfollowed = false;
   bool operator==(const UseTemplate&) const = default;
 };
@@ -511,7 +513,8 @@ struct Fragment {
   ///     (UseTemplate::unfollowed), nor a pass's own Write of a target, which says that it reads nothing of it.
   /// Refused by name when the fragment is planned: a holder that no pass writes, which a pass's table is too (only the pass
   /// whose row it is reads it, and names what it wrote there); a target that no pass which writes the holder names, or
-  /// reads through another holder, since it needs the address; a holder that is its own target. An omission is not seen,
+  /// reads through another holder, since it needs the address; a holder that is its own target; and a copy of a holder to a slot
+  /// that isn't said to hold the same, or to hold the copied one, which leads there. Any other omission is not seen,
   /// but by InstanceContext::lifetime_fill or PALLADION_GPU_FILL_LIVES. In the plan's print.
   std::vector<Holding> holds;
   /// The capacities its sizes read and its judge reports, by role. A capacity is learned per (kind, implementation,

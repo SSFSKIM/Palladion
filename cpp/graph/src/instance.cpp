@@ -2549,15 +2549,16 @@ class Build {
     return slot;
   }
 
-  /// The slots one use template names at a repetition of `count`, each with whether the use is of the whole slot: a
-  /// per-repetition use of a byte component cut into as many parts as the axis has repetitions names part `rep` alone,
-  /// whole (parts_of, exec.h). `holders`: each
-  /// product of another work among them through which others are read, where it is given.
+  /// A product of another work through which others are read (PlanProduct::holds), as a use names it.
   struct Holder {
     std::uint32_t product, component;
     bool shadow;
     bool operator==(const Holder&) const = default;
   };
+
+  /// The slots one use template names at a repetition of `count`, each with whether the use is of the whole slot: a
+  /// per-repetition use of a byte component cut into as many parts as the axis has repetitions names part `rep` alone,
+  /// whole (parts_of, exec.h). `holders`, where it is given: takes each Holder among them.
   std::vector<std::pair<std::uint32_t, bool>> resolve(Asm& a, std::uint32_t w, const UseTemplate& u, std::uint32_t rep,
                                                       std::uint32_t count, std::vector<Holder>* holders = nullptr) {
     const Plan& P = *ctx_.plan;
@@ -3008,8 +3009,29 @@ class Build {
           if (written_late(*work.fragment, s)) late.push_back({SlotRef::own(s), gpu::Access::Read, at});
         for (const SlotRef& r : *work.fragment->late) late.push_back({r, gpu::Access::Read, at});
       }
-      std::vector<Holder> holders;
-      std::uint32_t held_at = 0;  // the stages at which it reads them
+      // What the pass reads through the holders that it reads (Fragment::holds, PlanProduct::holds), a use of the pass that
+      // no callback finds by its place. An own use that is a Write stands: it says that the pass reads nothing of the slot.
+      const auto read_too = [&](std::uint32_t slot, std::uint32_t stages, const UsePart& part) {
+        const auto had = std::ranges::find(pd.uses, slot, &gpu::UseDecl::slot);
+        const std::uint32_t at = std::uint32_t(had - pd.uses.begin());
+        if (had == pd.uses.end()) {
+          pd.uses.push_back({slot, gpu::Access::Read, stages});
+          pd.parts.push_back(part);
+          pd.promoted.push_back(false);
+          pd.whole.push_back(false);
+        } else if (had->access != gpu::Access::Write) {
+          had->stages |= stages;
+          UsePart& was = pd.parts[at];
+          if (had->access == gpu::Access::Read && was.rows && was.rows != part.rows) was.row0 = was.row1 = was.rows = 0;
+          else if (had->access == gpu::Access::Read && was.rows) was.row0 = std::min(was.row0, part.row0), was.row1 = std::max(was.row1, part.row1);
+        }
+        return at;
+      };
+      std::vector<Holder> holders;  // the products of other works among what a use names
+      const auto follow = [&](std::uint32_t stages) {
+        if (!holders.empty())
+          for (const std::uint32_t slot : read_through(a, w, std::exchange(holders, {}))) read_too(slot, stages, {});
+      };
       for (std::size_t ui = 0; ui < pt.uses.size() + late.size(); ++ui) {
         const UseTemplate& ut = ui < pt.uses.size() ? pt.uses[ui] : late[ui - pt.uses.size()];
         std::vector<std::uint32_t> at_uses;
@@ -3026,9 +3048,7 @@ class Build {
         part.part = std::uint16_t(part_k), part.parts = std::uint16_t(part_n);
         const UsePart by_rows = rows ? rows(ut) : UsePart{};
         const bool follows = ut.access != gpu::Access::Write && (ut.stages & kFollows) && !ut.unfollowed;
-        const std::size_t had_holders = holders.size();
         const std::vector<std::pair<std::uint32_t, bool>> resolved = resolve(a, w, ut, rep, count, follows ? &holders : nullptr);
-        if (holders.size() > had_holders) held_at |= ut.stages & kFollows;
         if (!a.error.empty()) return;  // resolve refused: its text and type stand, and no later use is made
         if (resolved.empty() && names_absent(ut.slot, work.sizes.absent)) {  // what no pass can do without
           const char* as = ut.stages & (gpu::kStageColorTarget | gpu::kStageDepthTarget) ? "a target of its rasteriser"
@@ -3081,37 +3101,18 @@ class Build {
           }
           at_uses.push_back(at);
         }
+        follow(ut.stages & kFollows);
         (ui < pt.uses.size() ? pd.site.uses : pd.site.late).push_back(std::move(at_uses));
       }
-      // What it reads through the holders it reads, after its own uses, whose places stand (Fragment::holds).
-      const auto read_too = [&](std::uint32_t slot, std::uint32_t stages, const UsePart& part) {
-        const auto had = std::ranges::find(pd.uses, slot, &gpu::UseDecl::slot);
-        const std::uint32_t at = std::uint32_t(had - pd.uses.begin());
-        if (had == pd.uses.end()) {
-          pd.uses.push_back({slot, gpu::Access::Read, stages});
-          pd.parts.push_back(part);
-          pd.promoted.push_back(false);
-          pd.whole.push_back(false);
-        } else if (had->access != gpu::Access::Write) {  // else its own word stands, that it reads nothing of it
-          had->stages |= stages;
-          UsePart& was = pd.parts[at];
-          if (had->access == gpu::Access::Read && was.rows && was.rows != part.rows) was.row0 = was.row1 = was.rows = 0;
-          else if (had->access == gpu::Access::Read && was.rows) was.row0 = std::min(was.row0, part.row0), was.row1 = std::max(was.row1, part.row1);
-        }
-        return at;
-      };
       for (const PassTemplate::Through& t : pt.through) {
         std::vector<std::uint32_t>& at_uses = pd.site.through.emplace_back();
         if ((t.by < pt.uses.size() ? pd.site.uses[t.by] : pd.site.through[t.by - pt.uses.size()]).empty()) continue;  // no such holder this frame
         const UseTemplate ut{t.slot, gpu::Access::Read, t.stages};
-        const std::size_t had_holders = holders.size();
         const UsePart part = rows ? rows(ut) : UsePart{};
         for (const auto& [slot, whole] : resolve(a, w, ut, rep, count, &holders)) at_uses.push_back(read_too(slot, t.stages, part));
-        if (holders.size() > had_holders) held_at |= t.stages;
         if (!a.error.empty()) return;
+        follow(t.stages);
       }
-      if (!holders.empty())
-        for (const std::uint32_t slot : read_through(a, w, std::move(holders))) read_too(slot, held_at, {});
       prog.push_back(std::move(pd));
       work_of_pass.push_back(w);
     };
