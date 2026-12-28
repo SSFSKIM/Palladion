@@ -89,7 +89,7 @@ class Elbows:
             return own
         side, sided = (said[end, k].node.read("value", 0) for k in (SIDE, SIDED))
         if self._views is not None and not in_picture:
-            side = side * X.where(self._aspect() < 0, -1.0, 1.0)
+            side = side * X.where(self._aspect(end) < 0, -1.0, 1.0)
         return keeping(self.skeleton.drawn_side(end) if own is None else own, side, sided)
 
     def _goes_from(self, hand: str) -> list:
@@ -97,7 +97,7 @@ class Elbows:
         s, (to, _), v = self.skeleton, self._placing(hand), self._views
         shoulder = s.parent[s.parent[hand]]
         x, y = (self._places[shoulder].node.read("translation", i) for i in (0, 1))
-        sine, cosine = (self._facing.node.read("value", i) for i in (0, 1)) if v is not None else (float(s.profile), 0.0 if s.profile else 1.0)
+        sine, cosine = self._faces(self._frame_of(hand)) if v is not None else (float(s.profile), 0.0 if s.profile else 1.0)
         return [to[-2] - x, to[-1] - y, (s.side[hand] if v is None else math.copysign(1.0, v.across[shoulder])) * cosine, sine]
 
     def _placed_whole(self, pose: Pose) -> Mapping:

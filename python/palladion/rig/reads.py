@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import functools
+import weakref
 from types import SimpleNamespace
 from typing import Mapping
 
@@ -245,7 +246,19 @@ def _whose(target):
     h = getattr(target, "group", None)
     if h is not None and h.node is None:
         h = next((m for m in h.get_family() if m.node is target.node), None)
-    return h or getattr(target.node, "_palladion_owner", None)
+    if h is None:
+        h = getattr(target.node, "_palladion_owner", None)
+    return _KNOWN.get(id(target.node)) if h is None else h  # one with nothing in it is as good as false
+
+
+#: Objects that a formula of a figure reads the place of, by their nodes, which don't name them.
+_KNOWN: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
+
+
+def world_of(handle) -> list:
+    """The six numbers by which an object's own coordinates lie in the plane of the scene, on every frame, for a formula that a line of the script reads too."""
+    _KNOWN[id(handle.node)] = handle
+    return [handle.node.read_world(i) for i in (0, 1, 4, 5, 12, 13)]
 
 
 def both(node) -> tuple:
@@ -301,14 +314,19 @@ class Pair(ValueTracker):
         return self
 
 
-def place_of(handle) -> tuple[np.ndarray, np.ndarray]:
-    """A handle's own transform at this line, in the plane."""
+def place_of(handle, what: str | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """A handle's own transform at this line, in the plane. `what` it is asked for: then of one whose place goes by a value it is where that has it now."""
     from palladion.mobject.frame import Frame
 
     state = _script()
     (a, off), = Frame((handle if state is None else state.state(handle)).node).map_groups([(_PROBE.copy(), NONE3)])
     A, b = _affine(a, off)
-    return np.asarray(A, float)[:2, :2], np.array([float(v) for v in b[:2]])
+    return np.asarray(A, float)[:2, :2], numbers(b[:2], what)
+
+
+def numbers(values, what: str | None) -> np.ndarray:
+    """Coordinates as numbers, those that go by a value as it is at this line if it's said `what` for."""
+    return now([*values], what) if what is not None and any(isinstance(fold(v), X.Expr) for v in values) else np.array([float(v) for v in values])
 
 
 def all_captured(v) -> bool:

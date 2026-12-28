@@ -55,6 +55,21 @@ def test_a_hand_is_at_a_place_of_the_scene_whichever_way_he_looks(turn, pld_ir, 
         assert math.dist(x[2], x[3]) < .95 and math.dist(x[1], x[2]) < .85  # and its arm is an arm
 
 
+@pytest.mark.parametrize("turn, chest, foot", ((RIGHT, -.9, 0), (.2, .9, -.3), (LEFT, .8, .5), (0.0, 0, .7)))
+def test_all_are_there_of_one_whose_chest_or_foot_is_turned_farther_and_whose_hips_are_told_too(turn, chest, foot, pld_ir, tmp_path) -> None:  # noqa: F811
+    places = {"hips": (-.3, 2.5), R: (.35, 3.1), L: (-.8, 3.0), F: (.3, .5)}
+    s, g = P.Scene(fps=FPS), porter()
+    s.add(g)
+    s.play(P.Act(g, {.8: {"turn": turn, "chest turn": chest, "right foot turn": foot, **{n: {"at": p} for n, p in places.items()}}}))
+    them = {"hips": g["hips"], R: g["right palm"], L: g["left palm"], F: g[F]}
+    watch(s, **{n.replace(" ", "_"): h for n, h in them.items()}, elbow=g["right elbow"], shoulder=g["right shoulder"])
+    for n, h in them.items():
+        assert np.allclose(where(h), places[n], atol=.02), n
+    s.wait(1)
+    x = seen(s, tmp_path, pld_ir, *(n.replace(" ", "_") for n in them), "elbow", "shoulder")[-1, :, :2]
+    assert np.allclose(x[:4], [*places.values()], atol=.02) and math.dist(x[4], x[5]) < .95
+
+
 def test_it_stays_there_while_he_turns_round_and_is_shifted(pld_ir, tmp_path) -> None:  # noqa: F811
     """On a crate that stands still, while his place goes over in the same play."""
     at = .5, 3.0
@@ -84,11 +99,12 @@ def test_fingers_point_by_the_picture_or_by_a_word_of_his(turn, pld_ir, tmp_path
         if way == "forward" and not turn:
             continue
         s, g = told(turn, (.5, 3.1), {"fingers": way})
-        watch(s, palm=g["right palm"])
+        watch(s, palm=g["right palm"], hand=g[R])
         s.wait(1)
-        x = seen(s, tmp_path, pld_ir, "palm", "right mitten")[-1]
-        drawn = math.atan2(-.15, .03 * math.sin(turn))  # from its joint to its palm, from that side
-        assert math.degrees(math.remainder(drawn + x[1, 2] - math.radians(angle), math.tau)) == pytest.approx(0, abs=1), way
+        x = seen(s, tmp_path, pld_ir, "palm", "right mitten", "hand")[-1]
+        points = math.atan2(*(x[0, :2] - x[2, :2])[::-1])  # from its joint to its palm, as from the other side too, where its drawing is turned over
+        assert math.degrees(math.remainder(points - math.radians(angle), math.tau)) == pytest.approx(0, abs=1), way
+        assert math.degrees(math.remainder(math.atan2(-.15, .03 * math.sin(turn)) + x[1, 2] - points, math.pi)) == pytest.approx(0, abs=1), way
         assert np.allclose(x[0, :2], (.5, 3.1), atol=.02), way
 
 
@@ -118,7 +134,7 @@ def test_a_palm_that_is_the_wrist_itself_leaves_the_fingers_their_way(pld_ir, tm
         s.wait(1)
         x = seen(s, tmp_path, pld_ir, "wrist", "right mitten")[-1]
         assert np.allclose(x[0, :2], (.4, 3.0), atol=.01)
-        assert math.degrees(math.remainder(math.atan2(-.3, .02 * whose) + x[1, 2] - math.pi / 2, math.tau)) == pytest.approx(0, abs=1)
+        assert math.degrees(math.remainder(math.atan2(-.3, .02 * whose) + x[1, 2] - math.pi / 2, math.pi)) == pytest.approx(0, abs=1)
 
 
 def test_he_walks_there_and_puts_his_hand_on_it_in_one_play(pld_ir, tmp_path) -> None:  # noqa: F811

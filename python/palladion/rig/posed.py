@@ -24,10 +24,10 @@ from palladion.mobject.values import as_point, fold
 from palladion.timeline.animation import Change
 
 from .parts import as_it_goes
-from .places import GROUND, Follow, is_place
+from .places import GROUND, Follow, is_place, is_rest
 from .points import Place
 from .pose import Controls, Pose, act
-from .reads import Pair, all_captured, current_value, now, place_of, pose_known, taken
+from .reads import Pair, all_captured, current_value, now, numbers, place_of, pose_known, taken
 from .sheet import Laid, Nets, Sheet
 from .skeleton import _list, _near
 
@@ -175,11 +175,15 @@ class Posable(Mobject):
     def _tell(self, says: Mapping):
         """Sets some of its controls, each to a number or to a value that it follows from here on."""
         self._before_edit(self)
-        said = self._all_said()
+        said, shoves = self._all_said(), tuple(getattr(self._itself, "_shoves", {}).values())
+        for of in shoves:  # what goes along with a part of it has gone so far until now
+            of.passes(())
         says = self._placed_whole(says)
         for c, v in says.items():
             if self._has(c) and (c in said or isinstance(v, X.Expr) or v != self._at_rest(c)):
                 self._edit(self, c, lambda _, v=v: v)
+        for of in shoves:
+            of.passes(())
         return self
 
     def _placed_whole(self, pose: Pose) -> Mapping:
@@ -194,7 +198,8 @@ class Posable(Mobject):
     def _starts(self, poses: Sequence[Pose]) -> Pose:
         """Where it stands at this line, of all that an act of these poses may move."""
         hands = {c[0] for p in poses for c, v in p.items() if c[1] == "reach" and v}
-        return self._pose_of(dict.fromkeys((*(c for p in poses for c in p), *(c for c in self._all_said() if c[0] in hands and is_place(c[1])))))
+        rests = {c[0] for p in poses for c in p if is_rest(c[1])}
+        return self._pose_of(dict.fromkeys((*(c for p in poses for c in p), *(c for c in self._all_said() if c[0] in hands and is_place(c[1]) or c[0] in rests and is_rest(c[1])))))
 
     def _elsewhere(self, start: Pose, poses: Sequence[Pose]) -> Pose | None:
         """Where the script has come to the act and it stands elsewhere than at `start`: where it stands."""
@@ -273,6 +278,7 @@ class Posed(Posable, Layer):
 
     _KEPT = (*Posable._KEPT, "_hands", "_places")
     _TYPE = "Posed"
+    _SAYS_ITS_SHAPE = True  # what it draws goes by its own values (`at_line`)
 
     #: Whether a side that was drawn as one curve bends much between its ends: then a script reads where it is by the columns that draw it (`parts.Bent.film`).
     _BENDS_FAR = False
@@ -371,13 +377,15 @@ class Posed(Posable, Layer):
         rest, said = self.rest, [c for c in self._all_said() if is_place(c[1]) and "has" not in (c[1], c[1][0]) and c[1] not in ("level", "tip x", "tip y")]
         points = [(n, on[1]) for n, on in said if on[0] == "on"]
         places = [*said, *((n, w) for n, what in said if what == "reach" for w in ("at x", "at y")), *((n, (w, p)) for n, p in points for w in ("by x", "by y"))]
+        places += [c for c in self._all_said() if is_rest(c[1])]
         whole = self._pose_of(dict.fromkeys((*rest, *places)))
-        return Pose({c: v for c, v in whole.items() if c in rest or whole[c[0], "reach"]}, self._controls, self._itself)
+        return Pose({c: v for c, v in whole.items() if c in rest or whole.get((c[0], "rests" if is_rest(c[1]) else "reach"))}, self._controls, self._itself)
 
     def _placed_whole(self, pose: Pose) -> Mapping:
         """The pose with all that says where its hands are: on none of the points they have been on and it doesn't name."""
         hands = {c[0] for c, v in pose.items() if c[1] == "reach" and v}
-        return {**{c: 0.0 for c in self._all_said() if c[0] in hands and c[1][0] == "on"}, **pose}
+        rests = {c[0] for c, v in pose.items() if c[1] == "rests" and v}
+        return {**{c: 0.0 for c in self._all_said() if c[0] in hands and c[1][0] == "on" or c[0] in rests and (c[1][0] == "against" or c[1] == "moves")}, **pose}
 
     def _placing(self, name: str) -> tuple | None:
         """Where poses have a hand or a mark, in its own coordinates, and how much; None where none has said."""
@@ -415,6 +423,10 @@ class Posed(Posable, Layer):
         """The same of a place on the ground under it."""
         return p
 
+    def _gone_to(self, at) -> tuple:
+        """Where another's hand goes that is put on one of its points."""
+        return at.live.get_center()
+
     def _on_ground(self, name: str, at: tuple) -> tuple:
         """Where a foot is that is put at a place on the ground."""
         return at
@@ -427,7 +439,9 @@ class Posed(Posable, Layer):
         return 1.0, 0.0
 
     def _may_have(self, control) -> None:
-        if control[1] == "reach":
+        if control[1][0] == "against":
+            self._face_to(control[0], control[1][1])
+        elif control[1] == "reach":
             self._may_reach(control[0])
         elif control[1][0] == "on" and isinstance(control[1][1], str) and control[1][1] != GROUND:
             if control[1][1] not in self._places:
@@ -525,11 +539,11 @@ class Posed(Posable, Layer):
         if not (live or captured):
             from palladion.mobject.membership import scene_affine
 
-            M, t = place_of(self)
+            M, t = place_of(self, "where the figure stands")
             above = scene_affine(self)
             if above is not None:
                 A, b = above
-                M, t = np.asarray(A, float)[:2, :2] @ M, np.asarray(A, float)[:2, :2] @ t + [float(v) for v in b[:2]]
+                M, t = np.asarray(A, float)[:2, :2] @ M, np.asarray(A, float)[:2, :2] @ t + numbers(b[:2], "where the figure stands")
             return tuple(np.linalg.solve(M, np.asarray(p[:2], float) - t))
         a, b, c, d, x, y = (self.node.read_world(i, captured=captured) for i in (0, 1, 4, 5, 12, 13))
         dx, dy, det = p[0] - x, p[1] - y, a * d - b * c

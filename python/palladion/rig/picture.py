@@ -14,7 +14,6 @@ from typing import Iterable, Mapping, NamedTuple, Sequence
 from palladion import expr as X
 
 from .pose import TURN
-from .reads import Pair
 from .skeleton import Moves, Placed, Reach, hanging
 from .views import DOWN
 
@@ -47,24 +46,31 @@ class InPicture:
 
     _told_at: Mapping[str, Told] = {}
 
-    def _aspect(self):
-        """How far the plane in which it is posed is turned to the picture: 1 as it was drawn, 0 where it looks at us, -1 the other way about."""
-        return self.skeleton.profile * self._facing.node.read("value", 0)
+    #: Where the joints are in the plane in which it is posed, and where these are seen, of one whose parts are turned each by its own number (`Stages._seen_from`).
+    _as_posed: tuple | None = None
 
-    def _gone_to(self, at) -> tuple:
+    def _aspect(self, j: str | None = None):
+        """How far the plane in which it is posed is turned to the picture: 1 as it was drawn, 0 where it looks at us, -1 the other way about. `j`: of what hangs from a joint, which
+        a chest may have turned farther."""
+        return self.skeleton.profile * self._faces(() if j is None else self._frame_of(j))[0]
+
+    def _gone_over(self, at) -> tuple:
         """How far it has gone over the paper on its feet that has gone `at` in its own plane."""
         if (TURN, "view") not in self._said:
             return at
-        if self._went is None:
-            self._went = self._own(Pair()), self._own(Pair())
-        went = self._went[0].node
+        went = self._gone_as_seen()[0].node
         return went.read("value", 0), at[1] + went.read("value", 1)
 
     def _is_seen(self, j: str, x, y) -> tuple:
         """Where a joint is seen that is at a place of the plane in which the figure is posed."""
         s, v, at = self.skeleton, self._views, self._goes
-        (gx, gy), (ox, oy), cosine = self._gone_to(at), self._by_stances("out", j, True), self._facing.node.read("value", 1)
-        root, sine = s.rest[s.root][0], self._facing.node.read("value", 0)
+        if self._as_posed is not None:  # each bone of it goes the way that what carries it is turned
+            (placed, there), up = self._as_posed, s.parent[j]
+            sine, cosine = self._faces(() if up is None else self._frame_of(j if j in v.feet else up))
+            ahead = s.profile * (x - placed[j].x)
+            return there[j][0] + ahead * sine, there[j][1] + y - placed[j].y - DOWN * ahead * cosine
+        frame = self._frame_of(j)
+        (gx, gy), (ox, oy), (sine, cosine), root = self._gone_over(at), self._by_stances("out", j, True, frame), self._faces(frame), s.rest[s.root][0]
         forward = s.profile * (x - at[0] - root)
         return root + gx + forward * sine + v.across[j] * cosine + ox, y - at[1] + gy - DOWN * (forward - v.forward(j)) * cosine + oy
 
@@ -72,8 +78,8 @@ class InPicture:
         """A place of the picture in the plane in which the figure is posed, and after that as it is seen."""
         if self._views is None or name not in self.skeleton.rest:
             return p
-        s, v, at, k = self.skeleton, self._views, self._goes, self._aspect()
-        (gx, gy), (ox, oy), cosine = self._gone_to(at), self._by_stances("out", name, True), self._facing.node.read("value", 1)
+        s, v, at, k, frame = self.skeleton, self._views, self._goes, self._aspect(name), self._frame_of(name)
+        (gx, gy), (ox, oy), cosine = self._gone_over(at), self._by_stances("out", name, True, frame), self._faces(frame)[1]
         root = s.rest[s.root][0]
         middle = s.rest[self._begins(name)][0] - root  # of one that faces us it goes neither forward nor back
         ahead = (1 - k * k) * middle + k * (p[0] - root - gx - v.across[name] * cosine - ox)
@@ -94,19 +100,20 @@ class InPicture:
         return (at[0] - dx, at[1] - dy) if seen is None else (at[0] - dx, at[1] - dy, at[2] - seen[0], at[3] - seen[1])
 
     # -- as it is seen ---------------------------------------------------------------------
-    def _bent_in_picture(self, placed: Mapping[str, Placed], moves: Moves, seen_at: tuple, top: str) -> Iterable[dict]:
-        """Of each told limb that begins at `top`, which is seen at `seen_at`: by how much its joints are seen elsewhere, and turned otherwise, than the figure's own plane has them there;
-        of `top` itself only how it is turned."""
-        s, k = self.skeleton, self._aspect()
+    def _bent_in_picture(self, placed: Mapping[str, Placed], moves: Moves, seen_at: tuple, top: str, hips=None) -> Iterable[dict]:
+        """Of each told limb that begins at `top`, which is seen at `seen_at`: by how much its joints are seen elsewhere, and turned otherwise, than the figure's own plane has them there,
+        its hips having gone so far aside; of `top` itself only how it is turned."""
+        s = self.skeleton
         base = (placed[s.parent[top]].turn if s.parent[top] is not None else 0.0) + moves.swing.get(top, 0.0) * s.side[top]  # the way round that the limb's own turns are counted
         merged = {r.end: r for r in moves.reaches}
         for end, (to, much, mine) in self._told_at.items():
             if end == s.root or self._begins(end) != top or end not in merged:
                 continue
             fix: dict = {}
-            r, middle, way = replace(merged[end], to=mine.to, part=mine.part, level=mine.level), s.parent[end], X.where(k < 0, -1.0, 1.0)
+            r, middle = replace(merged[end], to=mine.to, part=mine.part, level=mine.level), s.parent[end]
             own = moves.turn.get(end, 0.0) * s.side[end]
-            side = s.drawn_side(end) if r.bend is None else r.bend
+            k = self._aspect(end)
+            side, way = s.drawn_side(end) if r.bend is None else r.bend, X.where(k < 0, -1.0, 1.0)
             faces = hanging(s.side[end]) if end not in {leg[-1] for leg in self._legs()} else lambda x, y, m, side=s.side[end]: .3 * side
             faces = self._kept_side(end, faces, True)
 
@@ -130,6 +137,8 @@ class InPicture:
             there = ends((way * seen_at[0], seen_at[1]), replace(r, to=(way * to[0], to[1]), bend=bend, part=part))
             for j, (x, y, turn), (u, v, seen) in zip((middle, end), here, there):
                 sx, sy = self._is_seen(j, x, y)
+                if hips is not None and (aside := self._goes_aside(j)):
+                    sx = sx + aside * hips
                 if j == end and r.level is not None:
                     lies, held = r.level
                     turn, seen = turn + own + held * wrapped(lies - turn), way * seen + k * own + held * wrapped(self._level_of(end, seen=True)[0] - way * seen)
@@ -138,9 +147,9 @@ class InPicture:
                 else:
                     if sum(p == top for p in s.parent.values()) == 1:
                         a, b = here[0][2], there[0][2]
-                        fix[top] = much * wrapped(way * b - k * a)
+                        fix[top] = much * wrapped(way * b - self._aspect(top) * a)
                     turn, seen = here[1][2], way * there[1][2]  # what hangs from the elbow turns with the forearm
-                fix[j] = much * (way * u - sx), much * (v - sy), much * wrapped(seen - k * turn) if r.turn is None or j != end else 0.0
+                fix[j] = much * (way * u - sx), much * (v - sy), much * wrapped(seen - self._aspect(j) * turn) if r.turn is None or j != end else 0.0
             yield fix
 
     def _goes_by_told(self, j: str) -> bool:

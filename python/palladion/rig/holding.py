@@ -1249,7 +1249,7 @@ def held(thing) -> Held | None:
     """What is known of a thing that some hand has or had, or of what it is a part of."""
     while _ANY[0] and thing is not None:
         if (got := thing.__dict__.get("_lent")) is not None:
-            return got
+            return got if isinstance(got, Held) else None  # what somebody shoves (`shoved`) lies in no hand
         thing = membership.owner_of(thing)
     return None
 
@@ -1338,6 +1338,8 @@ def holding(thing) -> Held:
         if "_lent" not in thing.__dict__ or its is thing:
             got._ride()
             return got
+    if (one := thing.__dict__.get("_lent")) is not None and not isinstance(one, Held):
+        raise NotImplementedError(f"{thing!r}: a part of a figure shoves it somewhere in the script, and a hand takes it: let only one of them move it")
     if (got := _worn(thing)) is not None:
         return got
     if membership.scene_affine(thing) is not None:
@@ -1554,4 +1556,5 @@ def place(compiler) -> None:
         from . import between
 
         for of, node in placed:
-            between.place(of, node, compiler.core)
+            if isinstance(of, Held):
+                between.place(of, node, compiler.core)

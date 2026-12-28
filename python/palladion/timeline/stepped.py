@@ -8,6 +8,7 @@ were made: one that reads another made later has that one's value a frame late."
 from __future__ import annotations
 
 import itertools
+import sys
 
 from palladion.core import Tracker
 from palladion.core import nodes as N
@@ -64,7 +65,8 @@ def emit(compiler, more=()) -> None:
     from .presence import _reads_in_scene
 
     dt = 1.0 / float(core.frame_rate)
-    found, seen = [r.node for r in _reads_in_scene(core.root, (*compiler.extra_exprs, *followed(compiler)))] + [n for n, _ in compiler.touched.values()] + [*more], set()
+    along = [] if (shoved := sys.modules.get("palladion.rig.shoved")) is None else shoved.trackers(compiler)  # they place groups that are only put round things after this
+    found, seen = [r.node for r in _reads_in_scene(core.root, (*compiler.extra_exprs, *followed(compiler)))] + [n for n, _ in compiler.touched.values()] + [*more, *along], set()
     done = set()
     while found:
         n = found.pop()
