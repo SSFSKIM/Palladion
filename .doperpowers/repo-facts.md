@@ -87,6 +87,10 @@ requirements and never relaxes a plan.
     encoders' surfaces. `PALLADION_GPU_ADAPTER` picks its device
     by a part of the name; Mesa's CPU driver is taken only so (`llvmpipe`, with
     `VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD`).
+  - `tools/env python3 cpp/gpu/testkit/run_on_processor.py [-R SUITES] [-T CASES]` runs a build's GPU tests on Mesa's processor
+    driver, each case in a process of its own, on any pool machine (`devcloud run --cores 32 …`): no card, no queue for one. Use it
+    before a kernel's first run on a card: a read by a bad address, which hangs a card, ends one process there. It judges what
+    is drawn, not NVIDIA's compiler or its times.
   - `PALLADION_REQUIRE_GPU=1` on every GPU suite run by hand: without it a suite whose device doesn't open skips all of its
     tests and exits 0. On Metal validation is asked for unless told otherwise, and then needs `MTL_DEBUG_LAYER=1` and
     `MTL_SHADER_VALIDATION=1`; with `PALLADION_GPU_API_VALIDATION_ONLY=1` the first alone, which the lit view needs, since
@@ -97,6 +101,9 @@ requirements and never relaxes a plan.
     set it for a diagnosis, never for a timed run. `cpp/gpu/src/watchdog.h` (`marksAsked`) says more.
   - `PALLADION_GPU_FIGURES=1`, for a slow kernel on Vulkan: a line for each pipeline built, with its registers
     and what the driver spilled. `docs/gpu-figures.md` says how to read them and what to try.
+  - A pointer that a kernel moves by a wrong index reads 0 and writes nothing on an NVIDIA GPU, and nobody is told
+    (`DeviceFacts::strayReach`), so something missing in a picture may be one. The guard (`DeviceOptions::guard`) on the
+    software driver names it. `PALLADION_GPU_MOAT=0` makes it lose the device again, and hold the card for all who share it.
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
   sanitizer builds have it always): every snapshot is checked in full where it is produced,
   and every canonical encoding the frame key's plan writes is compared with the reflective
@@ -126,7 +133,7 @@ requirements and never relaxes a plan.
     order and at once, so one that needs a fixed path, a port or the tree is not parallel-safe.
   - A gate job writes Python bytecode under the run's runtime directory (`PYTHONPYCACHEPREFIX`),
     never into the checkout; the gate's own scripts write none (`tools/lib/py`).
-  - Every ctest test has a time bound, by whatever route it runs: its own `TIMEOUT`, or 600 s in
+  - Every ctest test has a time bound, by whatever route it runs: its own `TIMEOUT`, or 1200 s in
     the release build, and 1800 s in the sanitize build and for every test labelled `gpu`
     (`cmake/Palladion.cmake`). ctest ends a
     test past it and names it (`***Timeout`). ctest's `--timeout` does not lengthen a bound;
@@ -228,8 +235,17 @@ requirements and never relaxes a plan.
   Logs and artifacts go to `~/.local/share/palladion-gate/runs/<id>/`, never into the repository.
 - A run started from a clean worktree tests that commit: every other machine gets the commit's
   files (their `~/c1/<worktree>/.pld-sync-commit` names it), so edits made while it runs reach
-  none of them. Commit before a run you want recorded as one commit. A `--resume` at another
-  HEAD is refused. A run made inside such a checkout records the commit that file names.
+  none of them. Commit before a run you want recorded as one commit. A run made inside such a
+  checkout records the commit that file names.
+- `--resume --run-dir <dir>` runs what has not passed in that run, and goes on at a new HEAD that contains the
+  tested commit: a job's pass is taken over where the job reads nothing of what differs from the commit it
+  passed at. `ci/areas.toml` `[reads]` says who reads what; for a path that no line names every job runs, and a
+  build, a timed job and a job outside `premerge` always do. A job that was given artifacts stands with that run of
+  what made them. The run says at its start what runs again and for which paths; `summary.json`
+  gives each node taken over the commit and the run its pass is of (`taken_over`), and the posted status their number.
+  A new check script, or a test that reads a document, gets its line there (`tools/tests/test_reads.py` finds most).
+  `tools/gate mend [PATH...]` says beforehand what a mend costs: the jobs that run again for these paths, or for each
+  kind that the table names, with the minutes they took in the newest runs.
 - `--host` narrows what runs, and the gate says what it dropped. A job named with no entry on
   the chosen hosts is refused, naming the hosts it has. Entries asked for that run on none of
   them are named at the start, in the final line, and in `summary.json`'s `left_out`. A pass
@@ -377,8 +393,8 @@ requirements and never relaxes a plan.
   - A run's own processes are its own: a `palladiond` one of its nodes left (each node's
     daemons live in `/tmp/pld-run-<tag>`, `PALLADION_RUNTIME_DIR`) passes the checks, and when
     a machine's last node is done the gate ends them there (`ended the run's own processes`).
-    It ends there too the `palladiond` processes whose executable is in the run's checkout,
-    wherever they work and whatever their environment (a test fixture's daemon): in a checkout
+    It ends there too the `palladiond` processes whose executable is in the run's checkout, and
+    their `pld-shaderc`, wherever they work and whatever their environment (a test fixture's daemon): in a checkout
     `tools/on` made, every one; in a git worktree, only those not running when the run began
     (a person's daemon, shared by other clients, is left). It does both for a run stopped by a
     signal too; the run directory's `ended.json` (and `summary.json`'s `ended` and `kept`) names
@@ -387,8 +403,10 @@ requirements and never relaxes a plan.
     keeps the run id, so a killed attempt's leftovers are the resume's.
   - Before a node starts in a checkout where another run or command still has processes, the
     gate fails it, naming each pid, its command and the run that left it. It stops nothing
-    there. A leftover whose run has no live `tools/gate run` (with that id, on the machine that
-    started it) is safe to `kill <pid>`; otherwise wait for that run.
+    there, except where only daemons and compilers of that checkout's own build are left, and none is
+    at work: those it ends before the run's first sync, as the run before should have. A leftover whose run has no live
+    `tools/gate run` (with that id, on the machine that started it) is safe to `kill <pid>`; otherwise
+    wait for that run.
   - Before a run starts jobs on a machine, the gate checks its free disk against
     `min_free_gb`. A machine below it fails at once with `<machine> has N GB free, needs M`.
     Free space there before running again. In the same check, a machine without the
@@ -459,6 +477,8 @@ first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a 
    - run `tools/gate run landing-frames` and read its two reports: which frames of its set changed since the landing on `main`,
      and whether towards the exact picture. A change that no row declares is traced first
      (`python3 tests/landing/frames.py --before REF|CHECKOUT --after REF|CHECKOUT SCENE` compares any two trees);
+   - on every joined state, beside the processor suites, run each GPU test on Mesa's processor driver in the pool (Test:
+     `run_on_processor.py`): it needs no card, and a kernel that would hang one ends a process there;
    - on the closed head, run `tools/gate run precheck --landing`: `first-pictures`, then every GPU program over two L4s, the loop's
      checks on both backends, and the mini's and the CPU machine's `unit`, side by side, each fault printed as it
      comes. A fault found here costs half an hour, in the gate three. When it passes it prints the command that goes
@@ -475,14 +495,17 @@ first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a 
      failure, a lost machine) is finished at the same commit with
      `--post --resume --run-dir <its directory>`, which reruns only what did not pass and builds
      again the tree it reads (seconds, when nothing else has been built there); give the
-     same `--machine`, and name the job and its reason in the landing message;
+     same `--machine`, and name the job and its reason in the landing message. The same command goes on
+     at a new head that mends what the run found, and runs again there what reads the mend;
    - wait for the hosted check `premerge (linux)`. It runs by itself on a branch named `c1/<nn>-landing`; on any other start
      it by hand, `gh workflow run gate --ref <branch>`, once the head is pushed. A skipped check is not a green one:
      `tools/land` refuses it.
 3. Land: `tools/land <branch> --message "<body, ending with your session line>"`. It refuses:
    - a main checkout with changes, or a local `main` ahead of `origin/main`;
    - a head missing any green premerge context;
-   - a head that lacks a commit of `origin/main` touching anything outside `docs/` and the root's `CLAUDE.md`.
+   - a head that lacks a commit of `origin/main` touching anything outside `docs/` and the root's `CLAUDE.md`, unless
+     merging `origin/main` changes nothing in the head but documents that nobody reads (`ci/areas.toml` `[reads]`). So a
+     head that contains the landing before it needs no second run once that one is on `main`.
    It merges with a merge commit pinned to the tested head.
    If `tools/land` stops at `ci/hosts.toml: bad host … or keys ['announce_file']`,
    the checkout predates the gate's announcement on the mini. Merge `main`, which landing needs

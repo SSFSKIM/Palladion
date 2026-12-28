@@ -757,7 +757,7 @@ def test_slot_projection_rebinds_companion_selections_without_reparenting():
     nested, same = saved.by_name["pair"][0]
     assert nested[0] is same and same[0] is saved[0]
     assert saved.columns[0][0] is saved[0]
-    assert same[0] is not new and companion[0] is old
+    assert same[0] is not new and companion[0] is new
     np.testing.assert_allclose(same[0].get_center(), P.UR)
     assert not new._parents
     assert s.to_wire()

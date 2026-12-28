@@ -13,6 +13,7 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
+#include "palladion/ir/named.h"
 
 namespace palladion::eval {
 
@@ -291,6 +292,12 @@ bool SceneEvaluator::Impl::prepare_domains(
           under->seen_from = c, under->further_in = in;
           other->base = std::move(under);
         }
+        for (PaintPrep::CasterPrep& caster : other->casters)
+          if (caster.picture) {
+            auto by = std::make_shared<PaintPrep>(*caster.picture);
+            by->seen_from = c, by->further_in = in;
+            caster.picture = std::move(by);
+          }
         own = std::move(other);
       }
       made_of.emplace_back(use, own);
@@ -625,10 +632,7 @@ DomainState SceneEvaluator::Impl::carried(const DomainState& at, std::uint32_t f
 namespace {
 
 std::string node_name(const SceneEvaluator::Impl& e, std::uint32_t i) {
-  const S::Node& n = *e.pkg->composition()->nodes()->Get(i);
-  std::string s = n.type_name() ? n.type_name()->str() : "node";
-  if (n.key()) s += "[" + n.key()->str() + "]";
-  return s + " (node " + std::to_string(i) + ")";
+  return ir::named(*e.pkg->composition()->nodes()->Get(i), i);
 }
 
 ir::Diagnostic& refuse(const SceneEvaluator::Impl& e, ir::Diagnostics& d, const ir::DiagnosticCode& code, std::uint32_t node,
@@ -685,6 +689,12 @@ bool SceneEvaluator::Impl::memos_hold(ir::Diagnostics& d) const {
              " takes a value at its start or its end that depends on that same clip, by way of a node that shows another time")
       .time_start = tr.clips[circular->clip].start;
   return false;
+}
+
+bool SceneEvaluator::stands_still(std::uint32_t node, std::int32_t within) const {
+  for (std::int32_t m = std::int32_t(node); m >= 0 && m != within; m = impl_->nodes[std::size_t(m)].parent)
+    if (!placed_still(*impl_, std::uint32_t(m))) return false;
+  return true;
 }
 
 bool SceneEvaluator::own_times_hold(ir::Diagnostics& d) const {
@@ -842,6 +852,7 @@ EvaluatedScene& DomainViews::scene(std::uint32_t d, const DomainState& at, std::
     view->domain = d;
     view->at = state_of(at.time, activation_of(at));
     view->scene = Lease::take(e_, at.time, activation_of(at), d);
+    view->scene->told = told;
     view->scene->views = std::shared_ptr<DomainViews>(std::shared_ptr<DomainViews>{}, this);  // one set for them all
     view->done.assign(graph.order.size(), 0);
     view->met.assign(graph.order.size(), 0);
@@ -879,7 +890,7 @@ double DomainViews::read(std::uint32_t d, const DomainState& at, std::uint32_t r
 }
 
 void DomainViews::clear() {
-  for (auto& v : views_) Lease::give(e_, std::move(v->scene), v->touched);
+  for (auto& v : views_) v->scene->told = 1, Lease::give(e_, std::move(v->scene), v->touched);
   views_.clear();
 }
 

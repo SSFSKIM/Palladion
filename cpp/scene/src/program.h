@@ -2,6 +2,7 @@
 // what varies. Reaches the evaluator's prepared state through scene_impl.h (the plan's D1), on
 // N1's private include path; no public header of cpp/scene/include/ includes this file.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -228,8 +229,14 @@ class Varies {
   /// Of the steps those values need, the ones that can vary between instants `from` and `to`, ascending; and all of them.
   void opening_steps(std::int64_t from, std::int64_t to, Scratch& scratch, std::vector<std::uint32_t>& out) const;
   void opening_steps(std::vector<std::uint32_t>& out) const;
+  /// Of the steps that place a frame's layers (eval's Impl::layer_run), the ones that can vary between instants `from` and `to`,
+  /// ascending; and all of ever()'s. Whatever is present: a scene in which they ran at `from` stands at `to` once these have.
+  void layer_steps(std::int64_t from, std::int64_t to, Scratch& scratch, std::vector<std::uint32_t>& out) const;
+  void layer_steps(std::vector<std::uint32_t>& out) const { steps_of(layers_, out); }
   /// Whether a step needed at `frame` can vary over `span`.
   bool any(std::int64_t frame, Span span, Scratch& scratch) const;
+  /// Those steps, ascending: whatever instants of the span a scene goes between, all that it has to run are among them.
+  void steps(std::int64_t frame, Span span, Scratch& scratch, std::vector<std::uint32_t>& out) const;
   /// Whether frames a and b need the same steps and none of them can vary over `span`.
   bool holds(std::int64_t a, std::int64_t b, Span span, Scratch& scratch) const;
   /// When something changes: from `first` until `last`.
@@ -420,6 +427,9 @@ class Varies {
   std::vector<Tagged> tagged_;
   // opening_steps' stretches of slots, and the changes of what is read, joined and in order of time.
   std::vector<Range> opening_;
+  std::vector<Range> layers_;  // layer_steps'
+  void index_layers();
+  void steps_of(std::span<const Range> ranges, std::vector<std::uint32_t>& out) const;
   std::vector<Change> opening_changes_;
   bool opening_always_ = false;
   /// The same of the steps of each domain, in that domain's time; `reach`: the latest `last` up to and with this one.
@@ -600,6 +610,13 @@ class AroundCache;
 struct ShaderPlan;
 }
 
+/// How much of a solid is seen from anywhere: its faces' areas along their normals, in its own space, those of a closed one at half. Seen along a way
+/// w, it covers the sum of |face . w|; less than that where it has hollows. `rim`: points of it from the middle of its box, of which one is its
+/// foremost nearly, whichever way it is seen. Of none, the ellipsoid in its box.
+struct Facing {
+  std::vector<std::array<float, 3>> faces, rim;
+};
+
 struct OpenedScene::Impl {
   std::shared_ptr<const eval::OpenedPackage> package;
   const eval::SceneEvaluator* evaluator = nullptr;  // the package's
@@ -635,6 +652,10 @@ struct OpenedScene::Impl {
   std::vector<std::uint32_t> cutters;
   std::vector<std::uint32_t> joints;  // the first of each body that several Surfaces bound, ascending
   std::vector<std::uint32_t> densities;
+  std::vector<std::shared_ptr<const Facing>> shining;  // by node, of a solid that shines, else null (Writer::small_lamps)
+  std::vector<char> shining_parts;  // whether a part of parts3 holds one: how it is drawn is then the camera's too, and no frame shares it
+  /// Whether the evaluator's snapshots say what frames of this scene show: none knows of the balls that stand for small solids that shine.
+  bool has_snapshots() const { return e->has_snapshots() && std::ranges::none_of(shining_parts, [](char x) { return x != 0; }); }
   std::vector<std::uint32_t> lines;
   /// Of those that are Clouds: its rows, and the cloud of them at the age 1, for one whose rows never change, else null; where all of it ever is, if its Age isn't 1 for good or its node says so; and of rows that move by samples
   /// alone, from where each has come, which is where it was first.
@@ -788,6 +809,9 @@ struct OpenedScene::Impl {
   std::vector<std::uint32_t> owned;
   /// Every node at -1: the place index of a view that owns no node (ResidentView).
   std::vector<std::int32_t> no_place;
+  /// The same two of the scenes that a worker reads a frame's layers from (Varies::layer_steps).
+  std::vector<std::int32_t> layer_place;
+  std::vector<std::uint32_t> layer_owned;
 
   /// Per node: its place among the Screen 2D nodes that can vary, whose records a worker keeps
   /// between frames (D17), or -1.

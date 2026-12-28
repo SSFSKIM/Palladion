@@ -105,6 +105,12 @@ struct Component {
   /// none, and no ids port is stored in a form with one (Registry::add_form, add_implementation).
   std::string defined_by;
   std::uint32_t samples = 1;  // Texture: a pixel's, more than one only of what a raster draws and kernels read (gpu.h, msaaRefusal)
+  /// Texture: with every smaller copy of it, each half the one before, down to one texel, which a sampler reads between.
+  /// A kernel's handle writes the first alone, so a producer fills them by copies (gpu::List::copy's level). It is read by
+  /// place and whole, as a table is by index, so a Records product may be one (types.h), of the extent that its node's type
+  /// states. Its readers find it through records: where a reader has CPU work, that is late, and is told the handle
+  /// (Fragment::late).
+  bool levels = false;
   bool operator==(const Component&) const = default;
 };
 
@@ -143,12 +149,12 @@ struct Form {
   bool operator==(const Form&) const = default;
 };
 
-/// Whether every component of a form is bytes or structures (no texture, no surface plane): the only forms a Records
-/// product is stored in or read from (types.h).
-inline bool bytes_only(const Form& f) {
+/// Whether each component of a form is bytes, structures or a texture with levels: the only forms a Records product is
+/// stored in or read from (types.h).
+inline bool read_whole(const Form& f) {
   if (f.surface || f.components.empty()) return false;
   for (const Component& c : f.components)
-    if (c.kind == gpu::SlotKind::Texture) return false;
+    if (c.kind == gpu::SlotKind::Texture && !c.levels) return false;
   return true;
 }
 
@@ -477,6 +483,13 @@ struct Fragment {
   /// (how small a mesh's structure compacts), which says nothing of another node.
   bool node_capacities = false;
   bool cpu = false;  // it has CPU work (Executable::cpu)
+  /// Its CPU work writes the handles of these textures of its inputs, which exist only while a pass is recorded: where the
+  /// fragment says nothing, the lowering says it of every input with levels (Component::levels), by port and element. So it
+  /// runs then, as the work's first pass with a kernel is opened, and not before the graph is
+  /// recorded; every Stream slot of the work is memory of each recording's own (SlotTemplate::recorded), and the work of a
+  /// retry runs again. The lowering gives that pass a read of all it writes and names; every pass whose kernel reads one of
+  /// the textures through what was written names it like any other. In the plan's print.
+  std::optional<std::vector<SlotRef>> late;
   /// Declares its main product recyclable: private per view, so that where one work reads a list of such products a
   /// few at a time (a shutter's fold), each batch may take the storage of the batch before it once that one has been
   /// read (instance.cpp, L4's recycling rule; Unit::recycling says whether it applied, or why not). The property
@@ -969,6 +982,8 @@ struct CpuContext {
   std::span<const std::span<std::byte>> stream;
   const void* frame = nullptr;
   std::uint32_t width = 0, height = 0;  // as SizeContext's
+  /// Of late work (Fragment::late): the handles of the textures it names, in its order; 0 for an absent input.
+  std::span<const std::uint64_t> handles = {};
 };
 
 /// A pointwise implementation's function, usable inside a fused form: the Slang function and its output's rounding.

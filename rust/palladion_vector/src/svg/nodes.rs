@@ -6,6 +6,7 @@
 //! A node that scales scales its strokes with it (StrokeScale), so a stroke's width is that of its own space.
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hasher as _};
+use std::sync::Arc;
 
 use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape as _, Vec2};
 
@@ -108,6 +109,8 @@ pub(super) struct Out<'a> {
     /// Of each stop list, whose it is.
     lists: Vec<(NodeId, Ramp, At)>,
     images: HashMap<(*const u8, usize), u32>,
+    /// Of each image among the resources, the file that it was decoded from.
+    pub files: HashMap<u32, Arc<Vec<u8>>>,
     /// Unpacked so far.
     pixels: u64,
     /// A picture was refused only for those before it.
@@ -208,6 +211,7 @@ impl<'a> Out<'a> {
             defined: HashMap::new(),
             lists: Vec::new(),
             images: HashMap::new(),
+            files: HashMap::new(),
             pixels: 0,
             limited: false,
             keys: HashSet::new(),
@@ -719,6 +723,7 @@ impl Out<'_> {
         self.pixels += u64::from(image.width) * u64::from(image.height);
         let at = self.resource(Data::Image { width: image.width, height: image.height, pixels: image.pixels });
         self.images.insert(file, at);
+        self.files.entry(at).or_insert_with(|| Arc::clone(&p.data));
         Some(at)
     }
 

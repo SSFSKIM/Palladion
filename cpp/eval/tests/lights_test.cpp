@@ -18,6 +18,7 @@
 #include "../src/frame_light.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/eval/sent_light_kept.h"
+#include "palladion/eval/view_scene.h"
 #include "palladion/ir/blobs.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/hash.h"
@@ -26,6 +27,7 @@
 #include "palladion/ir/snapshot.h"
 #include "rig_build.h"
 #include "scene_build.h"
+#include "table_build.h"
 
 namespace palladion::eval::test {
 namespace {
@@ -362,7 +364,7 @@ TEST(Lights, WhatWasMeasuredIsKeptByWhatWasRead) {
     return ir::parse_container(file, ir::Verify::Full, d);
   };
   const auto same = [](const SentLight& a, const SentLight& b) {
-    return a.places == b.places && a.reaches == b.reaches && a.near == b.near && a.frames == b.frames && a.numbers == b.numbers && a.rests == b.rests && a.lights.size() == b.lights.size();
+    return a.places == b.places && a.reaches == b.reaches && a.near == b.near && a.frames == b.frames && a.numbers == b.numbers && a.gone == b.gone && a.lights.size() == b.lights.size();
   };
   for (const bool moves : {false, true}) {
     KeptSentLight kept;
@@ -437,6 +439,151 @@ TEST(Lights, WhatWasMeasuredIsKeptByWhatWasRead) {
     for (const auto& g : got) EXPECT_TRUE(g && same(*got[0], *g));
     EXPECT_EQ(kept.counts().found, before + 3);
     EXPECT_EQ(kept.counts().held, held + 1);
+  }
+}
+
+// A jump is where a thing doesn't go on evenly from the frame before: a step of a formula or of a track, what comes or goes, a cut of
+// the camera, a lamp that is switched. An even way is none, however fast, nor where one begins or ends.
+TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
+  using Jumps = std::vector<std::int64_t>;
+  struct Case {
+    const char* what;
+    Jumps jumps;
+    bool moves;  // what the light meets
+    std::function<void(Package&, std::uint32_t thing, std::uint32_t sun)> make;
+  };
+  const auto from = [](Package& s, double frame, double before, double after) { return select(lt(s.b.time() * 60.0, s.b.constant(frame - .5)), s.b.constant(before), s.b.constant(after)); };
+  const std::vector<Case> cases{
+      {"nothing", {}, false, [](Package&, std::uint32_t, std::uint32_t) {}},
+      {"a formula steps", {40}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({from(s, 40, -1, 1).id, s.b.constant(0).id, s.b.constant(1).id})); }},
+      {"on its way", {33}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(from(s, 33, -1, 1) + s.b.time()).id, s.b.constant(0).id, s.b.constant(1).id})); }},
+      {"fast and even", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(s.b.time() * 20.0).id, s.b.constant(0).id, s.b.constant(1).id})); }},
+      {"it begins to move, and ends", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(min(max(s.b.time(), s.b.constant(.2)), s.b.constant(.7)) * 4.0).id, s.b.constant(0).id, s.b.constant(1).id})); }},
+      {"it comes, and goes", {20, 64}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({(from(s, 20, 0, 1) - from(s, 64, 0, 1)).id})); }},
+      {"it fades in", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({min(max(s.b.time() - .3, s.b.constant(0)), s.b.constant(1)).id})); }},
+      {"another colour", {65}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::BaseColor, expr({from(s, 65, .1, .8).id, s.b.constant(.2).id, s.b.constant(.2).id})); }},
+      {"the camera cuts", {32}, false, [&](Package& s, std::uint32_t, std::uint32_t) { s.base(1, P::Translation, expr({from(s, 32, 0, 2).id, s.b.constant(0).id, s.b.constant(5).id})); }},
+      {"the sun is switched on", {31}, false, [&](Package& s, std::uint32_t, std::uint32_t sun) { s.base(sun, P::Illuminance, expr({from(s, 31, 0, 8).id})); }},
+      {"it grows light", {}, false, [&](Package& s, std::uint32_t, std::uint32_t sun) { s.base(sun, P::Illuminance, expr({(s.b.time() * 8.0).id})); }}};
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    Package s;
+    s.camera();
+    s.base(1, P::Translation, constant({0, 0, 5}));
+    const auto thing = s.mesh(0);
+    s.base(thing, P::Translation, constant({0, 0, 1}));
+    s.t().root = s.frames(80);
+    const auto sun = s.light();
+    s.base(sun, P::Illuminance, constant({8}));
+    c.make(s, thing, sun);
+    for (auto& n : s.pkg->composition->nodes) {  // what the case says in place of what was said before
+      auto& held = n->properties;
+      for (std::size_t i = 0; i < held.size(); ++i)
+        if (std::any_of(held.begin() + std::ptrdiff_t(i) + 1, held.end(), [&](const auto& x) { return x->id == held[i]->id; })) held.erase(held.begin() + std::ptrdiff_t(i--));
+      std::ranges::sort(held, {}, [](const auto& x) { return x->id; });
+    }
+    const auto b = build(s);
+    ASSERT_TRUE(b) << refusal(s);
+    const auto held = jumps(*b->container->package());
+    EXPECT_EQ(Jumps(held.begin(), held.end()), c.jumps);
+    const SceneWatch by_one = watch_scene(*b->container, 1), by_more = watch_scene(*b->container, 5);
+    EXPECT_EQ(by_one.moved, by_more.moved);
+    EXPECT_EQ(by_one.jumps, by_more.jumps);
+    ASSERT_EQ(by_one.moved.size(), 80u);
+    EXPECT_EQ(std::ranges::any_of(by_one.moved, [](float x) { return x > 0; }), c.moves);
+  }
+  const std::vector<std::int64_t> at{4, 9};
+  EXPECT_TRUE(jumps_between(at, 3, 4));
+  EXPECT_TRUE(jumps_between(at, 4, 3));
+  EXPECT_FALSE(jumps_between(at, 4, 8));
+  EXPECT_FALSE(jumps_between(at, 9, 9));
+  EXPECT_FALSE(jumps_between(at, 9, 12));
+}
+
+// A view through another camera goes by that camera's cuts and not by the film's, and the film not by its.
+TEST(SceneWatch, AViewHasTheJumpsOfItsOwnCamera) {
+  using Jumps = std::vector<std::int64_t>;
+  Package s;
+  const auto film = s.camera();
+  const auto cut = [&](std::uint32_t camera, double frame) {
+    s.base(camera, P::Translation, expr({select(lt(s.b.time() * 60.0, s.b.constant(frame - .5)), s.b.constant(0), s.b.constant(2)).id, s.b.constant(0).id, s.b.constant(5).id}));
+  };
+  cut(film, 32);
+  s.mesh(0);
+  s.t().root = s.frames(80);
+  const auto other = s.camera();
+  cut(other, 50);
+  S::ViewT v;
+  v.camera = other, v.size = std::make_unique<S::Vec2>(4, 3);
+  const auto shown = s.view(std::move(v));
+  s.paint_with(s.path(0, unit_square()), true, s.video_paint(shown));
+  const auto b = build(s);
+  ASSERT_TRUE(b) << refusal(s);
+  const auto own = jumps(*b->container->package());
+  EXPECT_EQ(Jumps(own.begin(), own.end()), Jumps{32});
+  ir::Diagnostics d;
+  const auto bytes = view_scene(*b->container->package(), shown, d);
+  ASSERT_TRUE(bytes);
+  const auto its = jumps(*S::GetScenePackage(bytes->data()));
+  EXPECT_EQ(Jumps(its.begin(), its.end()), Jumps{50});
+}
+
+// What a thing sends on is where the thing is: at a jump it goes over from one frame to the next, and before and after it keeps still.
+// A lamp's light is sent back from the frame at which it comes on.
+TEST(SentLight, WhatIsSentOnJumpsWithTheThing) {
+  const auto light = [](bool switched, double red) {
+    Package s;
+    s.camera();
+    s.base(1, P::Translation, constant({0, 0, 5}));
+    const auto floor = s.mesh(0), thing = s.mesh(0);
+    s.base(floor, P::Scale, constant({6, 6, 1}));
+    s.base(thing, P::BaseColor, constant({red, .1, .1}));
+    const E t = s.b.time() * 60.0, late = lt(s.b.constant(36.5), t);
+    s.base(thing, P::Translation, switched ? constant({0, 0, 1}) : expr({select(late, s.b.constant(2), s.b.constant(-2)).id, s.b.constant(0).id, s.b.constant(1).id}));
+    s.t().root = s.frames(64);
+    const auto sun = s.light();
+    s.base(sun, P::Illuminance, switched ? expr({select(late, s.b.constant(8), s.b.constant(0)).id}) : constant({8}));
+    automatic(s);
+    auto b = build(s);
+    EXPECT_TRUE(b) << (b ? "" : refusal(s));
+    return b;
+  };
+  {
+    const auto b = light(false, .9);
+    ASSERT_TRUE(b);
+    std::string error;
+    const auto sent = held_sent_light(*b->container, error);
+    ASSERT_TRUE(sent) << error;
+    ASSERT_GT(sent->frames.size(), 1u);
+    const auto e = evaluator(*b);
+    const auto at = [&](std::int64_t time) {
+      const auto [one, next, share] = sent->between(e->grid(), time);
+      std::vector<float> out;
+      for (std::size_t l = 0; l < sent->lights.size(); ++l)
+        for (std::size_t k = 0; k < sent->places.size(); ++k)
+          for (std::size_t c = 0; c < 3; ++c)
+            for (std::size_t x = 0; x < SentLight::kNumbers; ++x) {
+              const float a = sent->at(one, l, k)[c][x], z = sent->at(next, l, k)[c][x];
+              out.push_back(a + (z - a) * float(share));
+            }
+      return out;
+    };
+    const auto before = at(0), after = at(e->grid().frame_start(63));
+    EXPECT_NE(before, after);
+    for (const std::int64_t f : {1, 20, 35, 36}) EXPECT_EQ(at(e->grid().frame_start(f)), before) << f;
+    EXPECT_EQ(at(e->grid().frame_start(37) - 1), before);  // the last step of a shutter that is open all the while
+    for (const std::int64_t f : {37, 38, 50, 62}) EXPECT_EQ(at(e->grid().frame_start(f)), after) << f;
+  }
+  {
+    const auto b = light(true, .9);
+    ASSERT_TRUE(b);
+    std::string error;
+    const auto sent = held_sent_light(*b->container, error);
+    ASSERT_TRUE(sent) << error;
+    EXPECT_EQ(sent->frames.size(), 1u);  // for each lux it is the same all the while
+    float most = 0;
+    for (std::size_t k = 0; k < sent->places.size(); ++k) most = std::max(most, sent->at(0, 0, k)[0][0]);
+    EXPECT_GT(most, .001F);
   }
 }
 
@@ -956,6 +1103,156 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
   const auto blue = sent(S::CutterShape::HalfSpace, 1, {0, 0, 1});
   EXPECT_GT(apart(blue, made), .01) << "the face is in the colour that the body has inside";
   EXPECT_LT(apart(sent(S::CutterShape::HalfSpace, 1, {0, 0, 1}, true), blue), 1e-6);
+}
+
+// Copies that shine by their rows send that light on, each its own, as so many things that shine alike do; and as open as its row has it, so
+// that one which doesn't show sends none.
+TEST(SentLight, EachCopyShinesOnByItsOwnRow) {
+  const auto sent = [](bool copies, std::vector<float> opacity = {}) {
+    Rows s;
+    s.t().root = s.frames(1);
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
+    const auto sheet = [&](std::uint32_t parent, std::vector<double> p, std::vector<double> color) {
+      const auto n = s.mesh(parent);
+      s.resources.back() = mesh_data(p, {0, 1, 2, 0, 2, 3});
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
+      s.base(n, P::BaseColor, constant(color));
+      return n;
+    };
+    sheet(0, {-5, -4, 0, 5, -4, 0, 5, 4, 0, -5, 4, 0}, {.7, .7, .7});
+    const std::vector<double> small{-.5, -.5, 0, .5, -.5, 0, .5, .5, 0, -.5, .5, 0};
+    const std::vector<float> at{-2, 0, 1, 2, 0, 1}, glow{30, 3, 0, 0, 3, 30};
+    if (copies) {
+      const auto rows = s.table(2);
+      s.constants(rows, "at", Kind::Place, 3, at), s.constants(rows, "glow", Kind::Light, 3, glow);
+      if (!opacity.empty()) s.constants(rows, "opacity", Kind::Number, 1, opacity);
+      S::CopiesT c;
+      c.table = rows, c.place = 0;
+      S::NodeKindUnion k;
+      k.Set(std::move(c));
+      const auto one = sheet(s.add(std::move(k), 0, "Copies"), small, {.2, .2, .2});
+      s.base(one, P::Emission, expr({s.b.column(s.reads(rows, 1, 0)).id, s.b.column(s.reads(rows, 1, 1)).id, s.b.column(s.reads(rows, 1, 2)).id}));
+      if (!opacity.empty()) s.base(one, P::Opacity, expr({s.b.column(s.reads(rows, 2, 0)).id}));
+    } else {
+      for (std::size_t k = 0; k < 2; ++k) {
+        const auto one = sheet(0, small, {.2, .2, .2});
+        s.base(one, P::Translation, constant({at[3 * k], at[3 * k + 1], at[3 * k + 2]})), s.base(one, P::Emission, constant({glow[3 * k], glow[3 * k + 1], glow[3 * k + 2]}));
+        if (!opacity.empty()) s.base(one, P::Opacity, constant({opacity[k]}));
+      }
+    }
+    const auto b = build(s);
+    ir::Diagnostics d;
+    const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1}) : std::nullopt;
+    EXPECT_TRUE(out) << messages(d);
+    return out;
+  };
+  for (const std::vector<float>& opacity : {std::vector<float>{}, {1, 0}, {1, .5f}}) {
+    SCOPED_TRACE(opacity.empty() ? 1 : opacity[1]);
+    const auto own = sent(false, opacity), rows = sent(true, opacity);
+    ASSERT_TRUE(own && rows);
+    ASSERT_EQ(rows->lights.size(), own->lights.size());
+    ASSERT_EQ(rows->places.size(), 1u);
+    const auto glow = std::size_t(std::ranges::find(own->lights, SentLight::Of::Glow, &SentLight::Light::of) - own->lights.begin());
+    double most = 0;
+    for (const auto& c : own->numbers.at(glow)) most = std::max(most, double(c[0]));
+    ASSERT_GT(most, 0);
+    for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(rows->numbers.at(glow)[c][0], own->numbers.at(glow)[c][0], .02 * most) << c;
+  }
+}
+
+// A copy that stands and only grows duller is another at every moment, and its light is measured again.
+TEST(SentLight, ACopysRoughnessIsAPartOfWhatItsLightFollows) {
+  const auto made = [](bool dulls) {
+    Rows s;
+    s.t().root = s.frames(60);
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
+    const auto sheet = [&](std::uint32_t parent, std::vector<double> p) {
+      const auto n = s.mesh(parent);
+      s.resources.back() = mesh_data(p, {0, 1, 2, 0, 2, 3});
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
+      s.base(n, P::BaseColor, constant({.8, .8, .8}));
+      return n;
+    };
+    sheet(0, {-5, -4, 0, 5, -4, 0, 5, 4, 0, -5, 4, 0});
+    const auto rows = s.table(1);
+    s.constants(rows, "at", Kind::Place, 3, std::vector<float>{0, 0, 1}), s.constants(rows, "rough", Kind::Number, 1, std::vector<float>{.05f});
+    S::CopiesT c;
+    c.table = rows, c.place = 0;
+    S::NodeKindUnion k;
+    k.Set(std::move(c));
+    const auto one = sheet(s.add(std::move(k), 0, "Copies"), {-1, 0, 0, 1, 0, 0, 1, 0, 2, -1, 0, 2});
+    const E rough = s.b.column(s.reads(rows, 1, 0));
+    s.base(one, P::Metalness, constant({1})), s.base(one, P::Roughness, expr({(dulls ? rough + s.b.time() * .9 : rough).id}));
+    return build(s);
+  };
+  for (const bool dulls : {false, true}) {
+    const auto b = made(dulls);
+    ASSERT_TRUE(b);
+    const auto moved = watch_scene(*b->container).moved;
+    ir::Diagnostics d;
+    const auto out = bake_sent_light(*b->container, d, {.threads = 4, .most_places = 4});
+    ASSERT_TRUE(out) << messages(d);
+    if (dulls) EXPECT_GT(*std::ranges::max_element(moved), .001f);
+    else EXPECT_EQ(*std::ranges::max_element(moved), 0);
+    EXPECT_EQ(out->frames.size() > 1, dulls);
+  }
+}
+
+// The light that is stated for a body's inside is sent from where it is cut open whatever its skin does: beside a glow of the skin that changes
+// it is counted as beside one that keeps still.
+TEST(SentLight, WhatIsStatedForAnInsideIsNoPartOfAGlowThatChanges) {
+  const auto sent = [](bool changes) {
+    Package s;
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    const auto block = [&](std::array<double, 3> low, std::array<double, 3> high) {
+      std::vector<double> p;
+      for (int k = 0; k < 8; ++k)
+        for (std::size_t a = 0; a < 3; ++a) p.push_back((k >> a & 1) ? high[a] : low[a]);
+      const auto n = s.mesh(0);
+      s.resources.back() = mesh_data(p, {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5});
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.base(n, P::BaseColor, constant({.7, .7, .7}));
+      return n;
+    };
+    block({-6, -4, -1}, {6, 4, 0});
+    block({1.4, -1.5, 0}, {1.6, 1.5, 2.5});  // which the cut faces
+    const auto solid = block({-1, -1, 0}, {1, 1, 2});
+    S::NodeKindUnion by, in;
+    by.Set(S::CutterT{}), in.Set(S::InsideT{});
+    const auto cutter = s.add(std::move(by), 0, "Cutter"), inside = s.add(std::move(in), 0, "Inside");
+    s.base(cutter, P::Rotation, constant({.5, .5, .5, .5})), s.base(cutter, P::Translation, constant({.2, 0, 0}));  // its z along x
+    s.pkg->composition->nodes[solid]->cut_by = {cutter};
+    auto& of = *s.pkg->composition->nodes[solid]->kind.AsSurface();
+    of.body = true, of.inside = inside;
+    s.shader_value(inside, "light", {2, 30, 6});
+    const E on = s.b.time() * 1e-9 + 1.0;
+    s.base(solid, P::Emission, changes ? expr({on.id, on.id, on.id}) : constant({1, 1, 1}));
+    s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ir::Diagnostics d;
+    const auto out = b ? bake_sent_light(*b->container, d, {.threads = 4, .most_places = 1}) : std::nullopt;
+    EXPECT_TRUE(out && out->places.size() == 1) << messages(d);
+    return out;
+  };
+  const auto stands = sent(false), changes = sent(true);
+  ASSERT_TRUE(stands && changes);
+  ASSERT_EQ(changes->lights.size(), stands->lights.size() + 1) << "the skin's glow by itself";
+  const auto glow = std::size_t(std::ranges::find(stands->lights, SentLight::Of::Glow, &SentLight::Light::of) - stands->lights.begin());
+  std::array<double, 3> skin{};
+  for (std::size_t c = 0; c < 3; ++c) {
+    const double both = stands->numbers.at(glow)[c][0], inside = changes->numbers.at(glow)[c][0];
+    skin[c] = changes->numbers.back()[c][0];
+    EXPECT_NEAR(inside + skin[c], both, .02 * both) << c;
+    EXPECT_GT(inside, 0) << c;
+  }
+  EXPECT_GT(changes->numbers.at(glow)[1][0], 2 * changes->numbers.at(glow)[0][0]) << "green, as it is stated";
+  EXPECT_NEAR(skin[0], skin[1], .05 * skin[1]) << "and the skin's is none of it";
 }
 
 // The light inside a body is asked for as a glow of its skin is, whatever the skin wears: where something cuts the body, or what it stands
