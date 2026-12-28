@@ -146,4 +146,4 @@
 #     Light that drawn things give: FormPaint.wide and WideLight, NodeKind 52, for 51 is SurfaceMark's.
 #     And a blur whose width grows over the picture: BlurGrowth, BlurHorizon.
 version = 87
-fingerprint = "48acfcbbbe88343d7f0260c9fcfe66532d9ed95b7d6b6ce723f3688970d7a414"
+fingerprint = "2a4269eec9e9a29649ce91f2694f579da773bf57438babbb8f1f4d870c0645f1"
