@@ -441,7 +441,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     goes_ = then;
     if (n_ == 0) {
       stood_ = then;
-      if (const std::vector<Particle> come = pour(t_); !come.empty()) put(come, {}), again();
+      if (const std::vector<Particle> come = pour(t_); !come.empty()) put(come, {}), fastest_ = fastest_flow(), again();
       t_ += dt_;
       return;
     }

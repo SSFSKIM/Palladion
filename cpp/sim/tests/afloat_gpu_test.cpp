@@ -69,19 +69,20 @@ TEST(Afloat, ABlockOfHalfItsWeightLiesHalfUnder) {
   StiffShape block;
   block.kind = StiffShape::Kind::Box, block.size = {.04f, .04f, .02f};
   a.stiff.shapes.push_back(block);
-  // It is let go 6 mm too high, and the water in the can is no higher for it than it was reckoned to be.
-  a.stiff.bodies.push_back({.shape = 1, .mass = 1000 * .08 * .08 * .04 / 2, .start = {{0, 0, .126f}, {1, 0, 0, 0}}});
+  // It is let go a tenth of a cell too high.
+  a.stiff.bodies.push_back({.shape = 1, .mass = 1000 * .08 * .08 * .04 / 2, .start = {{0, 0, .121f}, {1, 0, 0, 0}}});
   a.floats = {1};
   const Folder f;
   const auto way = rows(*d, *planned(std::move(a)), 1, f.at);
   EXPECT_EQ(d->errorCount(), 0u) << gpu::testkit::options().adapter;
   ASSERT_EQ(way.size(), 41u);
   double low = 1, high = 0, fast = 0, lean = 0;
-  for (std::size_t i = 30; i < way.size(); ++i) low = std::min<double>(low, way[i][2]), high = std::max<double>(high, way[i][2]), fast = std::max<double>(fast, std::hypot(way[i][7], way[i][8], way[i][9])), lean = std::max<double>(lean, std::hypot(way[i][3], way[i][4]));
+  for (std::size_t i = 0; i < way.size(); i += 4) std::fprintf(stderr, "%.4f ", way[i][2]);
+  for (std::size_t i = 20; i < way.size(); ++i) low = std::min<double>(low, way[i][2]), high = std::max<double>(high, way[i][2]), fast = std::max<double>(fast, std::hypot(way[i][7], way[i][8], way[i][9])), lean = std::max<double>(lean, std::hypot(way[i][3], way[i][4]));
   std::fprintf(stderr, "[afloat] a block of half its weight: %.4f to %.4f m high, up to %.4f m/s, leaning %.3f\n", low, high, fast, 2 * lean);
-  // At rest its middle is at the surface: the pool's, and what it came down by over the pool's own width.
-  EXPECT_NEAR((low + high) / 2, .12, .004);
-  EXPECT_LT(high - low, .004);
+  // At rest its middle is at the surface; and it lies still, whatever cells its waterline goes through.
+  EXPECT_NEAR((low + high) / 2, .12, .002);
+  EXPECT_LT(high - low, .003);
   EXPECT_LT(lean, .02);
 }
 

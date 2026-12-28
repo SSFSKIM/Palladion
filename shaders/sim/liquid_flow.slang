@@ -64,7 +64,7 @@ void lqFaces(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     G.u0[k] = m > 0 ? float(G.push[k]) / float(m) * G.toSpeed : 0;
     G.known0[k] = m > 0 ? 1 : 0;
 }
-/// How far the surface is from each cell, as those see it who stand where it stands.
+/// How far the surface is from each cell, as those see it who stand where it stands. The particles are in the order of their cells.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqOwn(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
@@ -81,6 +81,14 @@ void lqOwn(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             const Brick b = bricks(0)[slot];
             // At its middle, though it may lie in a wall, as those places have it that are seen from where it stands: there it is asked how high the surface is.
             d = at(0, 3, placeOf(4, place(b) * 4 + c), b.near, P.a, G.h);
+        }
+        // More of it in a cell than goes into one is liquid, wherever the surface is: a sheet thinner than a cell has none in sight of its middle, and what
+        // comes to it after that would lie in a layer without an end.
+        const uint i = slot * 64 + li, many = G.first[i + 1] - G.first[i];
+        if (d > -.25 * G.h && float(many) > .3 * G.ppc) {
+            float full = 0;
+            for (int k = 0; k < 8; k++) full += .125 * saturate(.5 + G.solid[slot * 512 + in8(2 * c + corner(k))] / (.5 * G.h));
+            if (float(many) > 1 + 1.25 * G.ppc * full) d = -.25 * G.h;
         }
     }
     G.own[slot * 64 + li] = d;

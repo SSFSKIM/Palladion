@@ -2066,7 +2066,7 @@ table Bake {
   gives:[uint] (id: 11);          // the nodes that it makes the samples of, as many as its solver has parts, or tables
   metres:double = 1 (id: 15);     // in one of the scene's units: what a solver works with is metres
   from_rest:bool (id: 16);        // in `settle` the figures that it touches or hangs from go from their rest, as their rigs have it, to their first pose
-  with:uint = 4294967295 (id: 17);  // of a cloth: the Bake of the stiff bodies in whose run it is worked out, as they push each other, step by step alike; 0xFFFFFFFF: by itself
+  with:uint = 4294967295 (id: 17);  // of a cloth or a liquid: the Bake of the stiff bodies in whose run it is worked out, as it and they push each other, step by step alike; 0xFFFFFFFF: by itself
   draft:bool (id: 14);            // its points lie further apart than what it is made of asks: a look at its large shapes, of which no finished video is made
   // Written by the build.
   run:Hash256 (id: 12);           // the name of the start, by which the store lists what was worked out

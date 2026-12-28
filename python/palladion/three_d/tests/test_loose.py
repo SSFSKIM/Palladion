@@ -335,7 +335,7 @@ def test_one_run_has_one_cloth_yet():
     box = P.Box(.1, .1, .1)
     scene.add(P.Loose(box), *[P.Cloth(width=1, depth=1, spacing=.1, touches=box).shift((0, 0, 1 + k)) for k in range(2)])
     scene.play(P.Wait(1))
-    with pytest.raises(NotImplementedError, match="one cloth yet"):
+    with pytest.raises(NotImplementedError, match="one cloth or one liquid yet"):
         Package(scene)
     scene, boxes = P.Scene(fps=24), [P.Box(.1, .1, .1).shift((k, 0, 0)) for k in range(2)]
     scene.add(*[P.Loose(b) for b in boxes], P.Cloth(width=1, depth=1, spacing=.1, touches=boxes).shift((0, 0, 1)))
