@@ -64,7 +64,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp as Op
 from palladion.ir.schema_fb import ExprType as Type
 
-from . import _nodes
+from . import _nodes, curves
 
 __all__ = [
     "Expr", "Op", "Type", "time", "ago", "param", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
@@ -534,19 +534,22 @@ class SampledTable:
     content: equal and hashed by the digest of `resource_bytes()`, the exact buffer the
     package stores, so equal tables are one node and one resource.
 
-    Between two samples it is a curve that goes through both and has no corner at either: what is
-    read, a place, a number, a surface along `u` and `v` with its light, is as smooth as what the
-    samples are taken from. Beside a sudden step it goes past the samples, by up to .074 of the step.
-    `corners=True` says that they are folds (a strip bent at each sample, a sum paid in steps, a mask of
-    0 and 1): straight from one to the next, and never past them. `smooth=False` is a class: the
-    nearest sample's value. It belongs to the table, and whoever reads it gets the same.
+    Between two samples it is a curve that goes through both: what is read, a place, a number, a
+    surface along `u` and `v` with its light, is as smooth as what the samples are taken from, and
+    what stands still or jumps in the numbers does so between them (a cut in a table by the frame, a
+    switch from 0 to 1, numbers held for several samples). One hold can't be told from a round top:
+    two equal samples with a step up before and down after them (0 0 1 1 0 0), where it goes 1/8 of the
+    step past them. Numbers rounded to whole ones are terraces: smooth them, or give more digits.
+    `corners=True` says that the samples are folds (a strip bent at each, a sum paid in steps): straight
+    from one to the next, and never past them. `smooth=False` is a class: the nearest sample's value. It
+    belongs to the table, and whoever reads it gets the same.
 
     `source=` says where the samples are from, a name or a `P.Source`, and `unit=` what they are in ("ppm"): the storyboard
     lists both (`palladion/claims.py`), and nothing drawn depends on them.
 
     Read with `sampled(table, x, component)`."""
 
-    __slots__ = ("domain_min", "domain_max", "dims", "between", "_values", "_bytes", "_digest")
+    __slots__ = ("domain_min", "domain_max", "dims", "between", "_values", "_bytes", "_digest", "_slopes")
 
     def __init__(self, domain_min: float, domain_max: float, values, *, corners: bool = False, smooth: bool = True, source=None,
                  unit=None) -> None:
@@ -575,7 +578,7 @@ class SampledTable:
         # Read where the package's bytes hold them, which no one can make writable: written first, they are the last there.
         vals = np.frombuffer(data, "<f8", offset=len(data) - vals.nbytes).reshape(vals.shape)
         for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("between", between), ("_values", vals),
-                        ("_bytes", data), ("_digest", hashlib.sha256(data).digest())):
+                        ("_bytes", data), ("_digest", hashlib.sha256(data).digest()), ("_slopes", None)):
             object.__setattr__(self, name, v)
         if source is not None or unit is not None:
             from palladion import claims
@@ -590,6 +593,14 @@ class SampledTable:
         """The samples, (count, dims), read-only: a fresh view, so nothing done to it
         reaches what the table evaluates."""
         return self._values.view()
+
+    def slopes(self) -> np.ndarray:
+        """Of a curve the slope at each sample, by the distance from one to the next, read-only."""
+        if self._slopes is None:
+            slopes = curves.slopes(curves.with_none_past(self._values, 0), 0)
+            slopes.flags.writeable = False
+            object.__setattr__(self, "_slopes", slopes)
+        return self._slopes
 
     def resource_bytes(self) -> bytes:
         return self._bytes
@@ -1218,16 +1229,10 @@ def _sampled_value(t: SampledTable, c: int, x) -> np.float64:
     if t.between == "curve" and f == 1:
         return b
     if t.between == "curve":
-        return curve(a, b, b - a if i == 0 else (b - v[i - 1, c]) / 2, b - a if i == n - 2 else (v[i + 2, c] - a) / 2, f)
+        slopes = t.slopes()
+        return curves.curve(a, b, slopes[i, c], slopes[i + 1, c], f)
     r = a + f * (b - a)
     return min(max(r, min(a, b)), max(a, b))
-
-
-def curve(a, b, m, n, f):
-    """Between the samples `a` and `b`, a share `f` of the way, the cubic whose slopes there are `m` and `n` a step, op for op as
-    the engine works it out (common.fbs SamplesBetween.Curve). Numbers, arrays or expressions."""
-    d = b - a
-    return a + f * (m + f * (3.0 * d - 2.0 * m - n + f * (m + n - 2.0 * d)))
 
 
 def sampled_values(t: SampledTable, c: int, x) -> np.ndarray:
@@ -1243,8 +1248,8 @@ def sampled_values(t: SampledTable, c: int, x) -> np.ndarray:
     if t.between == "nearest":
         r = np.where(f < 0.5, a, b)
     elif t.between == "curve":
-        r = np.where(f == 1, b, curve(a, b, np.where(i == 0, b - a, (b - v[np.maximum(i - 1, 0)]) / 2),
-                                      np.where(i == len(v) - 2, b - a, (v[np.minimum(i + 2, len(v) - 1)] - a) / 2), f))
+        slopes = t.slopes()[:, c]
+        r = np.where(f == 1, b, curves.curve(a, b, slopes[i], slopes[i + 1], f))
     else:
         r, least, most = a + f * (b - a), np.where(b < a, b, a), np.where(b > a, b, a)
         r = np.where(least > r, least, r)

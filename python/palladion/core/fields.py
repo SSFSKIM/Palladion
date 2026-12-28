@@ -5,19 +5,54 @@ column of it. The engine checks what the arrays hold (FIELD_INVALID); here only 
 from __future__ import annotations
 
 import math
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
 
 from palladion import expr as X
+from palladion.expr import curves
 from palladion.ir import schema_fb as fb
 
 from . import tables
 from .timing import FLICKS_PER_SECOND
 
-SUMS = " (sums)"  # what follows a column's name in that of its sums (`SampledField.sums`)
+SUMS, SLOPES = " (sums)", " (slopes "  # what follows a column's name in that of its sums and its slopes (`SampledField.sums`, `slopes`)
 PAST = {"edge": fb.Spread.Pad, "mirror": fb.Spread.Reflect, "repeat": fb.Spread.Repeat}
+
+
+class _Kept:
+    """The numbers that curves went by lately (`curves.numbers`), of whole moments. Those of one are worked out once as much has been
+    read of it by the samples round each place as that takes."""
+
+    MOST = 2 ** 27  # bytes
+
+    def __init__(self):
+        self.made, self.read, self.size = OrderedDict(), OrderedDict(), 0
+
+    def of(self, values: np.ndarray, moment: int, work: int, least: int, make) -> list[np.ndarray] | None:
+        """Those of a moment of `values`, or None while less than `least` work has been done on it, now with `work` more."""
+        key = (id(values), moment)
+        if (kept := self.made.get(key)) is not None:
+            self.made.move_to_end(key)
+            return kept[1]
+        done = self.read.pop(key, (None, 0))[1] + work
+        if done <= least:
+            self.read[key] = (values, done)  # which holds the array, so that its id stays its own
+            while len(self.read) > 64:
+                self.read.popitem(last=False)
+            return None
+        got = make()
+        size = sum(m.nbytes for m in got)
+        if size <= self.MOST:
+            self.made[key], self.size = (values, got, size), self.size + size
+            while self.size > self.MOST:
+                self.size -= self.made.popitem(last=False)[1][2]
+        return got
+
+
+_kept = _Kept()
 
 
 @dataclass(frozen=True)
@@ -154,23 +189,86 @@ class SampledField(tables.Table):
         return FieldColumn(self, name)
 
     def sums(self, name: str, cells) -> FieldColumn:
-        """Of a field of one axis: the integral of the column `name` from the first place to each, in doubles, as a column of its
-        own that is made when it is first asked for. `cells(a)`: of samples by places by width, the integral over each of the
-        cells between two places."""
-        own = name + SUMS
-        if all(c.name != own for c in self.columns):
+        """Of a field of one axis: the integral of the column `name` from the first place to each. `cells(a)`: of samples by places
+        by width, the integral over each of the cells between two places."""
+        def run(a: np.ndarray) -> list[np.ndarray]:
+            out = np.zeros_like(a)
+            np.cumsum(cells(a), axis=1, out=out[:, 1:])
+            return [out]
+
+        return self._derived(name, (name + SUMS,), run)[0]
+
+    def slopes(self, name: str, along: str, apart: Sequence[np.ndarray | None]) -> list[FieldColumn]:
+        """The numbers that the curve of the column `name` goes by at each place (`curves.numbers`), itself the first: the k-th are its
+        slopes along each axis whose bit k has. `along`: the axes' names; `apart`: of an axis whose places aren't even how far
+        its steps go, with two at either end that lead past it (`distances`), and its slopes are by the unit, else by the step."""
+        axes = tuple(range(len(self.axes), 0, -1))  # of moments by grid, the last axis along the first of `self.axes`
+        own = [f"{name}{SLOPES}{''.join(n for i, n in enumerate(along) if k >> i & 1)})" for k in range(1, 1 << len(axes))]
+
+        def run(a: np.ndarray) -> list[np.ndarray]:
+            a = a.reshape(-1, *self.shape, a.shape[-1])
+            for at, axis in zip(axes, self.axes, strict=True):
+                a = wider(a, at, axis)
+            return curves.numbers(a, axes, dict(zip(axes, apart, strict=True)))[1:]
+
+        return [self.column(name), *self._derived(name, own, run)]
+
+    def _derived(self, name: str, own: Sequence[str], run) -> list[FieldColumn]:
+        """Columns that are worked out of the column `name`, in doubles, when they are first asked for: `run` makes each of them of its
+        samples by places by width."""
+        if all(c.name != own[0] for c in self.columns):
             c = self.columns[self.column(name).index]
 
-            def run(a: np.ndarray, count: int) -> np.ndarray:
-                a = a.reshape(count, -1, c.width).astype(float)
-                out = np.zeros_like(a)
-                np.cumsum(cells(a), axis=1, out=out[:, 1:])
-                return tables._frozen(out.reshape(-1, c.width), c.width, own)
+            def made(a: np.ndarray, count: int) -> dict[str, np.ndarray]:
+                got = run(a.reshape(count, -1, c.width).astype(float))
+                return {n: tables._frozen(v.reshape(-1, c.width), c.width, n) for n, v in zip(own, got, strict=True)}
 
-            self.columns = (*self.columns, tables.Column(own, "number", c.width, values=None if c.values is None else run(c.values, 1)))
+            still = {} if c.values is None else made(c.values, 1)
+            self.columns = (*self.columns, *(tables.Column(n, "number", c.width, values=still.get(n)) for n in own))
             if c.values is None:
-                self.samples = tuple(replace(x, values={**x.values, own: run(x.values[name], x.count)}) for x in self.samples)
-        return FieldColumn(self, own)
+                self.samples = tuple(replace(x, values={**x.values, **made(x.values[name], x.count)}) for x in self.samples)
+        return [FieldColumn(self, n) for n in own]
+
+    def _through(self, c: tables.Column, load, k: np.ndarray, q: list[np.ndarray]) -> np.ndarray:
+        """The curve through the samples of the column `c` at the places `q`, in steps, in the moments `k`; `load(at, k)` are the numbers at
+        whole places. The slopes are worked out of the samples round each place, or where much is read of all there are."""
+        axes, corners = tuple(range(len(q))), range(1 << len(q))
+        q = [np.clip(p, 0, a.count - 1) if a.past == "edge" else p for a, p in zip(self.axes, q, strict=True)]
+        low = [np.floor(p).astype(np.int64) for p in q]
+        share, moments = [(p - i)[:, None] for p, i in zip(q, low, strict=True)], np.unique(k)
+
+        def along(j: int, i: np.ndarray) -> np.ndarray:
+            return i.reshape(*(1,) * j, len(i), *(1,) * (len(q) - 1 - j), *i.shape[1:])
+
+        def all_of(e: int) -> list[np.ndarray]:
+            v = load([along(j, np.arange(a.count)) for j, a in enumerate(self.axes)], e)
+            for j, a in enumerate(self.axes):
+                v = wider(v, j, a)
+            return curves.numbers(v, axes)
+
+        work, least, first, whole = len(k) * 6 ** len(q), max(self.rows, 4096), 0, {}
+        if len(moments) == 1 or work > least * len(moments):
+            given = [(0, 1, c.values)] if c.values is not None else []
+            for s in self.samples if c.values is None else ():
+                given.append((first, s.count, s.values[c.name]))
+                first += s.count
+            for first, count, values in given:
+                for e in moments[(moments >= first) & (moments < first + count)]:
+                    whole[e] = _kept.of(values, int(e) - first, work // len(moments), least, lambda e=e: all_of(e))
+        if not whole or any(made is None for made in whole.values()):
+            near = [along(j, i + np.arange(-2, 4)[:, None]) for j, i in enumerate(low)]
+            v = load([within(a, i) for a, i in zip(self.axes, near, strict=True)], k)
+            for a, i in zip(self.axes, near, strict=True):
+                if a.past == "edge":
+                    v = np.where(((i >= 0) & (i < a.count))[..., None], v, np.nan)
+            made = curves.numbers(v, axes)
+            return curves.cell([[m[tuple(n >> j & 1 for j in axes)] for m in made] for n in corners], share)
+        out = np.empty((len(k), c.width))
+        for e, made in whole.items():
+            here = k == e
+            at = [tuple(within(a, low[j][here] + (n >> j & 1)) for j, a in enumerate(self.axes)) for n in corners]
+            out[here] = curves.cell([[m[i] for m in made] for i in at], [f[here] for f in share])
+        return out
 
     def worked_out(self, target: tables.ColumnTarget, place: Sequence) -> float:
         """What `FieldColumn.at` gives at numbers, the seconds last (cpp/eval/include/palladion/eval/fields.h GridField)."""
@@ -201,22 +299,12 @@ class SampledField(tables.Table):
             share, k = np.where(k >= samples - 1, 0.0, share), np.minimum(k, samples - 1)
         starts = np.cumsum([0, *(s.count for s in self.samples)])
 
-        def through(load, q):
-            """Along the first axis, then the second, then the third, the curve through the samples (common.fbs SamplesBetween)."""
-            low = [np.floor(p) for p in q]
-            at = [[_within(a, i + j) for j in (-1, 0, 1, 2)] for a, i in zip(self.axes, low, strict=True)]
-            r = [load([at[a][n >> 2 * a & 3] for a in range(len(q))]) for n in range(1 << 2 * len(q))]
-            for axis, p, i, (s, t, u, w) in zip(self.axes, q, low, at, strict=True):
-                # Past an end that is held there is no sample, and the slope is that of the one step inside.
-                m, n = ((np.maximum(y - x, 1) if axis.past == "edge" else np.full_like(x, 2))[..., None] for x, y in ((s, u), (t, w)))
-                r = [X.curve(b, c, (c - a) / m, (d - b) / n, (p - i)[..., None]) for a, b, c, d in zip(*(iter(r),) * 4, strict=True)]
-            return r[0]
-
         def mixed(c, k, q):
-            def load(at):
-                row = np.zeros(k.shape, np.int64)
+            def load(at, k=k):
+                row = np.zeros((), np.int64)
                 for a, i in zip(reversed(self.axes), reversed(at), strict=True):
                     row = row * a.count + i
+                row, k = np.broadcast_arrays(row, k)
                 if c.values is not None:
                     v = c.values[row].astype(float)
                 elif len(self.samples) == 1:
@@ -231,12 +319,12 @@ class SampledField(tables.Table):
                 return v
 
             if c.kind == "whole":
-                return load([_within(a, np.floor(p + 0.5)) for a, p in zip(self.axes, q, strict=True)])
+                return load([within(a, np.floor(p + 0.5)) for a, p in zip(self.axes, q, strict=True)])
             if c.between == "curve":
-                return through(load, [np.clip(p, 0, a.count - 1) if a.past == "edge" else p for a, p in zip(self.axes, q, strict=True)])
+                return self._through(c, load, k.reshape(-1), [p.reshape(-1) for p in q]).reshape(*k.shape, c.width)
             low = [np.floor(p) for p in q]
             way = [(p - at)[..., None] for p, at in zip(q, low, strict=True)]
-            ends = [(_within(a, at), _within(a, at + 1)) for a, at in zip(self.axes, low, strict=True)]
+            ends = [(within(a, at), within(a, at + 1)) for a, at in zip(self.axes, low, strict=True)]
             corner = [load([ends[a][n >> a & 1] for a in range(len(ends))]) for n in range(1 << len(ends))]
             for w in way:
                 corner = [_between(x, y, w) for x, y in zip(corner[::2], corner[1::2], strict=True)]
@@ -265,6 +353,14 @@ class SampledField(tables.Table):
         return v
 
 
+def wider(v: np.ndarray, at: int, axis: Axis) -> np.ndarray:
+    """An array of doubles whose axis `at` goes along `axis`, with two more samples at either end: those that stand there, or, where
+    the end is held, none (`curves.slopes`)."""
+    if axis.past == "edge":
+        return curves.with_none_past(v, at)
+    return np.take(v, within(axis, np.arange(-2, axis.count + 2)), axis=at)
+
+
 def _held(q):
     """A place in steps, no farther out than where a step still has a whole number (field_rule.h kFar)."""
     return np.clip(q, -1e15, 1e15)
@@ -274,7 +370,7 @@ def _between(x, y, w):
     return x + (y - x) * w
 
 
-def _within(axis: Axis, i: np.ndarray) -> np.ndarray:
+def within(axis: Axis, i: np.ndarray) -> np.ndarray:
     """The sample that each whole number `i` stands for."""
     n = axis.count
     if axis.past == "edge":
