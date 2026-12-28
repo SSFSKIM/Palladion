@@ -143,7 +143,7 @@ void put_glass(const rays::FrameData* data, Frame& f) {
 }
 
 view3d::Takes taken_by(const scene::Scene3& s) {
-  return view3d::takes_of(s, rays::Casters::blocks);
+  return view3d::takes_of(s, rays::Casters::blocks, true);
 }
 
 namespace {

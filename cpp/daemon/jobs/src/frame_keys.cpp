@@ -417,6 +417,7 @@ std::string loop_only(const schema::ScenePackage& package) {
     if (n.kind_as_Density()) return it(i, " is light or mist in the air");
     if (n.kind_as_Lines()) return it(i, " is lines in space");
     if (const auto* s = n.kind_as_Surface(); s && s->shader() != 0xFFFFFFFFu) return it(i, " wears a shader");
+    if (const auto* s = n.kind_as_Surface(); s && s->clear()) return it(i, " is a clear solid");
     if (n.kind_as_Copies()) return it(i, " draws copies");
     if (n.kind_as_ColorScale()) return it(i, " is a scale from value to colour");
     if (const auto* s = n.kind_as_Surface(); s && s->color_by() && s->color_by()->value() > schema::SurfaceValue::Z)
@@ -555,7 +556,7 @@ PackageFacts facts_of(const dl::PackageFrames& package) {
   const schema::ScenePackage& scene = *package.container().package();
   PackageFacts out{package.frame_count(), package.frame_size(),
                    rate_of(package), beats_of(scene), loop_only(scene), lamp_that_casts(scene), wears_a_shader(scene), /*sooner_by_present=*/{},
-                   package.evaluator().draws_3d() || views_show_3d(package.container()),
+                   package.evaluator().draws_3d() || views_show_3d(package.container()), package.evaluator().has_world(),
                    media::pictureFiles(package.container())};
   eval::each_shot(package.container(), [&](const ir::Container& shot) {
     for (media::PictureFile& f : media::pictureFiles(shot)) out.pictures.push_back(std::move(f));

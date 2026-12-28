@@ -308,7 +308,8 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
     ASSERT_EQ(lit.size(), today.size());
     const U across = ask.width + 2 * ask.margin;
     // Seen from its side a pixel spans several of an image's texels, and the least difference in its place tells.
-    const U few = scene.images ? 8 : 0;
+    // And where a surface turns much within a pixel it is the mean of its places there, and the view's own shading has its middle's.
+    const U few = scene.images ? 8 : scene.formula ? 24 : 0;
     // Where a lamp stands low over a surface, or behind it, its relief gets less of that than the view without shadow gives (lamps_of.slang's
     // overOwn): those are darker, and few.
     U compared = 0, wrong = 0, edges = 0, far = 0, low = 0;
@@ -651,6 +652,73 @@ TEST(LitGpu, AnImageOfALayerIsItsNumbers) {
     EXPECT_GT(shows, 200u);
     EXPECT_LE(off, shows / 50);
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// What is polished and bent within a pixel shows there the mean of what its places send, by each one's own normal: a small picture has
+// the light of a large one, and where that has it, wherever in its pixels a glint falls. 256 places are off by .25 and .19 themselves, for
+// a normal doesn't turn evenly over a pixel; one wider lobe is by .65 and .35.
+TEST(LitGpu, AGlintNarrowerThanAPixelIsAsBrightAsItsPlaces) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const Meshes meshes;
+  Reader read(*dev);
+  constexpr U kTimes = 4, kTurns = 6, kWide = 384, kHigh = 216;
+  for (const auto [rough, elsewhere] : {std::pair{.1f, .32}, {.2f, .25}}) {
+    const std::function<void(scene::Draw3&)> polish = [rough = rough](scene::Draw3& d) { d.material.metalness = 1, d.material.roughness = rough; };
+    double least = 1e9, most = 0, off = 0, all = 0;
+    for (U turn = 0; turn < kTurns; ++turn) {
+      Scene one{.formula = true};
+      one.camera = .0004f * float(turn), one.dress = &polish;  // about a sixth of a pixel
+      const Case small{.width = kWide, .height = kHigh}, large{.width = kTimes * kWide, .height = kTimes * kHigh};
+      std::vector<Pixel> got, fine;
+      ASSERT_NO_FATAL_FAILURE(read(describe(meshes, one, small.width, small.height), meshes, small, got));
+      ASSERT_NO_FATAL_FAILURE(read(describe(meshes, one, large.width, large.height), meshes, large, fine));
+      double sum = 0, want = 0;
+      for (U y = 0; y < small.height; ++y)
+        for (U x = 0; x < small.width; ++x) {
+          double here = 0, there = 0;
+          for (U j = 0; j < 4; ++j)
+            for (U c = 4; c < 7; ++c) here += got[y * small.width + x].samples[j][c];
+          for (U b = 0; b < kTimes; ++b)
+            for (U a = 0; a < kTimes; ++a)
+              for (U j = 0; j < 4; ++j)
+                for (U c = 4; c < 7; ++c) there += fine[(y * kTimes + b) * large.width + x * kTimes + a].samples[j][c] / (kTimes * kTimes);
+          sum += here, want += there, off += std::abs(here - there), all += there;
+        }
+      least = std::min(least, sum / want), most = std::max(most, sum / want);
+    }
+    std::printf("[lit] glints of a gloss of %.2f: a small picture has from %.4f to %.4f of a large one's light, %.4f of it in other pixels\n", rough, least, most, off / all);
+    EXPECT_GT(least, .9);
+    EXPECT_LT(most, 1.1);
+    EXPECT_LT(off, elsewhere * all);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A polished cap whose corners have its side's normals, which all look away from the eye: it is lit as one that doesn't turn there is.
+TEST(LitGpu, WhatIsPolishedIsLitWhereAllItsNormalsLookAway) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const Meshes meshes;
+  Reader read(*dev);
+  U lit[2] = {}, seen[2] = {};
+  for (const float rough : {.12f, .9f}) {
+    const std::function<void(scene::Draw3&)> cap = [&, rough](scene::Draw3& d) {
+      if (d.kind == scene::Draw3::Kind::Mesh) d.mesh = meshes.away, d.material.metalness = 0, d.material.roughness = rough;
+    };
+    Scene one;
+    one.dress = &cap;
+    const Case ask{.width = 128, .height = 72};
+    std::vector<Pixel> got;
+    ASSERT_NO_FATAL_FAILURE(read(describe(meshes, one, ask.width, ask.height), meshes, ask, got));
+    for (const Pixel& p : got)
+      for (U j = 0; j < 4; ++j)
+        if (p.surface[j] != 0) ++seen[rough > .5f], lit[rough > .5f] += p.samples[j][4] + p.samples[j][5] + p.samples[j][6] > 0;
+  }
+  std::printf("[lit] a cap with its side's normals: %u of %u samples have light, rough %u of %u\n", lit[0], seen[0], lit[1], seen[1]);
+  EXPECT_GT(seen[0], 200u);
+  EXPECT_EQ(seen[0], seen[1]);
+  EXPECT_EQ(lit[0], lit[1]);
+  EXPECT_GT(lit[1], 0u);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

@@ -49,6 +49,7 @@ struct FrontArrives : IArriving {
         if (!far) return there;
         return every[lamp].flags >> kLampWithinFrom == sThing + 1u ? 1.0 : lerp(float2(1.0), there, alike) * (1.0 - takes);
     }
+    float3 thrown(Lit* lit) { return 0.0; }
     bool own(out float3 normal) {
         normal = at.normal;
 #ifdef VIEW_LAYERS
@@ -70,6 +71,8 @@ struct FrontArrives : IArriving {
         return o;
     }
     float4 mirrored(Lit* lit) { return 0.0; }
+    float4 closed() { return 0.0; }
+    uint stands(Lit* lit) { return 0u; }
 }
 float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
     float3 n = normalize(nIn);
@@ -111,3 +114,15 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
 #endif
 }
 #define sceneRadiance litRadiance
+// A clear solid shows, at its pixel's nearest surface, what the rays through it have found (clear.slang); nothing of it that lies behind
+// that is drawn. Where no rays are followed it is a thin film.
+bool clearSolid(uint flags) { return (flags & (kFlagTranslucent | kFlagDisplay | kFlagGlass)) == kFlagGlass; }
+float4 clearLight(Look d, float3 world, float3 nIn, bool front) {
+    Lit* lit = litOf(gScene.shaded);
+    if ((lit->kinds & kClearLit) == 0u) return float4(litRadiance<kLightsDynamic>(d, world, nIn, front), .25 * d.base.a);
+    FrontLit* all = frontOf(lit);
+    const TrianglesOf whose = { gScene.shaded };
+    Surface at;
+    if (!frontSurface(all->surfaces[2], lit->camera, whose, sPixel, sDraw, sSamples, world, at)) return 0.0;
+    return float4(mirrorIn(all->clear, sPixel, at).rgb, d.base.a);
+}

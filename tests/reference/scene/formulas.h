@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <set>
 #include <span>
 #include <vector>
 
@@ -32,6 +33,13 @@ struct GridsMade {
 /// tables from the number `next` on are free. A mean over less than a 1000th of a step is one over that. The mean of a colour with an
 /// alpha is by it.
 std::uint32_t put_mean(eval::Graph& graph, std::uint32_t& next, const eval::FieldReading& reading, std::span<const std::uint32_t> place, std::uint32_t width);
+
+/// What of an instant `outputs` depend on: the reads, by number, and whether on the time.
+struct TakesOf {
+  std::set<std::uint32_t> reads;
+  bool time = false;
+};
+TakesOf takes_of(const eval::Graph& graph, std::span<const std::uint32_t> outputs);
 
 /// The graph whose slopes give the normal that a surface is lit by (the light page, "A formula that reads samples along the surface"):
 /// the same values, but where one that depends on the surface's place reads a table without corners, or a column on a grid that is mixed

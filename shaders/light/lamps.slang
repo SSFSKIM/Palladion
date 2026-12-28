@@ -148,6 +148,8 @@ LampLight noLight() {
 // cosine lobe of (row0 . l, row1 . l, row2 . l), and its light is `reflected` * `bounces` of what comes in along it.
 struct Lobe {
     float3 reflected;  // by the first bounce
+    float whole;       // the same of a surface that mirrors all: what a light from one way is multiplied by, which has a Fresnel
+                       // share of its own (lobeFresnel); 0 of a lobe that has none
     float3 bounces;    // what the ones after it multiply that by, for any light
     float3 matte;      // what the matte part sends back of any light: its colour times what the first bounce leaves
     float3 row0, row1, row2;
@@ -159,7 +161,7 @@ struct Lobe {
 Lobe lobeOf(Scattering s) {
     const MirrorShares shares = mirrorShares(s.nv, s.width);
     Lobe o = {};
-    o.reflected = mirroredOnce(shares, s.f0, s.f90);
+    o.reflected = mirroredOnce(shares, s.f0, s.f90), o.whole = shares.whole;
     o.bounces = manyBounces(shares, s.f0);
     o.matte = matteShare(s.diffuse, o.reflected);
     return o;
@@ -429,6 +431,25 @@ Lobe lobeOf<T : ILobeTable>(Scattering s, T table) {
     return o;
 }
 
+// The way that `w`, in the space of a lobe, is.
+[ForceInline]
+float3 wayInLobe(Lobe lobe, float3 w) {
+    const float3 a = cross(lobe.row1, lobe.row2), b = cross(lobe.row2, lobe.row0), c = cross(lobe.row0, lobe.row1);
+    return (a * w.x + b * w.y + c * w.z) * (dot(lobe.row0, a) < 0.0 ? -1.0 : 1.0);
+}
+
+// What the lobe sends back of a light that fills the share `held` of it, about the way that `w` is in the lobe's space: by the
+// Fresnel share of that way, which on the far side of a slanting highlight is several times that on the near side, and by the
+// mean of all of them for a light that fills the lobe.
+[ForceInline]
+float3 lobeFresnel(Scattering s, Lobe lobe, float3 w, float held) {
+    if (lobe.whole <= 0.0) return lobe.reflected;
+    const float3 l = wayInLobe(lobe, w);
+    const float vh2 = saturate(0.5 + 0.5 * dot(s.toEye, l) * rsqrt(max(dot(l, l), 1e-30)));
+    const float g = 1.0 - sqrt(vh2), g2 = g * g;
+    return lerp((s.f0 + (s.f90 - s.f0) * (g2 * g2 * g)) * lobe.whole, lobe.reflected, saturate(held));
+}
+
 // ---- the rectangle -------------------------------------------------------------------------------------------------
 
 // The angle between two vectors, 0 to pi, from the length of their cross product and their dot product: to 5e-6 of itself.
@@ -505,7 +526,7 @@ float3 fluxAbove(float3 c, float3 x, float3 y, float3 h, float3 n) {
 #ifdef LAMPS_LAYERS
 // GGX that is drawn out, over the rectangle `c` +- `x` +- `y`: the half vectors of what is seen of it, in the space stretched
 // along the two ways by their widths, where D is the cosine lobe (as drawnOverDisc). Its edges bend on the way there, so each
-// is walked in four; V, the cosine and vh are those of the middle of the light. Within 0.3 % of the streak's top on the mean, and
+// is walked in six; V, the cosine and vh are those of the middle of the light. Within 0.3 % of the streak's top on the mean, and
 // 2 % for a rough gloss beside a near panel, where a lobe fitted to it had streaks of its own that aren't there.
 struct DrawnOutline {
     float3 along, across, n, v, less;  // the stretched space
@@ -515,16 +536,37 @@ struct DrawnOutline {
         const float3 half = normalize(p) + v;
         return normalize(float3(dot(half, along), dot(half, across), dot(half, n)) * less);
     }
+    // Where a way passes the highlight, as its slopes in units of the widths.
+    [ForceInline]
+    float2 slope(float3 p) {
+        const float3 half = normalize(p) + v;
+        return float2(dot(half, along), dot(half, across)) * less.xy / max(dot(half, n), 1e-6);
+    }
+    [mutating] void stride(float3 to) {
+        const float3 here = at(to), crossed = cross(last, here);
+        const float sine2 = dot(crossed, crossed), cosine = dot(last, here);
+        const float more = cosine > 0.9 ? sine2 * (1.0 / 6.0 + sine2 * (0.075 + sine2 * (0.044642857 + sine2 * 0.030381944)))
+                                        : angleOf(float4(sqrt(sine2)), float4(cosine)).x * rsqrt(max(sine2, 1e-30)) - 1.0;
+        sum += cross(last - first, here - first) + crossed * more;
+        last = here;
+    }
     // Twice the vector light of the way from `from` to `to`, by its places less the first: so a small far one keeps its digits.
+    // Where it passes the highlight, which may be a small part of a large panel, it is walked in small steps.
     [mutating] void walk(float3 from, float3 to) {
-        for (uint k = 1u; k <= 4u; ++k) {
-            const float3 here = at(lerp(from, to, 0.25 * float(k))), crossed = cross(last, here);
-            const float sine2 = dot(crossed, crossed), cosine = dot(last, here);
-            const float more = cosine > 0.9 ? sine2 * (1.0 / 6.0 + sine2 * (0.075 + sine2 * (0.044642857 + sine2 * 0.030381944)))
-                                            : angleOf(float4(sqrt(sine2)), float4(cosine)).x * rsqrt(max(sine2, 1e-30)) - 1.0;
-            sum += cross(last - first, here - first) + crossed * more;
-            last = here;
+        float2 a = slope(from);
+        float mid = 0.0, wide = 1.0, nearest = 1e30;
+        [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
+            const float2 b = slope(lerp(from, to, 0.25 * float(k + 1u))), along = b - a;
+            const float size2 = max(dot(along, along), 1e-12), at = saturate(-dot(a, along) / size2);
+            const float2 off = a + along * at;
+            const float off2 = dot(off, off);
+            if (off2 < nearest) nearest = off2, mid = 0.25 * (float(k) + at), wide = 0.25 * sqrt((1.0 + off2) / size2);
+            a = b;
         }
+        static const float kSteps[5] = { -3.0, -1.0, 0.0, 1.0, 3.0 };
+        const float even = saturate(5.0 * wide - 0.75);
+        [ForceUnroll] for (uint k = 0u; k < 5u; ++k) stride(lerp(from, to, lerp(saturate(mid + kSteps[k] * wide), float(k + 1u) / 6.0, even)));
+        stride(to);
     }
 };
 float drawnOverRectangle(Scattering s, float3 c, float3 x, float3 y, float3 h, out float vh) {
@@ -558,11 +600,162 @@ float drawnOverRectangle(Scattering s, float3 c, float3 x, float3 y, float3 h, o
 }
 #endif
 
+// ---- the gloss of a rectangle, walked ----
+//
+// One cosine lobe can't follow what GGX sends far beside its highlight, nor at flat angles: there it is several times too much or
+// nothing, which a dark or deeply coloured thing shows. So the scattering function itself is summed over the rectangle where the fitted
+// lobe isn't near enough, all but what is polished: along lines beside one of its sides, at few places, which lie as thick as the highlight is there. Its height
+// falls as 1 / (width^2 + t^2)^2, t the tangent between the normal and the half vector, and the light of a place of the lamp as 1 / r^4
+// (its two cosines are nearly even), so that (width^2 + t^2) r^2 is nearly a parabola on every line, and the arc tangent of a place's way
+// from its least point, by how wide it is, makes what is summed even. Against the integral, over lamps of all sizes and ways round, near
+// and far, some half set: 1 to 3 % off on the mean where the fitted lobe is 15 to 90, and 4 where it is 8.
+struct GlossBowl {
+    float value, slope, bend;
+    float along, as, bs, fs;  // what its bend beside another way takes
+    // (width^2 + t^2) r^2 at `p`, from the surface, and how it goes on along `e`: `turn2` is width^2 - 1.
+    [ForceInline]
+    __init(float3 p, float3 e, float3 n, float3 v, float nv, float turn2) {
+        const float r2 = max(dot(p, p), 1e-12), r = sqrt(r2), one = 1.0 / r;
+        const float a = max(r + dot(p, v), 1e-6 * r), b = max(dot(p, n) + nv * r, 1e-4 * r), ia = 1.0 / a, ib = 1.0 / b;
+        along = dot(p, e);
+        const float rs = along * one;
+        as = rs + dot(e, v), bs = dot(e, n) + nv * rs;
+        const float whole = 2.0 * r * a * ib * ib, m = max(turn2 + whole, turn2 + 1.0);  // 1 + t^2
+        fs = rs * one + as * ia - 2.0 * bs * ib;
+        const float fss = (one + ia - 2.0 * nv * ib) * (1.0 - rs * rs) * one - rs * rs * one * one - as * as * ia * ia + 2.0 * bs * bs * ib * ib;
+        value = m * r2, slope = whole * fs * r2 + 2.0 * m * along;
+        bend = whole * (fss + fs * fs) * r2 + 4.0 * whole * fs * along + 2.0 * m;
+    }
+    // How its slope along `e` goes on along the way of `o`, a bowl at the same place; `skew`, the cosine between the two ways.
+    [ForceInline]
+    float beside(GlossBowl o, float skew, float3 p, float3 n, float3 v, float nv, float turn2) {
+        const float r2 = max(dot(p, p), 1e-12), r = sqrt(r2), one = 1.0 / r;
+        const float a = max(r + dot(p, v), 1e-6 * r), b = max(dot(p, n) + nv * r, 1e-4 * r), ia = 1.0 / a, ib = 1.0 / b;
+        const float whole = 2.0 * r * a * ib * ib, m = max(turn2 + whole, turn2 + 1.0), both = along * o.along * one * one;
+        const float fst = (one + ia - 2.0 * nv * ib) * (skew - both) * one - both * one * one - as * o.as * ia * ia + 2.0 * bs * o.bs * ib * ib;
+        return whole * (fst + fs * o.fs) * r2 + 2.0 * whole * (fs * o.along + o.fs * along) + 2.0 * m * skew;
+    }
+};
+// Places on a line from `lo` to `hi`, as thick as the light is that a bowl known at `at` tells of.
+struct GlossWalk {
+    float middle, wide, first, turn;  // `first`: the tangent there; and the angle from there on
+    [ForceInline]
+    __init(GlossBowl b, float at, float lo, float hi, float width2) {
+        const float c = max(0.5 * b.bend, b.slope * b.slope / (4.0 * b.value) * 1.05 + 1e-3 * width2), off = b.slope / (2.0 * c);
+        middle = at - off, wide = sqrt(max(b.value / c - off * off, 1e-12));
+        first = (lo - middle) / wide;
+        const float last = (hi - middle) / wide;
+        turn = angleOf(float4(max(last - first, 0.0)), float4(1.0 + first * last)).x;
+    }
+    // The place at `share` of the way, and how much of the line it stands for by its weight.
+    [ForceInline]
+    float at(float share, float weight, out float length) {
+        const float angle = turn * share, c = cos(angle), d = sin(angle), t = (first * c + d) / (c - first * d);
+        length = weight * turn * wide * (1.0 + t * t);
+        return middle + wide * t;
+    }
+};
+// The part of -reach .. reach where `height` + place * `rise` is over 0.
+[ForceInline]
+float2 overHorizon(float height, float rise, float reach) {
+    if (abs(rise) <= 1e-9) return height > 0.0 ? float2(-reach, reach) : float2(0.0);
+    const float zero = -height / rise;
+    const float2 o = rise > 0.0 ? float2(max(-reach, zero), reach) : float2(-reach, min(reach, zero));
+    return o.y > o.x ? o : float2(0.0);
+}
+static const float kGlossUnseen = 0.004;  // of the matte part: half a code and less
+static const float kGlossDark = 0.00015;   // of white: half a code beside black
+static const float kFive[5] = { 0.04691008, 0.23076534, 0.5, 0.76923466, 0.95308992 }, kFiveShares[5] = { 0.11846344, 0.23931434, 0.28444444, 0.23931434, 0.11846344 };
+static const float kThree[3] = { 0.11270167, 0.5, 0.88729833 }, kThreeShares[3] = { 0.27777778, 0.44444444, 0.27777778 };
+// What comes back of a rectangle's light, by the first bounce. `way`: about where the middle of what is seen of it lies, of any length;
+// `held`: how much of the lobe that is. With less than `least` in it nothing is walked, and it is less than 0. `disc`: of the rectangle, a
+// square, there is the disc that fits into it alone, which is how a ball is seen.
+#ifdef PER_PIXEL
+PER_PIXEL
+#endif
+float3 glossOverRectangle(Scattering s, float3 c, float3 x, float3 y, float3 h, float3 way, float held, float least, bool disc) {
+    const float3 n = s.normal, v = s.toEye + n * (s.nv - dot(n, s.toEye));
+    float2 reach = float2(length(x), length(y));
+    float3 e1 = x / max(reach.x, 1e-20), e2 = y / max(reach.y, 1e-20);
+    float2 rise = h.yz / max(reach, float2(1e-20));
+    const float width2 = s.width * s.width, turn2 = width2 - 1.0;
+    const float3 facing = cross(e1, e2);
+    // The middle, on the lamp and over the horizon.
+    const float across = dot(way, facing);
+    const float3 on = way * (dot(c, facing) / (abs(across) < 1e-6 ? 1e-6 : across)) - c;
+    const float skew = dot(e1, e2);
+    float2 to = float2(dot(on, e1), dot(on, e2));
+    to = clamp((to - skew * to.yx) / max(1.0 - skew * skew, 1e-6), -reach, reach);
+    const float2 highest = float2(rise.x > 0.0 ? reach.x : -reach.x, rise.y > 0.0 ? reach.y : -reach.y);
+    const float height = h.x + dot(to, rise), top = h.x + dot(highest, rise);
+    to += (highest - to) * saturate((0.02 * top - height) / max(top - height, 1e-9));
+    const float3 middle = c + e1 * to.x + e2 * to.y;
+    GlossBowl one = GlossBowl(middle, e1, n, v, s.nv, turn2), other = GlossBowl(middle, e2, n, v, s.nv, turn2);
+    // About how much it is at the most: as high as there, over what the highlight covers of the lamp.
+    const float r2 = dot(middle, middle), r = sqrt(r2), wide2 = 2.0 * one.value / sqrt(max(one.bend * other.bend, 1e-20));
+    const float t2 = one.value / (r2 * width2), nl = max(dot(middle, n) / r, 0.0), rises = 1.0 - sqrt(saturate(0.5 + 0.5 * dot(middle, v) / r)), rises2 = rises * rises;
+    const float most = ggxVisible(s.nv, nl, s.width) * nl / (kLampPi * width2 * t2 * t2) * abs(dot(middle, facing)) / (r2 * r) * min(4.0 * reach.x * reach.y, 4.0 * wide2);
+    if (most * lerp(max(s.f0.r, max(s.f0.g, s.f0.b)), 1.0, rises2 * rises2 * rises) < least) return float3(-1.0);
+    // Its lines go the way that it is narrower in.
+    if (other.bend > one.bend) {
+        const float3 e = e1;
+        e1 = e2, e2 = e;
+        const GlossBowl b = one;
+        one = other, other = b;
+        reach = reach.yx, rise = rise.yx, to = to.yx;
+    }
+    // Where the lamp holds much of the highlight, that lies as a ridge across the lines: they are asked for along it.
+    float leans = 0.0;
+    if (held > 0.1 && abs(to.x) < reach.x * 0.99999 && one.bend > 0.0) {
+        const float mixed = one.beside(other, skew, middle, n, v, s.nv, turn2);
+        leans = clamp(-mixed / one.bend, -9.0, 9.0) * smoothstep(0.1, 0.4, held);
+        other.slope += leans * one.slope, other.bend += leans * (2.0 * mixed + leans * one.bend);
+    }
+    const float2 lines = overHorizon(h.x + abs(rise.x) * reach.x, rise.y, reach.y);
+    const GlossWalk over = GlossWalk(other, to.y, lines.x, lines.y, width2);
+    float2 sum = 0.0;  // by a mirror that sends all back, and what Fresnel's rise takes of that
+    for (uint i = 0u; i < 5u; ++i) {
+        float share;
+        const float line = over.at(kFive[i], kFiveShares[i], share);
+        const float2 part = overHorizon(h.x + line * rise.y, rise.x, disc ? sqrt(max(reach.x * reach.x - line * line, 0.0)) : reach.x);
+        if (part.y <= part.x) continue;
+        const float3 p = c + e2 * line;
+        const float start = clamp(to.x + leans * (line - to.y), part.x, part.y);
+        const GlossWalk along = GlossWalk(GlossBowl(p + e1 * start, e1, n, v, s.nv, turn2), start, part.x, part.y, width2);
+        for (uint k = 0u; k < 3u; ++k) {
+            float length;
+            const float3 q = p + e1 * along.at(kThree[k], kThreeShares[k], length);
+            const float near = rsqrt(max(dot(q, q), 1e-20));
+            const float3 l = q * near, half = normalize(l + v);
+            const float cosine = max(dot(l, n), 0.0), g = 1.0 - saturate(dot(half, v)), g2 = g * g;
+            const float back = ggxHeight(saturate(dot(half, n)), s.width) * ggxVisible(s.nv, cosine, s.width) * cosine * abs(dot(l, facing)) * near * near * share * length;
+            sum += back * float2(1.0, g2 * g2 * g);
+        }
+    }
+    sum = min(sum, float2(1.0));
+    return s.f0 * (sum.x - sum.y) + s.f90 * sum.y;
+}
+
+// What of a lamp's gloss is to be walked. Told apart from the lamps' own functions, so that a kernel has the walk once for all kinds.
+struct GlossAsked {
+    float3 c, x, y, h, way;
+    float held, least;
+    bool disc;
+    float3 rest, counts;  // the mirrored part is `rest` + `counts` times what the walk gives; `counts` 0: there is nothing to walk
+};
+GlossAsked asksNothing() {
+    GlossAsked o = {};
+    return o;
+}
+// How much of a lamp's gloss the fitted lobe keeps, by the highlight's width: of what is polished, where it is within a few hundredths; and
+// of a panel that is seen along its own plane (`lean`, the sine of how far from that), whose near and far ends no such places tell apart.
+float fittedShare(float width, float lean) { return max(1.0 - smoothstep(0.015, 0.03, width), 1.0 - smoothstep(0.01, 0.04, lean)); }
+
 // A rectangle of even luminance, one-sided (light leaves it against cross(x, y)) or two-sided.
 //   Diffuse: exact.
 //   Mirrored: the lobe over the rectangle, exact for the lobe (fit_lobes.py says how near that is to GGX).
 [ForceInline]
-LampLight rectangleLight(Scattering s, Lobe lobe, float3 middle, float3 x, float3 y, bool twoSided, float3 luminance) {
+LampLight rectangleLight(Scattering s, Lobe lobe, float3 middle, float3 x, float3 y, bool twoSided, float3 luminance, inout GlossAsked asked) {
     float3 c = middle - s.position;
     float side = dot(c, cross(x, y));
     float3 h = float3(dot(s.normal, c), dot(s.normal, x), dot(s.normal, y));
@@ -591,8 +784,25 @@ LampLight rectangleLight(Scattering s, Lobe lobe, float3 middle, float3 x, float
     float3 flux = fluxAbove(lc, lx, ly, float3(lc.z, lx.z, ly.z), float3(0.0, 0.0, 1.0));
     // Of a lamp that has set, the fitted lobe still holds up to lobe.below. That much goes over the last eighth of the
     // lamp, so that nothing ends in a line there; a polished lobe has next to nothing below and keeps its edges.
-    o.mirrored = lobe.reflected * lobe.bounces * saturate(flux.z - lobe.below * (1.0 - saturate(4.0 * top / max(reach, 1e-30))));
+    float3 mirrored = lobeFresnel(s, lobe, flux, flux.z) * saturate(flux.z - lobe.below * (1.0 - saturate(4.0 * top / max(reach, 1e-30))));
+    o.mirrored = mirrored * lobe.bounces;
+#ifndef LAMPS_FITTED  // a kernel that asks how bright a lamp is about, or of what a mirror shows, doesn't need the rest
+    // The fitted lobe has what is polished; the rest is walked, where it would be seen beside the matte part.
+    const float3 plane = cross(x, y);
+    const float fitted = fittedShare(s.width, abs(side) * rsqrt(max(dot(plane, plane) * dot(c, c), 1e-30)));
+    if (fitted < 1.0 && lobe.whole > 0.0) {
+        asked.c = c, asked.x = x, asked.y = y, asked.h = h, asked.way = wayInLobe(lobe, flux), asked.held = flux.z, asked.disc = false;
+        const float dark = kGlossDark / max(max(luminance.r, max(luminance.g, luminance.b)), 1e-9);
+        asked.least = max(max(dot(o.diffuse, float3(1.0 / 3.0)) * kGlossUnseen, dark) - dot(mirrored, float3(1.0 / 3.0)), 0.0);
+        asked.rest = o.mirrored * fitted, asked.counts = lobe.bounces * (1.0 - fitted);
+    }
+#endif
     return o;
+}
+[ForceInline]
+LampLight rectangleLight(Scattering s, Lobe lobe, float3 middle, float3 x, float3 y, bool twoSided, float3 luminance) {
+    GlossAsked unused = asksNothing();
+    return rectangleLight(s, lobe, middle, x, y, twoSided, luminance, unused);
 }
 
 // ---- a ball ----------------------------------------------------------------------------------------------------------
@@ -643,7 +853,7 @@ float coneLets(Lamp lamp, float3 way, float one, PixelOn pixel) {
     return saturate((smoothStepSum(high) - smoothStepSum(low)) * gap / (2.0 * half));
 }
 
-// The mirrored part of a wide ball is the lobe over it, as a rectangle's is: that holds within 0.03 of the light at any width.
+// The mirrored part of a wide ball is found as a rectangle's is.
 // That of a narrow one is a disc's, which is exact there and keeps the outline that a polished surface shows. By the square of
 // the sine of its half angle, 15 to 25 degrees: from there on, and at which the first alone counts.
 static const float kWideFrom = 0.067, kWideAt = 0.18;
@@ -673,9 +883,11 @@ bool seesBall(Scattering s, Lamp lamp, PixelOn pixel, out BallSeen b) {
     b.light = lamp.light * (one2 * lets);
     return true;
 }
-// How much of a ball's light a lobe that is a cosine's, moved by a matrix, holds, times `part`: exact for the lobe.
+// How much of a ball's light a lobe that is a cosine's, moved by a matrix, holds, times `part`: exact for the lobe. `fills`: the share
+// of the lobe that the whole ball would fill, were there no horizon: one that the horizon cuts is still seen under many ways, whose
+// Fresnel shares are far apart (lobeFresnel).
 [ForceInline]
-float lobeOverBall(Lobe lobe, BallSeen ball, float part) {
+float lobeOverBall(Lobe lobe, BallSeen ball, float part, out float3 w, out float fills) {
     const float3 l = ball.way;
     const float3 a = normalize(abs(l.x) < 0.7 ? float3(0.0, l.z, -l.y) : float3(-l.z, 0.0, l.x)), b = cross(l, a);
     const float3 p = float3(dot(lobe.row0, l), dot(lobe.row1, l), dot(lobe.row2, l)) * ball.cosine;
@@ -685,12 +897,13 @@ float lobeOverBall(Lobe lobe, BallSeen ball, float part) {
     const float length1 = rsqrt(max(dot(e.w, e.w), 1e-30));
     // As a vector it is that of a ball so large and so high over the lobe's floor, which cuts it alike.
     const float flux = clamp(e.size * abs(e.away) * sqrt(e.scale) * length1 / e.mu, 1e-8, 0.9999);
+    w = e.w, fills = flux;
     return flux * ballCosine(e.w.z * length1, flux) * part / (kLampPi * ball.s2);
 }
 
 // An evenly bright ball. `intensity`: what a surface at one metre that faces it gets.
 [ForceInline]
-LampLight ballLight(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
+LampLight ballLight(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel, inout GlossAsked asked) {
     BallSeen ball;
     if (!seesBall(s, lamp, pixel, ball)) return noLight();
     const float3 l = ball.way;
@@ -713,7 +926,24 @@ LampLight ballLight(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
         const float g = 1.0 - vh, g2 = g * g;
         o.mirrored = (s.f0 + (s.f90 - s.f0) * (g2 * g2 * g)) * lobe.bounces * (disc * (chord2 / s2) * (1.0 - wide));
     }
-    if (wide > 0.0) o.mirrored += lobe.reflected * lobe.bounces * lobeOverBall(lobe, ball, wide);
+    if (wide > 0.0) {
+        float3 w;
+        float fills;
+        const float over = lobeOverBall(lobe, ball, wide, w, fills);
+        const float3 lobes = lobeFresnel(s, lobe, w, fills) * over;
+#ifndef LAMPS_FITTED
+        const float fitted = fittedShare(s.width, 1.0);
+        if (fitted < 1.0 && lobe.whole > 0.0) {  // as a rectangle's, over the disc of ways to it
+            const float3 a = normalize(abs(l.x) < 0.7 ? float3(0.0, l.z, -l.y) : float3(-l.z, 0.0, l.x));
+            asked.c = l * cosine, asked.x = a * sine, asked.y = cross(l, a) * sine, asked.disc = true;
+            asked.h = float3(nl * cosine, dot(s.normal, asked.x), dot(s.normal, asked.y)), asked.way = wayInLobe(lobe, w), asked.held = fills;
+            const float dark = kGlossDark / max(max(o.light.r, max(o.light.g, o.light.b)), 1e-9);
+            asked.least = max(max(dot(o.diffuse, float3(1.0 / 3.0)) * kGlossUnseen, dark) - dot(lobes, float3(1.0 / 3.0)), 0.0) * (kLampPi * s2);
+            asked.rest = o.mirrored + lobes * lobe.bounces * fitted, asked.counts = lobe.bounces * ((1.0 - fitted) * wide / (kLampPi * s2));
+        }
+#endif
+        o.mirrored += lobes * lobe.bounces;
+    }
     return o;
 }
 
@@ -791,25 +1021,32 @@ bool isLamp<let KINDS : uint>(Lamp lamp, uint kind) {
 }
 
 // The light of one lamp. KINDS names the kinds that can come; the others cost nothing. With one kind alone nothing is
-// asked of lamp.kind. `pixel`: read for a ball's cone alone.
+// asked of lamp.kind. `pixel`: read for a ball's cone alone. `asked`: what of its gloss lampLight has still to add.
 [ForceInline]
-LampLight lampAlone<let KINDS : uint>(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
+LampLight lampAlone<let KINDS : uint>(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel, inout GlossAsked asked) {
 #ifdef LAMPS_LAYERS
     if (isLamp<KINDS>(lamp, kLampDirectional) && s.widthAlong > 0.0) return discLight(s, lobe, lamp.at, 0.0, lamp.light);
 #endif
     if (isLamp<KINDS>(lamp, kLampDirectional)) return directionLight(s, lobe, lamp.at, lamp.light);
     if (isLamp<KINDS>(lamp, kLampSun)) return discLight(s, lobe, lamp.at, lamp.size, lamp.light);
     if (isLamp<KINDS>(lamp, kLampRectangle))
-        return rectangleLight(s, lobe, lamp.at, lamp.x, lamp.y, (lamp.flags & kLampTwoSided) != 0u, lamp.light);
+        return rectangleLight(s, lobe, lamp.at, lamp.x, lamp.y, (lamp.flags & kLampTwoSided) != 0u, lamp.light, asked);
     if (isLamp<KINDS>(lamp, kLampSky)) return skyLight(s, lobe, lamp.light, lamp.x, lamp.y);
     if (isLamp<KINDS>(lamp, kLampEven)) return evenLight(s, lobe, lamp.light);
-    if (isLamp<KINDS>(lamp, kLampSphere)) return ballLight(s, lobe, lamp, pixel);
+    if (isLamp<KINDS>(lamp, kLampSphere)) return ballLight(s, lobe, lamp, pixel, asked);
     return noLight();
 }
 // And with the parts of its light that it gives less of (package.fbs, LightSpecular).
 [ForceInline]
 LampLight lampLight<let KINDS : uint>(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
-    LampLight o = lampAlone<KINDS>(s, lobe, lamp, pixel);
+    GlossAsked asked = asksNothing();
+    LampLight o = lampAlone<KINDS>(s, lobe, lamp, pixel, asked);
+#ifndef LAMPS_FITTED
+    if ((KINDS & (1u << kLampRectangle | 1u << kLampSphere)) != 0u && asked.counts.x > 0.0) {
+        const float3 walked = glossOverRectangle(s, asked.c, asked.x, asked.y, asked.h, asked.way, asked.held, asked.least, asked.disc);
+        if (walked.x >= 0.0) o.mirrored = asked.rest + walked * asked.counts;
+    }
+#endif
     if ((lamp.flags & kLampLessMatte) != 0u) o.diffuse *= lamp.less;
     if ((lamp.flags & kLampLessMirrored) != 0u) o.mirrored *= lamp.less;
     return o;

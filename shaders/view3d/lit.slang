@@ -22,14 +22,19 @@ struct ArrivesAt : IArriving {
     Surface at;
     int2 p;
     bool leans;  // an image or a shader leans the surface from its normal
+    float3 turned;  // what that is more at the place in the pixel that is lit
     ManyKnown known;
+#ifdef VIEW_AROUND
+    float4 whole;  // allRound's `closed`
+#endif
     uint2 lamps() { return (lit->kinds & kManyLit) != 0u && at.lit ? known.lamps : ~0u; }
     float2 share(uint lamp) {
         if ((lit->kinds & kManyLit) != 0u) return at.lit ? known.share(lamp) : 1.0;
         return shareAt(lit, lamp, p, at);
     }
+    float3 thrown(Lit* lit) { return thrownIn(lit->thrown, p, at); }
     bool own(out float3 normal) {
-        normal = at.normal;
+        normal = any(turned != 0.0) ? normalize(at.normal + turned) : at.normal;
 #ifdef VIEW_LAYERS
         return leans || any(sHeld.coatNormal != at.normal);
 #else
@@ -39,6 +44,8 @@ struct ArrivesAt : IArriving {
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
     float4 mirrored(Lit* lit) { return mirrorIn(lit->mirror, p, at); }
+    float4 closed() { return whole; }
+    uint stands(Lit* lit) { return uint64_t(lit->mirror.rest) != 0u && at.index == kFirstSurface ? lit->mirror.stands.Load(int3(p, 0)) : 0u; }
 #endif
 };
 
@@ -48,6 +55,46 @@ static uint sPair;
 static uint sTurn;
 #endif
 
+// What is polished and bent within a pixel sends the mean of what its places send, each by its own normal. One wider lobe instead
+// (widthInPixel) has as much light on the whole, but spreads a glint over the pixels about it, and lets it come and go by a fifth as the
+// thing moves by less than a pixel, where the truth holds within a fiftieth (a ball of 20 pixels, roughness .12): 4 places halve
+// that, and each doubling again. 16 of them show the glints of a ring of metal nearly as 256 do (LitGpu.AGlintNarrower...).
+static const float kBentBelow = 0.24;  // the widest that is asked: a gloss as rough as things have without a word (.5) isn't
+// A lamp as large as the sun in the sky, or larger, is mirrored over several pixels where the normal turns by less than this from one
+// to the next: there one lobe as wide as that shows it alike.
+static const float kEvenTurn = 0.005;
+struct Bent {  // the Scattering that scatteringOf gave last
+    TurningNormal turns;  // `apart` 0: it isn't bent, or not polished
+    float width;          // its own, without that
+    uint places;          // that are to be asked for; 1: it alone, whose width holds how it turns
+    float spread;         // how far they lie from the pixel's middle, of the whole way: 0 where one is about to do, so that no line shows there
+    // What the normal is more at a place, told from the pixel's middle.
+    float3 leans(float2 at) { return turns.x * at.x + turns.y * at.y; }
+    // How far a place's share of the pixel's normals lies apart, thrice over: so wide its lobe reaches half way to the next place's, and
+    // the light holds within a tenth where it would come and go by a third.
+    float apart() { return turns.apart * (1.0 - spread * spread * (1.0 - 3.0 * lerp(1.0 / float(places * places), 1.0 / float(places), turns.round))); }
+};
+static Bent sBent;
+// `s` as it is at a place of the pixel; false where that looks away from the eye.
+bool bentTo(Scattering s, float2 at, out Scattering o) {
+    o = s;
+    const float3 n = s.normal + sBent.leans(at);
+    if (!(dot(n, s.toEye) > 1e-3 * length(n))) return false;
+    o.normal = normalize(n), o.nv = viewCosine(o.normal, o.toEye);
+    return true;
+}
+// The `i`th of the places, from the pixel's middle: `i` along the way in which the normal turns most, each with as much of the pixel, so
+// that a tube is asked at as many of its normals as there are places, however it lies; and across it no two alike.
+float2 placeIn(uint i) {
+    const float n = float(sBent.places), u = (float(i) + .5) / n, v = (float(reversebits(i) >> (32u - firstbithigh(sBent.places))) + .5) / n;
+    const float2 way = abs(sBent.turns.most);
+    const bool upright = way.y > way.x;
+    const float a = max(way.x, way.y), b = max(min(way.x, way.y), 1e-4), half = min(u, 1.0 - u);
+    // How far from the corner, along that way, so much of the square is left behind; then a place on the chord there.
+    const float past = half < .5 * b / a ? sqrt(2.0 * a * b * half) : a * half + .5 * b, along = (u < .5 ? -1.0 : 1.0) * (.5 * (a + b) - past);
+    const float y = lerp(max((along - .5 * a) / b, -.5), min((along + .5 * a) / b, .5), v), x = (along - b * y) / a;
+    return select(sBent.turns.most < 0.0, -1.0, 1.0) * (upright ? float2(y, x) : float2(x, y));
+}
 // What the surface scatters at its point, by its draw and by what its images or its shader say there; whether one of them
 // leans it from its normal; and how much of the light from all round they let to it. Not of one that has its light already, which is d.base's colour,
 // nor of one whose shader has said its picture, `alone`: that is d.emission, light or, with a w of 0, as it is shown.
@@ -102,14 +149,50 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
     }
 #endif
     Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye, specularOf(d));
+    // The highlight of what is polished and bent is as wide as the pixel's own normals lie apart too, or it would come and go as
+    // the thing moves. A rough one's is wider than that but where the thing is a few pixels large.
+    sBent = (Bent)0, sBent.places = 1u;
+    float narrow = s.width;
+#ifdef VIEW_LAYERS
+    if (sLayers.coat > 0.0) narrow = min(narrow, sLayers.coatRoughness * sLayers.coatRoughness);
+#endif
+    if (narrow < kBentBelow) {
+        const Placed place = placeOf(chunk);
+        TurningNormal t = turningAt(cornersOf(f.triangle, chunk, place), place, float2(p) + f.place, pictureSize());
+        // Of a part of the pixel as much less.
+        const float side = sqrt(.25 * float(countbits(f.samples))) * (dot(place.normal(cornersOf(f.triangle, chunk, place).normal(float3(1.0 / 3.0))), f.normal) < 0.0 ? -1.0 : 1.0);
+        t.x *= side, t.y *= side, t.apart *= side * side * saturate(4.0 - 4.0 / kBentBelow * narrow);
+        sBent.turns = t;
+        const float much = t.apart / (max(narrow, kEvenTurn) * max(narrow, kEvenTurn));
+        if (much > .25) sBent.places = much < 2.0 ? 4u : much < 12.0 ? 8u : 16u, sBent.spread = smoothstep(.25, 1.0, much);
+    }
 #ifdef VIEW_MATERIALS
     s.width = widthInPixel(s.width, 0.0, spread);
 #endif
+    sBent.width = s.width, s.width = widthInPixel(s.width, sBent.turns.apart, 0.0);
 #ifdef VIEW_LAYERS
     sHeld = layersHeld(normal, f.normal, turned);
+    sHeld.apart = sBent.turns.apart;
 #endif
     return s;
 }
+
+#ifdef VIEW_AROUND
+// The sky that `s` mirrors, whole, as a mirror's rays leave out what is shut of it: mirror.slang's closedSky.
+float3 closedSkyOf(Lit* lit, Scattering s) {
+    AroundLight* around = (AroundLight*)((Lamp*)(lit->camera + 1) + lit->lamps);
+    uint4* shapes = (uint4*)(around + 1);
+    GlintLight* glints = (GlintLight*)(uint64_t(shapes) + uint64_t(kLobeTableBytes));
+    const bool apart = (lit->kinds & kApart) != 0u;
+    const LobeTableAt table = { shapes };
+    Lobe lobe = lobeOf(s);
+    shapeLobe(lobe, s, table);
+#ifdef VIEW_LAYERS
+    if (s.widthAlong > 0.0) lobe = drawnLobe(s, (DrawnCell*)(glints + (apart ? 1 : 0)));
+#endif
+    return skyMirrored(around, apart, glints, s, lobe) / max(withBounces(lobe.reflected, lobe.bounces), 1e-6);
+}
+#endif
 
 // Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
 float4 surfaceLight(Lit* lit, Surface f, int2 p) {
@@ -123,12 +206,52 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
 #endif
     if (!f.lit) return float4(roundHalf3(d.base.rgb), ownLight(chunkOf(SHADED, f.triangle).looks) ? 1.0 : 0.0);
     ArrivesAt arriving = { lit, f, p, leans };
+    arriving.turned = 0.0;
     if ((lit->kinds & kManyLit) != 0u) arriving.known = manyAt(lit->many, *lit->camera, p, f, s.position);
-    return float4(roundHalf3(litLight(lit, s,
+    const uint places = sBent.places;
+    const float apart = sBent.apart(), spread = sBent.spread;
+    Scattering one = s;
 #ifdef VIEW_LAYERS
-                                       sHeld,
+    Layers over = sHeld;
 #endif
-                                       f.flat, SHADED->step[0].env.rgb, open, drawOf(SHADED, f.triangle), arriving)), 1.0);
+#ifdef VIEW_AROUND
+    arriving.whole = 0.0;
+    if (places != 1u && arriving.mirrored(lit).w > 0.0) {
+        Scattering all = s;
+#ifdef VIEW_LAYERS
+        if (sHeld.coat > 0.0) all = layersOver(s, sHeld).coat, all.f0 *= sHeld.coat, all.f90 *= sHeld.coat;
+        else all = drawnOut(s, sHeld);
+#endif
+        arriving.whole = float4(closedSkyOf(lit, all), 1.0);
+    }
+#endif
+    float3 light = 0.0;
+    float some = 0.0;
+    [loop] for (uint i = 0u; i <= places; ++i) {
+        arriving.turned = 0.0;
+        if (i == places) {  // normals that look away from the eye all over the pixel, as on a cap that shares its corners' with a side
+            if (some > 0.0) break;
+            one = s;
+#ifdef VIEW_LAYERS
+            over = sHeld;
+#endif
+        } else if (places != 1u) {
+            const float2 at = placeIn(i) * spread;
+            if (!bentTo(s, at, one)) continue;
+            one.width = widthInPixel(sBent.width, apart, 0.0), arriving.turned = sBent.leans(at);
+#ifdef VIEW_LAYERS
+            const float3 leans = sBent.leans(at), along = sHeld.along - one.normal * dot(one.normal, sHeld.along);
+            over.coatNormal = normalize(sHeld.coatNormal + leans), over.along = along * rsqrt(max(dot(along, along), 1e-12)), over.apart = apart;
+#endif
+        }
+        light += litLight(lit, one,
+#ifdef VIEW_LAYERS
+                          over,
+#endif
+                          f.flat, SHADED->step[0].env.rgb, open, drawOf(SHADED, f.triangle), arriving);
+        some += 1.0;
+    }
+    return float4(roundHalf3(some > 1.0 ? light / some : light), 1.0);
 }
 
 #ifdef VIEW_MATERIALS

@@ -59,6 +59,7 @@ static LayersHere sLayers = {};
 // Held, for a surface shaded with `normal`; `turned`: its normal as an image or its corners have it was turned about for that.
 Layers layersHeld(float3 normal, float3 own, bool turned) {
     Layers o;
+    o.apart = 0.0;
     o.coat = saturate(sLayers.coat), o.coatRoughness = saturate(sLayers.coatRoughness);
     o.sheen = saturate(sLayers.sheen), o.sheenRoughness = clamp(sLayers.sheenRoughness, 0.01, 1.0);
     o.coatNormal = own;

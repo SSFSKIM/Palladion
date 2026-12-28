@@ -93,6 +93,7 @@ struct PackageFacts {
   std::string wears = {};                 // the first surface that wears a shader (wears_a_shader below); "": none
   bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)
   bool draws_3d = false;
+  bool in_world = false;                  // a layer stands in the world
   std::vector<media::PictureFile> pictures = {};  // the files that it names for its pictures
   std::string unfinished = {};            // the first simulation that isn't worked out to its end, and how far it is; "": none
   std::string draft = {};                 // the first that is a draft (Bake.draft); "": none

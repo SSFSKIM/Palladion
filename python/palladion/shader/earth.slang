@@ -245,13 +245,13 @@ struct EarthNumbers : IPaint {
         [Color] float4 ink;
         float ink_opacity, width, holes;
         [Color] float4 missing;
-        float nearest;
+        float nearest, grain;
         float2 x, y;  // the part of it that is shown, in degrees
     };
     static const uint reads = kAskedOnce;  // it looks at all that a pixel covers itself
 
     static float4 eval(Params p, PaintPoint at, uint seed) {
-        const NumberColours c = { p.palette, p.s, p.span, p.steps, p.lines, p.ink, p.ink_opacity, p.width, p.holes, p.missing, p.nearest };
+        const NumberColours c = { p.palette, p.s, p.span, p.steps, p.lines, p.ink, p.ink_opacity, p.width, p.holes, p.missing, p.nearest, p.grain };
         const Footprint f = Footprint(EarthView(p.place, p.scale, p.leans, p.about, p.shares, p.more, p.lens), at);
         const float deg = 180.0 / kPi;
         const float2 cell = p.numbers.step;

@@ -364,6 +364,62 @@ TEST_F(LampsGpu, ARectangleInGgxAgainstBruteForce) {
   }
 }
 
+// What a surface seen flat mirrors of a strip lamp of a studio, 1 by 5 m and up to 4 m off: by how much of that it is off.
+TEST_F(LampsGpu, AStripIsMirroredAsItIsAtFlatAngles) {
+  constexpr double angles[] = {60, 70, 75, 80, 85, 88}, roughs[] = {.1, .2, .4, .6, .8};
+  constexpr const char* places[] = {"opposite", "beside", "behind", "opposite, half set", "beside, half set"};
+  constexpr int each = 12;
+  constexpr float kBright = 100;
+  Random r;
+  std::vector<Case> cases;
+  std::vector<double> want;
+  for (int metal = 0; metal < 2; ++metal)
+    for (int place = 0; place < 5; ++place)
+      for (const double rough : roughs)
+        for (const double angle : angles)
+          for (int i = 0; i < each; ++i) {
+            auto s = setup(r, std::cos(angle * ref::pi / 180), rough, metal, .8);
+            const V n = s.s.n, ahead = ref::unit(n * ref::dot(n, s.s.v) - s.s.v), aside = ref::cross(n, ahead);
+            // Round the normal from where a mirror sends the sight; how high its middle stands; and it faces the surface.
+            const double turn = (place % 3 == 0 ? r.in(-.25, .25) : place % 3 == 1 ? r.in(1.2, 1.9) : r.in(2.4, 3.1)) * (i % 2 ? 1 : -1);
+            const V out = ahead * std::cos(turn) + aside * std::sin(turn), along = ref::cross(n, out);
+            const bool upright = i % 4 < 2;
+            const double half = upright ? 2.5 : .5, high = place < 3 ? half * r.in(1.02, 1.3) : half * r.in(-.5, .5);
+            ref::Rectangle q{out * r.in(1.5, 4) + n * high, along * (upright ? .5 : 2.5), n * half};
+            if (!q.lights()) q.x = q.x * -1;
+            s.c.lamp = record(s.c, q);
+            q = rounded(s.c);
+            s.c.lamp.light = {kBright, kBright, kBright};  // what is dark is not walked
+            cases.push_back(s.c);
+            want.push_back(ref::mirrored(s.s, 400, [&](V w) { return q.holds(w) ? 1. : 0.; }) * ref::bounces(s.s));
+          }
+  const auto got = run(cases);
+  std::size_t j = 0;
+  for (int metal = 0; metal < 2; ++metal)
+    for (const char* place : places) {
+      std::printf("[lamps] %s, %s: what it mirrors in thousandths, off in percent of that, at most by case\n[lamps]   rough", metal ? "metal" : "plastic", place);
+      for (const double a : angles) std::printf(" | %14.0f", a);
+      for (const double rough : roughs) {
+        std::printf("\n[lamps]   %5.1f", rough);
+        for (const double angle : angles) {
+          double is = 0, off = 0, most = 0;
+          for (int i = 0; i < each; ++i, ++j) {
+            const double e = got[j].mirrored[0] / kBright - want[j];
+            is += want[j], off += e, most = std::abs(e) > std::abs(most) ? e : most;
+          }
+          std::printf(" | %4.0f %+4.0f %+4.0f", 1e3 * is / each, 100 * off / is, 100 * most / (is / each));
+          // What is less than this of a lamp isn't seen beside the matte part, which plastic has; and the integral by ways that the
+          // highlight sends has few for what lies far beside a narrow one.
+          const double by = std::max(is / each, metal && rough > .3 ? .0004 : .006);
+          if (rough < .2 || angle > 85) continue;
+          EXPECT_LT(std::abs(off / each), .06 * by) << place << " " << rough << " " << angle;
+          EXPECT_LT(std::abs(most), .2 * by) << place << " " << rough << " " << angle;
+        }
+      }
+      std::printf("\n");
+    }
+}
+
 // A lamp that stands on the plane of the surface, or on a corner in it: an edge lies on the horizon but for rounding.
 TEST_F(LampsGpu, ALampThatStandsOnTheFloor) {
   Random r;
@@ -754,9 +810,8 @@ TEST_F(LampsGpu, ABallIsTheSumOverWhatIsSeenOfIt) {
   }
   std::printf("[lamps] %zu balls of any size: matte rms %.5f, most %.5f; mirrored rms %.4f, most %.4f of what the lobe mirrors of light from all sides\n", cases.size(), matte.rms(), matte.most, mirrored.rms(), mirrored.most);
   EXPECT_LT(matte.most, 6e-4);
-  // At nv = .2 under a rough surface the fitted lobe is off by as much, of a rectangle too.
-  EXPECT_LT(mirrored.rms(), .022);
-  EXPECT_LT(mirrored.most, .09);
+  EXPECT_LT(mirrored.rms(), .01);
+  EXPECT_LT(mirrored.most, .04);
 }
 
 // Its cone: whole inside, nothing past the rim, half way there by the cosine; every way without one, straight behind it too.

@@ -915,6 +915,26 @@ TEST(JobsGpu, QuickLightMirrorsNoThingsAndSharesNoFrames) {
   }
 }
 
+// Without rays too, where the registry that names an epoch is the same for both.
+TEST(JobsGpu, QuickLightHasNamesOfItsOwnOnEveryDevice) {
+  if (!have_loop_device()) GTEST_SKIP();
+  Daemon daemon;
+  const fs::path flat = daemon.dir / "flat.pldn";
+  const std::string hash = write_package(flat, sliding_square(2));
+  std::map<std::string, std::array<std::string, 2>> names;
+  for (const char* light : {"full", "quick"}) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), flat.c_str(), hash.c_str(),
+                                             W::CreateRenderSettingsDirect(b, "master-1080p", 320, 180, nullptr, 0, 0, nullptr, nullptr, nullptr, nullptr, 0, light), "readback", "loop"));
+    const auto* plan = daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+    ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+    ASSERT_EQ(plan->chunks()->size(), 1u);
+    names[light] = {plan->render_epoch()->str(), plan->chunks()->Get(0)->key()->str()};
+  }
+  EXPECT_NE(names["quick"][0], names["full"][0]);
+  EXPECT_NE(names["quick"][1], names["full"][1]);
+}
+
 TEST(JobsGpu, FramesThatLookTheSameHaveIdsOfTheirOwn) {
   if (!have_device()) GTEST_SKIP();
   Daemon daemon;

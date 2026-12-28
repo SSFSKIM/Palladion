@@ -20,12 +20,19 @@ import palladion.shader;
 import palladion.graph.material_points;
 #endif
 import palladion.gpu.push;
+#define LAMPS_FITTED  // a lamp's gloss says here only how often it is asked
 #include "scene_types.slang"
 #include "half16.slang"
 #define SHADED g.shaded
 #include "shade.slang"
 #include "lit.slang"
+#ifdef VIEW_LAYERS
+#include "light/ways_layers.slang"
+typedef LayerWays AllWays;
+#else
 #include "light/ways.slang"
+typedef Ways AllWays;
+#endif
 #include "light/reach.slang"
 #include "common/palladion/even_numbers.slang"
 #include "palladion/light_colour.slang"
@@ -51,6 +58,7 @@ struct TracedMoment {
     float near, far;                   // along the camera's axis: what an eye sees lies between
     uint lamps;
     uint bit;                          // as the structures have it
+    SkyPicture picture;                // the sky where it is one, in place of the six
 };
 struct TracedFrame {
     uint seed;
@@ -193,24 +201,79 @@ static const float kSeenAs = .1;    // and no wider than what faces within it is
 struct Shape {
     Scattering s;
     Lobe lobe;
+#ifdef VIEW_LAYERS
+    Scattering drawn;  // its gloss, where that is drawn out one way: `s` has it even, as wide as both ways on the mean
+    Over over;
+#endif
+    bool wider;
 };
+// A surface as it is met; what lies over it takes of what it gives off.
+Shape shapeOf(inout Met m, LobeTableAt table) {
+    Shape o;
+#ifdef VIEW_LAYERS
+    o.drawn = drawnOut(m.s, m.over);
+    if (o.drawn.widthAlong > 0.0) m.s.width = sqrt(o.drawn.widthAlong * o.drawn.width);
+    o.over = layersOver(m.s, m.over);
+    shapeLobe(o.over.coatLobe, o.over.coat, table);
+    m.s.emitted *= o.over.under;
+#endif
+    o.s = m.s, o.lobe = lobeOf(m.s, table), o.wider = false;
+    return o;
+}
+// What it sends on of a light that is the same from everywhere, about.
+float3 sendsAll(Shape as) {
+    const float3 own = max(as.lobe.matte + as.lobe.reflected * as.lobe.bounces, 0.0);
+#ifdef VIEW_LAYERS
+    return own * as.over.under + as.over.coatLobe.reflected * as.over.coatLobe.bounces * (as.over.coated * as.over.between) + as.over.fibres.reflected;
+#else
+    return own;
+#endif
+}
 // How far a lamp's own width spreads what a mirror throws on, squared, as a lobe's width has it.
 float spreads(Lamp l, float3 at) {
     const float3 to = l.at - at;
     return .25 * (l.kind == kLampSun ? l.size * l.size : l.kind == kLampSphere ? l.size * l.size / dot(to, to) : l.kind == kLampRectangle ? min(dot(l.x, l.x), dot(l.y, l.y)) / dot(to, to) : 0.0);
 }
-Shape shapeFor(Scattering s, Lobe lobe, Lamp l, float least, LobeTableAt table) {
-    Shape o = { s, lobe };
-    if (least <= s.width) return o;
-    const float wide2 = least * least - spreads(l, s.position);
-    if (wide2 <= s.width * s.width) return o;
-    o.s.width = sqrt(wide2), o.lobe = lobeOf(o.s, table);
-    o.lobe.bounces = lobe.bounces * lobe.reflected / max(o.lobe.reflected, 1e-6), o.lobe.matte = lobe.matte;
+bool widen(inout Scattering s, inout Lobe lobe, float wide2, LobeTableAt table) {
+    if (wide2 <= s.width * s.width) return false;
+    const Lobe was = lobe;
+    s.width = sqrt(wide2), lobe = lobeOf(s, table);
+    lobe.bounces = was.bounces * was.reflected / max(lobe.reflected, 1e-6), lobe.matte = was.matte;
+    return true;
+}
+Shape shapeFor(Shape of, Lamp l, float least, LobeTableAt table) {
+    Shape o = of;
+#ifdef VIEW_LAYERS
+    const float width = min(o.over.coated > 0.0 ? min(o.s.width, o.over.coat.width) : o.s.width, o.drawn.widthAlong > 0.0 ? min(o.drawn.width, o.drawn.widthAlong) : 1.0);
+#else
+    const float width = o.s.width;
+#endif
+    if (least <= width) return o;
+    const float wide2 = least * least - spreads(l, o.s.position);
+    o.wider = widen(o.s, o.lobe, wide2, table);
+#ifdef VIEW_LAYERS
+    if (wide2 > width * width) {
+        o.wider = true, o.drawn.width = max(o.drawn.width, sqrt(wide2));
+        if (o.drawn.widthAlong > 0.0) o.drawn.widthAlong = max(o.drawn.widthAlong, sqrt(wide2));
+    }
+    if (o.over.coated > 0.0) widen(o.over.coat, o.over.coatLobe, wide2, table);
+#endif
     return o;
+}
+AllWays waysOf(Shape as) {
+#ifdef VIEW_LAYERS
+    return waysOf(as.over, as.drawn, as.lobe);
+#else
+    return waysOf(as.s, as.lobe);
+#endif
 }
 float brings(Shape as, Lamp l) {
     const LampLight one = lampLight<kLitLamps>(as.s, as.lobe, l);
+#ifdef VIEW_LAYERS
+    return max(dot((one.cosine > 0.0 ? one.total() * as.over.under : 0.0) + layersLight<kLitLamps>(as.over, as.s, l, pointOn()), float3(1)), 0.0);
+#else
     return one.cosine > 0.0 ? max(dot(one.total(), float3(1)), 0.0) : 0.0;
+#endif
 }
 
 // Where others found light, from where a path is.
@@ -256,17 +319,18 @@ float3 guided(Guide u, float2 of) {
     const float2 to = discOf((float2(k, row) + saturate(float2(of.x - x.x, of.y - y.x) / max(float2(x.y - x.x, y.y - y.x), 1e-6))) / float(kWaysAcross));
     return normalize(mul(float3(to, sqrt(max(1.0 - dot(to, to), 0.0))), u.axes));
 }
-Sends sendsAlong(Ways ways, Guide u, float3 way) {
+Sends sendsAlong(AllWays ways, Guide u, float3 way) {
     Sends o = sendsAlong(ways, way);
-    if (u.share > 0.0 && o.density > 0.0) o.density += (1.0 - ways.mirrored) * u.share * (guides(u, way) - dot(ways.axes[2], way) / kLampPi);
+    const float up = dot(ways.axes[2], way);
+    if (u.share > 0.0 && o.density > 0.0 && up > 0.0) o.density += (1.0 - ways.mirrored) * u.share * (guides(u, way) - up / kLampPi);
     return o;
 }
 // What a surface sends of a lamp's light along a way.
-Sends sendsFrom(Ways ways, Scattering s, Lobe lobe, Lamp l, float least, LobeTableAt table, float3 way) {
-    const Shape as = shapeFor(s, lobe, l, least, table);
-    return sendsAlong(as.s.width == s.width ? ways : waysOf(as.s, as.lobe), way);
+Sends sendsFrom(AllWays ways, Shape shape, Lamp l, float least, LobeTableAt table, float3 way) {
+    const Shape as = shapeFor(shape, l, least, table);
+    return sendsAlong(as.wider ? waysOf(as) : ways, way);
 }
-bool taken(Ways ways, Guide u, float3 of, out float3 way) {
+bool taken(AllWays ways, Guide u, float3 of, out float3 way) {
     if (!(of.z >= ways.mirrored && of.z - ways.mirrored < (1.0 - ways.mirrored) * u.share)) return taken(ways, of, way);
     way = guided(u, of.xy);
     return dot(way, ways.axes[2]) > 0.0;
@@ -332,9 +396,13 @@ uint follow(inout Walk w, inout Hit h) {
     if (w.step == kMostSteps) return kEnds;
     h = firstOn(w.from, w.way, w.begin, w.end, w.path, w.step);
     if (h.far >= 1e9) {
-        tell(w, lightLuminance(skyRadiance(w.towards.z, now->overhead.rgb, now->horizon.rgb, now->ground.rgb)));
-        if (w.step != 0u)
-            w.found.light += (w.part - w.glint) * skyRadiance(w.towards.z, now->overhead.rgb, now->horizon.rgb, now->ground.rgb) + w.glint * skyRadiance(w.towards.z, now->mirrored[0].rgb, now->mirrored[1].rgb, now->mirrored[2].rgb);
+        const float3 comes = skyBy(now->picture, now->overhead.rgb, now->horizon.rgb, now->ground.rgb, w.towards, 1e-3);
+        tell(w, lightLuminance(comes));
+        if (w.step != 0u) {
+            const Along there = { w.towards, 1e7 };
+            const float3 seen = now->picture.color.w > 0.0 ? pictureAlong(now->picture, there) : skyRadiance(w.towards.z, now->mirrored[0].rgb, now->mirrored[1].rgb, now->mirrored[2].rgb);
+            w.found.light += (w.part - w.glint) * comes + w.glint * seen;
+        }
         return kEnds;
     }
     Met m = metAt(h, w.from, w.way, 0.0, w.step != 0u);
@@ -364,27 +432,27 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     }
     if (w.step == 0u) w.found.lit = true, w.found.shown = 0.0;
     w.begin = 0.0, w.end = 1e6, w.gone += h.far;
-    w.found.light += w.part * m.s.emitted;
 
     Lamp* lamps = (Lamp*)(MET_WORDS + now->lamps);
     const LobeTableAt table = { (uint4*)(MET_WORDS + f->lobes) };
-    const Lobe lobe = lobeOf(m.s, table);
+    const Shape shape = shapeOf(m, table);
+    w.found.light += w.part * m.s.emitted;
     const float least = min(min(w.spread, kSoftest), kSeenAs * m.bent * h.far) * pow(1.0 + float(w.path.numbers.index) / 16.0, -1.0 / 6.0);
     const uint2 mine = f->reach != 0u ? lampsThatLight(MET_WORDS + f->reach, h.draw) : uint2(~0u);
-    const Ways ways = waysOf(m.s, lobe);
+    const AllWays ways = waysOf(shape);
     const uint at = kSteps + kEachStep * w.step;
     const uint scattered = seedOf(w.path.numbers.seed ^ w.path.numbers.index * 0x9e3779b9u, 0x200u + w.step);
     const SurfaceCamera eye = g.frame->moment[0].camera;
     const float edge = max((eye.perspective != 0.0 ? length(m.from - eye.origin) : 1.0) * eye.pixel * f->cell, 1e-6);
     const Guide guide = guideAt(m.from, m.s.normal, edge, float3(scattered & 1023u, scattered >> 10 & 1023u, scattered >> 20 & 1023u) / 1024.0);
-    float sentOn = lightLuminance(m.s.emitted) + lightLuminance(max(lobe.matte + lobe.reflected * lobe.bounces, 0.0)) * guide.light;
+    float sentOn = lightLuminance(m.s.emitted) + lightLuminance(sendsAll(shape)) * guide.light;
     const float2 of = w.path.numbers.pair(at), chance = w.path.numbers.pair(at + 1u);
 
     // One lamp: of those so far, each as likely as what it brings.
     float all = 0.0, brought = 0.0, pick = w.path.numbers.pair(at + 3u).x;
     uint which = 0u;
     for (uint k = 0u; k < f->lamps; ++k) {
-        const float one = k >= 64u || hasLamp(mine, k) ? brings(shapeFor(m.s, lobe, lamps[k], least, table), lamps[k]) : 0.0;
+        const float one = k >= 64u || hasLamp(mine, k) ? brings(shapeFor(shape, lamps[k], least, table), lamps[k]) : 0.0;
         if (!(one > 0.0)) continue;
         all += one;
         const float share = one / all;
@@ -394,7 +462,7 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     if (all > 0.0) {
         const float2 place = w.path.numbers.pair(at + 2u);
         const LampWay to = lampWay(lamps[which], m.from, place);
-        const float3 sent = sendsFrom(ways, m.s, lobe, lamps[which], least, table, to.way).of(lamps[which]) * to.radiance;
+        const float3 sent = sendsFrom(ways, shape, lamps[which], least, table, to.way).of(lamps[which]) * to.radiance;
         if (any(sent != 0.0)) {
             const float share = brought / all;
             const float by = to.density == 0.0 ? 1.0 / share : counts(share * to.density, sendsAlong(ways, guide, to.way).density) / (share * to.density);
@@ -407,7 +475,7 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     tell(w, sentOn);
     // Whether it goes on at all, before a way is chosen: a way that is taken often because much light comes along it carries as much less, and
     // to end by what it carries would undo the choice. By what the light still to be found is of all that the pixel gets, as the cells know it.
-    const float3 sendsOn = w.part * max(lobe.matte + lobe.reflected * lobe.bounces, 0.0);
+    const float3 sendsOn = w.part * sendsAll(shape);
     const float hope = lightLuminance(sendsOn) * guide.light;
     // One surface of a path hears at its end what came back to it, each as likely.
     if (lightLuminance(sendsOn) > 1e-6 && unitOf(scatterBits(scattered ^ 0x5bd1e995u)) * float(w.step + 1u) < 1.0)
@@ -428,14 +496,14 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     for (uint k = 0u; k < f->lamps; ++k) {
         LampWay to;
         if (lamps[k].kind == kLampDirectional || (k < 64u && !hasLamp(mine, k)) || !lampAlong(lamps[k], m.from, w.towards, to)) continue;
-        const float by = all > 0.0 ? counts(sends.density, brings(shapeFor(m.s, lobe, lamps[k], least, table), lamps[k]) / all * to.density) : 1.0;
+        const float by = all > 0.0 ? counts(sends.density, brings(shapeFor(shape, lamps[k], least, table), lamps[k]) / all * to.density) : 1.0;
         if (!(by > 0.0)) continue;
         const float3 light = to.radiance * (by * arriving(lamps[k], k, m, to, w.path));
-        w.found.light += w.part * sendsFrom(ways, m.s, lobe, lamps[k], least, table, w.towards).of(lamps[k]) * light, w.ahead += lightLuminance(light);
+        w.found.light += w.part * sendsFrom(ways, shape, lamps[k], least, table, w.towards).of(lamps[k]) * light, w.ahead += lightLuminance(light);
     }
     w.part *= 1.0 - m.shut, w.glint = w.part * sends.mirrored, w.part *= sends.light();
     if (!(max(w.part.r, max(w.part.g, w.part.b)) > 0.0)) return false;
-    w.spread = max(w.spread, chance.x < ways.mirrored ? m.s.width : 1.0);
+    w.spread = max(w.spread, chance.x < ways.mirrored ? ways.widest(chance.x) : 1.0);
     w.from = m.from, w.way = above(w.towards, m.flat);
     ++w.step;
     return true;

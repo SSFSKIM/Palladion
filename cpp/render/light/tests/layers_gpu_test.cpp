@@ -2,6 +2,8 @@
 #include <gtest/gtest.h>
 
 #include <cstdio>
+#include <cstdlib>
+#include <random>
 #include <string>
 
 #include "kernels.h"
@@ -246,6 +248,43 @@ TEST_F(LayersGpu, AGlossDrawnOutUnderALampIsTheSumOverIt) {
     const bool cut = std::string(lamps[k].first) == "cut panel";
     EXPECT_LT(e.rms(), cut ? .035 : .02) << lamps[k].first;
     EXPECT_LT(e.most, cut ? .16 : .07) << lamps[k].first;
+  }
+}
+
+// Panels of every size wherever a highlight may find them, which a plain gloss has by the fitted lobe and one that is drawn out
+// by the outline of its half vectors. Of plastic too, whose far side mirrors several times what its near side does.
+TEST_F(LayersGpu, AGlossUnderAnyPanelIsTheSumOverIt) {
+  std::mt19937 dice(11);
+  std::uniform_real_distribution<double> one(0, 1);
+  const auto side = [&] { return 2 * one(dice) - 1; };
+  Errors all[3];
+  for (const auto& [metal, much] : {std::pair{true, 0.}, {false, 0.}, {true, .3}, {true, .6}, {true, .9}})
+    for (const double rough : {.1, .2, .4, .7}) {
+      std::vector<Case> cases;
+      std::vector<double> want;
+      double most = 0;
+      while (want.size() < 90) {
+        const double nv = .08 + .9 * one(dice), size = .05 + .6 * one(dice);
+        const V v = eye(nv, 2.6);
+        Drawn s = Drawn::of(v, rough, much, 6.28 * one(dice));
+        if (!metal) s.f0 = .04;
+        const V h = ref::unit(V{0, 0, 1} + s.t() * (1.5 * s.along * side()) + s.b() * (1.5 * s.across * side()));
+        const V to = ref::unit(h * (2 * ref::dot(h, v)) - v + V{size * side(), size * side(), size * side()});
+        if (to.z < -.1) continue;
+        const Lamp lamp = panel(to * (1 + 2 * one(dice)), V{.3 * one(dice), .3 * one(dice), 0}, size * (.4 + one(dice)), size);
+        Case c;
+        c.metal = metal, c.base = metal ? Vec3{1, 1, 1} : Vec3{}, c.eye = single(v), c.roughness = float(rough), c.anisotropy = float(much), c.along = single(s.t()), c.lamp = lamp.record;
+        cases.push_back(c), want.push_back(lamp.sum([&](V l) { return s.answer(l); }, rough < .3 ? 400 : 160) * s.bounces());
+        most = std::max(most, want.back());
+      }
+      const auto got = run(cases);
+      for (std::size_t i = 0; i < got.size(); ++i) all[much > 0 ? 2 : metal ? 0 : 1].add((got[i].own[0] - want[i]) / most);
+    }
+  const char* const names[] = {"metal", "plastic", "a gloss drawn out"};
+  const double rms[] = {.014, .02, .03};  // of the brightest; before the lamp's own way counted, plastic was .05 off
+  for (int k = 0; k < 3; ++k) {
+    std::printf("[layers] under any panel, %s: rms %.4f, most %.4f of the brightest\n", names[k], all[k].rms(), all[k].most);
+    EXPECT_LT(all[k].rms(), rms[k]) << names[k];
   }
 }
 

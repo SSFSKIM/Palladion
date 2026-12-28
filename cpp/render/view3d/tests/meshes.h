@@ -23,6 +23,7 @@ using U = std::uint32_t;
 struct Meshes {
   std::map<ir::Hash, std::vector<std::uint8_t>> bytes;
   ir::Hash cube, fan, hills;
+  ir::Hash away;   // a square before the eye, whose corners' normals look away from it and apart: a cap with its side's
   ir::Hash fence;  // two rows of upright bars that run away from who stands between them: at 7.9 and -7.9, from .34 to 63 deep
   // Beside them, a ring given as a formula of u, v and one leaf: its graph, its x, y and z.
   ir::Hash ring;
@@ -69,6 +70,7 @@ struct Meshes {
       for (U i = 0; i < 3; ++i) at.push_back(3 * k + i);
     }
     fan = add(p, {}, at);
+    away = add({-1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1}, {-.9, -.9, -.4, .9, -.9, -.4, .9, .9, -.4, -.9, .9, -.4}, {0, 1, 2, 0, 2, 3});
     p.clear(), at.clear();
     constexpr U side = 121;
     for (U y = 0; y < side; ++y)

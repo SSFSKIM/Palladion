@@ -5,7 +5,8 @@
 //
 //   inputs   the scene's surfaces given as a formula, as engine.view3d has them; engine.surfaces' product for the same view
 //            and step; the products that hold lamps' shares, in order, or none; and how much of the light from all round
-//            arrives (cpp/render/sky), or nothing, where nothing is in its way; and what rays have found of the part that is
+//            arrives (cpp/render/sky), or nothing, where nothing is in its way, and beside that, last, what the scene's surfaces
+//            send on (sent_grid.h) where it has that; and what rays have found of the part that is
 //            mirrored, or nothing. Then the first three of these four of the nearest transparent
 //            surfaces, or nothing: engine.surfaces.front's products, those that fade before those of glass, where the frame
 //            has them (FrameData::front); the products of lamps' shares made from the first, then from the second; and of
@@ -61,8 +62,8 @@ inline constexpr std::uint32_t kAroundBytes = 16;  // of a record of the last
 ///   rest   8 bytes      the other surfaces', four halves, by Surface::index
 ///   near   R16Float     of a pixel's first surface, for a lens: one over how far off those things stand, a mean by how much light
 ///                       each sends; 0 where none does
-inline constexpr char kMirrorForm[] = "mirrored.v4";
-enum MirrorComponent : std::uint32_t { MirrorLight, MirrorRest, MirrorNear };
+inline constexpr char kMirrorForm[] = "mirrored.v5";
+enum MirrorComponent : std::uint32_t { MirrorLight, MirrorRest, MirrorStands };
 inline constexpr std::uint32_t kMirrorBytes = 8;
 inline constexpr std::uint32_t kNodeLamps = 3, kMostNodes = 8;  // lamps a node, nodes a frame
 /// arrives.slang's.
@@ -143,7 +144,7 @@ inline constexpr char kWideLit[] = "engine.lit3d.wide";
 
 /// The two again for a frame where a package's shader gives surfaces their material (cpp/render/materials): kinds of their own,
 /// so that no other frame's kernels have it in them. Each has one port more, `materials`, after engine.lit3d's: a product in
-/// kMaterialsForm made from the same surfaces, or nothing. Of the wide one the three ports before it are always empty.
+/// kMaterialsForm made from the same surfaces, or nothing. Of the wide one the ports of transparent surfaces are always empty.
 inline constexpr char kMaterialLit[] = "engine.lit3d.materials", kWideMaterialLit[] = "engine.lit3d.materials.wide";
 inline constexpr char kMaterialLitClean[] = "engine.lit3d.materials.clean";  // as kLitClean is of kLit
 /// What makes it, of kSurfaces' product and of kWideSurfaces': engine.view3d's port and parameters (a wide one's), the
