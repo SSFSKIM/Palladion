@@ -2510,7 +2510,9 @@ public:
     }
     // E6 (gpu.h, "Room"): nothing held, idle, being made or on its way to its free on the device, but `ownEntries`
     // frees of the caller's own rollback (R2) and, for a placement, what `ownFrame` holds for itself (G2).
+    // Nor do other programs hold any, as the system was last read.
     bool nothingBack(size_t ownEntries, const FrameImpl* ownFrame) const;
+    uint64_t othersHold() const;  // Outstanding::systemOthers
     // Now, for a waiter's token (needplan::wakes). `fits` judges the request's new charge against the limits now: none
     // for a refusal no fresh make caused (`noMake`: a placed texture in an arena the frame holds, a pass's memory),
     // since a lowered limit revokes nothing held; for every other request its whole `bytes`, so a ticket a cut made
@@ -4206,8 +4208,13 @@ std::string DeviceImpl::tooLarge(const std::string& what, const BudgetImpl* b, u
            std::to_string(over->limit()) + " bytes)";
 }
 
+uint64_t DeviceImpl::othersHold() const {
+    const uint64_t others = systemRead_.heap - std::min(systemRead_.heap, systemRead_.budget);
+    return others > systemRead_.heap / 16 ? others : 0;
+}
+
 bool DeviceImpl::nothingBack(size_t ownEntries, const FrameImpl* ownFrame) const {
-    if (pressureState_.makers) return false;
+    if (pressureState_.makers || othersHold()) return false;
     const BudgetImpl* frameRoot = ownFrame ? ownFrame->budget_->root() : nullptr;
     for (const BudgetImpl* x : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
         // A pool's chunks on their way to their free stay in `held` until freed: they are the retire list's entries
@@ -7529,7 +7536,13 @@ Reclaimed DeviceImpl::reclaimStep() {
         const auto counted = [&](MemKind k) { return over && system->kinds >> int(k) & 1; };
         const auto now = std::chrono::steady_clock::now();
         if (!budgetStale_) {
+            const uint64_t before = othersHold();
             systemRead_ = system.value_or(BackendImpl::MemoryBudget{}), budgetReadAt_ = now;
+            // The gate holds a refused request back until something returns, and what others give back is such a return (E2).
+            if (othersHold() < before) {
+                needplan::acknowledged(pressureState_, 1, 0);
+                m_.changed();
+            }
             const uint64_t left = systemRead_.budget - std::min(systemRead_.budget, systemRead_.used);
             budgetLow_ = system && left < opts_.lowHeadroomBytes.value_or(systemRead_.heap / 16);
         }
@@ -7734,6 +7747,7 @@ Outstanding DeviceImpl::outstanding() const {
         o.idleBytes += b->pool.idle.bytes();
     o.stagingBytes = stagingHeld_;
     o.spareRanges = kept_.size(), o.spareBytes = kept_.bytes();
+    o.systemHeap = systemRead_.heap, o.systemOthers = othersHold(), o.systemUsed = budgetStale_ ? 0 : systemRead_.used;
     return o;
 }
 

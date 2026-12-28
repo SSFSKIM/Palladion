@@ -1103,7 +1103,7 @@ struct SurfaceAnswer {
 // (below); and the trim past the floor once the device has been idle for its time.
 // The system's budget, where the driver tells one (VK_EXT_memory_budget: what the process may hold now of the heap the
 // GPU's own memory comes from): it is read as the device opens and by each reclaim step, never between steps. It is met
-// in three ways:
+// in four ways:
 //  - A share of it: where no owner set the frame budget's limit, new frames are held to the fraction of the reading that
 //    the limit is of the device's memory (a half), so that on a device others fill, frames leave the rest of what is
 //    there to the other budgets. It follows each reading, down and up, and the limit holds again once the reading is
@@ -1113,6 +1113,9 @@ struct SurfaceAnswer {
 //    stays. The reclaim thread takes a step to read it when that shorter time has passed with idle memory a trim would
 //    take, and again each time it passes until the idle time itself; a device at work takes none for it.
 //  - Passed: the process holds more than the budget (below).
+//  - Others hold a part (the budget is more than a sixteenth under the heap's size): the device's refusal is a wait, also
+//    where this process holds nothing that could come back, since they may give theirs back. Nothing tells of it but the next
+//    reading, so a caller that must end sets itself a time (Outstanding::systemOthers).
 // A driver whose budget is what is free and what the process holds together (NVIDIA's on Linux, read on 615.71) never
 // tells a process that it is over it: there the last way never acts. It is for a driver that asks for memory back, or
 // keeps a part of the heap out of its budget.
@@ -1460,6 +1463,7 @@ constexpr uint32_t kPushBytesUnknown = ~0u;
 struct PushPointer {
     uint32_t offset = 0;
     std::string name;
+    bool operator==(const PushPointer&) const = default;
 };
 using PushPointers = std::vector<PushPointer>;
 
@@ -1497,6 +1501,7 @@ struct ShaderEntry {
     // Written in the Metal Shading Language beside the module's Slang (tools/shaders, `//! metal`): the module's SPIR-V
     // has no such entry, and a Vulkan device refuses a pipeline of it by name.
     bool metalOnly = false;
+    bool operator==(const ShaderEntry&) const = default;
 };
 // A constant of a module (Slang: `[SpecializationConstant] const bool kName = true;`) whose value a pipeline may fix as it
 // is made: the driver then compiles the code without what that value leaves out.
@@ -1504,6 +1509,7 @@ struct ShaderConstant {
     std::string name;
     uint32_t id = 0;  // SPIR-V's SpecId, Metal's function_constant
     enum class Type : uint8_t { Bool, Uint, Int, Float } type = Type::Bool;
+    bool operator==(const ShaderConstant&) const = default;
 };
 
 struct ShaderModule {
@@ -1525,6 +1531,7 @@ struct ShaderModule {
     // index in it depends on memory the GPU wrote (the hang rule; Mutation, above).
     bool mutationSafe = false;
     std::vector<ShaderConstant> constants;
+    bool operator==(const ShaderModule&) const = default;  // the whole code is compared
 };
 
 // The value a pipeline gives one of its module's constants, in its 32 bits (a bool: 0 or 1). One that it doesn't name has the
@@ -2426,6 +2433,11 @@ struct Outstanding {
     uint64_t stagingBytes = 0;    // staging memory held, by copies in flight and idle
     uint64_t spareRanges = 0;     // memories kept for the next range or product's chunk, idle staging: a pressure step frees them
     uint64_t spareBytes = 0;      // their bytes
+    // As the last reclaim step read them, where the driver tells (0: it doesn't): the size of the heap the GPU's own memory
+    // comes from, what other programs hold of it (0 up to a sixteenth, which the driver keeps of an empty device too), and what
+    // this process holds (0 also where a free ran beside the reading, which may still have counted what it gave back). While
+    // others hold some, no refusal of the device's is final: they may give it back.
+    uint64_t systemHeap = 0, systemOthers = 0, systemUsed = 0;
 };
 
 class Device {
