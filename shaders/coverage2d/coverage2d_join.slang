@@ -6,7 +6,9 @@
 // for all kernels that read it. Part of coverage2d_levels.slang.
 //
 //   coverage_join   a tile of the lists that `coverage_few` draws, by 32 lanes: writes its program and puts it on the list of
-//                   those (J_LISTS), or, where that has no room, on that of `coverage_few`'s own
+//                   those (J_LISTS), or, where it has too many layers, on that of `coverage_few`'s own. What all programs
+//                   together take is counted whether there is room or not, so that the count is the same in whatever order the
+//                   tiles come: the last group sees by it whether they are drawn so at all, or every tile as it is
 //   coverage_joined draws the first list, 256 lanes a tile, but for its complex pixels, which coverage_joined_complex draws, a lane
 //                   each: groups of 32 that a third list has
 static const uint kOps = 32u, kSets = 16u, kMostJoined = 64u;
@@ -199,7 +201,22 @@ struct Joined {
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void coverage_join_start() {
-    [ForceUnroll] for (uint i = 0u; i < J_LISTS; ++i) joinedAt(i)[0] = i < 11u && i % 3u != 0u ? 1u : 0u;
+    [ForceUnroll] for (uint i = 0u; i < J_LISTS; ++i) joinedAt(i)[0] = i < J_ROUGH && i % 3u != 0u ? 1u : 0u;
+}
+
+uint countOf(uint word) {
+    uint v;
+    InterlockedAdd(joinedAt(word)[0], 0u, v);
+    return v;
+}
+// By the last group: who draws the first list.
+void joinedArgs() {
+    const uint tiles = countOf(0u), parts = countOf(J_PARTS);
+    const bool room = countOf(J_ROUGH) <= J_MOST_ROUGH(g.begin) && countOf(J_TAKEN) <= J_PROGRAMS(g.begin) / 4u && parts <= kMostGroups;
+    joinedAt(0u)[0] = room ? tiles : 0u;
+    joinedAt(6u)[0] = room ? parts : 0u;
+    joinedAt(9u)[0] = countOf(3u);
+    joinedAt(12u)[0] = joinedAt(15u)[0] = room ? 0u : tiles;
 }
 
 [shader("compute")]
@@ -256,7 +273,7 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             const uint l = i / 20u, m = i - 20u * l, line = (m >> 1) % 5u, begin = m & 1u, along = m < 10u ? 1u : 5u;
             const uint at = kPoints * l + line * (6u - along) + begin * along;
             const float4 d = (unpacked16(sSets[at]) - unpacked16(sSets[at + 3u * along])) - 3.0f * (unpacked16(sSets[at + along]) - unpacked16(sSets[at + 2u * along]));
-            if (any(abs(d) > kJoinedOff * 65535.0f)) sBent[l] = 1u;
+            if (any(abs(d) > kJoinedOff * 65535.0f)) InterlockedOr(sBent[l], 1u);
         }
         GroupMemoryBarrierWithGroupSync();
         if (round == 0u && lane == 0u && !stays) {
@@ -274,9 +291,8 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             const uint n = countbits(rough);
             uint at = 0u;
             if (n != 0u) InterlockedAdd(joinedAt(J_ROUGH)[0], n, at);
-            if (at + n > J_MOST_ROUGH(g.begin)) stays = true;
             sRough = rough | at << kSets;
-            if (n != 0u && !stays) sRounds = 9u;
+            if (n != 0u && at + n <= J_MOST_ROUGH(g.begin)) sRounds = 9u;
         }
         GroupMemoryBarrierWithGroupSync();
         rounds = sRounds;
@@ -287,32 +303,30 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         uint parts = 0u, at = 0u;  // of 32 of its complex pixels, a group each
         if (first != 2u) [ForceUnroll] for (uint k = 0u; k < 8u; ++k) parts += countbits(record[2u + k]);
         parts = (parts + 31u) / 32u;
-        uint from = 0u;
-        if (!stays) {
-            const uint size = 1u + 2u * ops + (kPoints * sets + 1u) / 2u;  // in fours of words
-            InterlockedAdd(joinedAt(J_TAKEN)[0], size, from);
-            if (4u * (from + size) > J_PROGRAMS(g.begin)) stays = true;
-        }
-        if (!stays && parts != 0u) {
-            InterlockedAdd(joinedAt(J_PARTS)[0], parts, at);
-            if (at + parts > kMostGroups) stays = true;
-            else InterlockedMax(joinedAt(6u)[0], at + parts);
-        }
         const uint list = stays ? 1u : 0u;
-        uint slot;
+        uint slot, from = kNowhere;
         InterlockedAdd(joinedAt(3u * list)[0], 1u, slot);
         uint* to = joinedAt(J_LISTS + 2u * (list * g.begin + slot));
         to[0] = tile;
         to[1] = pair[1];
-        sAt = stays ? kNowhere : from;
-        if (list == 0u) {
+        InterlockedMax(joinedAt(stays ? 11u : 17u)[0], parts);
+        if (!stays) {
+            const uint size = 1u + 2u * ops + (kPoints * sets + 1u) / 2u;  // in fours of words
+            InterlockedAdd(joinedAt(J_TAKEN)[0], size, from);
+            InterlockedAdd(joinedAt(J_PARTS)[0], parts, at);
+            if (4u * (from + size) > J_PROGRAMS(g.begin) || at + parts > kMostGroups) from = kNowhere;
+        }
+        if (from != kNowhere) {
             joinedAt(J_LISTS + 4u * g.begin + slot)[0] = from;
             ((uint4*)programsAt())[from] = uint4(ops, sets | holds << 16, images, sRough);
             [loop] for (uint k = 0u; k < parts; ++k) joinedAt(J_LISTS + 5u * g.begin + at + k)[0] = slot | k << 24;
-        } else {
-            InterlockedAdd(joinedAt(9u)[0], 1u);
-            InterlockedMax(joinedAt(11u)[0], parts);
         }
+        sAt = from;
+        AllMemoryBarrier();
+        uint before;
+        InterlockedAdd(joinedAt(J_DONE)[0], 1u, before);
+        AllMemoryBarrier();
+        if (before + 1u == g.tiles[3u * 1u] + g.tiles[3u * V_MADE]) joinedArgs();
     }
     GroupMemoryBarrierWithGroupSync();
     if (sAt == kNowhere) return;

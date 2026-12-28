@@ -857,9 +857,10 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
     const U base = p.base;
     p.base &= ~(1u << 31);
     const bool flat = u.constants[C_BASE + 3];
+    p.values = 0;  // each is one dispatch, of all parts
     const auto listed = [&](Kernel k, U args, U first) { p.tiles = at[Joined], p.list = J_LISTS + first * even, e.dispatchIndirect(c.pipelines[of(k)], &p, sizeof p, use[Joined], of_joined + 12ull * args); };
     joins(), listed(flat ? JoinedFlat : Joined_, 0, 0), listed(flat ? JoinedComplexFlat : JoinedComplex, 2, 5);
-    as_before(), listed(flat ? FewFlat : Few, 1, 2), listed(MadeComplex, 3, 2);
+    as_before(), listed(flat ? FewFlat : Few, 1, 2), listed(MadeComplex, 3, 2), listed(flat ? FewFlat : Few, 4, 0), listed(MadeComplex, 5, 0);
     p.tiles = at[Cover], p.base = base;
     if (ids) {  // whose the pixels are, which nothing joined says
       p.base |= COMPOSE_NAMES;
