@@ -39,7 +39,7 @@ def make(job: Job) -> dict:
     else:
         Image.fromarray(picture).save(job.out / name)
     return {"main": name, "files": [{"path": name, "role": "picture", "media_type": (kind or ("", "image/png"))[1]}],
-            "tools": {"face": "sha256:" + detect.FILES["face"].sha256, **{k: version(k) for k in ("ai-edge-litert", "pillow")}, "portrait": why or "it shows the head and shoulders of the one who was picked"}}
+            "tools": {"face": "sha256:" + detect.FILES["face"].sha256, **detect.reader(), "pillow": version("pillow"), "portrait": why or "it shows the head and shoulders of the one who was picked"}}
 
 
 def fault(picture: np.ndarray, picked: np.ndarray) -> str | None:

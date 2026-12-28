@@ -9,9 +9,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from palladion_materializer.formats import dump_bytes
 
 PROJECT, SCENE = "demo", "riemann"
+
+with_reader = pytest.mark.skipif(sys.version_info < (3, 11), reason="a person is made with Python 3.11 or later, where the package ai-edge-litert is")
 
 
 def speech(rid="narr/intro", text="Here is x, squared.", model="unrecoverable/speech", cap=None):
