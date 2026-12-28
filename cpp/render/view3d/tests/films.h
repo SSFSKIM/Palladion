@@ -81,7 +81,7 @@ inline std::shared_ptr<const scene::FrameDescription> show(std::vector<scene::Dr
 class Films {
  public:
   /// `last`: registry's; light_layers for the kernels that draw coats.
-  explicit Films(gpu::Device& d, void (*last)(graph::Registry&) = nullptr) : dev_(d), store_(d), reg_(registry(false, true, false, {}, false, {}, false, last)) {
+  explicit Films(gpu::Device& d, void (*last)(graph::Registry&) = nullptr) : dev_(d), store_(d), reg_(registry(false, true, false, {}, false, {}, false, false, last)) {
     std::string why;
     pl_ = Pipelines::begin(*reg_, d, nullptr, &why, 0);
     EXPECT_TRUE(pl_) << why;
