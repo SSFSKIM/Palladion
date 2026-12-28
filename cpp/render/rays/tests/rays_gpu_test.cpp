@@ -248,8 +248,8 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
   namespace table = eval::test;
   namespace S = schema;
   constexpr U kRows = 150;
-  for (const bool moving : {false, true}) {
-    SCOPED_TRACE(moving ? "moving" : "standing");
+  for (const auto& [moving, flicker] : {std::pair{false, false}, std::pair{true, false}, std::pair{false, true}}) {
+    SCOPED_TRACE(moving ? "moving" : flicker ? "standing but only sometimes present" : "standing");
     const U steps = 8, samples = moving ? 2 : 1;
     struct Field : table::Rows {
       U table, copies;
@@ -271,6 +271,14 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     field.constants(field.table, "turn", table::Kind::Turn, 4, turn);
     field.constants(field.table, "size", table::Kind::Number, 1, size);
     field.column(field.table, "which", table::Kind::Whole, 1, S::ColumnSource::Sampled);
+    // A fixed caster loses a required shader input, even rows before mid-shutter and odd rows after.
+    // Its other component can be non-finite throughout: it is input to a formula, not a required number.
+    std::vector<float> parity(kRows);
+    for (U r = 0; r < kRows; ++r) parity[r] = float(r % 2);
+    field.constants(field.table, "parity", table::Kind::Number, 1, parity);
+    const auto side = field.b.column(field.reads(field.table, 4, 0));
+    const auto early = lt(field.b.time(), field.b.constant(.5 * table::kStep / eval::kFlicksPerSecond));
+    field.formula(field.table, "amount", {1. / (side - side), 1. / select(early, side, 1. - side)});
     for (U k = 0; k < samples; ++k) {
       field.samples(field.table, {place, which});
       for (double& x : place) x += .25 * u(rng);
@@ -295,9 +303,12 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     const auto tables = std::make_shared<const eval::RowTables>(std::move(*opened));
     const auto ask = std::make_shared<const eval::RowAsk>(tables->placing(*container.package()->composition()->nodes()->Get(field.copies)->kind_as_Copies(), 3));
     std::vector<eval::RowTables::Instant> at;
-    for (U k = 0; k < steps; ++k) at.push_back({std::int64_t(double(table::kStep) * (moving ? (k + .5) / steps : .5)), {}});
+    for (U k = 0; k < steps; ++k) at.push_back({std::int64_t(double(table::kStep) * (moving || flicker ? (k + .5) / steps : .5)), {}});
     const auto work = std::make_shared<const eval::RowWork>(eval::RowTables::work(tables, ask, at));
     EXPECT_EQ(work->steps, moving ? steps : 1u);
+    const auto tells = std::make_shared<const eval::RowAsk>(tables->keeping(field.table, std::array{5u}));
+    const auto numbers = std::make_shared<const eval::RowWork>(eval::RowTables::work(tables, tells, at));
+    if (flicker) EXPECT_EQ(numbers->steps, steps);
     const auto& origin = ask->placing->origin;
 
     std::vector<scene::Draw3> draws{draw(meshes().hills, {turned(.15f, .2f, -.3f, -4, 4.4f)})}, each = draws;
@@ -318,6 +329,11 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
       d.model.assign(own.begin(), own.end());
       auto copied = std::make_shared<scene::Copied>();
       copied->places = work, copied->child = i % 3, copied->below = {below[i]};
+      if (flicker && i == 2) {
+        using Param = scene::Copied::Param;
+        copied->numbers = numbers;
+        copied->params = {{0, 0, 0, Param::At::Hit, 1}, {1, 0, 1, Param::At::Hit, 0}};
+      }
       for (U r = 0; r < kRows; ++r) {
         scene::Draw3 one = draw(shapes[i], {}, i == 1);
         std::vector<scene::Pose> poses;
@@ -325,7 +341,7 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
           double p[3], q[4], s, w;
           tables->value(field.table, 0, r, at[k], p), tables->value(field.table, 1, r, at[k], q);
           tables->value(field.table, 2, r, at[k], {&s, 1}), tables->value(field.table, 3, r, at[k], {&w, 1});
-          if (U(std::floor(w + .5)) != copied->child) {
+          if (U(std::floor(w + .5)) != copied->child || (flicker && i == 2 && (k < steps / 2) == (r % 2 == 0))) {
             poses.push_back(scene::Pose(scene::Mat4{}));
             continue;
           }
@@ -356,7 +372,7 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
       draws.push_back(std::move(d));
     }
     World w(*dev, nullptr, steps);
-    w.tables = rows::Package::open({&ask, 1});
+    w.tables = rows::Package::open(std::array{ask, tells});
     w.also = [&](Registry& r) { rows::register_kind(r), rows::add_rows(r, w.tables); };
     ASSERT_NO_FATAL_FAILURE(w.open());
     const auto copied = frame(draws), alone = frame(each);

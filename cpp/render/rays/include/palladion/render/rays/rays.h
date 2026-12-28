@@ -124,8 +124,9 @@ struct CopiesOf {
   std::uint32_t first;            // its first instance, which others may have with it: of a row, at most one of them shows
   std::uint32_t index, what;      // Placed's
   std::uint32_t work;             // of Casters::works
+  std::uint32_t begin, count;     // of Casters::required, at this step
 };
-static_assert(sizeof(CopiesOf) == 128);
+static_assert(sizeof(CopiesOf) == 136);
 
 /// A formula surface's points in the product that has them.
 struct Sheet {
@@ -180,6 +181,10 @@ struct Casters {
   std::vector<Structure> structures;
   std::vector<Placed> placed;
   std::vector<CopiesOf> copies;  // their instances come after `placed`
+  struct Required {
+    std::uint32_t work, word, width;  // the product of engine.rows, the first row's word there and the stride to the next
+  };
+  std::vector<Required> required;  // a missing number keeps a copy out of the rays as well as out of the camera
   std::vector<std::shared_ptr<const eval::RowWork>> works;  // of the copies: each a node's product (engine.rows)
   std::uint32_t instances = 0;   // of all
   /// By draw, the one after it in the structure that a hit's instance names by its first: none is ~0. So a hit of geometry g

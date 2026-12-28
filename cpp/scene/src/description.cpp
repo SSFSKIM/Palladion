@@ -58,7 +58,7 @@ const Hash& sky_box() {
 }
 
 bool Copied::requires_numbers() const {
-  return std::ranges::any_of(params, [](const Param& p) { return p.at == Param::At::Hit && !p.bare; });
+  return std::ranges::any_of(params, &Param::required_at_hit);
 }
 
 std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> leaves, FrameBlock* block, std::uint64_t serial) {
@@ -327,7 +327,10 @@ bool shape_changes(const Draw3& d) {
     if (!(texture_hash(k.textures[i]) == texture_hash(k.textures[i - k.texture_count]))) return true;
   return false;
 }
-bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1 || d.copied->below.size() > 1); }
+bool rows_move(const Draw3& d) {
+  const auto& c = d.copied;
+  return c && (c->places->steps > 1 || c->below.size() > 1 || (c->numbers && c->numbers->steps > 1 && c->requires_numbers()));
+}
 bool paint_changes(const Draw3& d) {
   return (d.shader && d.shader->moments() > 1) || (d.cut_shader && d.cut_shader->moments() > 1) || (d.copied && d.copied->numbers && d.copied->numbers->steps > 1);
 }

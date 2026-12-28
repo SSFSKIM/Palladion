@@ -35,12 +35,18 @@ struct CopiesOf {
     uint first;                  // its first record
     uint index, what;            // a placed one's last two words
     uint work;
+    uint begin, count;
+};
+struct Required {
+    uint* words;
+    uint first, width;
 };
 struct CopiesPush {
     CopiesOf* of;
     uint* rows;            // a product of engine.rows
     uint64_t* structures;
     uint* records;
+    Required* required;
     uint absent;           // DeviceFacts::rays.absentInstances
     uint count;            // how many of them share a place for each row, which shows one of them at most
 };
@@ -88,7 +94,13 @@ void csCopies(uint3 id: SV_DispatchThreadID) {
     while (at + 1 < gCopies.count && gCopies.of[at].child != shown) ++at;
     const CopiesOf of = gCopies.of[at];
     const uint64_t structure = gCopies.structures[of.what & 0xFFFFFFu];
-    if (shown == of.child) {
+    // Match view3d/copies.slang: stands. Bare inputs never enter this list.
+    bool there = shown == of.child;
+    for (uint k = 0; there && k < of.count; ++k) {
+        const Required r = gCopies.required[of.begin + k];
+        there = (r.words[r.first + row * r.width] & 0x7F800000u) != 0x7F800000u;
+    }
+    if (there) {
         Matrix m;
         for (uint k = 0; k < 12; ++k) m[k] = asfloat(gCopies.rows[of.matrices + 12 * row + k]);
         m = through(through(of.space, m), of.below);
