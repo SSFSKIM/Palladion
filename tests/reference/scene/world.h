@@ -178,7 +178,6 @@ struct Body {
     bool thin = false;  // a sheet or a shell with nothing in it, and `color` is what is left of light that crosses it upright
   };
   std::optional<Clear> clear;
-  bool flows = false;  // it has other faces at each moment
 };
 
 /// 2D at a point: sRGB-encoded, premultiplied.
@@ -693,13 +692,12 @@ class Stage {
     int side = 1;     // -1 where its fronts look inwards
     Vec takes;        // from light, for each metre of the world
     Vec through;      // a sheet's: what it leaves of light that crosses it upright
-    bool flows = false;  // Body::flows: it gives way to what doesn't
     double size = 0;  // the box about it in its own space, as large as it is in the world
     int fades = -1;   // which it is of those that are there for a part of all light, and that part
     double opacity = 1;
     std::vector<Vec> keeps;  // the share of even light that goes in and never comes out, by store found anew: each by ways of its own
   };
-  std::vector<Glass> glasses_;  // what flows last, and the smaller the sooner: the first of those about a place rules it
+  std::vector<Glass> glasses_;  // the smaller the sooner: the first of those about a place rules it
   std::vector<std::vector<char>> in_way_;  // by lamp: which of these are in its light's way; or none for all
   std::vector<std::vector<char>> beside_;  // and which it doesn't stand in, for which alone it isn't there; or none for all
   bool uncast_ = false;                    // some of these cast no shadows

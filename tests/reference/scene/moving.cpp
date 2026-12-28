@@ -57,12 +57,6 @@ Posed between(const ShapeAt& a, const ShapeAt& b, double w, double seconds, bool
   return out;
 }
 
-Posed gone_on(const ShapeAt& a, double seconds) {
-  Posed out{.places = a.places, .normals = a.normals, .values = a.values};
-  for (std::size_t k = 0; k < out.places.size(); ++k) out.places[k] = a.places[k] + a.speeds[k] * seconds;
-  return out;
-}
-
 std::shared_ptr<Shape> shape_of(const schema::ShapeMesh& mesh, const Posed& points) {
   auto shape = std::make_shared<Shape>();
   const auto* named = mesh.vertices();

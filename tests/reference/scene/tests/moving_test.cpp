@@ -92,9 +92,6 @@ TEST(ExactMoving, PointsGoByTheirSpeedsAndAGridsAreMixed) {
     EXPECT_NEAR(carried.values[0], 2 + 4 * w, 1e-12);
     EXPECT_LT(length(carried.normals[0] - unit({w, 0, 1 - w})), 1e-12);
   }
-  const Posed on = gone_on(a, -.2);  // one that has no other to go to goes on straight
-  EXPECT_LT(length(on.places[0] - (at(first) - speed(first) * .2)), 1e-12);
-  EXPECT_EQ(on.normals, a.normals);
 }
 
 TEST(ExactMoving, ABlockIsReadAsItLies) {

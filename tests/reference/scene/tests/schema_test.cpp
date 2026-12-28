@@ -16,7 +16,7 @@ const auto& schema() { return palladion::ir::schema(); }
 Names fields(const char* table) {
   Names out;
   for (const reflection::Field* f : *palladion::ir::object(std::string("palladion.schema.") + table).fields())
-    if (!f->deprecated() && !f->name()->str().ends_with("_type")) out.insert(f->name()->str());
+    if (!f->name()->str().ends_with("_type")) out.insert(f->name()->str());
   return out;
 }
 Names values(const std::string& name) {
@@ -49,8 +49,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
       {"ColorScale", {"stops", "interpolation", "spacing"}},
       {"SampledMesh", {"mesh", "samples", "sample_step", "between", "values",
                        "uv_area"}},  // for an engine's smaller copies of images
-      {"ShapeSample", {"points", "low", "high", "fastest", "mesh", "count", "triangles"}},
-      {"ShapeMesh", {"points", "indices", "vertices", "shares", "uvs", "colors", "bare",
+      {"ShapeSample", {"points", "low", "high", "fastest"}},
+      {"ShapeMesh", {"points", "indices", "vertices", "shares", "uvs", "colors",
                      "numbers"}},  // of what reads its points, which no picture does
       {"SkinnedMesh", {"mesh", "skin", "rig", "part", "slot"}},
       // By eval/rig.h and eval/skin.h.
