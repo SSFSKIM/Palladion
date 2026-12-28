@@ -36,7 +36,7 @@ from palladion.mobject.turn_to import place_of
 from palladion.mobject.typeset import Typeset
 
 from .animation import TRANSFORM, Parallel
-from .mapped import Move, _Sum, left_to, maps, moves_what_swings
+from .mapped import Given, Move, _Sum, left_to, maps, moves_what_swings
 
 _UNKNOWN = plain_reads._NotNumbers
 _HELD = ("moves a live value that another animation of its play holds (suspend_mobject_updating=True), and "
@@ -309,6 +309,8 @@ class Cut:
             leaf.place is x for x in play.items)  # whether it starts as the play does
         self.handles = {}
         self.cache, self.known = {}, ({}, {})  # (what expressions share, captured and then resolved)
+        self.moves = {}  # `Move`, by the id of the chain
+        self.given, self.sums = Given(fold=True), _Sum()  # what the edits of a group's members share in those is worked out once
         self.reason = ""
         self.changes = []  # those of a place, a turn or a size, each with how it is written where not by a clip
         self.paints = []  # `(handle, change)` of any other property
@@ -454,7 +456,7 @@ class Cut:
                                finish=None if finish is None else partial(finish, 1.))
 
     def _captured(self, v):
-        v, = X.replace_leaves((v,), self._capture, done=self.known[0])
+        v, = X.replace_leaves((v,), self._capture, done=self.known[0], fold=True)
         if v.has_time:  # a captured box or property may itself read a control
             v, = self.state.resolve_controls((v,), self.writing, self.known[1])
         return v
@@ -505,6 +507,14 @@ class Cut:
             return node.base(prop)
         return (node if h is None else self.state.state(h).node).base(prop)
 
+    def _left_at(self, node, prop, at) -> tuple | None:
+        """What the plays before this line have left `node`'s `prop` at, where that is numbers."""
+        if (h := self.handles.get(id(node)) or self.state.of_node(node)) is not None and prop in getattr(
+                self.state.unknown.get(id(h)), "fields", ()):
+            return None
+        v = _components(self._base(node, prop))
+        return None if any(isinstance(x, X.Expr) for x in v) else v
+
     def _map(self, h, change, item):
         """Resolve captures at this cut, but keep the map's input live."""
         from palladion.mobject.values import fold
@@ -512,23 +522,21 @@ class Cut:
         def value(p, *cur):
             return change.value(p, cur)
 
-        edit, inputs = Move(item, change.chain, self._base).expression(change, value, self.at)
+        if id(change.chain) not in self.moves:
+            self.moves[id(change.chain)] = Move(item, change.chain, self._base, lay=self._left_at)
+        edit, inputs = self.moves[id(change.chain)].expression(change, value, self.at)
 
-        def substitute(e):
-            if e.op == X.Op.Param:
-                node, prop, i = inputs[e.index - 1]
-                x = self.handles.get(id(node))
-                mark = self.state.unknown.get(id(x)) if x is not None else None
-                if mark and i in mark.fields.get(prop, ()):
-                    raise _UNKNOWN
-                return _components(self._base(node, prop))[i]
+        def found(node, prop, i):
+            mark = self.state.unknown.get(id(x)) if (x := self.handles.get(id(node))) is not None else None
+            return _UNKNOWN if mark and i in mark.fields.get(prop, ()) else X.lift(_components(self._base(node, prop))[i])
 
+        given, n = [found(*its) for its in inputs], len(edit)
         for v in edit:
             try:
                 v = self._captured(v)
                 if v.has_time:
                     raise _UNKNOWN
-                yield _Sum().left(fold(X.replace_leaves((v,), substitute)[0]))
+                yield self.sums.left(fold(self.given((v,), given[:n], given[n:])[0]))
             except _UNKNOWN:
                 yield None
 

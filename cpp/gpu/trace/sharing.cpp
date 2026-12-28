@@ -2,6 +2,8 @@
 #include "sharing.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <vector>
 
 namespace palladion::gpu::trace {
@@ -61,15 +63,28 @@ SharingVerdict judgeSharing(const detail::Placed& r, const std::function<uint64_
             encoder.push_back(at);
         }
     };
-    const auto waits = [&](const PassUse& a, const PassUse& b, uint32_t from, uint32_t to) {
-        for (uint32_t p = a.pass + 1; p <= b.pass; ++p) {
-            if (!vulkan && encoder[p] != encoder[b.pass]) continue;
-            for (const Barrier& x : before[p]) {
-                if (!vulkan && (x.kind == Barrier::Encoder) != (encoder[a.pass] == encoder[b.pass])) continue;
-                if ((x.dep.srcStages & from) && (x.dep.dstStages & to) && (!a.writes || (x.dep.srcAccess & detail::kAccWrites))) return true;
+    // Which stages of a pass wait for stage `from` of an earlier one, for what that wrote or for what it read: by the dependencies
+    // that stand after the earlier up to before the later, on Metal those in the later's encoder, of the kind that reaches it from
+    // where the earlier is. Many pairs of slots ask the same of the same two passes, so all of a pass's answers are worked out
+    // once, each from the one for the pass before.
+    using Reach = std::array<uint32_t, 32>;  // by the bit of `from`
+    std::vector<std::vector<std::array<Reach, 2>>> reached(g.passes.size());  // by the earlier, the later, and whether it wrote
+    const auto waits = [&](const PassUse& a, const PassUse& b, uint32_t from) {
+        auto& row = reached[a.pass];
+        if (row.empty()) {
+            row.resize(g.passes.size());
+            std::array<std::array<Reach, 2>, 2> sum{};  // by whether the dependency is one within an encoder
+            for (uint32_t p = a.pass + 1; p < g.passes.size(); ++p) {
+                if (!vulkan && encoder[p] != encoder[p - 1]) sum = {};
+                for (const Barrier& x : before[p])
+                    for (uint32_t s = x.dep.srcStages; s; s &= s - 1)
+                        for (const uint32_t wrote : {0u, 1u})
+                            if (!wrote || (x.dep.srcAccess & detail::kAccWrites))
+                                sum[!vulkan && x.kind == Barrier::Encoder][wrote][std::countr_zero(s)] |= x.dep.dstStages;
+                row[p] = sum[!vulkan && encoder[a.pass] == encoder[p]];
             }
         }
-        return false;
+        return row[b.pass][a.writes][std::countr_zero(from)];
     };
     const auto name = [&](uint32_t s) { return "slot " + std::to_string(s) + " (key " + std::to_string(g.slots[s].key) + ")"; };
 
@@ -94,12 +109,11 @@ SharingVerdict judgeSharing(const detail::Placed& r, const std::function<uint64_
                 for (const PassUse& y : uses[b]) {
                     if (!x.writes && !y.writes) continue;
                     for (uint32_t from = x.stages; from; from &= from - 1)
-                        for (uint32_t to = y.stages; to; to &= to - 1)
-                            if (!waits(x, y, from & -from, to & -to)) {
-                                v.fault = both + ", and pass " + std::to_string(y.pass) + " of the later does not wait for pass " + std::to_string(x.pass) +
-                                          " of the earlier (stages " + std::to_string(to & -to) + " and " + std::to_string(from & -from) + ")";
-                                return v;
-                            }
+                        if (const uint32_t to = y.stages & ~waits(x, y, from)) {
+                            v.fault = both + ", and pass " + std::to_string(y.pass) + " of the later does not wait for pass " + std::to_string(x.pass) +
+                                      " of the earlier (stages " + std::to_string(to & -to) + " and " + std::to_string(from & -from) + ")";
+                            return v;
+                        }
                 }
         }
     return v;
