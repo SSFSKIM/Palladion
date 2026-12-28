@@ -845,7 +845,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (!roots.sums && description->around && registry_->kind(sky::kSkyLight)) {
     roots.lit = true;
     try {
-      lit = sky::Lit::of(description, preset, mesh_bytes);
+      lit = sky::Lit::of(description, preset, mesh_bytes, two);
     } catch (const std::invalid_argument& e) {
       return refuse(e.what());
     }

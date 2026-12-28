@@ -59,7 +59,8 @@ enum KeyComponent : std::uint32_t { KeyPixels, KeyRest, KeyCells };
 /// does not.
 inline constexpr char kSkyNow[] = "engine.sky_now";
 /// A frame's, in view3d::kKnottedForm, for engine.lit3d. Inputs: its surfaces; the structure of all that is in the way; its
-/// key views' light; where something moves, a kSkyNow's, and the surfaces that this is of where they are not the first.
+/// key views' light; where something moves, a kSkyNow's, and the surfaces that this is of where they are not the first. Of a blurred
+/// frame's second view also the first one's light and surfaces: a place that both show is lit once.
 inline constexpr char kSkyLight[] = "engine.sky_light";
 
 /// How fine: a key view has the frame's sides divided by the whole number that brings its height nearest to `lines` (0: the
@@ -86,22 +87,28 @@ struct KeptViews;
 /// What is in the way of a frame's light from all round, each null where it holds nothing; without `all` nothing is.
 struct Casting {
   std::shared_ptr<const rays::Casters> all, moving, still;  // where nothing moves, `still` is `all`
+  /// `all` as this light asks it, and so `moving`: `between`, for a frame that two views show, with what moves where it is at
+  /// each moment, and else the same as `all`.
+  std::shared_ptr<const rays::Casters> asked;
   bool moves = false;
   std::vector<std::shared_ptr<const rays::Casters>> keys;  // by Around::keys: what stands in each
   /// `bytes`: rays::Casters::Choice's. As the lamps' scenes have it, so that all of them share the meshes' structures.
-  static Casting of(const std::shared_ptr<const scene::FrameDescription>&, std::uint32_t steps, const std::function<std::size_t(const ir::Hash&)>& bytes);
+  static Casting of(const std::shared_ptr<const scene::FrameDescription>&, std::uint32_t steps, const std::function<std::size_t(const ir::Hash&)>& bytes, bool between = false);
 };
 
 class Lit {
  public:
-  /// Of a frame with an Around. `bytes`: Casting's.
-  static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&, const std::function<std::size_t(const ir::Hash&)>& bytes);
+  /// Of a frame with an Around. `bytes`, `between`: Casting's.
+  static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&, const std::function<std::size_t(const ir::Hash&)>& bytes, bool between = false);
   /// The node of a view over `surfaces`, an engine.surfaces or one of the like; none where nothing is in any light's way.
   /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays. `nearest`: they are a view's nearest see-through
   /// ones, which no key view shows: they take nothing from one.
-  /// `first`: the view of the same frame whose kSkyNow is to be taken from, for the second of a blurred one, where
-  /// what can share its rays with nobody asks fewer, other ones: the picture is the mean of both. `copies`: of a
-  /// frame with copies, the view's engine.copies.
+  /// `whole`: what arrives in the whole shutter, not at the view's step alone: each ray is of one moment, and meets what moves
+  /// where it is then; a surface that moves is asked about where it is then too, and one that changes its shape at its step.
+  /// So the shade of a body that passes lies over all of its way, and a place that stands still has one light in either view.
+  /// `first`: the first view of the same blurred frame, for the second: its kSkyNow is taken from, and where both are asked for `whole`
+  /// its light too, so that a surface asks for itself only where the first has not shown it. `copies`: of a frame with copies, the
+  /// view's engine.copies.
   std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1, bool nearest = false,
                                     const graph::TodayRoots::FirstView* first = nullptr, std::optional<graph::NodeRef> copies = {});
   /// mirror.h's node, for the opaque surfaces of a view of which `add` made `around`; none where nothing in the frame is polished
@@ -133,11 +140,12 @@ class Lit {
   std::shared_ptr<const scene::FrameDescription> d_;
   schema::PresetSettingsT settings_;
   std::uint32_t divide_ = 1, by_ = 2;  // a pixel of a key view and of what moves, in the frame's
-  std::shared_ptr<const rays::Casters> all_, moving_, still_;  // Casting's
+  std::shared_ptr<const rays::Casters> all_, moving_, still_, asked_;  // Casting's
   bool moved_ = false;
   std::vector<Key> keys_;
   std::map<std::uint32_t, Moving> now_;  // by the surfaces' node
-  std::optional<graph::NodeRef> all_at_, moving_at_, still_at_;
+  std::map<std::uint32_t, graph::NodeRef> lit_;  // likewise, a view's light over the whole shutter
+  std::optional<graph::NodeRef> all_at_, moving_at_, still_at_, asked_at_;
   std::optional<std::pair<graph::NodeRef, std::uint32_t>> record_;  // mirror's, and the step that it is of
   bool beside_ = false;
 };

@@ -56,15 +56,45 @@ std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole) {
   return mask;
 }
 
+std::uint32_t moments_by(std::uint32_t step, std::uint32_t steps) {
+  if (const std::uint32_t mask = moments_of(step, steps, false)) return mask;
+  std::uint32_t next = 0;
+  for (std::uint32_t m = 1; m < kMoments; ++m)
+    if (std::abs(double(rays::moment_step(m, steps)) - step) < std::abs(double(rays::moment_step(next, steps)) - step)) next = m;
+  return 1u << next;
+}
+
 // So many times over at most: a surface is then asked about what covers a thousandth of its half sphere (around.slang, kFelt).
 constexpr float kMostFelt = 100;
 
-std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t step) {
+std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t step, bool whole) {
   struct Thing {
     D3 middle;
     std::array<D3, 3> half;  // its box's half axes
     Box world;
     float felt;
+  };
+  // Makes it hold all of those, along its own axes, or the scene's where it has none.
+  const auto swept = [](Thing& t, const std::vector<Thing>& those) {
+    std::array<D3, 3> axis{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}, own;
+    bool has = true;
+    for (int a = 0; a < 3; ++a) {
+      const double size = std::sqrt(dot(t.half[a], t.half[a]));
+      has = has && size > 0;
+      for (int k = 0; k < 3; ++k) own[a][k] = t.half[a][k] / std::max(size, 1e-300);
+    }
+    if (has && std::max({std::abs(dot(own[0], own[1])), std::abs(dot(own[1], own[2])), std::abs(dot(own[2], own[0]))}) < 1e-3) axis = own;
+    Thing out = t;
+    out.middle = {};
+    for (int a = 0; a < 3; ++a) {
+      double lo = INFINITY, hi = -INFINITY;
+      for (const Thing& of : those) {
+        const double at = dot(of.middle, axis[a]), half = std::abs(dot(of.half[0], axis[a])) + std::abs(dot(of.half[1], axis[a])) + std::abs(dot(of.half[2], axis[a]));
+        lo = std::min(lo, at - half), hi = std::max(hi, at + half);
+      }
+      for (int k = 0; k < 3; ++k) out.middle[k] += axis[a][k] * (lo + hi) / 2, out.half[a][k] = axis[a][k] * (hi - lo) / 2;
+    }
+    t = out;
   };
   // Of what has no end nobody can say that it is far.
   constexpr float kEverywhere = 1e12f;
@@ -73,11 +103,22 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
   for (const scene::Around::Box& b : d.around->moving) {
     const scene::Draw3& w = d.scene3->draw(b.draw);
     if (!rays::Casters::blocks(w)) continue;
-    const scene::Mat4 m = seen_from(w.model.at(w.model.size() == 1 ? 0 : step), d.scene3->origin);
-    Thing t{{m[12], m[13], m[14]}, {}, {}, 1 / std::max(b.loose, 1 / kMostFelt)};
-    for (int a = 0; a < 3; ++a) {
-      const double middle = (double(b.lo[a]) + b.hi[a]) / 2, half = (double(b.hi[a]) - b.lo[a]) / 2;
-      for (int k = 0; k < 3; ++k) t.middle[k] += m[4 * a + k] * middle, t.half[a][k] = m[4 * a + k] * half;
+    const auto placed = [&](const scene::Pose& pose) {
+      const scene::Mat4 m = seen_from(pose, d.scene3->origin);
+      Thing t{{m[12], m[13], m[14]}, {}, {}, 1 / std::max(b.loose, 1 / kMostFelt)};
+      for (int a = 0; a < 3; ++a) {
+        const double middle = (double(b.lo[a]) + b.hi[a]) / 2, half = (double(b.hi[a]) - b.lo[a]) / 2;
+        for (int k = 0; k < 3; ++k) t.middle[k] += m[4 * a + k] * middle, t.half[a][k] = m[4 * a + k] * half;
+      }
+      return t;
+    };
+    Thing t = placed(w.model.at(w.model.size() == 1 ? 0 : step));
+    if (whole && w.model.size() > 1) {
+      std::vector<Thing> all_of;
+      const rays::Places places(w, d.scene3->middle);
+      for (std::uint32_t k = 0; k < kMoments; ++k)
+        if (!k || places.number(k) != places.number(k - 1)) all_of.push_back(placed(places.at(k)));
+      swept(t, all_of);
     }
     D3 aside{};
     for (const D3& h : t.half)
@@ -216,6 +257,7 @@ std::array<SkyPoint, kPoints> points() {
     SkyPoint& p = out[k];
     for (int a = 0; a < 3; ++a) p.way[a] = float(ways[k][a]);
     p.x = float(part(2) - .5), p.y = float(part(3) - .5);
+    p.moment = std::min(std::uint32_t(part(4) * kMoments), kMoments - 1);
   }
   constexpr std::size_t kEach = 64;
   for (std::size_t k = 0; k < kPoints; k += kEach) weigh(std::span(out).subspan(k, kEach), std::span(ways).subspan(k, kEach));
@@ -238,8 +280,14 @@ void put_glass(const view3d::FrameData& view, Frame& f) {
     regions::Box local;  // of a formula surface's reach the CPU knows nothing
     local.lo.fill(float(-kFar)), local.hi.fill(float(kFar));
     if (d.kind == scene::Draw3::Kind::Mesh) local = view.mesh(i).bounds;
-    for (std::uint32_t at = 0; at < d.model.size(); ++at) {
-      const scene::Mat4 m = seen_from(d.model.at(at), s.origin);
+    std::vector<scene::Pose> poses;
+    for (std::uint32_t at = 0; at < d.model.size(); ++at) poses.push_back(d.model.at(at));
+    if (f.flags & kOverShutter && poses.size() > 1) {
+      const rays::Places places(d, s.middle);
+      for (std::uint32_t k = 0; k < kMoments; ++k) poses.push_back(places.at(k));
+    }
+    for (const scene::Pose& pose : poses) {
+      const scene::Mat4 m = seen_from(pose, s.origin);
       for (int r = 0; r < 3; ++r) {
         double lo = m[12 + r], hi = lo;
         for (int k = 0; k < 3; ++k) {

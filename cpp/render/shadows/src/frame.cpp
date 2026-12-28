@@ -202,6 +202,18 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
   return out;
 }
 
+void put_rows(const scene::FrameDescription& d, const Movers& m, std::uint32_t step, std::byte* to) {
+  for (const std::uint32_t i : m.draws) {
+    const scene::Draw3& w = d.scene3->draw(i);
+    const rays::Places places(w, d.scene3->middle);
+    for (std::uint32_t k = 0; k < kMoments; ++k) {
+      float rows[3][4];
+      carry(seen_from(at_step(w, step), d.scene3->origin), seen_from(places.at(k), d.scene3->origin), rows);
+      std::memcpy(to, rows, sizeof rows), to += sizeof rows;
+    }
+  }
+}
+
 std::size_t after_bytes(const view3d::Takes& taken, const Movers& m, std::size_t chunks) {
   return taken.bytes() + (m.any ? 16 + 48 * kMoments * m.draws.size() + aligned(4 * chunks) + (m.copies ? sizeof(view3d::abi::CopiedPlaces) : 0) : 0);
 }
@@ -223,16 +235,8 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
   std::vector<std::uint32_t> place(d.scene3->draw_count + 1);  // the last: every copy's
   if (m.copies) place.back() = 1u << 30;
   for (const std::uint32_t i : m.shapes) place[i] = 1u << 31;
-  for (std::uint32_t mover = 0; mover < m.draws.size(); ++mover) {
-    const scene::Draw3& w = d.scene3->draw(m.draws[mover]);
-    place[m.draws[mover]] = mover + 1;
-    const rays::Places places(w, d.scene3->middle);
-    for (std::uint32_t k = 0; k < kMoments; ++k) {
-      float rows[3][4];
-      carry(seen_from(at_step(w, step), d.scene3->origin), seen_from(places.at(k), d.scene3->origin), rows);
-      std::memcpy(to, rows, sizeof rows), to += sizeof rows;
-    }
-  }
+  for (std::uint32_t mover = 0; mover < m.draws.size(); ++mover) place[m.draws[mover]] = mover + 1;
+  put_rows(d, m, step, to), to += 48 * kMoments * m.draws.size();
   std::vector<std::uint32_t> of(chunks.begin(), chunks.end());  // the first is not a chunk's
   for (std::size_t k = 1; k < of.size(); ++k) of[k] = of[k] < place.size() ? place[of[k]] : 0;
   std::memcpy(to, of.data(), of.size() * 4), to += aligned(of.size() * 4);

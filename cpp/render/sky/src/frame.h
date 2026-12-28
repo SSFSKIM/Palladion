@@ -12,11 +12,13 @@
 namespace palladion::render::sky {
 
 inline constexpr std::uint32_t kPoints = 256, kBoxes = 64, kMoments = rays::kMoments, kMostKeys = 2;
-inline constexpr std::uint32_t kMoved = 1, kOpen = 2, kParts = 4, kFront = 8, kKnotted = 16, kNoSky = 32, kSecondView = 64;  // Frame::flags
+inline constexpr std::uint32_t kMoved = 1, kOpen = 2, kParts = 4, kFront = 8, kKnotted = 16, kNoSky = 32, kFromFirst = 64, kOverShutter = 128;  // Frame::flags
 inline constexpr std::uint32_t kNowBy = 2;  // of a key view's pixels, what moves is asked about at every second each way
 
 struct SkyPoint {
-  float way[3], x, y, weight, pad[2];
+  float way[3], x, y, weight;
+  std::uint32_t moment;  // of the shutter's kMoments, a ray's where the light is asked for over all of it
+  float pad;
 };
 static_assert(sizeof(SkyPoint) == 32);
 struct KeyPlace {
@@ -35,18 +37,23 @@ struct Frame {
   float reach, weight;
   std::uint32_t through, flags, by, carry;
   float fine;
-  std::uint32_t lone;
-  float glass_lo[3], pad1, glass_hi[3], pad2;
-  KeyPlace key[kMostKeys], now;
+  std::uint32_t pad0;
+  float glass_lo[3];
+  std::uint32_t moves;
+  float glass_hi[3], pad2;
+  KeyPlace key[kMostKeys], now, first;
   MoverBox box[kBoxes];
   SkyPoint point[kPoints];
 };
-static_assert(sizeof(Frame) == 160 + 384 + 4096 + 8192);
+static_assert(sizeof(Frame) == 160 + 512 + 4096 + 8192);
 
 /// The shutter's moments that a view of `step`, of `steps`, shows; or all.
 std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole);
+/// Those of `step`, or where no moment shows it, as in the middle of three, the one next to it.
+std::uint32_t moments_by(std::uint32_t step, std::uint32_t steps);
 /// What moves at a step, as boxes in the frame's space, no more than kBoxes: past that, those near one another in one.
-std::vector<MoverBox> boxes_at(const scene::FrameDescription&, std::uint32_t step);
+/// `whole`: each as large as what it goes through in the shutter.
+std::vector<MoverBox> boxes_at(const scene::FrameDescription&, std::uint32_t step, bool whole);
 /// A key view as a frame reads it, `width` by `height`.
 KeyPlace key_place(const scene::KeyView&, std::uint32_t width, std::uint32_t height);
 KeyPlace place_of(const view3d::SurfaceCamera&);
@@ -56,6 +63,7 @@ view3d::SurfaceCamera every(std::uint32_t by, view3d::SurfaceCamera, std::uint32
 /// surface's sums exactly.
 void put_points(Frame&);
 /// What everything translucent that is in the way at a step the view is described at lies within; nothing where none is.
+/// Under kOverShutter also at each of the shutter's moments.
 void put_glass(const view3d::FrameData&, Frame&);
 /// The bytes of a node's first slot.
 std::size_t frame_bytes(const graph::Node&, const view3d::FrameData&);
