@@ -10,13 +10,13 @@ This branch is a measurement. Nothing on it is meant for `main`.
 
 ## State
 
-Base `68cb353532` (the 54th landing's branch); the program is that of `e184000603` unless a table says otherwise.
+Base `68cb353532` (the 54th landing's branch). Each table names the program's commit.
 
 | | |
 |---|---|
 | tile counts, 1080p and 4K | done |
-| passes at 4K, four films | queued: a proof of the mended script, then one job a film |
-| whole films into a file at 4K | illustration done; painted, raindrop and linearity_native queued |
+| passes at 4K, four films | queued: 60 frames of each as a proof, then one job a film |
+| whole films into a file at 4K | illustration done; raindrop queued, and painted again for its `no_read` arms; linearity_native has `real` alone, and needs no more (below) |
 | flat tiles laid once ("stage 2"), other films or sizes | not begun, on purpose |
 
 ## The arms
@@ -45,7 +45,8 @@ pictures, so that the encoder's work does not depend on what an arm draws.
 
 On an NVIDIA L4 that runs nothing else. `rows.py` holds the clocks for the passes itself (`perf/tools/hold_clocks.sh`), says so
 when the machine does not let it, and records clocks and power beside every run. `counts.py` counts the tiles. Frames: linearity_native
-2394 (1266 differ from the one before), illustration 360 (286), painted 600 (600), raindrop 1800 (1800).
+2394 (1266 differ from the one before), illustration 360 (286), painted 600 (600), raindrop 1800 (1800). A pass run needs a program of
+`HEAD`: before it, a list kept 64 timestamps, and a painted frame has more dispatches than that.
 
 ## Tiles of a new frame
 
@@ -67,7 +68,8 @@ otherwise. Shares are median / p90 / most over the new frames; what is stored is
 | raindrop | 1080p | 0 | 33.0 / 41.1 / 51.2 | 0 | 67.0 / 73.3 / 74.4 | 22.41 / 24.49 / 24.87 (22.16) |
 | raindrop | 4K | 0 | 54.1 / 62.5 / 70.7 | 0 | 45.9 / 51.1 / 52.9 | 60.95 / 67.81 / 70.16 (60.22) |
 
-The two films with a shot in the world could not be counted: their overlay's tiles are read by another form.
+life_star's and cats' shots are not here: life_star has layers in the world, which the program refuses, and in cats the counts did not
+add up to a frame's tiles (another form reads them, or a view does).
 
 A flat tile is already coded a 4x2 block at a time in the 10-bit form, so it is composed 32 times and not 256: laying it once can
 win less than its share of the tiles suggests.
@@ -96,4 +98,15 @@ Both together are at most about 6 % of the film. The encoder stands near its lim
 
 **linearity_native — the table of the first run is void** (program of `be22b2e575`, `palladion-l4-spot2`). Its arms changed which
 pictures counted as equal to the one before, so they coded 1178, 873 and 162 pictures. Only `real` stands: 941.0 (940.4–941.4) frames/s,
-2.009 ms, 2040 MHz, 53 W, the card 32 % busy and the encoder 99 %: there the encoder sets the pace.
+2.009 ms, 2040 MHz, 53 W, the card 32 % busy and the encoder 99 %: there the encoder sets the pace. The card has two thirds of its time to spare, so
+no arm can change this film's rate.
+
+**painted** — program of `be22b2e575`, an NVIDIA L4 (72 W), clocks not held, the card 100 % busy and power-capped throughout. The three
+`no_read` arms of this run are **void**: they coded 5 pictures, and the others 600.
+
+| arm | frames/s | ms | MHz | W | encoder % |
+|---|---|---|---|---|---|
+| real | 232.5 (226.3–236.0) | 4.300 | 1335 | 71 | 73 |
+| today | 235.0 (224.5–236.2) | 4.255 | 1335 | 71 | 74 |
+| flat_free | 233.0 (225.0–236.7) | 4.292 | 1342 | 72 | 73 |
+| small | 237.0 (234.5–242.2) | 4.220 | 1380 | 70 | 73 |
