@@ -13,9 +13,10 @@ import pytest
 
 from palladion.core import Scene
 from palladion.core import nodes as N
+from palladion.core.fields import Axis, SampledField
 from palladion.core.finish import say
 from palladion.core.timing import TimePoint
-from palladion.expr import cos, sin
+from palladion.expr import SampledTable, cos, sampled, sin, time
 from palladion.ir import schema_fb as fb
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -815,3 +816,60 @@ def test_a_node_painted_beside_another(tmp_path):
     close(at(image, 5.5, 2), over((0, 1, 0), .5))
     close(at(image, 4.5, -2), over((0, 1, 0), .5, over((1, 0, 0), .5)))
     close(at(image, -5.5, -2), (1, 0, 0))
+
+
+def between(values, says, x):
+    """What samples at 0, 1, 2 ... are at `x`, by the words of common.fbs SamplesBetween, both ends held."""
+    v = np.asarray(values, float)
+    x = np.clip(np.asarray(x, float), 0, len(v) - 1)
+    k = np.minimum(np.floor(x).astype(int), len(v) - 2)
+    a, b, f = v[k], v[k + 1], x - k
+    if says == "nearest":
+        return np.where(f < .5, a, b)
+    if says == "straight":
+        return a + f * (b - a)
+    slopes = np.array([v[1] - v[0], *(v[2:] - v[:-2]) / 2, v[-1] - v[-2]])
+    m, n = slopes[k], slopes[k + 1]
+    # Hermite's four, which are the page's cubic otherwise written.
+    return (2 * f**3 - 3 * f**2 + 1) * a + (f**3 - 2 * f**2 + f) * m + (3 * f**2 - 2 * f**3) * b + (f**3 - f**2) * n
+
+
+@pytest.mark.parametrize("says", ("curve", "straight", "nearest"))
+@pytest.mark.parametrize("held_in", ("table", "grid"))
+def test_a_drawing_over_samples_is_between_them_as_the_package_says(tmp_path, says, held_in):
+    heights, shades, left = [0, 3, .5, 2, 2.5, 0], [.1, .9, .3, .4], -2.53
+
+    def read(values):
+        if held_in == "table":
+            table = SampledTable(0, len(values) - 1, values, corners=says == "straight", smooth=says != "nearest")
+            return lambda x: sampled(table, x)
+        grid = SampledField(Axis(len(values), 0., 1.))
+        grids.append(grid)
+        how = dict(kind="whole") if says == "nearest" else dict(between=says)
+        return grid.constant("v", np.asarray(values, np.int32 if says == "nearest" else float), **how) and grid.column("v").at
+
+    # The area under the graph; of steps, at which a curve is broken off, its line; and a box as opaque as the samples say at a
+    # moment. A grid's nearest are whole numbers.
+    by = 10 if held_in == "grid" and says == "nearest" else 1
+    grids = []
+    height, shade = read([by * v for v in heights]), read([by * v for v in shades])
+    area = N.ParametricCurve(lambda t: (t + left, height(t) / by), (0., 5.))
+    if says == "nearest":
+        area.stroke_color, area.stroke_opacity, area.stroke_width, area.fill_opacity = (1., 1., 1.), 1., .2, 0.
+    else:
+        area.fill_color, area.fill_opacity, area.stroke_opacity = (1., 1., 1.), 1., 0.
+    moment = box(-7, -4, -5, -3)
+    moment.fill_opacity = shade(4 * time()) / by
+    image = drawn(tmp_path, *grids, area, moment, frame=4)  # .4 s: at 1.6 of the shades
+
+    close(at(image, -6, -3.5), over((1, 1, 1), between(shades, says, 1.6)))
+    x = (np.arange(W * 500) + .5) / 500 / U - W / 2 / U
+    inside, graph = (x > left) & (x < left + 5), between(heights, says, x - left)
+    covered = ((image - GROUND) / (1 - np.asarray(GROUND)))[: H // 2 + 1]
+    if says == "nearest":
+        y = (H / 2 - np.arange(H // 2 + 1) - .5) / U
+        want = (inside & (abs(y[:, None] - graph) < .1)).reshape(-1, W, 500).mean(2)
+        close(covered, np.repeat(want[..., None], 3, 2), .005)
+    else:
+        want = np.where(inside, graph, 0).reshape(W, 500).mean(1) * U
+        close(covered.sum(0), np.repeat(want[:, None], 3, 1), .02)
