@@ -165,7 +165,7 @@ class Music:
     While someone speaks the music stays at least 12 dB quieter than the speech, by itself: it goes down by what is missing
     a moment before the first word, stays down through short pauses, and comes back slowly after the last. Music that is quiet
     enough already is left as it is. `under_speech=18` says how much quieter, `under_speech=False` leaves it at `gain_db`
-    throughout. `--json` says by how much it went down, and where."""
+    throughout. The run says by how much it went down, and its report.json where (`lowered`)."""
 
     def __init__(self, file, /, *, start=None, end=None, offset=0, gain_db=0., fade_in=0, fade_out=0, loop=False,
                  under_speech=True):

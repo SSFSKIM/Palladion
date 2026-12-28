@@ -505,7 +505,8 @@ TEST_F(Assembly, MusicMakesWayForSpeech) {
     ASSERT_EQ(with.lowered.size(), 1u);
     const Mix::Lowered& l = with.lowered[0];
     EXPECT_EQ(l.stem, 1u);
-    EXPECT_NEAR(l.from, 3, 1e-9), EXPECT_NEAR(l.to, 6, 0.11);
+    EXPECT_NEAR(l.from, 3, 1e-9);
+    EXPECT_NEAR(l.to, 6, 0.11);
     EXPECT_NEAR(l.by, 12 - (l.front - l.behind), 0.6) << "noise has no loud moments";
     const std::vector<float> now = alone(with), was = alone(before);
     const double speech = voiceAlone.loudnessIn;

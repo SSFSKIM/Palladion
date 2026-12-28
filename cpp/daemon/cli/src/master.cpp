@@ -788,6 +788,15 @@ bool master(Client& client, const MasterOptions& o) {
         std::fprintf(stderr, "palladion: warning: %s is over at %s s of the film, and its place in it ends at %s s: its file is no longer\n",
                      s.name.c_str(), number(start + track.music[i]).c_str(), number(start + length).c_str());
     }
+    for (std::size_t i = 0; i < track.lowered.size();) {
+      const std::size_t stem = track.lowered[i].stem;
+      double least = 1e9, most = 0;
+      for (; i < track.lowered.size() && track.lowered[i].stem == stem; ++i)
+        least = std::min(least, track.lowered[i].by), most = std::max(most, track.lowered[i].by);
+      const std::string a = number(std::round(least)), b = number(std::round(most));
+      std::fprintf(stderr, "palladion: %s goes %s dB down while someone speaks, to stay %s LU under it\n", plan->stems[stem].name.c_str(),
+                   (a == b ? a : a + " to " + b).c_str(), number(plan->stems[stem].under).c_str());
+    }
   }
   if (o.json) {
     std::string diagnostics;
@@ -830,12 +839,6 @@ bool master(Client& client, const MasterOptions& o) {
     if (sound)
       std::printf("; %zu narration(s) at %s LUFS", plan->narrations,
                   track.loudness < -1e8 ? "no" : number(std::round(track.loudness * 10) / 10).c_str());
-    for (std::size_t i = 0; i < track.lowered.size();) {
-      const std::size_t stem = track.lowered[i].stem;
-      double most = 0;
-      for (; i < track.lowered.size() && track.lowered[i].stem == stem; ++i) most = std::max(most, track.lowered[i].by);
-      std::printf("; %s up to %s dB lower while someone speaks", plan->stems[stem].name.c_str(), number(std::round(most * 10) / 10).c_str());
-    }
     if (!captions.empty()) std::printf("; captions in %s", captions.c_str());
     std::printf("\n");
   }
