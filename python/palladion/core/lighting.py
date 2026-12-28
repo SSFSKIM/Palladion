@@ -866,7 +866,7 @@ class _Rows:
 
 def _rows_of(order: list[tuple[N.Node, int]], n: N.Node, parent: int, copied: list, places: list) -> _Rows | None:
     """The rows that `n` is drawn for, those of its parent or where its parent is a Copies its own; None of what is drawn once."""
-    if parent >= 0 and isinstance(over := order[parent][0], Copies):
+    if parent >= 0 and isinstance(over := order[parent][0], Copies) and over.table is not None:
         return _Rows(over, next(k for k, c in enumerate(over.children) if c is n), places[parent])
     return copied[parent] if parent >= 0 else None
 

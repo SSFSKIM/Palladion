@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
+
 import numpy as np
 
 from palladion import expr as X
@@ -25,6 +27,16 @@ _WORDS = {"place": ({"place"}, (3,), "a point a row"), "turn": ({"turn"}, (4,), 
           "size": ({"number"}, (1, 3), "one number a row, or one along each axis"),
           "shown": ({"number", "whole"}, (1,), "true or false"), "which": ({"number", "whole"}, (1,), "a whole number a row, from 0")}
 _LATER = {"delay": "how long after the others each begins", "speed": "how fast each one's time runs"}
+_MAKING = ContextVar("copies_being_made", default=())
+_MADE = False
+
+
+def assemble(root) -> None:
+    """When the shapes and their moves are known, make what stands inside other copies."""
+    if _MADE:
+        from .nested import assemble
+
+        assemble(root)
 
 
 def _refuse(code: str, message: str, fix: str | None = None):
@@ -111,6 +123,14 @@ def _both(a, b):
     return b if a is True else a if b is True else False if a is False or b is False else a * b
 
 
+def _linear(turn, size):
+    """The linear map of each row. A turn's length makes no difference."""
+    x, y, z, w = (turn / np.linalg.norm(turn, axis=1, keepdims=True)).T
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]).transpose(2, 0, 1) * size[:, None, :]
+
+
 def _there(table, k: int):
     """Whether row `k` is there: always, at times, by the last sample before each moment (package.fbs, TableSamples), or, None, never."""
     seen = [there for s in table.samples for there in [s.rows is None or bool(np.isin(k, s.rows))] * s.count] or [True]
@@ -132,18 +152,39 @@ class Copies(Owner):
     A point of light can be copied by hundreds, a sky of stars, sparks, on a drawing too:
     `Copies(lambda r: P.PointSource(strength=r.light, color=r.tint), stars)`.
 
+    Copies of solids can themselves be copied. For a wood, make one tree:
+    `leaves = Copies(lambda r: leaf(color=r.tint), P.Rows.on(crown, 20_000, tint=colors))`,
+    then `Copies(P.Group(trunk, crown, leaves), places)`. The inner rows stand in that tree. The whole wood may
+    move, and every tree have a different size and turn. Each function reads its own table; give the two
+    functions different tables (use `rows.copy()` for the same numbers).
+
+    Fixed inner rows become one mesh per surface, including a model's images and each leaf's own colour.
+    The new meshes together may take up to 256 MiB. For a moving row, a roughness or emission per row, or
+    `material=`, the inner things are written out separately (up to 4096 nodes per set, including a group per
+    row and choice). A material's `at.own` follows each leaf as made, not the tree. For more of these, put
+    the places in one table. Marks and lights inside the inner set are not drawn yet.
+
     A drawing is made the same way, `Copies(lambda r: P.Dot(color=r.tint, fill_opacity=r.dim), rows)`: any shape, text or group of
     them, on the plane. Later rows lie over earlier ones, all of them where the whole does among the other objects.
 
     The whole moves, turns and fades as one object. `field[17]` is one copy, by its row's number, to read where it is."""
 
     def __init__(self, thing, rows: Rows, *, key: str | None = None):
+        global _MADE
+        _MADE = True
         if not isinstance(rows, Rows):
             raise TypeError(f"Copies(thing, rows): rows are a P.Rows(place=...), not {type(rows).__name__}")
+        if rows.table in _MAKING.get():
+            _refuse("COPIES_INVALID", "Copies inside Copies: both functions have the same table, so a read of its row could mean either.",
+                    "Give the inner copies rows.copy(), with the same columns and a table of their own.")
         made = thing
         if callable(thing) and not isinstance(thing, Mobject):
-            with of_a_row():
-                made = thing(Row(rows))
+            token = _MAKING.set((*_MAKING.get(), rows.table))
+            try:
+                with of_a_row():
+                    made = thing(Row(rows))
+            finally:
+                _MAKING.reset(token)
         things = list(made) if isinstance(made, (list, tuple)) else [made]
         if not things or not all(isinstance(m, Mobject) for m in things):
             raise TypeError("Copies(thing, rows): an object, a list of them, or a function of a row that makes one")
@@ -167,6 +208,10 @@ class Copies(Owner):
         for m in things:
             refuse_copied(m)
         family = [h for m in things for h in m.get_family() if h.node is not None]
+        for h in family:
+            if isinstance(h, Copies) and h._of_points:
+                _refuse("NOT_DRAWN_YET", "Copies of PointSource inside Copies cannot be drawn yet.",
+                        "Give the PointSource one table with a row for every light.")
         if not any(isinstance(h.node, (Surface, Lines)) for h in family):
             for h in family:
                 if isinstance(h, Mark):
@@ -264,10 +309,7 @@ class Copies(Owner):
         if len(self._submobjects) > 1:
             shown = shown & (np.floor(of("which", (0.0,))[:, 0] + 0.5) == [m is member for m in self._submobjects].index(True))
         place, turn, size = place[shown], turn[shown], np.broadcast_to(size[shown], (int(shown.sum()), 3))
-        x, y, z, w = (turn / np.linalg.norm(turn, axis=1, keepdims=True)).T
-        M = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-                      [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]).transpose(2, 0, 1) * size[:, None, :]
+        M = _linear(turn, size)
         out = []
         for a, off in groups:
             if any(o is not None for o in off) or np.asarray(a).dtype == object:
