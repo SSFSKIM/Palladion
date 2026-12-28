@@ -14,6 +14,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
 
+import beneath
 import body as B
 import mouth
 import paint
@@ -144,7 +145,7 @@ class Bare:
         self.of = S.Parted(shown, near + [((0, 0, .5 * tall), 1.12 * tall, t, 1) for t in (0, 50, -50, 90, -90, 130, -130, 180)])
         self.flesh, self.hairs, self.net, self.tall = flesh, None, net, tall
 
-    def __call__(self, m):
+    def __call__(self, m, near=None):
         lab, is_ = W._lab(colours(m) / 255), self.of(m.P, S.normals(m.P, S.triangles(m)[0]))
         if self.hairs is None and (is_[:, 1] > .7).mean() > .03:
             self.hairs = np.median(lab[is_[:, 1] > .7], 0)
@@ -155,7 +156,10 @@ class Bare:
             by = lambda c: np.linalg.norm((lab - c) / (38, 13, 16), axis=1)  # noqa: E731
             out *= ease(.5 + (by(self.hairs) - by(self.flesh)) / .4)
         self.cloth = self.net.cloth(m)
-        out *= ease((.8 - self.cloth) / .3)  # a net that knows clothes knows better what is none
+        if near is not None:  # above the lobes nothing is a collar, and hair that lies on a dress is none of it
+            hair = is_[:, 1] if self.hairs is None else np.maximum(is_[:, 1], ease((.9 - by(self.hairs)) / .4) * ease((.7 - is_[:, 3:].sum(1)) / .3))
+            self.cloth = self.cloth * ease((.6 - hair) / .3) * ease((near - m.P[:, 2]) / (.012 * self.tall))
+        out *= ease(((.6 if near is None else .8) - self.cloth) / .3)  # a net that knows clothes knows better what is none
         A, T = neighbours(m.F, len(m.P)), S.triangles(m)[0]
         edge = np.median(np.linalg.norm(m.P[T[:, 0]] - m.P[T[:, 1]], axis=1))
         for _ in range(int(np.clip(2 * (.0025 * self.tall / edge) ** 2, 4, 30))):  # as far in millimetres on a fine mesh as on a coarse one
@@ -216,7 +220,7 @@ class One:
         self.bare = Bare({k: m for k, m in meshes.items() if k not in ("neck", "scalp")}, st["flesh"], st["at"][[10, 152]].mean(0), st["wide"], self.tall, net)
         self.told, self.cloth = {}, {}
         for k in ("head", "figure"):
-            self.told[k], self.cloth[k] = self.bare(meshes[k]), self.bare.cloth
+            self.told[k], self.cloth[k] = self.bare(meshes[k], st["at"][[132, 361], 2].mean() if k == "head" else None), self.bare.cloth
         self.cloth["figure"] = 0 * self.cloth["figure"]  # the figure's clothes stay, the near head's go
         ankle = max(st["joints"][f"foot.{s}"][2] for s in "LR") + .008 * self.tall
         self.told["figure"][0][meshes["figure"].P[:, 2] < ankle] = 0  # toes and sandals stay as they are
@@ -327,10 +331,11 @@ class One:
         self.skins = [some(self.meshes[k], (self.told[k][0] > .5)[T[k]].all(1)) for k in T] + self.hands
         self.others = [some(self.meshes[k], (np.maximum(self.told[k][0], self.cloth[k])[T[k]] < .5).any(1)) for k in T]
         self.skins = [m for m in self.skins if len(m.F) > 60]  # not a crumb
-        to, (V, NV), tall, n0 = all_of(self.skins), self._worn(), self.tall, len(self.used)
+        to, over, tall, n0 = all_of(self.skins), all_of(self.others), self.tall, len(self.used)
+        TO = S.triangles(over)[0]
         ends = np.concatenate([m.P[np.unique(sewn.rims(S.triangles(m)[0]))] for m in self.hands] or [np.full((1, 3), 1e3)])
         self.seam = lambda X: ease(1.6 - cKDTree(ends).query(X)[0] / (.007 * tall))  # where a hand of ours was set on an arm neither is right
-        tree, free = cKDTree(V), np.nonzero(~self.fixed & ~self.hidden)[0]
+        free = np.nonzero(~self.fixed & ~self.hidden)[0]
         K = identity(n0) - self.AF
         K = kron((K.T @ K).tocsr(), identity(3)).tocsr()
         still = np.repeat(self.fixed, 3)
@@ -342,12 +347,11 @@ class One:
             up = (v * n[free]).sum(1)
             ok &= (np.linalg.norm(v - up[:, None] * n[free], axis=1) < .6 * reach * tall) & ~self.ear[free]
             ok &= (self.head[free] < .3) | (np.abs(up) < close * tall)  # what stands further out of a head is an ear or hair
-            d, i = tree.query(P[free], 10, workers=8)
-            same = np.einsum("nkj,nj->nk", NV[i], n[free]) > .3
-            out = np.where(same, np.einsum("nkj,nkj->nk", P[free][:, None] - V[i], NV[i]), -9.0).max(1) + .005 * tall
-            inside = ~ok & (d[:, 0] < .05 * tall) & (out > 0) & ~self.ear[free]
+            # Under what is worn or grown it goes in where the outermost of that lies below it; what lies deeper than that beneath a beard says nothing.
+            out = .005 * tall - beneath.height(over.P, TO, P[free], n[free], .04 * tall, .03 * tall, .0025 * tall, .3)
+            inside = ~ok & (out > 0) & (out < np.where(self.head[free] > .95, .035, .02) * tall) & ~self.ear[free]
             w, go = np.zeros(n0), np.zeros(n0)
-            w[free], go[free] = np.where(ok, 1 - self.seam(P[free]), np.where(inside, .8, 0)), np.where(ok, up, np.where(inside, -np.minimum(out, .03 * tall), 0))
+            w[free], go[free] = np.where(ok, 1 - self.seam(P[free]), np.where(inside, .8, 0)), np.where(ok, up, np.where(inside, -np.where(inside, out, 0), 0))
             C = w[:, None, None] * (.92 * n[:, :, None] * n[:, None] + .08 * np.eye(3)) + 1e-4 * np.eye(3)
             C = bsr_matrix((C, np.arange(n0), np.arange(n0 + 1))).tocsr()
             b = C @ (self.D + n * go[:, None]).ravel()
@@ -385,21 +389,18 @@ class One:
         return m.P[i], S.normals(m.P, T)[i]
 
     def _kept_in(self):
-        """Under what is worn or grown it stays inside, in the small shape too."""
-        P, N = self._worn()
-        tree, free = cKDTree(P), np.nonzero(~self.ours & ~self.on)[0]
-        for r in range(4):
-            n = S.normals(self.X, self.T)
-            d, i = tree.query(self.X[free], 8, workers=8)
-            same = np.einsum("nkj,nj->nk", N[i], n[free]) > .3
-            out = np.where(same, np.einsum("nkj,nkj->nk", self.X[free][:, None] - P[i], N[i]), -9.0).max(1)
-            push = np.zeros(self.n)
-            push[free] = np.where(d[:, 0] < .03 * self.tall, np.clip(out + .0040 * self.tall, 0, .005 * self.tall), 0)
-            for _ in range(3):
-                push = np.maximum(push, .8 * (self.A @ push)) * ~self.ours
-            self.X = self.X - n * push[:, None]
-        rim = ~self.ours & (np.asarray(self.M @ self.hidden.astype(float)).ravel() < .1) & (self.from_face > .002 * self.tall)
-        self.X, folds = unfolded(self.X, self.T, self.A, rim)
+        """Under what is worn or grown it stays inside, in the small shape too: a hand's thickness from the middle of that, less at its border."""
+        tall, free = self.tall, ~self.ours & (np.asarray(self.M @ self.hidden.astype(float)).ravel() < .1) & (self.from_face > .0015 * self.tall)
+        bare = cKDTree(np.concatenate([m.P[np.unique(m.F)] for m in self.skins])).query(self.X, workers=8)[0]
+        room = (.0008 + .0032 * ease(bare / (.018 * tall))) * tall
+        covers = [(m.P, S.triangles(m)[0]) for m in self.others]
+        scalp = (self.of("head") > .95) & (self.X[:, 2] > self.lay[:, 2].max()) & (self.from_face > .03 * tall)
+        down = np.where(scalp, .025, .007) * tall * (np.asarray(self.M @ self.ear.astype(float)).ravel() < .3)  # an ear lies over its ground, no hair does
+        self.X = unfolded(self.X, self.T, self.A, free)[0]
+        for _ in range(2):
+            self.X, n, most = beneath.put_under(self.X, self.G, free, np.where(self.on, 2e-3, 1e-5), covers, room, .015 * tall, down, .0009 * tall, self.A, 30)
+            self.log(f"{n} points of skin go in under hair and cloth, by {most * 1000:.1f} mm at most")
+        self.X, folds = unfolded(self.X, self.T, self.A, free)
         self.log(f"{folds} points of folds drawn flat")
 
     def _seen(self):
@@ -434,8 +435,8 @@ class One:
         self.log(f"{self.stay.mean() * 100:.0f} % of the skin can come to be seen")
 
     def _cleared(self):
-        """Skin that shows though cloth or hair should lie over it, pressed into a fold there or still outside, is taken away: it was never to be seen."""
-        ok = self.ours | self.on
+        """Skin of the trunk and the limbs that shows though cloth should lie over it is taken away: it was never to be seen. A head and a neck stay closed."""
+        ok = self.ours | self.on | (self.of("head", "neck", "eye") > .15)
         near = cKDTree(self.X[ok]).query(self.X, workers=8)[0] < .006 * self.tall
         may = (ok | near)[self.G]
         faces = np.nonzero(self.stay)[0]
@@ -446,7 +447,7 @@ class One:
         front, back = front[:n] + front[n:], back[:n] + back[n:]
         inner = np.asarray(self.M @ W._inside()[self.used].astype(float)).ravel()[self.G[faces]].max(1) > .1
         bad = np.zeros(len(self.G), bool)
-        bad[faces] = ((front > 2) & ~may[faces].any(1) | (back > 2) & ~self.ours[self.G[faces]].all(1)) & ~inner
+        bad[faces] = ((front > 2) & ~may[faces].any(1) | (back > 2) & ~ok[self.G[faces]].all(1)) & ~inner
         for _ in range(2):
             p = np.zeros(self.n, bool)
             p[self.G[bad]] = True
@@ -528,11 +529,15 @@ class One:
         H, is_ = self.meshes["head"], self.told["head"][1]
         hair = is_[:, 1] > .6
         if hair.any():  # under a head of hair the skin is dark, or it shines through between the locks
-            d, i = cKDTree(H.P[hair]).query(X, 16, distance_upper_bound=.03 * self.tall, workers=8)
-            ok, i = np.isfinite(d), np.minimum(i, hair.sum() - 1)
-            over = ok & (np.einsum("nkj,nj->nk", H.P[hair][i] - X[:, None], n) > .4 * np.where(ok, d, 1))
-            k = ease((over.mean(1) - .3) / .5)[:, None]
-            col = col * (1 - k) + (.55 * colours(H)[hair][i].mean(1) + .2 * 255 * paint.rgb(self.st["flesh"][None])[0]) * k
+            d, i = cKDTree(H.P[hair]).query(m.P, 24, distance_upper_bound=.03 * self.tall, workers=8)
+            ok, i, NP = np.isfinite(d), np.minimum(i, hair.sum() - 1), relief.unit(S.normals(m.P, T))
+            k, A = ease((((np.einsum("nkj,nj->nk", H.P[hair][i] - m.P[:, None], NP) > .7 * np.where(ok, d, 1)) & ok).mean(1) - .3) / .4), neighbours(m.F, len(m.P))
+            for _ in range(6):
+                k = .5 * k + .5 * (A @ k)
+            k = np.where(self._islands(m, k > .5, .0014)[0] & ok.any(1), 1.0, k)  # nor is a thin place among them a bald one
+            dark = (colours(H)[hair][i] * ok[..., None]).sum(1) / np.maximum(ok.sum(1), 1)[:, None] * .6
+            k, dark = ((x[T[t[rest]]] * sh[rest][..., None]).sum(1) for x in (k[:, None], dark))
+            col = col * (1 - k) + dark * k
         im[at[rest]], lean[at[rest]] = np.clip(col + .5, 0, 255).astype(np.uint8), up
         im = im.reshape(h, w, 3)
         j, i = np.divmod(at[~rest], w)
@@ -545,17 +550,22 @@ class One:
             place = np.stack(np.meshgrid((np.arange(half) + .5) / half, (np.arange(len(r)) + .5) / len(r)), -1)
             r[:, :half] = S.looked_up(np.repeat(face.pictures["rough"][..., None], 3, 2), place)[..., 0]
 
-    def _whole(self, m, g, T, least=.0004):
-        """A cut without crumbs: no hole in hair or cloth, and no piece of either left over, that is smaller than so many square metres of a tall man's."""
+    def _islands(self, m, on, least):
+        """The points where a mesh is not `on` in pieces smaller than so many square metres of a tall man's, and those where it is on in such pieces."""
+        T, E = S.triangles(m)[0], S.joined(m).tocoo()
         area = np.bincount(T.ravel(), np.repeat(np.linalg.norm(np.cross(m.P[T[:, 1]] - m.P[T[:, 0]], m.P[T[:, 2]] - m.P[T[:, 0]]), axis=1) / 6, 3), len(m.P))
-        E = S.joined(m).tocoo()
-        for sign in (1, -1):
-            on = (g - .5) * sign > 0
-            k = on[E.row] & on[E.col]
+        out = []
+        for q in (~on, on):
+            k = q[E.row] & q[E.col]
             _, of = connected_components(coo_matrix((np.ones(k.sum()), (E.row[k], E.col[k])), E.shape), directed=False)
-            small = on & (np.bincount(of, area)[of] < least * (self.tall / 1.75) ** 2)
-            g = np.where(small, .5 - .05 * sign, g)
-        return g
+            out.append(q & (np.bincount(of, area)[of] < least * (self.tall / 1.75) ** 2))
+        return out
+
+    def _whole(self, m, g, least=.0004):
+        """A cut without crumbs: no hole in hair or cloth, and no piece of either left over, that is smaller than so many square metres of a tall man's."""
+        crumbs = self._islands(m, g > .5, least)[1]
+        g = np.where(crumbs, .45, g)
+        return np.where(self._islands(m, g > .5, least)[0], .55, g)
 
     def stripped(self, name, sliced, pieces):
         """A generated mesh without its skin: what is grown on it goes down into ours at its border, what is worn ends on it."""
@@ -567,9 +577,9 @@ class One:
         near = np.where(self.at_ear[name], .0035, .008) * tall  # an ear begins where it leaves the head
         g, A = bare * ease((near - np.linalg.norm(m.P - at, axis=1)) / (.4 * near)), neighbours(m.F, len(m.P))
         g = np.maximum(g, self.cloth[name])
-        for _ in range(6):
+        for _ in range(8 if name == "head" else 14):
             g = .5 * g + .5 * (A @ g)
-        g = self._whole(m, g, T)
+        g = self._whole(m, g)
         normals = getattr(m, "normals", None)
         normals = S.normals(m.P, S.triangles(m)[0]) if normals is None else normals
         m, g, up, n, normals, grown = sliced(m, g - .5, up, n, normals, is_[:, 1])
@@ -587,7 +597,7 @@ class One:
 
 def one(meshes, st, sliced, pieces, wear="", log=print):
     """The meshes of a figure with one closed skin, `face`, in the place of face, neck, scalp, hands and all generated skin, and its clothes sewn."""
-    meshes["face"] = mouth.shut(meshes["face"], log)
+    meshes = {**meshes, "face": mouth.shut(meshes["face"], log), "head": sewn.whole(meshes["head"], st["height"], log)}
     net = sewn.Seen(meshes, st["height"], (st["at"][[10, 152]].mean(0), st["wide"]))
     _, _, there, trousers = sewn.settled(net(meshes["figure"]), meshes["figure"], st["joints"], wear, st["height"])
     o = One(meshes, st, net, log, legs=not trousers)

@@ -22,10 +22,12 @@ under, parts, meshes, names, st, near = pickle.load(open(sys.argv[1], "rb"))
 was = {k: (of, meshes[k].P, S.triangles(meshes[k])[0]) for k, of in (("figure", parts), ("head", near))}
 meshes = one.one(meshes, st, actor.sliced, actor.pieces, sys.argv[3], log=say)
 was |= {k: (meshes[k].parts, meshes[k].P, S.triangles(meshes[k])[0]) for k in ("face", "figure")}
-kinds = meshes["figure"].kinds
+kinds, over = meshes["figure"].kinds, meshes["figure"].over
 meshes = relief.light(meshes, 1.0, log=say)
 for k, (of, *old) in was.items():
-    meshes[k].parts = of[0], cloth.told_again(old, of[1], meshes[k])
+    meshes[k].parts = meshes[k].parts if k == "figure" and hasattr(meshes[k], "parts") else (of[0], cloth.told_again(old, of[1], meshes[k]))
+meshes["figure"].over = over
+sewn.kept(meshes, st, say)
 meshes["figure"] = sewn.lined(meshes["figure"], kinds, st, say)
 j = np.load(out / "joints.npz", allow_pickle=True)
 write_figure(out, meshes, [str(n) for n in j["names"]], [None if u < 0 else int(u) for u in j["up"]], j["at"])

@@ -429,6 +429,8 @@ def cut_loose(m, on, braid, hair, number, top=(), seam=None):
         W["#bones"].append((A @ m.W["#bones"]) / w)
         W["#skin"].append(np.asarray(A @ m.W["#skin"][:, None])[:, 0] / w[:, 0])
         W["#on"].append(np.full(len(ids), number if sign > 0 else -1))
+        if "#cloth" in W:
+            W["#cloth"].append(np.asarray(A @ m.W["#cloth"][:, None])[:, 0] / w[:, 0])
         back = np.full(len(m.P), -1)
         back[ids] = n + np.arange(len(ids))
         n += len(ids)
@@ -461,6 +463,8 @@ def cut_loose(m, on, braid, hair, number, top=(), seam=None):
             P.append(q[len(p):]), W["#bones"].append((w @ bones)[len(p):])
             new = len(q) - len(p)
             W["#hair"].append(np.full(new, float(sign > 0 and braid is not None))), W["#on"].append(np.full(new, number if sign > 0 else -1)), W["#skin"].append(np.zeros(new))
+            if "#cloth" in W:
+                W["#cloth"].append(np.full(new, float(sign < 0 or braid is None)))
             if braid is None and plain[-1] is not None:
                 look = np.repeat(plain[-1][1][plain[-1][0].query(q[t].mean(1))[1]][:, None], 3, 1)
             else:

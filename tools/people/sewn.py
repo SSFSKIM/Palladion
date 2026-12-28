@@ -19,6 +19,7 @@ import body as B
 import relief
 import seen as S
 import wrap as W
+from beneath import put_under, spread_over
 from headed import filled, neighbours
 from people import Mesh
 
@@ -206,6 +207,27 @@ def crossed(X, joints, ups):
     return False
 
 
+def whole(m, tall, log=print):
+    """A generated mesh without the holes that its making left: tops cut off from locks, a gap in a cap. No new points; each new face has one colour of its border."""
+    T, uv = S.triangles(m)
+    corner = np.full(len(m.P), -1)
+    corner[T.ravel()] = np.arange(T.size)
+    F, U, n = [m.F], [m.uv], 0
+    for row in loops(T):
+        long = np.linalg.norm(m.P[row] - m.P[np.roll(row, 1)], axis=1).sum()
+        if len(row) < 3 or len(row) > 900 or long > .2 * tall:
+            continue
+        t = np.asarray(row)[eared(m.P[row])[:, ::-1]] if len(row) > 3 else np.asarray(row)[None, ::-1]
+        F.append(np.c_[t, t[:, 2]]), U.append(np.repeat(uv.reshape(-1, 2)[corner[t[:, 0]]][:, None], 4, 1))
+        n += 1
+    if n:
+        look = {k: v for k, v in m.__dict__.items() if k not in ("P", "F", "uv", "W", "keys", "look", "pictures", "divide", "parts")}
+        m = Mesh(m.P, np.concatenate(F), np.concatenate(U), m.W, m.keys, m.look, m.pictures, m.divide)
+        m.__dict__.update(look)
+    log(f"{n} holes of the generated head closed")
+    return m
+
+
 class Piece:
     """A garment while it is sewn: its triangles, places in the picture, and per point what is known of it."""
 
@@ -311,7 +333,7 @@ class Sewn:
         """Where two garments meet, which of them lies over the other, and that one whole beneath it."""
         tall, st = self.tall, self.o.st
         ups = [self.up(p.P) for p in self.pieces]
-        self.made = {}
+        self.over = []
         for i, a in enumerate(self.pieces):
             for j in range(i + 1, len(self.pieces)):
                 b = self.pieces[j]
@@ -339,6 +361,7 @@ class Sewn:
                 k = np.nonzero(do < .01 * tall)[0]
                 want = np.interp(tree.query(over.P[k])[0], [0, .01 * tall], [1, 0]) * .0012 * tall
                 over.P[k] += n2[k] * want[:, None]
+                self.over.append((over.name, under.name))
                 self._beneath(over, under, border)
 
     def _beneath(self, over, under, border):
@@ -479,9 +502,47 @@ class Sewn:
                 else:
                     beside = np.full_like(was, int(np.median(was)))
                 pictures[q] = np.concatenate([was, beside], 1)
+        part, W_ = part.astype(np.int32), stands(W_)
+        for p in self.pieces:
+            if p.kind not in ("trousers", "shoes") and not re.fullmatch("cape|cloak|mantle|shawl|poncho", p.name):
+                self._hung(P, F[part == names.index(p.name)], W_)
         out = Mesh(P, np.c_[F, F[:, 2]], np.concatenate([uv, uv[:, 2:]], 1), W_, {}, m.look, pictures, m.divide)
-        out.normals, out.parts, out.kinds = relief.unit(N), (names, part.astype(np.int32)), {p.name: p.kind for p in self.pieces}
+        out.normals, out.parts, out.kinds, out.over = relief.unit(N), (names, part), {p.name: p.kind for p in self.pieces}, self.over
         return out
+
+    def _hung(self, P, T, W_):
+        """What hangs below the hips goes with the legs, before and behind: each place as the skin of either leg that lies over against it, and across the
+        middle from one into the other. So a knee that comes forward takes its skirt along and doesn't come through it."""
+        J, tall, bones = self.o.st["joints"], self.tall, list(self.o.st["names"])
+        hip = np.mean([J[f"upperleg01.{s}"][2] for s in "LR"])
+        used, G = np.unique(T, return_inverse=True)
+        X = P[used]
+        much = ease((hip + .02 * tall - X[:, 2]) / (.07 * tall))
+        if (much > .5).sum() < 50:
+            return
+        D, skin, w = self.st_skin(), self.X, []
+        middle = {s: (lambda z, s=s: np.stack([np.interp(z, *zip(*sorted((J[f"{b}.{s}"][2], J[f"{b}.{s}"][k]) for b in ("foot", "lowerleg01", "upperleg01")))) for k in range(2)], 1)) for s in "LR"}
+        a, b = middle["L"](X[:, 2]), middle["R"](X[:, 2])
+        left = ease((((X[:, :2] - (a + b) / 2) * (a - b)).sum(1) / np.maximum(((a - b) ** 2).sum(1), 1e-9)) / .9 + .5)
+        for s, c in (("L", a), ("R", b)):
+            leg = np.nonzero((sum(D[:, i] for i, n in enumerate(bones[:D.shape[1]]) if n.endswith("." + s) and n.startswith(("upperleg", "lowerleg", "foot"))) > .02) & ((skin[:, 0] > 0) == (J["upperleg01.L"][0] > 0) if s == "L" else (skin[:, 0] < 0) == (J["upperleg01.R"][0] < 0)))[0]
+            way = lambda Q, c: np.c_[.05 * tall * relief.unit(Q[:, :2] - c), Q[:, 2]]  # noqa: E731
+            d, i = cKDTree(way(skin[leg], middle[s](skin[leg][:, 2]))).query(way(X, c), 12)
+            g = 1 / (d + .003 * tall) ** 2
+            w.append((D[leg[i]] * g[..., None]).sum(1) / g.sum(1)[:, None])
+        to = w[0] * left[:, None] + w[1] * (1 - left[:, None])
+        A = neighbours(np.c_[G.reshape(-1, 3), G.reshape(-1, 3)[:, 2]], len(used))
+        for _ in range(12):
+            to, much = .5 * to + .5 * (A @ to), .5 * much + .5 * (A @ much)
+        for k in {*W_, *(n for i, n in enumerate(bones[:D.shape[1]]) if to[:, i].max() > 1e-3)}:
+            v = W_.setdefault(k, np.zeros(len(P)))
+            v[used] = v[used] * (1 - much) + (to[:, bones.index(k)] if k in bones[:D.shape[1]] else 0) * much
+
+    def st_skin(self):
+        """The weights of our skin's points."""
+        if not hasattr(self, "_skin_weights"):
+            self._skin_weights = np.asarray(self.o.M @ self.o.st["D"][self.o.used])
+        return self._skin_weights
 
     def _crumbs(self, T, of, n, least=250):
         """Pieces of fewer faces than that go to what is round them."""
@@ -501,6 +562,40 @@ class Sewn:
             votes = coo_matrix((np.ones(len(go)), (c[go[:, 0]], of[go[:, 1]])), (c.max() + 1, of.max() + 1)).toarray()
             of = np.where(small & (votes[c].sum(1) > 0), votes[c].argmax(1), of)
         return of
+
+
+def stands(W_):
+    """The weights of cloth: a collar stands on the shoulders and lets the neck turn in it. None of a garment goes with the head, little with the upper neck."""
+    W_ = {k: np.asarray(w, float).copy() for k, w in W_.items()}
+    go = sum(W_[k] for k in W_ if k.startswith(("head", "eye", "neck03"))) + .85 * W_.get("neck02", 0)
+    if np.ndim(go):
+        for k in W_:
+            if k.startswith(("head", "eye", "neck03")):
+                W_[k][:] = 0
+        if "neck02" in W_:
+            W_["neck02"] *= .15
+        for k, much in (("neck01", .35), ("spine01", .65)):
+            W_[k] = W_.get(k, 0) + much * go
+    return W_
+
+
+def kept(meshes, st, log=print):
+    """The thinned figure once more: each garment under the one that lies over it, the skin under them all. Thinning takes from one the hollow that the
+    other lay in."""
+    tall, step, m = st["height"], .0012 * st["height"], meshes["figure"]
+    T, (names, part) = m.F[:, :3], m.parts
+    of = lambda n: T[part == names.index(n)]  # noqa: E731
+    room = (THICK + .0004) * tall
+    for over, under in m.over:
+        free = np.zeros(len(m.P), bool)
+        free[of(under)] = True
+        m.P, n, most = put_under(m.P, m.F, free, np.full(len(m.P), .03), [(m.P, of(over))], np.full(len(m.P), room), .02 * tall, .006 * tall, step)
+        log(f"{under}: {n} points go in under the {over}, by {most * 1000:.1f} mm at most")
+    s = meshes["face"]
+    free = np.ones(len(s.P), bool)
+    free[S.triangles(s)[0][s.parts[1] == s.parts[0].index("face")]] = False
+    s.P, n, most = put_under(s.P, s.F, free, np.full(len(s.P), .03), [(m.P, T)], np.full(len(s.P), room), .02 * tall, .006 * tall, step)
+    log(f"skin: {n} points go in under what is worn, by {most * 1000:.1f} mm at most")
 
 
 def eared(X):
@@ -529,20 +624,6 @@ def eared(X):
         out.append((row[at - 1], row[at], row[(at + 1) % len(row)]))
         row.pop(at)
     return np.array([*out, tuple(row)])
-
-
-def spread_over(P, T, step):
-    """Places spread evenly over triangles, `step` apart or nearer, and the triangle of each."""
-    a, b, c = (P[T[:, k]] for k in range(3))
-    n = np.maximum(np.ceil(np.max([np.linalg.norm(u - v, axis=1) for u, v in ((a, b), (b, c), (c, a))], 0) / step).astype(int), 1)
-    at, of = [], []
-    for k in np.unique(n):
-        on = np.nonzero(n == k)[0]
-        i, j = np.meshgrid(np.arange(k), np.arange(k), indexing="ij")
-        i, j = i[i + j < k], j[i + j < k]
-        w = np.stack([i + 1 / 3, j + 1 / 3], 1) / k
-        at.append((a[on][:, None] * (1 - w.sum(1))[:, None] + b[on][:, None] * w[:, :1] + c[on][:, None] * w[:, 1:]).reshape(-1, 3)), of.append(np.repeat(on, len(w)))
-    return np.concatenate(at), np.concatenate(of)
 
 
 def lined(m, kinds, st, log=print):

@@ -103,7 +103,16 @@ def baked(dense, thin, size):
     n, along, over = _frame(thin.P, T, uv, t, share, S.normals(thin.P, T))
     TD, uvD = S.triangles(dense)
     X = (thin.P[T[t]] * share[..., None]).sum(1)
-    k, s = across(dense, X, n)
+    k, s, of = np.zeros(len(X), int), np.zeros((len(X), 3)), [np.arange(len(X))]
+    if hasattr(thin, "parts"):  # a cape has its own colours, not those of the tunic next beneath it
+        of = [np.nonzero(thin.parts[1][t] == i)[0] for i in np.unique(thin.parts[1])]
+        for i, at_ in zip(np.unique(thin.parts[1]), of):
+            mine = np.nonzero(dense.parts[1] == i)[0]
+            one = Mesh(dense.P, np.c_[TD[mine], TD[mine][:, 2]], np.zeros((len(mine), 4, 2)), {}, {}, {}, {}, 0)
+            k_, s[at_] = across(one, X[at_], n[at_])
+            k[at_] = mine[k_]
+    else:
+        k, s = across(dense, X, n)
     there = (uvD[k] * s[..., None]).sum(1)
     m, al, ov = _frame(dense.P, TD, uvD, k, s, _normals(dense, TD))
     if "relief" in dense.pictures:
@@ -127,12 +136,17 @@ def baked(dense, thin, size):
             continue
         one = S.looked_up(im if im.ndim == 3 else np.repeat(im[..., None], 3, 2), there)
         if q == dense.look["picture"]:
-            one = cut_clean(one, X, n, np.ptp(dense.P, axis=0).max() / 512)
+            one = one.astype(np.float32)
+            for i in of:
+                one[i] = cut_clean(one[i], X[i], n[i], np.ptp(dense.P, axis=0).max() / 512)
         one = picture(one)
         pictures[q] = one if im.ndim == 3 else one[::2, ::2, 0]
     lean = unit(np.stack([(m * along).sum(1), (m * over).sum(1), np.maximum((m * n).sum(1), .12)], 1))
     pictures["normal"] = picture(lean * 127.5 + 127.5)
-    return Mesh(thin.P, np.c_[T, T[:, 2]], np.concatenate([uv, uv[:, 2:]], 1), thin.W, thin.keys, thin.look, pictures, thin.divide)
+    out = Mesh(thin.P, np.c_[T, T[:, 2]], np.concatenate([uv, uv[:, 2:]], 1), thin.W, thin.keys, thin.look, pictures, thin.divide)
+    if hasattr(thin, "parts"):
+        out.parts = thin.parts
+    return out
 
 
 def _normals(m, T):
@@ -194,7 +208,12 @@ def thinned(m, triangles, keep=(), bones=.6, bends=.8, lock=None, picture=True):
     F, q = F[ok], q[ok]
     used, F = np.unique(F, return_inverse=True)
     F = F.reshape(-1, 3)
-    return Mesh(m.P[used], np.c_[F, F[:, 2]], np.concatenate([q, q[:, 2:]], 1), {k: w[used] for k, w in m.W.items()}, {k: d[used] for k, d in m.keys.items()}, m.look, m.pictures, m.divide)
+    out = Mesh(m.P[used], np.c_[F, F[:, 2]], np.concatenate([q, q[:, 2:]], 1), {k: w[used] for k, w in m.W.items()}, {k: d[used] for k, d in m.keys.items()}, m.look, m.pictures, m.divide)
+    if hasattr(m, "kinds"):  # its garments share no points
+        of = np.zeros(len(m.P), np.int32)
+        of[T] = m.parts[1][:, None]
+        out.parts = m.parts[0], of[used][F[:, 0]]
+    return out
 
 
 #: How many triangles of a figure go to what: two thirds to the head, which is seen nearest, a third of them to the lids and the lips. Hair of many

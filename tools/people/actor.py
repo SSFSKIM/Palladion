@@ -718,7 +718,7 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     TM, _ = S.triangles(M)
     # A white shirt is like white hair, a brown cloak like brown hair: whether any hangs below the chin the author's sentence says.
     long_ = not who or bool(re.search(r"braid|plait|pigtail|ponytail|tresses|dreadlock|long[^,;]* hair|hair[^,;]{0,10} (long|loose|down|over (her|his|the)|to (her|his|the)) ?(shoulder|waist|back|chest)?|shoulder-length", who.lower()))
-    # The near mesh has the better bust too: it is bent onto the figure below the chin, and the figure's stuffs take its colours.
+    # The near mesh has the better bust too: it is bent onto the figure below the chin.
     HM, L = crumbless(h.rest, h, face.wide, log), face.at
     nape = L[[234, 454]].mean(0)
     below = lambda X: L[152][2] + (L[2][2] - L[152][2]) * np.clip((X[:, 1] - L[152][1]) / (nape[1] - L[152][1]) - .1, 0, 1) - X[:, 2]  # noqa: E731
@@ -729,16 +729,6 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     free = bust.ease(below(HM.P) / (.03 * height)) * bust.ease(h.edge(HM.P) / (.012 * height) - .4)
     tint = W._lab(face_colours(HM)), W._lab(face_colours(M))
     HM.P = bust.bent(HM, M, free, tint, height, log)
-    deep = np.nonzero(free > .9)[0]
-    d, i = cKDTree(M.P).query(HM.P[deep], 6)
-    ok = np.einsum("nkj,nj->nk", S.normals(M.P, TM)[i], S.normals(HM.P, S.triangles(HM)[0])[deep]) > .6
-    k = i[np.arange(len(i)), ok.argmax(1)]
-    ok = ok.any(1) & (d[:, 0] < .006 * height) & (np.linalg.norm(tint[0][deep] - tint[1][k], axis=1) < 45)
-    if ok.sum() > 500:
-        off_, n_ = paint.moved(M, tint[1][k[ok]], tint[0][deep[ok]])
-        log(f"the figure's stuffs take the near one's colours, {np.average(np.linalg.norm(off_, axis=1), weights=n_):.0f} away in the mean")
-        lab = W._lab(face_colours(M))
-        sk.bare = {s: c for s in sk.bare if (c := hands.bare(sk.hands[s], lab, flesh)) is not None}
     # What is worn is the figure's throughout, collar and all: two pictures of one coat never lie so well on each other that no gap opens between them.
     worn_ = sewn.Seen({"figure": M}, height).cloth
     from_head, fM = cKDTree(HM.P).query(M.P)[0], of_head(M.P)
@@ -954,11 +944,13 @@ def main():
     meshes = one.one(meshes, p.state, sliced, pieces, a.wear, log=say)
     p.lit = [k for k in p.lit if k in meshes]
     was |= {k: (meshes[k].parts, meshes[k].P, S.triangles(meshes[k])[0]) for k in ("face", "figure")}
-    kinds = meshes["figure"].kinds
+    kinds, over = meshes["figure"].kinds, meshes["figure"].over
     if a.much:
         meshes = relief.light(meshes, a.much, log=say)
     for k, (of, *old) in was.items():
-        meshes[k].parts = of[0], cloth.told_again(old, of[1], meshes[k])
+        meshes[k].parts = meshes[k].parts if k == "figure" and hasattr(meshes[k], "parts") else (of[0], cloth.told_again(old, of[1], meshes[k]))
+    meshes["figure"].over = over
+    sewn.kept(meshes, p.state, say)
     meshes["figure"] = sewn.lined(meshes["figure"], kinds, p.state, say)
     write_figure(a.out, meshes, names, ups, OURS(heads))
     np.savez_compressed(a.out / f"{a.out.name}.under.npz", **p.under)
