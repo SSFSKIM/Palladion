@@ -13,6 +13,8 @@
 //   engine.world_light (a hash of all that it is made of)  the light of the frame's lamps on each layer and sheet that is lit
 //                   (light.h). It is read by engine.world2d.lit, .planes.lit, engine.lens2d.lit, .drawn.lit and engine.planes2d.lit,
 //                   which do what those without do, with a port more; their modules are the same sources with WORLD_LIT.
+//   engine.cover2d  (a hash of all that it is made of)  <- the parts of a kept picture; how much light a drawing stops at each place of it, which engine.world_light
+//                   reads for its shadows. Shared. engine.cover2d.drawn is the same of a picture of engine.layers2d, its frame's alone.
 //   engine.over2d   <- that picture, the overlay; the picture with the overlay on it, as engine.composite lays one.
 //
 // The frame's data is regions::Producers::world (frame_world).
@@ -30,6 +32,7 @@ inline constexpr char kCopyForm[] = "world2d.copy.v1";
 inline constexpr char kPlaneForm[] = "world2d.plane.v1", kPlanePass[] = "planes2d.lay", kHalvePass[] = "planes2d.halve", kLensPlanePass[] = "lens2d.plane";
 inline constexpr char kFindPass[] = "world2d.find", kLayPass[] = "world2d.lay", kOverPass[] = "world2d.over";
 inline constexpr char kLightForm[] = "world2d.light.v1", kLightPasses[][20] = {"world_light.corners", "world_light.tiles", "world_light.fine", "world_light.inside"};
+inline constexpr char kCoverForm[] = "world2d.cover.v1", kCoverPasses[][16] = {"cover2d.lay", "cover2d.halve"};
 inline constexpr char kLensPasses[][16] = {"lens2d.light", "lens2d.gather", "lens2d.tiles"};
 
 /// What the frame's graph reads (graph::build_today).
@@ -72,6 +75,10 @@ void add_lit_planes(graph::Registry& r);
 /// engine.world_light, its form and its member.
 void add_light(graph::Registry& r);
 graph::Params light_params(const FrameLight&);
+/// engine.cover2d and engine.cover2d.drawn, which that reads.
+graph::Params cover_params(const Cover&);
+graph::NodeKind cover_kind(const char* kind);
+graph::Implementation cover_member(const char* kind);
 /// The port by which the kinds that are lit read it.
 graph::PortDecl light_port();
 graph::Params plane_params(const PlanePicture&);

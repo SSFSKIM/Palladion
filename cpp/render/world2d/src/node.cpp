@@ -253,7 +253,10 @@ graph::WorldInputs world_inputs(const FrameWorld& w) {
   out.layers = params(w.read);
   for (const Copy& c : w.copies) out.copies.push_back({copy_params(c.name), params(c.from), c.drawn != nullptr, c.lit != 0});
   for (const PlanePicture& p : w.planes.pictures) out.planes.push_back({plane_params(p), p.blurred, p.lit});
-  if (w.light) out.light = light_params(*w.light), out.lit = w.lit;
+  if (w.light) {
+    out.light = light_params(*w.light), out.lit = w.lit;
+    for (const Cover& c : w.light->covers) out.covers.push_back({cover_params(c), params(c.from), c.drawn != nullptr});
+  }
   if (w.planes.cards) out.cards = w.planes.cards->params().front();
   if (w.drawn) out.drawn_views = std::ranges::any_of(w.drawn->pictures(), [](const auto& p) { return graph::shows_views(*p.frame->overlay[0]); });
   if (w.drawn) out.drawn = coverage2d::layers2d_params(*w.drawn), out.drawn_layers = params(w.drawn->names()), out.drawn_paints = coverage2d::shader_paints(w.drawn->shaders());
@@ -277,6 +280,8 @@ WorldReads read_world(const scene::FrameDescription& frame, int width, int heigh
     };
     add(world->read);
     for (const Copy& c : world->copies) add(c.from);
+    if (world->light)
+      for (const Cover& c : world->light->covers) add(c.from);
     if (world->drawn) add(world->drawn->names());
     const auto data = coverage2d::LayerData::make(world->contents, store, paths, soft);
     // Those not known yet are laid out: one of each content first, which packs the paths that its others find.

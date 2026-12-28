@@ -538,7 +538,9 @@ Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash>
 Hash digest_with(const Hash& sections, const WorldLight& l, Bytes* preimage) {
   Encoder e("palladion.scene.sections-world-light.v1", preimage);
   e.hash(sections).f32s(l.fill).count(l.lamps);
-  for (const WorldLamp& lamp : l.lamps) e.u8(lamp.far).raw(lamp.at.data(), sizeof lamp.at).f32s(lamp.colour).f32(lamp.reach);
+  for (const WorldLamp& lamp : l.lamps) e.u8(lamp.far).raw(lamp.at.data(), sizeof lamp.at).f32s(lamp.colour).f32(lamp.reach).f32(lamp.radius);
+  e.count(l.casters);
+  for (const WorldCaster& c : l.casters) e.hash(c.picture ? c.picture->hash : c.content->hash).f32(c.stroke).raw(c.place.data(), sizeof c.place).f32(c.opacity).u32(c.lamps).u8(c.stands);
   return e.done();
 }
 

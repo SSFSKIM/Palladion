@@ -99,11 +99,12 @@
 #define LIGHT_CELLS 1
 #define LIGHT_ASKED 2
 // What the node reads: four words of what no lamp reaches, a colour, and how many lamps; LAMP_WORDS each; then the runs, RUN_WORDS each.
-#define LAMP_WORDS 8
+#define LAMP_WORDS 12
 #define LAMP_AT 0         // the place in the world from `about`, or of one far away the direction
 #define LAMP_FAR 3        // whole
 #define LAMP_COLOUR 4
 #define LAMP_FALLS 7      // 1 over the square of its reach; 0: without one
+#define LAMP_RADIUS 8     // of one far away the tangent of half the angle that it is wide
 #define RUN_WORDS 28
 #define RUN_TILE 6        // whole: how many tiles, and how many corners, the runs before it have
 #define RUN_CORNER 7
@@ -111,6 +112,23 @@
 #define RUN_NORMAL 20     // of its plane, on the side that is lit
 #define RUN_BODY 23       // whole
 #define RUN_LAMPS 24      // whole: a bit each
+// Behind the runs, a record for each of the drawings that throw shadows. Its rows are the plane that it stands in, nought there and a length off it; then what a place of
+// that, and 1, comes to in cells of its cover across and down, both times the last row's.
+#define CASTER_WORDS 24
+#define CASTER_PLANE 0
+#define CASTER_ACROSS 4
+#define CASTER_DOWN 8
+#define CASTER_OVER 12
+#define CASTER_SIZE 16    // whole: the logarithms of its cells across, and down in the high half
+#define CASTER_PRODUCT 17 // whole: which of the node's products its cover is
+#define CASTER_LAMPS 18   // whole: a bit for each that it takes light of
+#define CASTER_ALPHA 19
+#define CASTER_LAST 20    // whole: the last cell across and down that may hold something, from the first one on
+// A cover (engine.cover2d): cells as many as a power of two each way, two halves of a word each, 0 to 65535, row after row; then those of half as many each way and one at
+// least, by the mean, down to one. Behind them the same of COVER_ENDS halvings and more, a word each: the least and the most that lies in one.
+#define COVER_ENDS 2
+#define COVER_MOST 10     // the logarithm of the most cells across or down
+
 // How a lens copy that is lit has the light: a run's LIGHT_WORDS, then these, by which its cells lie among the frame's pixels.
 #define COPY_LIT_WORDS 16
 #define COPY_LIT_TURN 8   // what x, then y, gain by a cell across, then down

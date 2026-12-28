@@ -2500,10 +2500,13 @@ class _Emitter:
         sounds_vec = self.vector(fb.CompositionStartSoundsVector, sounds) if sounds else None
         world_light = None
         if s.world_light is not None:
-            lamps, fill = s.world_light
+            lamps, fill, shadows = s.world_light
             of = b.CreateNumpyVector(np.asarray([self.node_index[id(n)] for n in lamps], dtype=np.uint32))
+            thrown = None if all(shadows) else b.CreateNumpyVector(np.asarray(shadows, dtype=np.bool_))
             fb.WorldLightStart(b)
             fb.WorldLightAddLamps(b, of)
+            if thrown is not None:
+                fb.WorldLightAddShadows(b, thrown)
             fb.WorldLightAddFill(b, self.node_index[id(fill)])
             world_light = fb.WorldLightEnd(b)
         fb.CompositionStart(b)

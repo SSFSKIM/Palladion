@@ -630,6 +630,10 @@ class Writer {
   std::vector<std::shared_ptr<const OverlayStep>> steps_;
   std::vector<SeenLayer> world_;
   std::shared_ptr<const WorldLight> world_light_;  // what shines there
+  std::uint32_t shadows_ = 0;                      // a bit for each lamp that is lit and throws shadows,
+  std::vector<WorldCaster> casters_;               // and what throws them,
+  std::vector<std::int32_t> caster_of_;            // of the layer in world_layers' list, or -1
+  void casts(std::shared_ptr<const OverlayStep> content, std::uint32_t lit, std::uint32_t node, const eval::Mat4* place, std::int32_t layer, float stroke);
   std::vector<Card> planes_;  // the layers on planes
   std::vector<std::shared_ptr<const OverlayStep>> world_kept_;  // the same of world_: by layer the kept content, or null
   std::vector<std::shared_ptr<const OverlayStep>> layered_;  // with FrameContext::layers, per step: the same with layers, or null

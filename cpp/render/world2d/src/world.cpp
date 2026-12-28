@@ -209,6 +209,8 @@ struct Maker {
   void read(const Sight& at, double coarse, const LightMaker::Record* light);
   void draw(const Sight& at, double coarse, const LightMaker::Record* light);
   std::vector<std::uint32_t> planes;  // their records
+  std::vector<std::pair<std::size_t, std::size_t>> covers_drawn;  // by cover that reads one, which of `pictures`
+  void cast(const scene::WorldCaster& caster);
   void places(const scene::FrameDescription& frame, std::span<const std::uint32_t> of);
 };
 
@@ -434,6 +436,54 @@ void Maker::layer(const Sight& at, double coarse) {
   else records.pop_back();
 }
 
+/// Lays out what a drawing stops of the light: as many cells to a unit as its longer side has room for, in steps, so that what grows keeps them for a while.
+void Maker::cast(const scene::WorldCaster& caster) {
+  const scene::Draw2* own = caster.picture ? nullptr : kept_picture(*caster.content);
+  const std::shared_ptr<const scene::PictureContent> content = caster.picture ? caster.picture : own ? own->picture->soft->content : nullptr;
+  const auto box = content ? cells->box(*content, resources) : cells->box(*caster.content, resources);
+  if (!box) return;
+  const Affine2d to = own ? after(widen(own->transform), own->picture->place) : kStay;
+  const double wide = (*box)[2] - (*box)[0], tall = (*box)[3] - (*box)[1], longer = std::max(wide, tall);
+  if (!(longer > 0) || !std::isfinite(longer)) return;
+  const double k = std::exp2(std::floor(2 * std::log2(((1 << COVER_MOST) - 4) / longer)) / 2);
+  Cover c;
+  const Box in{k * (*box)[0], -k * (*box)[3], k * (*box)[2], -k * (*box)[1]};  // cells, y down
+  for (std::size_t i = 0; i < 2; ++i) {
+    if (!(std::fabs(in[i]) < 0x1p30 && std::fabs(in[i + 2]) < 0x1p30)) return;
+    c.corner[i] = std::int64_t(std::floor(in[i] - .01));
+    c.cells[i] = std::uint32_t(std::int64_t(std::ceil(in[i + 2] + .01)) - c.corner[i]);
+    c.logs[i] = std::uint32_t(std::bit_width(c.cells[i] - 1));
+  }
+  auto& longest = c.logs[c.logs[1] > c.logs[0]];
+  longest = std::max<std::uint32_t>(longest, COVER_ENDS + 1);
+  scene::Encoder e("palladion.world2d.cover.v1");
+  if (content) {
+    const std::array<float, 2> per{float(k), float(k)};
+    const auto range = range_of(in, double(LAYER_PART) * LAYER_TILE);
+    if (!range) return;
+    const Grid g = parts_in(c.table, c.from, content->hash, *box, per, *range);
+    if (!g.parts[0]) return;
+    for (std::size_t i = 0; i < 2; ++i) c.first[i] = std::int64_t(g.first[i]) * LAYER_PART * LAYER_TILE;
+    c.parts = g.parts;
+    if (std::ranges::none_of(out.contents, [&](const auto& have) { return have->hash == content->hash; })) out.contents.push_back(content);
+    c.name = e.hash(content->hash).f64(k).u32(1).done();
+  } else {
+    c.first = c.corner;
+    pictures.push_back(coverage2d::layer_picture(*caster.content, {{k, 0, 0, -k, -double(c.corner[0]), -double(c.corner[1])}, double(caster.stroke) * k}, c.cells[0], c.cells[1], unit));
+    c.name = e.hash(pictures.back().step->hash).f64(k).u32(0).u32(c.cells[0]).u32(c.cells[1]).done();
+  }
+  std::array<double, 16> place = caster.place;
+  for (std::size_t r = 0; r < 4; ++r) {
+    const double x = caster.place[r], y = caster.place[4 + r];
+    place[r] = x * to[0] + y * to[1], place[4 + r] = x * to[2] + y * to[3], place[12 + r] = x * to[4] + y * to[5] + caster.place[12 + r];
+  }
+  const std::size_t before = lamps.covers.size();
+  lamps.cast(caster, place, k, {(*box)[1], (*box)[3]}, caster.stands ? std::min(4 / k, .1 * tall) : 0, std::move(c));
+  if (content) return;
+  if (lamps.covers.size() > before) covers_drawn.emplace_back(before, pictures.size() - 1);
+  else pictures.pop_back();
+}
+
 /// The last record's layer from its kept picture.
 void Maker::read(const Sight& at, double coarse, const LightMaker::Record* light) {
   auto& w = records.back();
@@ -653,7 +703,9 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
   }
   const float unit = float(width) / frame.view->frame_size[0];
   LightMaker lamps(frame);
-  Maker make{width, height, unit, coverage2d::aside_of(*frame.view, unit), resources, cells, afresh, *out, lamps, {}, {}, {}, {}, {}, {}};
+  Maker make{width, height, unit, coverage2d::aside_of(*frame.view, unit), resources, cells, afresh, *out, lamps, {}, {}, {}, {}, {}, {}, {}};
+  if (frame.world_light)
+    for (const auto& c : frame.world_light->casters) make.cast(c);
   if (leans) out->planes = frame_planes(frame, width, height, resources, paths, soft, &lamps);
   std::vector<Sight> seen;
   for (const auto& l : frame.world) {
@@ -689,6 +741,7 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
     if (out->drawn->tiles() >> 20) throw std::invalid_argument("world2d: the layers that change take more than four gigabytes");
     for (auto& r : make.records)
       if ((r[WORLD_FLAGS] & (WORLD_IS_OWN | WORLD_IS_SHARP)) == (WORLD_IS_OWN | WORLD_IS_SHARP)) r[WORLD_OWN] = std::uint32_t(out->drawn->pictures()[r[WORLD_OWN]].tile);
+    for (const auto& [cover, picture] : make.covers_drawn) lamps.covers[cover].drawn = &out->drawn->pictures()[picture];
     for (const auto& [copy, picture] : make.of_drawn) out->copies[copy].drawn = &out->drawn->pictures()[picture];
     for (const auto& c : out->drawn->contents())
       if (std::ranges::none_of(out->contents, [&](const auto& have) { return have->hash == c->hash; })) out->contents.push_back(c);

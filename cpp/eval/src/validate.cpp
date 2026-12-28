@@ -517,8 +517,8 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::LampReach: return kind != schema::NodeKind::FormLamp;
     case schema::PropertyId::LightGain:
       return kind != schema::NodeKind::FormLamp && kind != schema::NodeKind::FormLight && !(n.kind_as_FormPaint() && n.kind_as_FormPaint()->wide() != 0xFFFFFFFFu);
+    case schema::PropertyId::LightSoftness: return kind != schema::NodeKind::FormLight && kind != schema::NodeKind::FormLamp;
     case schema::PropertyId::LightAt:
-    case schema::PropertyId::LightSoftness:
     case schema::PropertyId::LightShadowed: return kind != schema::NodeKind::FormLight;
     case schema::PropertyId::Strength: return kind != schema::NodeKind::Density && kind != schema::NodeKind::Pin && kind != schema::NodeKind::Vent;
     case schema::PropertyId::Velocity: return kind != schema::NodeKind::Wind && kind != schema::NodeKind::Vent;
@@ -658,6 +658,7 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              : id == P::LampReach ? " is a FormLamp's"
              : id == P::LightGain ? " is a FormLamp's or a FormLight's or a FormPaint's with wide light"
              : id == P::Shade     ? " is a FormPaint's"
+             : id == P::LightSoftness ? " is a FormLight's or a FormLamp's"
                                   : " is a FormLight's",
              "");
       continue;
@@ -1567,6 +1568,8 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const std::uint32_t at = light->fill() < count ? light->fill() : 0;
     if (lamps > 32) refuse(ir::code("LAYER_UNSUPPORTED"), at, "Composition.world_light has " + std::to_string(lamps) + " lamps; a drawn world has 32 at most");
     if (light->fill() != kWorldFrame && !lamp(light->fill())) refuse(ir::code("LAYER_INVALID"), at, "Composition.world_light.fill is " + called(light->fill()) + ", which is no FormLamp");
+    if (light->shadows() && light->shadows()->size() != 0 && light->shadows()->size() != lamps)
+      refuse(ir::code("LAYER_INVALID"), at, "Composition.world_light.shadows says it of " + std::to_string(light->shadows()->size()) + " lamps, and there are " + std::to_string(lamps));
     for (std::uint32_t k = 0; k < lamps; ++k) {
       const std::uint32_t n = light->lamps()->Get(k);
       if (!lamp(n)) refuse(ir::code("LAYER_INVALID"), n < count ? n : 0, "Composition.world_light.lamps[" + std::to_string(k) + "] is " + called(n) + ", which is no FormLamp");

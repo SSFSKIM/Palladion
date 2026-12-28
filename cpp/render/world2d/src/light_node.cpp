@@ -19,9 +19,11 @@ enum Pass : U { kAtCorners, kOfTiles, kHowFine, kInside };
 struct Push {
   std::uint64_t table = 0, light = 0, list = 0;
   U runs = 0, tiles = 0, corners = 0, columns = 0, first_cell = 0, cells = 0;
+  std::uint64_t products = 0;
+  U casters = 0, pad = 0;
 };
 using Layout = shaders::push::light2d::g;
-static_assert(sizeof(Push) == Layout::size && offsetof(Push, columns) == Layout::offset::columns && offsetof(Push, cells) == Layout::offset::cells);
+static_assert(sizeof(Push) == Layout::size && offsetof(Push, columns) == Layout::offset::columns && offsetof(Push, cells) == Layout::offset::cells && offsetof(Push, products) == Layout::offset::products);
 
 const FrameLight& light_of(const void* frame, std::span<const Node* const> nodes) {
   const auto& l = world_of(frame).light;
@@ -29,11 +31,11 @@ const FrameLight& light_of(const void* frame, std::span<const Node* const> nodes
   return *l;
 }
 
-Fragment plan(std::span<const NodeShape>, const PlanContext& pc) {
+Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc) {
   using enum gpu::Access;
   Fragment f;
   f.cpu = true;
-  f.slots = {{"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"list"}};
+  f.slots = {{"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"list"}, {"products", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
   const std::uint64_t scale = pc.device_class == gpu::DeviceClass::AppleTile ? kAppleGuess : 1;
   const auto stage = gpu::kStageCompute;
   const auto pass = [&](Pass k, std::vector<UseTemplate> uses, const char* count, std::uint64_t fs) {
@@ -42,6 +44,10 @@ Fragment plan(std::span<const NodeShape>, const PlanContext& pc) {
     Cost c;  // guesses
     c.fixed = Cost::Fs::fs(8'000'000'000 * scale);
     if (count) c.counts = {{count, Cost::Fs::fs(fs * scale)}};
+    if (k != kHowFine) {  // what stands in the lamps' way
+      uses.push_back({SlotRef::own(2), Read, stage}), p.table = 2;
+      for (std::size_t e = 0; e < shapes.front().inputs[0].size(); ++e) uses.push_back({SlotRef::input(0, std::int32_t(e)), Read, stage});
+    }
     p.cost = c, p.uses = std::move(uses);
     f.passes.push_back(std::move(p));
   };
@@ -57,7 +63,8 @@ Sizes sizes(const SizeContext& c) {
   Sizes s;
   try {
     const FrameLight& l = light_of(c.frame, c.nodes);
-    s.slots = {4 * l.table.size(), 4 * (4 + std::uint64_t(l.tiles))};
+    if (c.nodes.front()->inputs[0].size() != l.covers.size()) throw std::invalid_argument("world2d: the light's node reads another number of covers");
+    s.slots = {4 * l.table.size(), 4 * (4 + std::uint64_t(l.tiles)), std::max<std::uint64_t>(16, 8 * l.covers.size())};
     s.counts = {{kCorners, l.corners, {}}, {kTiles, l.tiles, {}}, {kCells, l.cells, {}}};
   } catch (const std::exception& e) {
     s.error = *e.what() ? e.what() : "world2d: the light could not be laid out";
@@ -71,7 +78,8 @@ void record(RecordContext& c) {
   if (!e) return;
   Push p;
   p.table = e->address(c.uses[0][0]), p.light = e->address(c.uses[1][0]), p.list = e->address(c.uses[2][0]);
-  p.runs = l.runs, p.tiles = l.tiles, p.corners = l.corners, p.first_cell = l.first_cell, p.cells = l.cells;
+  p.runs = l.runs, p.tiles = l.tiles, p.corners = l.corners, p.first_cell = l.first_cell, p.cells = l.cells, p.casters = l.casters;
+  if (c.template_index != kHowFine) p.products = write_products(c, *e, 4);
   const auto pipeline = c.pipelines[c.template_index];
   if (c.template_index == kInside) e->dispatchIndirect(pipeline, &p, sizeof p, 2, 0);
   else {
@@ -101,6 +109,9 @@ void add_light(Registry& r) {
   require(r.add_form({kLightForm, {words}, ""}, &error));
   NodeKind k;
   k.id = kWorldLight, k.stage = Stage::Data;
+  PortDecl covers = light_port();
+  covers.name = "covers", covers.list = covers.optional = true;
+  k.inputs = {covers};
   ParamDecl name;
   name.name = "light", name.type = ParamType::Hash;
   k.params = {name};
@@ -108,10 +119,20 @@ void add_light(Registry& r) {
   k.reuse = Reuse::Frame;
   require(r.add_kind(std::move(k), &error));
 
+  Component cover;
+  cover.name = "words", cover.kind = gpu::SlotKind::Bytes, cover.record_bytes = 4;
+  graph::Form form{kCoverForm, {cover}, ""};
+  form.together = true;
+  require(r.add_form(std::move(form), &error));
+  for (const char* kind : {kCover2d, kCover2dDrawn}) {
+    require(r.add_kind(cover_kind(kind), &error) && r.add_implementation(cover_member(kind), &error));
+    for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) require(r.prefer(kind, cls, {kGroup}, &error));
+  }
+
   Implementation i;
   i.kind = kWorldLight, i.id = i.group = kGroup;
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {kLightForm, "", {}};
+  i.forms = {kLightForm, "", {{kCoverForm}}};
   const auto module = shaders::light2d();
   i.exec.modules = {module};
   for (const char* e : {"lightCorners", "lightTiles", "lightFine", "lightInside"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "world2d." + std::string(e)});

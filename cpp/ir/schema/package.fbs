@@ -113,7 +113,8 @@ enum PropertyId : ushort {
   LightGain = 50,     // 1: of a FormLamp and of a FormLight, multiplied: how strong it is before `cut`. Base 1
                       // With FormPaint.wide: the share of wide light it takes, not of its direct lamps, 0 to 1.
   LightAt = 51,       // 1: of a FormLight, where between -1 and 1 its border lies (FormPaint's q)
-  LightSoftness = 52, // 1: of a FormLight, how wide that border is, in q. Below 0 counts as 0
+  LightSoftness = 52, // 1: of a FormLight, how wide that border is, in q. Below 0 counts as 0. Of a FormLamp of WorldLight how large it is, which says how soft
+                      // its shadows are: the radius of a Near one in its own units, of a Far one the tangent of half the angle that it is wide
   WorldChoice = 53,   // 1, for whole frames: which entry of Node.world holds: 0 none (plain flat), k the entry k - 1.
                       // Base 0
   Distance = 54,      // 1: how far the node stands, at its anchor, from the camera it was laid out for; above 0 where an
@@ -2535,6 +2536,9 @@ table WorldLight {
   lamps:[uint] (id: 0);
   /// A FormLamp whose place says nothing: the light that is there without them. 0xFFFFFFFF: white.
   fill:uint = 4294967295 (id: 1);
+  /// By lamp, whether what it lights throws shadows: every drawing that it lights, one that is half-transparent by half, but what lies in the plane that the
+  /// lamp itself stands in, which holds it. Empty: all do.
+  shadows:[bool] (id: 2);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose

@@ -1039,7 +1039,7 @@ void Preparer::layers(const S::ScenePackage& pkg) {
       for (std::int32_t m = std::int32_t(n); m >= 0 && std::uint32_t(m) != e_.view_group; m = e_.nodes[std::size_t(m)].parent) take(std::uint32_t(m), K::Transform);
     std::vector<std::uint32_t> givers = e_.world_lamps;
     if (e_.world_fill >= 0) givers.push_back(std::uint32_t(e_.world_fill));
-    for (const std::uint32_t n : givers) take(n, K::Paint, {P::FillColor, P::LightGain, P::LampReach});
+    for (const std::uint32_t n : givers) take(n, K::Paint, {P::FillColor, P::LightGain, P::LampReach, P::LightSoftness});
     e_.lit_of.assign(e_.nodes.size(), 0);
     for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
       if (const std::int32_t up = e_.nodes[i].parent; up >= 0) e_.lit_of[i] = e_.lit_of[std::size_t(up)];

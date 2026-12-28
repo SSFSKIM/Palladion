@@ -21,9 +21,12 @@ from palladion.mobject.values import is_expr
 from palladion.paint import node as _paint
 
 from . import Flat, Form, depth
+from .lamp import SPREADS_THERE
 
 #: How much light there is where no lamp comes, of a drawing's own colours, unless `P.Scene(fill_light=)` says it.
 FILL = .3
+#: How large a lamp is that is made at a place and not at a drawing, in the world's units.
+BULB = .05
 _PLACE = "`lamp.stand_on(ground, at=(3, 12), above=2.4)`, `lamp.at_distance(12)`, or have it burn at something that has one, `P.Lamp(bulb)`"
 
 
@@ -38,7 +41,7 @@ def shine(compiler) -> None:
         if (lit := n.__dict__.get("lit")) is not None:
             lamps |= {id(x): x for x in lit.lamps}
     for lamp in lamps.values():
-        if lamp._kind == "near" and id(lamp) not in shone and (word := next((w for w in ("only", "exclude", "casts_shadows", "diffuse") if lamp.__dict__.get("_" + w) is not None), None)):
+        if lamp._kind == "near" and id(lamp) not in shone and (word := next((w for w in ("only", "exclude", "casts_shadows", "diffuse", "radius") if lamp.__dict__.get("_" + w) is not None), None)):
             raise SceneInvalid(f"{word}= is of a lamp that lights a whole scene, and this one lights the drawings it is given to, `fox.set_light(lamp)`. In a drawn world add it, "
                                f"`scene.add(lamp)`, and give it a place there, {_PLACE}; for solids, {PANEL}", lamp.node.site)
 
@@ -89,7 +92,7 @@ def _shine(compiler, order: list) -> list:
     # As light: the strength goes on a lamp's colour once that is linear.
     fill.fill_color, fill.gain = core.fill_color or (1.0, 1.0, 1.0), FILL if core.fill_light is None else core.fill_light
     core.root.add(fill)
-    core.world_light = tuple(lamp._lamp for lamp in there), fill
+    core.world_light = tuple(lamp._lamp for lamp in there), fill, tuple(lamp._casts_shadows is not False for lamp in there)
     said = _said(way)
     for x in way.by.values():
         _light(x, said, there)
@@ -111,6 +114,7 @@ def _burn(way, lamp, given: bool) -> None:
     lamp._lamp.fill_color = colour(lamp.node)
     if lamp.__dict__.get("_diffuse") is not None and not given:
         lamp._lamp.gain = lamp._shown(_now(lamp._strength) * _now(lamp._diffuse))
+    lamp._lamp.radius = _wide(lamp)
     if lamp.far:
         return
     if not given and (middle := _middle(lamp)) is not None:
@@ -118,6 +122,24 @@ def _burn(way, lamp, given: bool) -> None:
     reach = lamp._reach.node
     if not reach.clips("value") and not is_expr(b := reach.base("value")[0]) and b == 0 and not given:
         lamp._lamp.reach = _to_the_middle(way, lamp)
+
+
+def _wide(lamp):
+    """How large it is, for the softness of its shadows: its radius in its own units, or of one far away the tangent of half the angle that it is wide. By its `radius=`,
+    its `soft=`, which says how much wider an edge gets for each unit it comes, or the drawing that it burns at."""
+    if lamp.far:
+        return lamp._soft.value * .5 if lamp._soft is not None else math.tan(lamp._angular_size / 2) if lamp._angular_size is not None else SPREADS_THERE / 2
+    if lamp.__dict__.get("_radius") is not None:
+        return lamp._radius.value
+    if lamp._soft is not None:
+        return lamp._soft.value * .5
+    at = next(iter(lamp._stands_at.them), None)
+    if at is None:
+        return BULB
+    from palladion.rig.reads import as_it_begins
+
+    wide, high = (float(as_it_begins(v)) if is_expr(v) else float(v) for v in (at.width, at.height))
+    return .5 * math.sqrt(max(wide * high, 1e-6))
 
 
 def _to_the_middle(way, lamp) -> float:

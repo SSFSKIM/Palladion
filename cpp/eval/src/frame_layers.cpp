@@ -447,6 +447,10 @@ std::optional<FrameLayers::Lamps> FrameLayers::lamps() {
       continue;
     }
     l.at = stands->at;
+    const double wide = std::max(sc.node(node)[P::LightSoftness][0], 0.);
+    if (const auto* all = e_.pkg->composition()->world_light()->shadows(); all && all->size() > out.lamps.size() - 1) l.shadows = all->Get(std::uint32_t(out.lamps.size() - 1));
+    l.radius = l.far ? wide : wide * stands->unit;
+    if (!std::isfinite(l.radius)) fault(node, "how large it is is not finite"), l.radius = 0;
     if (!l.far) {
       l.reach = std::max(reach, 0.);
       continue;
@@ -458,9 +462,38 @@ std::optional<FrameLayers::Lamps> FrameLayers::lamps() {
   return out;
 }
 
+std::vector<std::uint32_t> FrameLayers::passed(const std::vector<Picture>& pictures) {
+  std::vector<std::uint32_t> out;
+  if (!world_) return out;
+  for (const std::uint32_t l : shown())
+    if (const std::uint32_t node = e_.layers[l].node; stands_[l] == Way::World && !leans(l) && std::ranges::none_of(pictures, [&](const Picture& p) { return p.node == node; }) && stops(node) > 0) out.push_back(node);
+  return out;
+}
+
+float FrameLayers::stops(std::uint32_t node) {
+  const EvaluatedNode& n = at(middle_).node(node);
+  return float(held(n.opacity) * held(n[P::LayerOpacity][0]));
+}
+
 LaidPlane FrameLayers::laid(std::uint32_t node) {
   const std::uint32_t l = layer(node);
-  return laid_plane(e_.layout_of(l, choice_[l] - 1).laid, at(middle_).node(node)[P::Distance][0]);
+  const LaidPlane p = laid_plane(e_.layout_of(l, choice_[l] - 1).laid, at(middle_).node(node)[P::Distance][0]);
+  const std::array<double, 6> m = own(node, at(middle_)).map;
+  LaidPlane out = p;
+  for (std::size_t k = 0; k < 3; ++k) {
+    out.u[k] = p.u[k] * m[0] + p.v[k] * m[1], out.v[k] = p.u[k] * m[2] + p.v[k] * m[3];
+    out.origin[k] = p.origin[k] + p.u[k] * m[4] + p.v[k] * m[5];
+  }
+  return out;
+}
+
+float FrameLayers::laid_stroke(std::uint32_t node) {
+  const std::uint32_t l = layer(node);
+  const LayerMap& seen = e_.layout_of(l, choice_[l] - 1).laid.seen;
+  const Own stands = own(node, at(middle_));
+  const auto size = [](const std::array<double, 6>& m) { return std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2])); };
+  const double by = size(seen.affine) * size(stands.map), wide = seen.stroke * stands.stroke;
+  return by > 0 && std::isfinite(wide / by) ? float(wide / by) : 1;
 }
 
 std::optional<FrameLayers::Drawing> FrameLayers::drawing(std::uint32_t l, double width) {

@@ -257,6 +257,9 @@ inline constexpr char kPlanes2d[] = "engine.planes2d", kLens2dPlane[] = "engine.
 /// for it, and kinds of their own, so that a scene without a lamp has nothing to compile or to read for them.
 inline constexpr char kWorldLight[] = "engine.world_light", kWorld2dLit[] = "engine.world2d.lit", kWorld2dPlanesLit[] = "engine.world2d.planes.lit",
                       kLens2dLit[] = "engine.lens2d.lit", kLens2dDrawnLit[] = "engine.lens2d.drawn.lit", kPlanes2dLit[] = "engine.planes2d.lit";
+/// How much light a drawing of the world stops at each place of it, and by how much less where that is averaged: what throws shadows there. Of a picture that keeps, and
+/// of one that the frame's engine.layers2d draws.
+inline constexpr char kCover2d[] = "engine.cover2d", kCover2dDrawn[] = "engine.cover2d.drawn";
 /// The kind that lays a frame's layers down.
 constexpr const char* world_kind_of(bool planes, bool lit) { return planes ? lit ? kWorld2dPlanesLit : kWorld2dPlanes : lit ? kWorld2dLit : kWorld2d; }
 struct WorldInputs {
@@ -281,6 +284,7 @@ struct WorldInputs {
   std::vector<Plane> planes;    // each made of `cards`, the engine.cards2d of all of them
   std::optional<Params> cards;
   std::optional<Params> light;  // of its engine.world_light; none: nothing is lit
+  std::vector<Copy> covers;     // that this reads
   bool lit = false;             // a layer that the lens doesn't blur, or not alone, is
 };
 

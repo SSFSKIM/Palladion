@@ -361,6 +361,11 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   d->world = std::move(world_);
   d->world_light = std::ranges::any_of(d->world, [](const SeenLayer& l) { return l.lit.has_value(); }) || std::ranges::any_of(d->scene3->cards, [](const Card& c) { return c.layer && c.layer->lit; })
                        ? world_light_ : nullptr;
+  if (d->world_light && !casters_.empty()) {
+    auto with = std::make_shared<WorldLight>(*d->world_light);
+    with->casters = std::move(casters_);
+    d->world_light = std::move(with);
+  }
   if (finish_) {
     auto f = std::make_shared<Finish>();
     static_cast<eval::FinishNumbers&>(*f) = *finish_;
@@ -2073,13 +2078,13 @@ std::shared_ptr<const OverlayStep> Writer::layer_content(std::uint32_t node, con
 }
 
 void Writer::world_lamps() {
-  world_light_ = nullptr;
+  world_light_ = nullptr, casters_.clear(), caster_of_.clear(), shadows_ = 0;
   const auto lamps = ctx_.stand ? ctx_.stand->lamps() : std::nullopt;
   if (!lamps) return;
   const auto three = [](const std::array<double, 3>& v) { return Vec3{f32(v[0]), f32(v[1]), f32(v[2])}; };
   auto out = std::make_shared<WorldLight>();
   out->fill = three(lamps->fill);
-  for (const auto& l : lamps->lamps) out->lamps.push_back({l.far, l.at, three(l.colour), f32(l.reach)});
+  for (const auto& l : lamps->lamps) out->lamps.push_back({l.far, l.at, three(l.colour), f32(l.reach), f32(l.radius)}), shadows_ |= std::uint32_t(l.shadows && l.colour != std::array<double, 3>{}) << (out->lamps.size() - 1);
   world_light_ = std::move(out);
 }
 
@@ -2121,13 +2126,43 @@ std::vector<DrawGroup> groups_in(std::span<const DrawGroup> groups, const LitRun
     if (r.first <= g.first && g.last <= r.last) g.first -= r.first, g.last -= r.first, g.mask_first -= g.mask == MaskKind::None ? 0 : r.first, out.push_back(g);
   return out;
 }
+std::shared_ptr<const OverlayStep> part_of(const std::shared_ptr<const OverlayStep>& whole, const LitRun& r) {
+  if (r.first == 0 && r.last == whole->draws.size()) return whole;
+  auto one = make_overlay_step({whole->draws.begin() + r.first, whole->draws.begin() + r.last}, {whole}, std::nullopt);
+  if (auto groups = groups_in(whole->groups, r); !groups.empty()) one = with_groups(std::move(one), std::move(groups));
+  return one;
+}
 }  // namespace
+
+void Writer::casts(std::shared_ptr<const OverlayStep> content, std::uint32_t lit, std::uint32_t node, const eval::Mat4* place, std::int32_t layer, float stroke) {
+  const std::uint32_t lamps = lit ? e_.lits[lit - 1].lamps & shadows_ : 0;
+  if (!lamps) return;
+  WorldCaster c{.content = std::move(content), .opacity = ctx_.stand->stops(node), .lamps = lamps, .stands = !place};
+  if (place) c.place = *place;
+  else {
+    const eval::LaidPlane p = ctx_.stand->laid(node);
+    std::array<double, 3> n{p.u[1] * p.v[2] - p.u[2] * p.v[1], p.u[2] * p.v[0] - p.u[0] * p.v[2], p.u[0] * p.v[1] - p.u[1] * p.v[0]};
+    const double size = std::hypot(n[0], n[1], n[2]);
+    for (std::size_t k = 0; k < 3; ++k) c.place[k] = p.u[k], c.place[4 + k] = p.v[k], c.place[8 + k] = size > 0 ? n[k] / size : 0, c.place[12 + k] = p.origin[k];
+    c.place[15] = 1;
+  }
+  c.stroke = stroke;
+  caster_of_.push_back(layer);
+  casters_.push_back(std::move(c));
+}
 
 std::vector<SeenLayer> Writer::world_layers(const Scene& sc) {
   std::vector<SeenLayer> out;
   world_kept_.clear();
   if (!ctx_.stand) return out;
-  for (eval::FrameLayers::Picture& p : ctx_.stand->pictures()) {
+  std::vector<eval::FrameLayers::Picture> pictures = ctx_.stand->pictures();
+  if (shadows_)
+    for (const std::uint32_t node : ctx_.stand->passed(pictures)) {  // behind the camera, or beside it, it stands in the lamps' way all the same
+      const std::shared_ptr<const OverlayStep> whole = layer_content(node, sc);
+      if (whole->draws.empty() || !std::ranges::all_of(whole->draws, [](const Draw2* d) { return finite_draws({d, 1}); })) continue;
+      for (const LitRun& r : runs_of(e_, node, whole->draws.size(), whole->groups, [&](std::uint32_t k) { return whole->draws[k]->entity; })) casts(part_of(whole, r), r.lit, node, nullptr, -1, ctx_.stand->laid_stroke(node));
+    }
+  for (eval::FrameLayers::Picture& p : pictures) {
     SeenLayer l;
     if (p.leans) {
       if (!add_plane(*p.leans, CardLayer{.nearest = f32(eval::nearest(e_.frame_distance)), .rank = p.rank}, sc)) continue;
@@ -2154,13 +2189,13 @@ std::vector<SeenLayer> Writer::world_layers(const Scene& sc) {
         l.content = whole, l.lit = lit_as(r.lit, true, p.node);
         if (ctx_.layers) std::ranges::copy_if(listed(), std::back_inserter(its), [&](const LayerRule::Listed& x) { return x.first >= r.first && x.first < r.last; }), keep(its);
         SeenLayer one = l;
-        one.content = make_overlay_step({whole->draws.begin() + r.first, whole->draws.begin() + r.last}, {whole}, std::nullopt);
-        if (auto groups = groups_in(whole->groups, r); !groups.empty()) one.content = with_groups(std::move(one.content), std::move(groups));
+        one.content = part_of(whole, r);
+        casts(one.content, r.lit, p.node, nullptr, std::int32_t(out.size()), ctx_.stand->laid_stroke(p.node));
         out.push_back(make_seen_layer(std::move(one)));
       }
       continue;
     }
-    if (!runs.empty()) l.lit = lit_as(runs[0].lit, true, p.node);
+    if (!runs.empty()) l.lit = lit_as(runs[0].lit, true, p.node), casts(l.content, runs[0].lit, p.node, nullptr, std::int32_t(out.size()), ctx_.stand->laid_stroke(p.node));
     if (ctx_.layers && p.leans) world_kept_.push_back(nullptr);
     else if (ctx_.layers) keep(listed());
     out.push_back(make_seen_layer(std::move(l)));
@@ -2209,6 +2244,16 @@ bool Writer::add_plane(const eval::FrameLayers::Plane& p, const CardLayer& layer
       c.layer->lit = lit_as(r.lit, false, p.node);
       if (runs.size() > 1) c.content = make_card_content({whole->draws.begin() + r.first, whole->draws.begin() + r.last}, groups_in(whole->groups, r));
       planes_.push_back(c);
+      if (p.map.empty()) continue;
+      std::vector<const Draw2*> draws;
+      for (const Draw2& d : c.content->draws) draws.push_back(&d);
+      auto content = make_overlay_step(std::move(draws), {c.content}, std::nullopt);
+      if (!c.content->groups.empty()) content = with_groups(std::move(content), std::vector<DrawGroup>(c.content->groups));
+      casts(std::move(content), r.lit, p.node, &p.map[p.map.size() / 2], -1, 1);
+      if (casters_.empty() || casters_.back().content->blocks.empty()) continue;
+      // What a frame alone can draw is drawn for it; the rest is kept, for as long as it is the same.
+      const auto alone = [](const Draw2& d) { return shader_of(d) || (d.picture && d.picture->view); };
+      if (std::ranges::none_of(c.content->draws, alone)) casters_.back().picture = make_picture_content(std::vector<Draw2>(c.content->draws), std::vector<DrawGroup>(c.content->groups));
     }
     return true;
   }
@@ -3928,6 +3973,12 @@ std::shared_ptr<const FrameDescription> Writer::layered(const std::shared_ptr<co
       kept.content = world_kept_[l];
       out->world[l] = make_seen_layer(std::move(kept));
     }
+  if (out->world_light && any(world_kept_)) {
+    auto light = std::make_shared<WorldLight>(*out->world_light);
+    for (std::size_t k = 0; k < light->casters.size(); ++k)
+      if (const std::int32_t l = caster_of_[k]; l >= 0 && world_kept_[std::size_t(l)]) light->casters[k].content = world_kept_[std::size_t(l)];
+    out->world_light = std::move(light);
+  }
   if (still) {
     auto s = std::make_shared<Scene3>(*d->scene3);
     for (std::size_t c = 0; c < cards3_.size(); ++c)

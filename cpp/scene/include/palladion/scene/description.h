@@ -843,21 +843,35 @@ struct CardContent {
 /// The lamps of a drawn world (C4; docs/doperpowers/specs/2026-12-28-c4-light-in-drawn-worlds-design.md). What arrives at a
 /// place P of a drawing whose plane has the normal n, on the side that is lit, multiplies its colour, both in linear sRGB:
 ///
-///   fill + sum over the lamps of colour face / (1 + (|at - P| / reach)^2),    face = max(n . l, 0), of a `body` (1 + n . l) / 2
+///   fill + sum over the lamps of colour face share / (1 + (|at - P| / reach)^2),    face = max(n . l, 0), of a `body` (1 + n . l) / 2
 ///
-/// with l the direction to the lamp. One far away doesn't fall off, nor does one without a reach.
+/// with l the direction to the lamp, and `share` how much of the lamp is seen from there: the mean over it of what the casters that it lights let through
+/// together. One far away doesn't fall off, nor does one without a reach.
 struct WorldLamp {
   bool far = false;
   std::array<double, 3> at{};  // its place in the world, or, of one far away, the unit direction in which it stands
   Vec3 colour{};               // linear sRGB times its strength
   float reach = 0;             // 0: none
+  float radius = 0;            // how large it is; of one far away the tangent of half the angle that it is wide
   bool operator==(const WorldLamp&) const = default;
+};
+struct OverlayStep;
+/// A drawing that throws shadows, whether the camera sees it or not.
+struct WorldCaster {
+  std::shared_ptr<const OverlayStep> content;  // of which its cover counts,
+  float stroke = 1;                            // its strokes so many times as wide;
+  std::shared_ptr<const PictureContent> picture;  // or the same as a picture that keeps, with the widths in it
+  /// What (x, y, 0, 1) of the content comes to in the world, by columns, as Card::plane has it; the third a unit across its plane.
+  std::array<double, 16> place{};
+  float opacity = 1;
+  std::uint32_t lamps = 0;  // a bit for each of WorldLight::lamps, of which it takes light
+  bool stands = false;      // on a ground, or by itself: its lowest place goes a little into what is below it, so that no light comes in under its foot
 };
 struct WorldLight {
   Vec3 fill{1, 1, 1};
   std::vector<WorldLamp> lamps;  // kMost at most
+  std::vector<WorldCaster> casters;
   static constexpr std::size_t kMost = 32;
-  bool operator==(const WorldLight&) const = default;
 };
 /// By which of them a layer is lit, and as what.
 struct Lit {

@@ -1419,6 +1419,7 @@ class FormLamp(_Paint):
     fill_color = Prop(P.FillColor, 3)
     reach = Prop(P.LampReach, 1)
     gain = Prop(P.LightGain, 1)
+    radius = Prop(P.LightSoftness, 1)  # how large it is, of one that lights a drawn world
 
     def __init__(self, *children: Node, far: bool = False, **kw):
         super().__init__(*children, **kw)

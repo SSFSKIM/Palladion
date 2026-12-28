@@ -496,7 +496,11 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     std::vector<Input> copies, fresh;
     if (world->drawn) fresh.push_back(Input::of(b.add("engine.layers2d", *world->drawn, {kept(world->drawn_layers), paints(world->drawn_paints), world->drawn_views ? flat_views : std::vector<Input>{}, blurred()})));
     std::vector<Input> light;
-    if (world->light) light.push_back(Input::of(b.add(kWorldLight, *world->light)));
+    if (world->light) {
+      std::vector<Input> covers;
+      for (const auto& c : world->covers) covers.push_back(Input::of(c.drawn ? b.add(kCover2dDrawn, c.params, {fresh}) : b.add(kCover2d, c.params, {kept(c.layers)})));
+      light.push_back(Input::of(b.add(kWorldLight, *world->light, {std::move(covers)})));
+    }
     const auto lit = [&](bool is, const char* plain, const char* with, const Params& params, std::vector<std::vector<Input>> of) {
       if (is) of.push_back(light);
       return b.add(is ? with : plain, params, std::move(of));

@@ -82,6 +82,7 @@ struct Source {
     }
 };
 
+#ifndef LENS_COVER  // cover2d.slang takes how a picture is read, and nothing below
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void lensLight(uint3 t : SV_DispatchThreadID) {
@@ -208,3 +209,4 @@ void lensTiles(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const bool shows = any(high > 0.0f), fine = any(high - low > 0.02f * high);
     g.copy[group.y * across + group.x] = (shows ? SEEN_SHOWS : 0u) | (shows && fine ? SEEN_FINE : 0u) | (low.w == 1.0f ? SEEN_HIDES : 0u);
 }
+#endif

@@ -199,6 +199,7 @@ class Lamp(Dot):
     def __init__(self, at=None, *, direction=None, picture=None, sky=None, size=None, aim=None, color=None, strength=None, power=None, illuminance=None,
                  front=None, reach=None, through=None, behind=None, away=None, gap=None, soft=None, angular_size=None, casts_shadows=None,
                  specular=None, diffuse=None, only=None, exclude=None, key: str | None = None, **later):
+        radius = later.pop("radius", None) if at is not None and size is None else None  # in a drawn world
         for word in later:
             if word in ("radius", "angle"):
                 raise NotImplementedError(f"P.Lamp({word}=...) comes with the local lamps, which are not built yet. Until then a small "
@@ -270,7 +271,10 @@ class Lamp(Dot):
         if kind != "near":
             self._diffuse, self._specular = (ValueTracker(_number(f"a lamp's {word}", said.get(word, 1.0))) for word in _SHARES)
             values += [self._diffuse, self._specular]
-        elif diffuse is not None:
+        if radius is not None:
+            self._radius = ValueTracker(_number("a lamp's radius", radius))
+            values.append(self._radius)
+        if kind == "near" and diffuse is not None:
             self._diffuse = ValueTracker(_number("a lamp's diffuse", diffuse))
             values.append(self._diffuse)
         if kind == "near":
