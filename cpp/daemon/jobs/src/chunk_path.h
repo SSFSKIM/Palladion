@@ -16,6 +16,7 @@
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/hash.h"
+#include "palladion/media/blur_steps.h"
 #include "palladion/media/small.h"
 #include "palladion/media/video.h"
 #include "render_job.h"
@@ -42,6 +43,9 @@ struct ChunkFile {
   std::span<const W::MixedFrame> mixed;
   // Its frames made small, where the pass that coded them said so: whoever keeps the file keeps them beside it.
   media::SmallFrames small{};
+  // Those of its frames that were drawn as a picture for each step of the shutter, and why, counted from its first: known once it
+  // is whole. Its record says it.
+  std::vector<media::BlurSteps> in_steps{};
 };
 
 struct ChunkCounts {

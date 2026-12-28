@@ -141,6 +141,9 @@ struct TodayRoots {
   /// And of a frame in which something is walked through: the step whose walk serves this one (view3d::walk_of), of those by
   /// their order; each its own without.
   std::function<std::uint32_t(std::uint32_t body, std::uint32_t step)> walk_of{};
+  /// One walk of each serves the whole shutter, by light that is the mean of it (view3d::one_walk): a frame with lit clouds in which only the
+  /// light changes is one view then, and else one for each step.
+  bool one_walk = false;
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
   /// not drawn from their paths there, where the registry has the nodes for it. The caller gives build_today what they are
   /// made by.
@@ -218,8 +221,10 @@ struct Seen {
   Params what{};
   std::vector<Input> surfaces{};
   std::vector<Input> cards{};
-  /// The pictures of the frame's lines over the whole shutter, which are in none of the views (engine.lines.drawn).
+  /// The pictures of the frame's lines over the whole shutter, which are in none of the views (engine.lines.drawn, or engine.lines.drawn.air and engine.air.before).
   std::vector<Input> lined{};
+  /// What the air makes of the views' light over the whole shutter, where something is in it (engine.air.over).
+  std::vector<Input> aired{};
 };
 /// What finishes a frame's picture (loop::add_finish over the description's): given the composite, what adds the package's
 /// effects over a picture, and what the composite saw, it returns what is shown. Of a frame without 3D only

@@ -289,6 +289,11 @@ std::vector<DrawGroup> listed(const std::vector<S::DrawGroup>& groups);
 /// products, never the shared resident scene (D6).
 using Stepper = std::function<const Scene*(std::size_t k)>;
 
+/// Ink is drawn unlit: what light there is, and its look, shows on scene-referred draws, cards, densities and lines alone.
+bool shows_light(const Scene3& s);
+/// A lamp as a frame holds it, but for what stands in its own light.
+Lamp lamp_of(const OpenedScene::Impl& o, eval::FrameLight::Lamp&& from);
+
 class Writer {
  public:
   /// `steps`: the frame's evaluated shutter steps (one when the frame holds), each reached through
