@@ -31,6 +31,10 @@ def stage(lamp=None, **said) -> SimpleNamespace:
     return SimpleNamespace(ground=ground, floor=floor, wall=wall, girl=girl, boy=boy, bulb=bulb, lamp=lamp, scene=scene)
 
 
+def begins(v) -> float:
+    return as_it_begins(v) if is_expr(v) else float(v)
+
+
 def rows(form) -> list[tuple]:
     """The marks of a Form, four numbers each."""
     v = [fold(c) for c in form.components]
@@ -57,7 +61,7 @@ def made(monkeypatch):
                 sheets = [(c.stands, layer(c.stands), rows(c.stands)) for c in paint.casters if c.stands is not None]
                 lights = [c.lamp for c in paint.children if hasattr(c, "lamp")]
                 out.append(SimpleNamespace(form=rows(paint.form), casters=paint.casters, sheets=sheets, shadow=paint.shadow,
-                                           said=h.node.lit, lamps=[(layer(n), as_it_begins(fold(n.base("translation")[2]))) for n in lights]))
+                                           said=h.node.lit, lamps=[(layer(n), begins(n.base("translation")[2])) for n in lights]))
 
             for h in whose:
                 out.append(layer(h.node))
