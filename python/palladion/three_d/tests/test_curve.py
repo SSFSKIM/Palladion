@@ -8,6 +8,7 @@ import pytest
 import palladion as P
 from palladion import expr as X
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.values import is_expr
 from palladion.three_d import tubes
 from palladion.three_d.coloring import grid_points
 
@@ -186,6 +187,20 @@ def test_drawing_on():
     half = surface(made, [(first, 0.0), (last, 0.5)])
     assert np.allclose(half[:, 0].max(), 2.02, atol=0.02)
     assert len(points._stretches) == 3 and [round(b, 6) for _, b, _ in points._stretches] == [0.333333, 0.666667, 1]
+
+
+def test_a_tube_has_what_lies_over_a_solid_and_has_it_as_it_is_drawn_on():
+    scarf = P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 0)], color=P.RED, sheen=.8, sheen_roughness=.4)  # no word of a tube needed
+    assert scarf.sheen_roughness == .4 and np.allclose(scarf.node.base("sheen"), .8)
+    plain = P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 0)], thickness=.1)
+    scene = P.Scene(fps=10)
+    scene.play(P.Create(scarf), P.Create(plain))
+    scene.to_wire()
+    parts = [m[-1] for m in scarf._stretches] + [scarf._rest]
+    assert parts and all(is_expr(p.base("sheen")[0]) and is_expr(p.base("sheen_roughness")) and p.base("coat") == 0 for p in parts)
+    assert not np.any(plain._rest.base("sheen"))
+    with pytest.raises(TypeError, match="'shine'"):
+        P.Curve3D([(0, 0, 0), (1, 0, 0)], shine=1)
 
 
 def test_a_closed_solid_is_not_drawn_on():
