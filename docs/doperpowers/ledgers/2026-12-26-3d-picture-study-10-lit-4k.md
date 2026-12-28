@@ -437,6 +437,8 @@ Passes of a film frame at 1080p, a third NVIDIA L4 host alone, two runs each by 
 | the same from frame to frame | .654 | .467 |
 | the worst block | 44 | 23 |
 
+The hard dark line along the bar is mostly gone. What stays, before and after, is a grain in the shade a few pixels wide right beside a fast body's edge, seen enlarged; the exact picture is smooth there.
+
 **The films' pictures stay as good.** Four frames in motion beside 512 rays a surface, 1080p, codes rms; "steady" is how much the error of an 8 x 8 block changes from frame to frame:
 
 | | picture, before / after | blocks | steady |
