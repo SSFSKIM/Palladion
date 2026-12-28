@@ -548,7 +548,7 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
   if (const S::FinishSection* x = snapshot.finish()) {
     Finish f;
     f.bloom = x->bloom(), f.bloom_from = x->bloom_from(), f.halation = x->halation(), f.glare = x->glare(), f.vignette = x->vignette();
-    f.contrast = x->contrast(), f.contrast_around = x->contrast_around(), f.saturation = x->saturation();
+    f.contrast = x->contrast(), f.contrast_around = x->contrast_around(), f.saturation = x->saturation(), f.contrast_color = x->contrast_color();
     if (x->tint_darks()) f.tint_darks = vec(*x->tint_darks());
     if (x->tint_lights()) f.tint_lights = vec(*x->tint_lights());
     f.grain = x->grain(), f.exposure = x->exposure(), f.time = x->time();
@@ -735,7 +735,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     s.finish = std::make_unique<S::FinishSectionT>();
     S::FinishSectionT& x = *s.finish;
     x.bloom = f.bloom, x.bloom_from = f.bloom_from, x.halation = f.halation, x.glare = f.glare, x.vignette = f.vignette;
-    x.contrast = f.contrast, x.contrast_around = f.contrast_around, x.saturation = f.saturation;
+    x.contrast = f.contrast, x.contrast_around = f.contrast_around, x.saturation = f.saturation, x.contrast_color = f.contrast_color;
     x.tint_darks = vec3f(f.tint_darks), x.tint_lights = vec3f(f.tint_lights);
     x.grain = f.grain, x.exposure = f.exposure, x.time = f.time;
     if (f.fixed) x.fixed = written(f.fixed);

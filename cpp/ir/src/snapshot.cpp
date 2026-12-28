@@ -611,7 +611,7 @@ struct Checker {
     };
     held(".bloom", f.bloom(), 0, 1), held(".bloom_from", f.bloom_from(), 0), held(".halation", f.halation(), 0), held(".glare", f.glare(), 0), held(".vignette", f.vignette(), 0);
     held(".contrast", f.contrast(), 0), held(".contrast_around", f.contrast_around(), std::numeric_limits<float>::min());
-    held(".saturation", f.saturation(), 0), held(".grain", f.grain(), 0), held(".exposure", f.exposure(), std::numeric_limits<float>::min());
+    held(".saturation", f.saturation(), 0), held(".contrast_color", f.contrast_color(), 0, 1), held(".grain", f.grain(), 0), held(".exposure", f.exposure(), std::numeric_limits<float>::min());
     bool tints = false;
     const auto tint = [&](const char* name, const S::Vec3f* v) {
       if (!present(at(name), v)) return;
@@ -622,6 +622,7 @@ struct Checker {
     const bool spreads = f.bloom() > 0 || f.halation() > 0, grain = f.grain() > 0;
     if (!spreads && f.bloom_from() != base.bloom_from) fail(at(".bloom_from"), "stated where nothing glows");
     if (f.contrast() == 1 && f.contrast_around() != base.contrast_around) fail(at(".contrast_around"), "stated without a contrast");
+    if (!(f.contrast() > 1 || f.saturation() > 1) && f.contrast_color() != base.contrast_color) fail(at(".contrast_color"), "stated where no contrast and no saturation is above 1");
     if (!grain && f.time() != 0) fail(at(".time"), "stated without grain");
     if (f.overlay_above() && !f.above_white()) fail(at(".overlay_above"), "stated where the picture may not pass white");
     const S::OverlayStep* s = f.fixed();

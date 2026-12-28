@@ -129,5 +129,6 @@
 #     (no new fields).
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
-version = 86
+# 87: how much stronger a finish's contrast makes strong colours: ContrastColor, FinishSection.contrast_color.
+version = 87
 fingerprint = "a955c68e89f4f076536cb230b8768b604769210570ffda19d4035e7d455b9954"

@@ -364,6 +364,8 @@ TEST(FinishGpu, StartsFromNothingWithoutAJump) {
   near("contrast", f);
   f = {}, f.saturation = 1.0001f;
   near("saturation", f);
+  f = {}, f.contrast = 1.0001f, f.contrast_color = 0;
+  near("contrast that leaves colours", f);
   f = {}, f.lights = {1e-5f, 0, 0};
   near("colour", f);
   f = {}, f.grain = 1e-5f;

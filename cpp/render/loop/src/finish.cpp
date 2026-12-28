@@ -69,7 +69,7 @@ constexpr U kBoth = kLight | kFilm;
 
 enum Port : U { kPicturePort, kSourcePort, kFixedPort };
 enum Param : U { kStages, kSpreads, kGrains, kValues, kSeed, kOutput, kVeils, kLook, kLens };  // the last: the veil's amount, the camera's half height, and the corners'
-enum Value_ : U { kBloom, kLevel, kHalation, kContrast, kPivot, kSaturation, kShadows, kLights = kShadows + 3, kGrain = kLights + 3, kDither, kExposure, kPeak, kValueCount };  // the last: of the output, for the light half, which has no other word of it
+enum Value_ : U { kBloom, kLevel, kHalation, kContrast, kPivot, kSaturation, kShadows, kLights = kShadows + 3, kGrain = kLights + 3, kDither, kExposure, kContrastColor, kPeak, kValueCount };  // the last: of the output, for the light half, which has no other word of it
 
 constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
 void require(bool ok, const std::string& why) {
@@ -385,7 +385,7 @@ std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, 
   if (use < end) r.overlay = e.address(c.uses[use++][0]);
   if (use < end) r.overlay_tiles = e.address(c.uses[use++][0]);
   r.bloom = v[kBloom], r.level = v[kLevel];
-  r.contrast = v[kContrast], r.pivot = v[kPivot], r.saturation = v[kSaturation];
+  r.contrast = v[kContrast], r.pivot = v[kPivot], r.saturation = v[kSaturation], r.contrast_color = v[kContrastColor];
   std::copy_n(v + kShadows, 3, r.shadows);
   r.shadows[3] = v[kExposure];
   std::copy_n(v + kLights, 3, r.lights);
@@ -751,11 +751,11 @@ NodeRef add_finish(GraphBuilder& b, NodeRef light, std::optional<NodeRef> source
   const auto node = [&](NodeRef over, U stages) {
     const bool first = stages & kLight, last = stages & kFilm, spreads = first && f.spreads(), veils = first && f.veils(), grains = last && f.grain > 0;
     std::array<float, kValueCount> v{};
-    v[kExposure] = v[kContrast] = v[kSaturation] = v[kPeak] = 1, v[kPivot] = Finish{}.pivot;
+    v[kExposure] = v[kContrast] = v[kSaturation] = v[kContrastColor] = v[kPeak] = 1, v[kPivot] = Finish{}.pivot;
     if (first) {
       v[kExposure] = f.exposure;
       v[kBloom] = f.bloom, v[kLevel] = f.bloom_from, v[kHalation] = f.halation;
-      v[kContrast] = f.contrast, v[kPivot] = f.pivot, v[kSaturation] = f.saturation;
+      v[kContrast] = f.contrast, v[kPivot] = f.pivot, v[kSaturation] = f.saturation, v[kContrastColor] = f.contrast_color;
       if ((f.contrast > 1 || ((spreads || veils) && frame.look)) && frame.output != ir::OutputTransform::Srgb) v[kPeak] = output_block(frame.output)[9];
       std::ranges::copy(f.shadows, v.begin() + kShadows);
       std::ranges::copy(f.lights, v.begin() + kLights);

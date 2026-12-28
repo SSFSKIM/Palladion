@@ -38,6 +38,7 @@ struct Finish {
     float* shoulder;         // FINISH_SHOULDER (shoulderUp, shoulderDown)
     float shows;             // the brightest that the output shows, in either half
     float yRow[4], chromaRows[4];  // for a kernel that composes the picture too and codes it: the conversion's rows (fused_picture.slang)
+    float contrastColor;           // 0 to 1: how much stronger a contrast and a saturation above 1 make strong colours (graded)
 };
 
 float encodeOne(float x) {
@@ -114,12 +115,32 @@ float steeper(float x, float by, float move, float top) {
     return decodeOne(top / (1.0 + move * exp2(by * log2((1.0 - t) / t))));
 }
 
+// A curve on each channel makes what is light lighter and what is dark darker, and with it every colour stronger: the blue that a face in
+// lamp light has left goes, and skin turns to orange paint. This is the colour of `x` with the brightness of `each`, what the curve
+// made of it: the light of all three channels goes up or down by one factor. Where the largest would come out above that of `each`, as a
+// yellow's near white can, the colour goes so far towards the grey of its brightness that it doesn't: nothing is cut off.
+float3 asBright(float3 x, float3 each) {
+    const float from = lumaOf(x), to = lumaOf(each);
+    if (!(from > 1e-6)) return each;
+    const float3 own = x * (to / from);
+    const float most = max(max(own.x, own.y), own.z), top = max(max(each.x, each.y), each.z);
+    return most > top ? to + (own - to) * ((top - to) / (most - to)) : own;
+}
+
 float3 graded(Finish* f, float3 x) {
-    if (f.contrast > 1.0) x = float3(steeper(x.x, f.contrast, f.pivot, f.top), steeper(x.y, f.contrast, f.pivot, f.top), steeper(x.z, f.contrast, f.pivot, f.top));
+    if (f.contrast > 1.0) {
+        const float3 each = float3(steeper(x.x, f.contrast, f.pivot, f.top), steeper(x.y, f.contrast, f.pivot, f.top), steeper(x.z, f.contrast, f.pivot, f.top));
+        x = f.contrastColor < 1.0 ? lerp(asBright(x, each), each, f.contrastColor) : each;
+    }
     else if (f.contrast < 1.0) x *= exp2((f.contrast - 1.0) * log2(max(lumaOf(x), 1e-6) * (1.0 / f.pivot)));
     if (f.saturation != 1.0) {
         const float l = lumaOf(x);
-        x = l + f.saturation * (x - l);
+        float by = f.saturation;
+        if (by > 1.0 && f.contrastColor < 1.0) {  // a grey-green more, a red that is red already hardly
+            const float most = max(max(x.x, x.y), x.z), least = min(min(x.x, x.y), x.z);
+            by = 1.0 + (by - 1.0) * (1.0 - (1.0 - f.contrastColor) * saturate((most - least) / max(most, 1e-6)));
+        }
+        x = l + by * (x - l);
     }
     if (any(f.shadows.xyz != 0.0) || any(f.lights.xyz != 0.0)) {
         const float3 e = encodeLight(x);

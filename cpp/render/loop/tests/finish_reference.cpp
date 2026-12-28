@@ -462,17 +462,29 @@ Light finished(const Light& light, const Light& glow, const std::vector<U>& fixe
       if (f.contrast > 1) {
         // The odds of its code, t to 1 - t, to the power, with the pivot's kept.
         const double top = encode(peak), q = std::clamp(encode(double(f.pivot)) / top, 1e-4, .999);
+        const Rgb3 was = v;
         for (double& c : v)
           if (const double t = encode(c) / top; t > 0 && t < 1) {
             const double odds = q / (1 - q) * std::pow(t / (1 - t) / (q / (1 - q)), double(f.contrast));
             c = decode(top * odds / (1 + odds));
           }
+        // As bright, of the colour that it was, which pales where a channel would come out above all of these.
+        if (const double before = luma(was), now = luma(v); before > 1e-6) {
+          const double own = std::max({was[0], was[1], was[2]}) * now / before, most = std::max({v[0], v[1], v[2]});
+          const double keeps = own > most ? (most - now) / (own - now) : 1;
+          for (std::size_t c = 0; c < 3; ++c) v[c] = std::lerp(now + keeps * (was[c] * now / before - now), v[c], double(f.contrast_color));
+        }
       } else if (f.contrast < 1) {
         const double by = std::pow(std::max(luma(v), 1e-6) / double(f.pivot), double(f.contrast) - 1);
         for (double& c : v) c *= by;
       }
       const double l = luma(v);
-      for (double& c : v) c = l + double(f.saturation) * (c - l);
+      double more = f.saturation;
+      if (more > 1) {
+        const double most = std::max({v[0], v[1], v[2]}), least = std::min({v[0], v[1], v[2]});
+        more = 1 + (more - 1) * (1 - (1 - double(f.contrast_color)) * std::clamp((most - least) / std::max(most, 1e-6), 0., 1.));
+      }
+      for (double& c : v) c = l + more * (c - l);
       if (f.shadows != std::array<float, 3>{} || f.lights != std::array<float, 3>{}) {
         Rgb3 e{encode(v[0]), encode(v[1]), encode(v[2])};
         const double k = std::clamp(luma(e), 0.0, 1.0);

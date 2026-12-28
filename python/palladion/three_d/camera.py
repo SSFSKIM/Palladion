@@ -383,6 +383,10 @@ class Camera(FrameCamera, Mobject):
         The light that keeps its place under `contrast`: 0.18, a middle grey. Near 1 white paper stays white, and every colour
         below it deepens.""")
     saturation = finish.word("saturation", """How strong all colours are: 1 leaves them, 0 is grey.""")
+    contrast_color = finish.word("contrast_color", """
+        How much stronger colours get by a `contrast` above 1, from 0 to 1. 0: the picture gets its contrast, and each colour stays
+        what it was, skin in lamp light too. 1: each channel gets it by itself, as in a print, and strong colours go to paint. By
+        as much a `saturation` above 1 acts on what is strong already, and not on the pale alone.""")
     tint_darks = finish.word("tint_darks", """
         A colour towards which the dark parts lean, `P.TEAL`; None for none. Only its hue and how strong it is count: it
         makes nothing lighter or darker. Read, it is what is added at a `tint` of 1.""")
