@@ -3328,7 +3328,7 @@ struct SentLightKey { of:SentLightOf; node:uint; }  // the Lamp's, the Shine's; 
 /// A / o (a + b . n), what it gets with nothing near it; and a mirror's, a + b . the way it sees, times min(o / .4, 1) and as much of its
 /// lobe as is open, not over 2 - alpha times a + b . n.
 table SentLight {
-  places:[Vec3] (id: 0);         // in the world, at most 64
+  places:[Vec3] (id: 0);         // in the world, at most 64, and 16 for sheets' other sides (`beyond`)
   reaches:[float] (id: 1);       // of each, above 0
   lights:[SentLightKey] (id: 2);
   frames:[long] (id: 3);         // the moments, ascending. Of two that are neighbours the first holds until the second

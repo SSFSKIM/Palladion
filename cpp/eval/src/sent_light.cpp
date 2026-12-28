@@ -2193,12 +2193,11 @@ struct Places {
   /// `n` places among the points: far from each other to begin with, then each in the middle of the points it is the nearest of.
   /// Points whose light shows alike lie nearer to each other than their places do, so that a dark room beside a bright one has
   /// places of its own: `tones`, by point, is what it shows as, 0 to 1.
-  /// Of sheets' other sides, where some are seen, by themselves: a quarter as many, within `most` with the rest.
-  static Places among(const Seen& seen, const std::vector<float>& tones, std::size_t n, std::size_t most, unsigned threads) {
+  /// Of sheets' other sides, where some are seen, a quarter as many besides.
+  static Places among(const Seen& seen, const std::vector<float>& tones, std::size_t n, unsigned threads) {
     if (std::ranges::find(seen.past, char(1)) == seen.past.end()) return of_kind(seen, tones, n, false, threads);
-    const std::size_t others = std::max<std::size_t>(1, n / 4);
-    Places out = of_kind(seen, tones, std::max<std::size_t>(1, std::min(n, most - std::min(others, most - 1))), false, threads);
-    const Places more = of_kind(seen, tones, others, true, threads);
+    Places out = of_kind(seen, tones, n, false, threads);
+    const Places more = of_kind(seen, tones, std::max<std::size_t>(1, n / 4), true, threads);
     out.at.insert(out.at.end(), more.at.begin(), more.at.end()), out.reach.insert(out.reach.end(), more.reach.begin(), more.reach.end()), out.past.insert(out.past.end(), more.past.begin(), more.past.end());
     return out;
   }
@@ -2812,7 +2811,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   double lacked = 0;
   gather.fill(looks[0].in);
   for (std::uint32_t n = 1; n <= options.most_places; n *= 4) {
-    Places more = Places::among(all, tones, n, options.most_places, threads);
+    Places more = Places::among(all, tones, n, threads);
     if (n > 1) more.look(Tracer(looks[0].in), all, threads);
     const Numbers held = n > 1 ? carried(places, one, more, lights) : Numbers{};
     const Fit of(more, all, lights, threads, much, n > 1 ? &held : nullptr);

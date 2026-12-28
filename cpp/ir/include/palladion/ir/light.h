@@ -80,7 +80,7 @@ struct FillValue {
 };
 
 /// The most places by which a scene says what its surfaces send on.
-inline constexpr std::uint32_t kMostSentPlaces = 64;
+inline constexpr std::uint32_t kMostSentPlaces = 80;  // 64, and a quarter as many for the other sides of thin sheets
 inline constexpr float kSentFar = 4.5F;            // how many times its reach a place counts at most
 inline constexpr float kSentDeep = 0.4F;           // less open than this, a surface gets of all that they say the less, and shut in nothing
 /// What they send on at one step, scene-linear radiance (package.fbs SentLight): by place, then colour, what a surface gets that
