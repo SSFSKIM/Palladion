@@ -703,10 +703,12 @@ TEST_P(Views, APackagesInsetShowsItsSolidsThroughAnotherCamera) {
 TEST(PlacedViews, EveryPartOfAViewKeepsTheWholeOne) {
   const Workers inner = alone();
   const Frame seen = described(inner, 0, {});
+  MeshSpreads meshes;
+  const regions::ResourceFn none = [](const ir::Hash&) { return std::span<const std::uint8_t>{}; };
   std::size_t parts = 0;
   for (const double x : {0., 1.013, 6., 9.}) {  // on whole pixels, between them, half off the screen, nearly gone
     const Frame frame = shows(described(with_inset({{x, x / 3}, .5}), 0, {}), seen);
-    const PlacedViews placed = place_views(frame, 640, 360);
+    const PlacedViews placed = place_views(frame, 640, 360, {none, meshes, {}});
     ASSERT_EQ(placed.shown.size(), 1u) << x;
     const auto& drawn = placed.shown[0].seen->view;
     if (drawn->hash == seen->view->hash) continue;
