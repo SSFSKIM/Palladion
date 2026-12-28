@@ -14,6 +14,9 @@ import palladion.shader;
 #define MATERIAL_OF lit  // what has the three words of Lit that say where the records of a package's materials are
 #endif
 
+#ifdef VIEW_LAYERS
+static Layers sHeld;  // what lies over the surface whose Scattering scatteringOf gave last
+#endif
 struct ArrivesAt : IArriving {
     Lit* lit;
     Surface at;
@@ -24,6 +27,14 @@ struct ArrivesAt : IArriving {
     float2 share(uint lamp) {
         if ((lit->kinds & kManyLit) != 0u) return at.lit ? known.share(lamp) : 1.0;
         return shareAt(lit, lamp, p, at);
+    }
+    bool own(out float3 normal) {
+        normal = at.normal;
+#ifdef VIEW_LAYERS
+        return leans || any(sHeld.coatNormal != at.normal);
+#else
+        return leans;
+#endif
     }
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
@@ -38,9 +49,6 @@ static uint sPair;
 static uint sTurn;
 #endif
 
-#ifdef VIEW_LAYERS
-static Layers sHeld;  // what lies over the surface whose Scattering scatteringOf gave last
-#endif
 // What is polished and bent within a pixel sends the mean of what its places send, each by its own normal. One wider lobe instead
 // (widthInPixel) has as much light on the whole, but spreads a glint over the pixels about it, and lets it come and go by a fifth as the
 // thing moves by less than a pixel, where the truth holds within a fiftieth (a ball of 20 pixels, roughness .12): 4 places halve
