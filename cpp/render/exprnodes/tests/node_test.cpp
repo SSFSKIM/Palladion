@@ -13,6 +13,7 @@
 #include "fixtures.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
+#include "palladion/render/expr/columns.h"
 #include "palladion/render/expr/tape.h"
 
 namespace palladion::render::exprnodes::test {
