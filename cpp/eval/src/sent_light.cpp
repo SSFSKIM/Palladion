@@ -259,7 +259,6 @@ struct Instant {
   std::size_t stamp = 0;                                  // of all that the numbers follow
   std::vector<Worn> worn;
   std::vector<Pose> poses;
-  std::vector<V3> stands;  // while frames are only watched: where every surface is, those too that aren't gathered
 };
 
 std::size_t stir(std::size_t h, std::size_t v) { return (h ^ v) * 0x100000001b3ull + (h >> 29); }
@@ -335,17 +334,21 @@ class Gatherer {
   const std::set<std::uint32_t>& untold() const { return untold_; }
 
   /// Every frame beside the one before it (watch.h). No shape is made for it, and every thread does some of the frames.
-  /// `whole`: with all of the scene worked out at every frame, for tests of the other way.
-  SceneWatch watch(std::int64_t frames, bool whole = false) const {
+  /// `cuts`: by the camera and the lights alone, for the jumps and no more; none where nodes have a time of their own. `whole`: with all
+  /// of the scene worked out at every frame, for tests of the other way.
+  SceneWatch watch(std::int64_t frames, bool cuts, bool whole = false) const {
     SceneWatch out;
-    if (frames < 2 || e_.camera < 0) return out;
+    if (frames < 2 || e_.camera < 0 || (cuts && !e_.domains.empty())) return out;
     const std::size_t many = std::size_t(frames) - 1;
-    out.moved.assign(std::size_t(frames), 0);
+    if (!cuts) out.moved.assign(std::size_t(frames), 0);
     std::vector<char> jumps(std::size_t(frames), 0);
-    constexpr std::size_t kStretch = 32;
-    const std::vector<char> asked = followed();
+    // Of a few nodes alone a frame costs next to nothing beside a stretch's first, which is worked out in full.
+    const std::size_t kStretch = cuts ? std::max<std::size_t>(32, (many + threads_ - 1) / threads_) : 32;
+    const std::vector<char> asked = cuts ? lit_by() : followed();
+    Gatherer about(*this, Watching{});
+    about.stands(cuts);
     each((many + kStretch - 1) / kStretch, threads_, [&](std::size_t k) {
-      Gatherer watch(*this, Watching{});
+      Gatherer watch(about, Watching{});
       // Of the frame before the stretch and the one after it, too.
       const std::size_t first = k * kStretch + 1, end = std::min(first + kStretch, std::size_t(frames)), from = std::max<std::size_t>(first, 2) - 1, to = std::min(end + 1, std::size_t(frames));
       std::vector<Change> changes;
@@ -362,7 +365,7 @@ class Gatherer {
       else e_.evaluate_stretch(times, asked, [&](std::span<const char> written) { watch.moving(written); }, next);
       for (std::size_t f = first; f < end; ++f) {
         const std::size_t c = f - from;
-        out.moved[f] = changes[c].moved;
+        if (!cuts) out.moved[f] = changes[c].moved;
         jumps[f] = changes[c].jumps(c ? &changes[c - 1] : nullptr, c + 1 < changes.size() ? &changes[c + 1] : nullptr);
       }
     });
@@ -483,7 +486,6 @@ class Gatherer {
     out.much.insert(out.much.end(), sky.begin(), sky.end());
     out.much.push_back({1, 1, 1}), out.much.push_back({0, 0, 0});
     for (const std::uint32_t i : shines_) out.much.push_back(now.nodes[i].visible ? to_light(v3(now.nodes[i][P::Emission])) : V3{});
-    for (const std::uint32_t i : standing_) out.stands.push_back({float(now.nodes[i].world[12] - origin_[0]), float(now.nodes[i].world[13] - origin_[1]), float(now.nodes[i].world[14] - origin_[2])});
     bodies(now, out);
     for (const Lamp& l : out.lamps) out.stamp = stir(stir(stir(stir(stir(out.stamp, l.at), l.x), l.y), l.way), std::size_t(l.lit)), out.stamp = stir(out.stamp, V3{l.radius, l.angle, l.softness});
     for (const Look& l : out.looks)
@@ -509,6 +511,28 @@ class Gatherer {
       for (const float v : c.to_own.m) out.stamp = stir(out.stamp, std::bit_cast<std::uint32_t>(v));
     for (const auto& by : out.cut_by)  // one that comes or goes
       for (const std::uint32_t c : by) out.stamp = stir(out.stamp, std::size_t(c) + 1);
+    return out;
+  }
+  /// Of those that watch: where the surfaces are at the first frame. `cuts`: none is gathered from here on.
+  void stands(bool cuts) {
+    const EvaluatedScene now = evaluator_.evaluate(evaluator_.grid().frame_start(0));
+    if (!placed_) at(0, now);  // the origin
+    for (const std::uint32_t i : surfaces_) stands_.push_back({float(now.nodes[i].world[12] - origin_[0]), float(now.nodes[i].world[13] - origin_[1]), float(now.nodes[i].world[14] - origin_[2])});
+    if (cuts) surfaces_.clear();
+  }
+  /// The camera, the lights and all that they go by.
+  std::vector<char> lit_by() const {
+    std::vector<char> out(e_.nodes.size(), 0);
+    ir::Diagnostics unsaid;
+    const auto reach = NodeReach::of(*package_.package(), unsaid);
+    if (!reach) return out;
+    std::vector<std::uint32_t> from = lights_;
+    from.push_back(std::uint32_t(e_.camera));
+    for (const std::uint32_t i : from) {
+      out[i] = 1;
+      if (const auto by = reach->reached(i, unsaid))
+        for (const std::uint32_t j : *by) out[j] = 1;
+    }
     return out;
   }
   /// Of those that watch: which nodes a change in a surface, a lamp or the camera may come from. All but what draws flat things that
@@ -610,31 +634,24 @@ class Gatherer {
   }
 
  private:
-  /// How much each thing of a scene changes from one frame to the next, about as a share of what is seen of it.
+  /// How much a scene changes from one frame to the next, about as a share of what is seen of it.
   struct Change {
-    enum Kind : std::uint8_t { kEye, kStrength, kLamp, kBody, kCutter };
-    std::map<std::pair<Kind, std::uint32_t>, std::vector<float>> by;  // the bodies by their node, where there are as many of them
-    float moved = 0;                                                  // of all that the numbers follow
-    static constexpr float kSeen = 1e-3f, kJump = 4;
+    enum Kind : std::uint8_t { kEye, kStrength, kLamp };
+    std::map<std::pair<Kind, std::uint32_t>, float> by;  // what the whole picture is seen from and lit by
+    float moved = 0;                                     // of all that the numbers follow
+    static constexpr float kSeen = .02f, kJump = 4;
     /// Whether one of them changes by far more than before it and after it.
     bool jumps(const Change* before, const Change* after) const {
       return std::ranges::any_of(by, [&](const auto& x) {
-        const auto& [thing, much] = x;
-        std::vector<float> beside(much.size(), 0);
-        for (const Change* c : {before, after}) {
-          if (!c) continue;
-          const auto at = c->by.find(thing);
-          if (at == c->by.end()) continue;
-          if (at->second.size() != much.size()) return false;  // others of a crowd: which is which isn't known
-          for (std::size_t i = 0; i < much.size(); ++i) beside[i] = std::max(beside[i], at->second[i]);
-        }
-        for (std::size_t i = 0; i < much.size(); ++i)
-          if (much[i] > kSeen && much[i] > kJump * beside[i]) return true;
-        return false;
+        float beside = 0;
+        for (const Change* c : {before, after})
+          if (c)
+            if (const auto at = c->by.find(x.first); at != c->by.end()) beside = std::max(beside, at->second);
+        return x.second > kSeen && x.second > kJump * beside;
       });
     }
   };
-  static Change change(const Instant& a, const Instant& b) {
+  Change change(const Instant& a, const Instant& b) const {
     Change out;
     const auto size = [](V3 v) { return std::sqrt(dot(v, v)); };
     const auto part = [](float off, float of) { return off > 0 ? std::min(off / std::max(of, 1e-9f), 1.f) : 0.f; };
@@ -648,17 +665,17 @@ class Gatherer {
     };
     const auto put = [&](Change::Kind kind, std::uint32_t i, float much, bool follows) {
       if (!(much > 0)) return;
-      out.by[{kind, i}] = {much};
+      out.by[{kind, i}] = much;
       if (follows) out.moved += much;
     };
     std::map<std::uint32_t, std::array<std::vector<const Body*>, 2>> bodies;
     for (const Body& x : a.bodies) bodies[x.node][0].push_back(&x);
     for (const Body& x : b.bodies) bodies[x.node][1].push_back(&x);
     double about = 0;
-    for (const V3 at : b.stands) about += double(far(at));
-    about = b.stands.empty() ? 1 : about / double(b.stands.size());
+    for (const V3 at : stands_) about += double(far(at));
+    about = stands_.empty() ? 1 : about / double(stands_.size());
     put(Change::kEye, 0, part(size(a.eye.from - b.eye.from), float(about)) + part(size(a.eye.ahead - b.eye.ahead) + size(a.eye.across - b.eye.across) + size(a.eye.down - b.eye.down), size(b.eye.across)), false);
-    for (std::size_t l = 0; l < std::min(a.much.size(), b.much.size()); ++l)
+    for (std::size_t l = 0; l < std::min(a.lamps.size(), b.lamps.size()) + 3; ++l)  // the lamps and the skies: what shines is a body
       put(Change::kStrength, std::uint32_t(l), part(size(a.much[l] - b.much[l]), std::max(size(a.much[l]), size(b.much[l]))), false);
     for (std::size_t l = 0; l < std::min(a.lamps.size(), b.lamps.size()); ++l) {
       const Lamp &x = a.lamps[l], &y = b.lamps[l];
@@ -671,11 +688,8 @@ class Gatherer {
       if (was.size() != is.size()) {  // it comes or goes, or some of a crowd do
         const float share = float(std::max(was.size(), is.size()) - std::min(was.size(), is.size())) / float(std::max(was.size(), is.size())), much = share * std::max(shows(a, was), shows(b, is));
         out.moved += much;
-        if (share > .1f) out.by[{Change::kBody, node}] = {much};
         continue;
       }
-      std::vector<float> each_one(is.size(), 0);
-      float most = 0;
       for (std::size_t i = 0; i < is.size(); ++i) {
         const Look &x = a.looks[was[i]->look], &y = b.looks[is[i]->look];
         float off = moves(was[i]->to_world, is[i]->to_world) + size(x.color - y.color) + std::fabs(x.metal - y.metal) + std::fabs(x.rough - y.rough) + std::fabs(x.opacity - y.opacity) + std::fabs(x.share - y.share) + std::fabs(x.cut - y.cut) +
@@ -685,13 +699,12 @@ class Gatherer {
         // Nor by how much what its shader is asked with.
         if (x.worn >= 0 && y.worn >= 0 && a.worn[std::size_t(x.worn)].call->follows != b.worn[std::size_t(y.worn)].call->follows) off += .02f;
         if (another(x.skin, y.skin) || another(x.inside, y.inside) || x.at_rest != y.at_rest) off += .02f;  // nor here
-        each_one[i] = off, most = std::max(most, off), out.moved += off;
+        out.moved += off;
       }
-      if (most > 0) out.by[{Change::kBody, node}] = std::move(each_one);
     }
-    if (a.cutters.size() != b.cutters.size() || a.cut_by != b.cut_by) put(Change::kCutter, 0, 1, true);
+    if (a.cutters.size() != b.cutters.size() || a.cut_by != b.cut_by) out.moved += 1;
     else
-      for (std::size_t c = 0; c < b.cutters.size(); ++c) put(Change::kCutter, std::uint32_t(c), moves(a.cutters[c].to_own, b.cutters[c].to_own), true);
+      for (std::size_t c = 0; c < b.cutters.size(); ++c) out.moved += moves(a.cutters[c].to_own, b.cutters[c].to_own);
     out.moved = a.stamp == b.stamp ? 0 : std::max(out.moved, 1e-6f);
     return out;
   }
@@ -699,7 +712,7 @@ class Gatherer {
   /// Another that only watches, about the same origin.
   Gatherer(const Gatherer& of, Watching)
       : package_(of.package_), evaluator_(of.evaluator_), e_(of.e_), threads_(1), blobs_(of.blobs_), says_(of.says_), answers_(of.answers_), left_by_(of.left_by_), watching_(true), aspect_(of.aspect_), placed_(of.placed_), origin_(of.origin_),
-        surfaces_(of.surfaces_), standing_(of.surfaces_), lights_(of.lights_), lamps_(of.lamps_), shines_(of.shines_), strong_(of.strong_), bounding_(of.bounding_) {}
+        surfaces_(of.surfaces_), lights_(of.lights_), lamps_(of.lamps_), shines_(of.shines_), strong_(of.strong_), bounding_(of.bounding_), stands_(of.stands_) {}
 
   Move move(const Mat4& m) const {
     Move out;
@@ -1350,12 +1363,13 @@ class Gatherer {
   double aspect_ = 16. / 9;
   bool placed_ = false;
   std::array<double, 3> origin_{};
-  std::vector<std::uint32_t> surfaces_, standing_, lights_, lamps_, shines_;
+  std::vector<std::uint32_t> surfaces_, lights_, lamps_, shines_;
   std::vector<float> strong_;  // by node: the most that it shone so far
   std::map<ir::Hash, std::shared_ptr<const SentInside>> sends_;  // by all that one is made of
   std::set<std::uint32_t> untold_;
   std::map<const void*, HashOnce> held_;  // of its shapes and pictures
   std::map<std::uint32_t, std::size_t> bounding_;  // by the first Surface of a body that is cut: how many bound it
+  std::vector<V3> stands_;  // while frames are only watched: where the surfaces are at the first
   std::vector<std::unique_ptr<Shape>> shapes_;  // all of them stay: an instant's bodies name them
   std::vector<Shape*> fresh_;
   std::map<std::pair<std::uint32_t, ir::Hash>, Shape*> posed_;  // by the node, and what its pose follows
@@ -2642,7 +2656,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     if (options.times) *options.times = times;
   };
   const bool wanted = wants_sent_light(*package.package());  // else it is by a shader that shines, which has to be asked
-  if (options.answers && !wanted && std::ranges::none_of(looks, [&](Moment& m) { return gather.shader_shines(m.in, std::uint32_t(&m - looks.data())); })) return told(), out;
+  if (options.answers && !wanted && std::ranges::none_of(looks, [&](Moment& m) { return gather.shader_shines(m.in, std::uint32_t(&m - looks.data())); })) return told(), out.jumps = gather.watch(frames, true).jumps, out;
   std::vector<V3> much = looks[0].in.much;  // the most of each light, so that one which comes on later counts
   for (const Moment& m : looks)
     for (std::size_t l = 0; l < lights; ++l) much[l] = {std::max(much[l].x, m.in.much[l].x), std::max(much[l].y, m.in.much[l].y), std::max(much[l].z, m.in.much[l].z)};
@@ -2651,9 +2665,8 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   for (const Moment& m : looks)
     if (eyes.empty() || !alike(eyes.back(), m.in.eye)) eyes.push_back(m.in.eye);
 
-  SceneWatch own;
-  if (!options.watch && !still) own = gather.watch(frames), took(times.gathered);
-  const SceneWatch& watched = options.watch ? *options.watch : own;
+  const SceneWatch watched = still ? gather.watch(frames, true) : watch_scene(package, options.threads, options.answers, options.says, options.kept);
+  took(times.gathered);
   /// Of all that moves from frame a to frame b, how much has until each of them.
   const auto gone = [&](std::int64_t a, std::int64_t b) {
     std::vector<float> out(std::size_t(b - a) + 1, 0);
@@ -2907,17 +2920,18 @@ ir::Hash watched_by(const ir::Container& package, const SceneEvaluator& evaluato
   return ir::blake3(to.bytes);
 }
 
-SceneWatch watch_scene(const ir::Container& package, unsigned threads, const OpenSurfaceAnswers& answers, const OpensShaderSays* says, KeptSentLight* kept, bool whole) {
+SceneWatch watch_scene(const ir::Container& package, unsigned threads, const OpenSurfaceAnswers& answers, const OpensShaderSays* says, KeptSentLight* kept, bool cuts, bool whole) {
   ir::Diagnostics unsaid;
   const auto evaluator = SceneEvaluator::create(package, unsaid);
   if (!evaluator || evaluator->duration() < 2) return {};
+  if (cuts) kept = nullptr;  // it is found as soon as one that is kept
   ir::Hash key;
   if (kept) {
     key = watched_by(package, *evaluator, bool(answers), says);
     if (const auto had = kept->watched(key)) return *had;
   }
   const auto asks = says ? says->of(*evaluator) : nullptr;
-  SceneWatch out = Gatherer(package, *evaluator, threads ? threads : std::max(1u, std::thread::hardware_concurrency()), nullptr, answers, asks.get()).watch(evaluator->duration(), whole);
+  SceneWatch out = Gatherer(package, *evaluator, threads ? threads : std::max(1u, std::thread::hardware_concurrency()), nullptr, answers, asks.get()).watch(evaluator->duration(), cuts, whole);
   if (kept) kept->keep(key, out);
   return out;
 }

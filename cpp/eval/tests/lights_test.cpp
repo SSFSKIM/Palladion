@@ -461,7 +461,7 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
       {"it begins to move, and ends", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(min(max(s.b.time(), s.b.constant(.2)), s.b.constant(.7)) * 4.0).id, s.b.constant(0).id, s.b.constant(1).id})); }},
       {"it comes, and goes", {20, 64}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({(from(s, 20, 0, 1) - from(s, 64, 0, 1)).id})); }},
       {"it fades in", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({min(max(s.b.time() - .3, s.b.constant(0)), s.b.constant(1)).id})); }},
-      {"another colour", {65}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::BaseColor, expr({from(s, 65, .1, .8).id, s.b.constant(.2).id, s.b.constant(.2).id})); }},
+      {"another colour", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::BaseColor, expr({from(s, 65, .1, .8).id, s.b.constant(.2).id, s.b.constant(.2).id})); }},
       {"the camera cuts", {32}, false, [&](Package& s, std::uint32_t, std::uint32_t) { s.base(1, P::Translation, expr({from(s, 32, 0, 2).id, s.b.constant(0).id, s.b.constant(5).id})); }},
       {"the sun is switched on", {31}, false, [&](Package& s, std::uint32_t, std::uint32_t sun) { s.base(sun, P::Illuminance, expr({from(s, 31, 0, 8).id})); }},
       {"it grows light", {}, false, [&](Package& s, std::uint32_t, std::uint32_t sun) { s.base(sun, P::Illuminance, expr({(s.b.time() * 8.0).id})); }}};
@@ -489,7 +489,7 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
     const SceneWatch by_one = watch_scene(*b->container, 1), by_more = watch_scene(*b->container, 5);
     EXPECT_EQ(by_one.moved, by_more.moved);
     EXPECT_EQ(by_one.jumps, by_more.jumps);
-    const SceneWatch whole = watch_scene(*b->container, 2, {}, nullptr, nullptr, true);
+    const SceneWatch whole = watch_scene(*b->container, 2, {}, nullptr, nullptr, false, true);
     EXPECT_EQ(by_one.moved, whole.moved);
     EXPECT_EQ(by_one.jumps, whole.jumps);
     ASSERT_EQ(by_one.moved.size(), 80u);
