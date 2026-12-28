@@ -283,6 +283,8 @@ requirements and never relaxes a plan.
   - The mini has Apple's Metal Toolchain component (`xcodebuild -downloadComponent MetalToolchain`,
     about 840 MB), so `xcrun metal` compiles there: `pld_render_tier1_tile_pixel_rate` needs it for
     its AIR step. After an Xcode update, check that `xcrun metal` still runs.
+  - `tools/shaders/metal_check.py BUILD_DIRECTORY` compiles every Metal text of a build and names the modules that Metal
+    refuses, on any Mac with that component and without a GPU; a Linux build's texts will do.
   - `linux`: GitHub's hosted Ubuntu 22.04 in CI, the CPU build machine (`palladion-cpu`) in the
     local loop, so a `linux` line wakes no GPU machine. It has no GPU
     (`gpu = false`), so the gate has ctest leave out every test labelled `gpu` there through the

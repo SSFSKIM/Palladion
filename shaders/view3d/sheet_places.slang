@@ -1,3 +1,4 @@
+//! targets spirv
 // The places at which the light of a frame's sheets is asked (sheet.slang), a dispatch for each sheet, a group a tile of the picture.
 //
 //   csSheetCells   the corners of the tiles in which the sheet shows, each for as much of it as a tile sees
