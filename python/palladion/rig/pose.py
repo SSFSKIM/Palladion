@@ -594,7 +594,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     `within`: how long a change takes at most, or `BY_HOW_FAR` (`setting_out`). Before it the control stands where it was, so that what isn't moving is still; as a dict by
     joint, chain or part, and `...` for all others. A pose that it only passes, going on the same way, it goes through where it would stand there
     for less than that. 0: it changes at its moment, and so does a pose whose way begins there. `begins`: for a pose's moment, or that and a control
-    or a hand, `(1.2, c)`, when the way to it begins, which goes before `within`. `drawn`: how long the changes between a part's drawings take where
+    or a hand, `(1.2, c)`, when the way to it begins, which goes before `within`; as a pair when it begins and when it is there, whatever comes after its joint. `drawn`: how long the changes between a part's drawings take where
     `within` doesn't name the part, for the joint that it may lie on has times of its own; with 0 they are at the moment, whatever comes after its joint.
     `stops`: `(moment, hand)` where a hand takes or puts down something, or a
     moment and one control: all of it is there on the moment, stands a little, and neither goes past the place nor back from it."""
@@ -643,7 +643,9 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                     stop = (t, c[0]) in stops or (t, c) in stops
                     v, there = keys[t][c], t if stop else max(t + behind, .5 * t)
                     leaves, said = None, next((begins[k] for k in ((t, c), (t, c[0]), t) if k in begins and (k != (t, c[0]) or is_place(c[1]))), None)
-                    if said == t:  # it is held until then
+                    if isinstance(said, tuple):
+                        leaves, there = said
+                    elif said == t:  # it is held until then
                         leaves, there = t - STEP, t
                     elif said is not None:
                         leaves = max(said + behind, .5 * said)
@@ -666,7 +668,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                         still.add(x[-1])
                 if t in (to := jumps.get(c, {})):
                     x.append(x[-1] + AT_ONCE), y.append(to[t])
-        if push and not breathes and not (is_place(c[1]) and is_amount(c[1])):
+        if push and not breathes and not (is_place(c[1]) and is_amount(c[1])) and not any(isinstance(begins.get((t, c)), tuple) for t in moments):
             x, y = _pushed(x, y, push * (1.0 if isinstance(c[1], str) and not is_place(c[1]) else .5), still)
         x, y = np.array(x), np.array(y)
         out[c] = Way(x, y, _slopes(x, y), first)

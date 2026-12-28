@@ -31,7 +31,7 @@ from .grips import CURLS, HANDS
 from .grips import GRIPS as PARTS
 from .holding import GRIP, KEEP, TOOK, Hands, Steps, moved, turned
 from .picture import seen_way
-from .places import AT_ONCE, Follow, is_place
+from .places import AT_ONCE, STEP, Follow, is_place
 from .pose import Pose, depth
 from .reads import Pair, _script, now, write
 from .skeleton import SIDES
@@ -47,7 +47,9 @@ PARTS_WITH = .08
 #: And how long one that has helped to hold something takes to its next place: until then it stays on it.
 LEAVES = .6
 #: How long one takes to close on a thing, and to open.
-CLOSES = .16
+CLOSES, TOUCHES = .16, .04  # and it begins to as it touches the thing, so long before the moment
+#: How long one that comes for a limb takes from beside it.
+COMES = .25
 #: How the hand of each kind of thing is held, the best word first: a stick, something small, a cup.
 HOLDS = {"stick": ("fist", "hold"), "small": ("pinch", "hold", "fist"), "thing": ("hold", "fist")}
 
@@ -487,13 +489,27 @@ class DrawnHands(Hands):
             c = hand, ("round", what)
             if t >= 0:
                 plain[t][c], begins[t, c] = 1.0, max(t - CLOSES, 0.0)
+                self._comes_across(plain, start, hand, what, t)
             if lets < math.inf:
                 plain.setdefault(lets + CLOSES, {})[c], begins[lets + CLOSES, c] = 0.0, lets
         return out
 
+    def _comes_across(self, plain: dict, start: Mapping, hand: str, what, t: float) -> None:
+        """Has a hand that comes for a limb come to it from beside it (`clasp.beside`)."""
+        from .clasp import Clasp, beside, limb_round
+
+        on = next((c[1][1] for c, v in plain[t].items() if c[0] == hand and c[1][0] == "on" and v > .5), None)
+        if on is None or isinstance(what, Clasp) or limb_round(what.of) is None:
+            return
+        self._itself._on_limbs[hand, what] = {*self._itself._on_limbs.get((hand, what), ()), on}
+        if start.get((hand, ("on", on))) or max((u for u in plain if u < t and (hand, "reach") in plain[u]), default=0.0) > t - 2 * COMES:
+            return
+        for k, v in zip(("by x", "by y"), beside(self._itself, hand, what.of)):
+            plain.setdefault(t - COMES, {})[hand, (k, on)] = plain[t].get((hand, (k, on)), 0.0) + v
+
     def _closes(self, plain: dict, takes: list, given: list, start: Mapping, has: Mapping, begins: dict, rounds: list = ()) -> dict:
-        """Has a hand whose drawings or fingers can close on what it takes or comes to be `round`, or helps another hold, just before it is there, and open as
-        it lets go, unless a pose of the act says how it is held then. When these begin."""
+        """Has a hand whose drawings or fingers can close on what it takes or comes to be `round`, or helps another hold, as it is there, and open as
+        it lets go, unless a pose of the act says how it is held then. When these begin and end."""
         out, them = {}, [(hand, of, t, lets, False) for hand, of, t, lets in self._on_things(plain, takes, given, has, begins)]
         for hand, of, t, lets, along in sorted([*them, *((hand, what, t, lets, True) for hand, what, t, lets in rounds)], key=lambda e: e[2]):
             if hand not in self._controls.drawings or (how := self._grip_for(hand, of, along)) is None:
@@ -502,7 +518,7 @@ class DrawnHands(Hands):
                 if lets < math.inf and all(abs(start.get(c, self._at_rest(c)) - v) < 1e-9 for c, v in how.items()) and not any(
                         c in says for u, says in plain.items() if u <= lets + CLOSES for c in how):
                     plain.setdefault(lets + CLOSES, {}).update({c: self._at_rest(c) for c in how})
-                    out |= {(lets + CLOSES, c): lets for c in how}
+                    out |= {(lets + CLOSES, c): (lets, lets + CLOSES) for c in how}
                 continue
             said = sorted(u for u, says in plain.items() if any(c[0] == hand and isinstance(c[1], tuple) and c[1][0] in ("drawing", "along") for c in says))
             before = max((u for u in said if u <= t), default=None)
@@ -510,10 +526,10 @@ class DrawnHands(Hands):
                 continue  # it comes as a pose has it held
             was = {c: plain[before][c] if before is not None else start.get(c, self._at_rest(c)) for c in how}
             plain.setdefault(t, {}).update(how)
-            out |= {(t, c): t - CLOSES for c in how}
+            out |= {(t, c): (t - TOUCHES, min(t - TOUCHES + CLOSES, max(lets, t + STEP))) for c in how}
             if lets < math.inf and not any(t < u <= lets + CLOSES for u in said):
                 plain.setdefault(lets + CLOSES, {}).update(was)
-                out |= {(lets + CLOSES, c): lets for c in how}
+                out |= {(lets + CLOSES, c): (lets, lets + CLOSES) for c in how}
         return out
 
     def _on_things(self, plain: Mapping, takes: list, given: list, has: Mapping, begins: dict) -> list:

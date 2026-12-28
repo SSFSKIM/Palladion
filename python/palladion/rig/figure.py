@@ -131,6 +131,7 @@ class Rig(Elbows, DrawnHands, Breathes, InPicture, Stages, Sees):
         self._walks: list = []  # its walks as they were written (`acting.Walk`)
         self._grips: dict = {}  # what its hands are for what they hold (`hands`)
         self._aims: dict[str, ValueTracker] = {}  # and what each hand's own turn is told against, of those that hold something at some time
+        self._on_limbs: dict = {}  # and by what points each hand comes to a limb that it then goes round, `{(hand, the limb): {Follow}}`
         self._on_held: dict[tuple, Pair] = {}  # where a hand is on a thing that some hand holds
         self._kept_as: dict[str, float] = {}  # and of a copy, what the hands are turned against in which the original has something
         self._clasps: list = []  # what its hands have together with others' that they are joined with (`clasp`)

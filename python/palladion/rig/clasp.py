@@ -200,4 +200,14 @@ def held_on(figure, hand: str, joint, says) -> dict:
     return {(hand, "points"): 1.0, (hand, "way"): first, (hand, ("turns", Across(way, comes, hand, first))): 1.0}
 
 
-__all__ = ["ACROSS", "BENDS", "SOFT", "STRAIGHT", "Clasp", "Joined", "Turning", "across", "alone", "held_on", "joined", "limb_round", "meeting"]
+def beside(figure, hand: str, joint) -> tuple:
+    """How far beside a limb, in the scene, a hand is as it comes for it: clear of it, on the side of its own shoulder, so that it comes to it across it and over nothing else."""
+    its = joint.rig._itself
+    v = now([*_seen(its, joint.name), *_seen(its, limb_round(joint)), *_seen(figure, _limb(figure, hand)[0]), *(figure.node.read_world(i) for i in (0, 1, 4, 5))], "from where a hand comes").tolist()
+    (x, y), (a, b), (p, q), M = v[:2], v[2:4], v[4:6], v[6:]
+    way, far = (b - y, x - a), figure._hand_long(hand) * abs(M[0] * M[3] - M[1] * M[2]) ** .5
+    side = far * math.copysign(1.0, way[0] * (p - x) + way[1] * (q - y)) / max(math.hypot(*way), 1e-9)
+    return way[0] * side, way[1] * side
+
+
+__all__ = ["ACROSS", "BENDS", "SOFT", "STRAIGHT", "Clasp", "Joined", "Turning", "across", "alone", "beside", "held_on", "joined", "limb_round", "meeting"]

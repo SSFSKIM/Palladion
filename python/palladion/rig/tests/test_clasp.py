@@ -118,6 +118,28 @@ def test_the_palm_lies_behind_a_wrist_and_the_thumb_over_it(film) -> None:  # no
         assert painted(draws, 1, *of) == painted(draws, 60, *of) == "a l flat held sleeve"  # and it opens as it leaves
 
 
+def test_a_hand_comes_to_a_wrist_across_it_and_closes_when_it_is_there(film, pld_ir, tmp_path) -> None:  # noqa: F811
+    """From beside it, on the side of its own shoulder, and how the two lie on each other is settled before they meet, whoever is painted first."""
+    for first in (True, False):
+        s, a, b = P.Scene(fps=FPS), with_thumbs("a"), with_thumbs("b").shift((1.6, 0, 0))
+        next(h for h in b.get_family() if h.node is not None and h.node.key == "right sleeve").node.key = "held sleeve"
+        s.add(*((a, b) if first else (b, a)))
+        s.play(P.Act(b, {.6: {R: {"at": (.9, 2.6)}}}))
+        watch(s, palm=a["left palm"], wrist=b["right wrist"], elbow=b["right elbow"])
+        s.play(act := P.Act(a, {1.0: {L: {"at": b["right wrist"], "hold": 1}}}))
+        s.wait(.3)
+        x, draws = seen(s, tmp_path, pld_ir, "palm", "wrist", "elbow")[..., :2], film(s)
+        way = (x[:, 1] - x[:, 2]) / np.linalg.norm(x[:, 1] - x[:, 2], axis=1)[:, None]
+        off = x[:, 0] - x[:, 1]
+        across = off[:, 0] * way[:, 1] - off[:, 1] * way[:, 0]
+        k = round(1.6 * FPS)
+        near = [i for i in range(k - 12, k + 6) if np.linalg.norm(off[i]) < .3]
+        assert len(near) > 5 and {painted(draws, i, "a l palm", "a l thumb", "held sleeve") for i in near} == {"a l palm held sleeve a l thumb"}
+        along = abs((off * way).sum(1))
+        assert abs(across[k - 5]) > 2 * along[k - 5] and np.all(across[k - 10:k - 1] * across[k - 5] > 0)
+        assert np.abs(across[k:]).max() < .005
+
+
 def test_one_that_has_hold_of_a_rail_opens_as_it_leaves(film) -> None:  # noqa: F811
     s, g = P.Scene(fps=FPS), with_thumbs("g", drawings=True)
     rail = P.Rectangle(width=.1, height=1.2, key="rail", fill_opacity=1).move_to((-1.3, 2.6, 0))

@@ -29,6 +29,10 @@ from .places import Follow
 ROUND = [False]  # whether a pose of this process has ever had a hand round something
 
 
+#: How near a hand is to a limb that it comes for as the two are painted as they will be, in lengths of the hand.
+NEAR = 3.0
+
+
 class _Hand(NamedTuple):
     """A hand that is on a thing at some time. `rank`: when it is painted among all there is; `n`: its number, if it ever has the thing."""
 
@@ -99,7 +103,7 @@ def _round_a_limb(what, core) -> None:
         return
     first, last = min(its, key=lambda n: painted[id(n)]), max(its, key=lambda n: painted[id(n)])
     for h in _hands(what, None, core):
-        node, when, lies = h.figure._drawn_hand(h.name), _round(h, what), X.lift(h.figure._says(h.name, "lies"))
+        node, when, lies = h.figure._drawn_hand(h.name), _round(h, what) | _comes_for(h, what), X.lift(h.figure._says(h.name, "lies"))
         if not _may_leave(node, core.root) or not _may_leave(first, core.root):
             continue
         says, over = (h.name, "lies") in h.figure._said, not _whole(h)
@@ -123,6 +127,16 @@ def _round_a_limb(what, core) -> None:
                 _beside(n, first, False, when)
         if over:
             _parts_after(h, last, when & (abs(lies) < .5))
+
+
+def _comes_for(h: _Hand, what):
+    """Whether a hand is on its way to a limb and near it, or on its way from it: how the two are painted is settled before they meet."""
+    (x, y, _), (a, b, c, d) = h.figure._limb_at(h.name)[0], (h.figure.node.read_world(i) for i in (0, 1, 4, 5))
+    far, comes = (NEAR * h.figure._hand_long(h.name)) ** 2 * abs(a * d - b * c), X.lift(0.0) > .5
+    for on in h.figure._on_limbs.get((h.name, what), ()):
+        u, v = on.point
+        comes = comes | ((h.figure._says(h.name, "on", on) * h.figure._says(h.name, "reach") > .02) & ((x - u) * (x - u) + (y - v) * (y - v) < far))
+    return comes
 
 
 def _comes_along(h: _Hand, painted: dict) -> list[Node]:
