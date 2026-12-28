@@ -7,7 +7,10 @@
 namespace palladion::render::exprnodes {
 
 std::uint64_t main_groups(const StreamsLayout& l) { return (std::uint64_t(l.count) + expr::abi::kGroupSize - 1) / expr::abi::kGroupSize; }
-std::uint64_t extent(Pass p, const StreamsLayout& l) { return (main_groups(l) + (p == Pass::Evaluate ? 0 : l.seam_words)) * l.steps; }
+std::uint64_t extent(Pass p, const StreamsLayout& l, std::uint32_t side) {
+  return p == Pass::Evaluate ? main_groups(l) * l.steps : side ? 0 : (main_groups(l) + l.seam_words) * l.steps;
+}
+std::uint64_t fold_extent(const StreamsLayout& l, std::uint32_t side) { return l.folds && !side ? main_groups(l) * l.steps : 0; }
 
 Coefficients coefficients(Evaluator ev) {
   // Provisional on every class: no sweep has fitted an envelope. The figures are apple_tile's, scaled from today's
@@ -26,7 +29,8 @@ Coefficients coefficients(Evaluator ev) {
   //     Tape 150.3 ps and Kernel 1.24 ps under these counts at 8f43426cb; Tape 320, Kernel 10);
   //   per seam word scanned (the flags pass's seam copy, kSeamScan): no row isolates it; the 2^20-sample flags rows
   //     (0.063 ms at most) hold 2,048 copy threads each reading 32 seam words, so a read costs at most 0.96 ns even if
-  //     the whole pass were the scan; 2 ns.
+  //     the whole pass were the scan; 2 ns. A fold's corner is charged as such a word: on an L4 it takes 0.27 ns where most
+  //     samples lie on folds (Check.WhatAFoldTakes, 2^20 samples folded both ways), and the mini's fix-up takes 2.6 times the L4's.
   //   per operation of the deepest thread, once a dispatch (kDepth, total = worst = the operations a sample): the
   //     mini's sweep, gate run 20261215-033611-c12-n4-2d-mini-8c300af-38610 (8c300aff9), its operations points (S5
   //     E09, S5 E15 and epicycles 200 at 128 x 128, one step, 4 to 65 units a chunk) show an evaluate dispatch lasting
@@ -70,22 +74,27 @@ graph::Cost cost_of(Pass p, const Coefficients& c, std::uint32_t dispatches) {
   return k;
 }
 
-graph::CutAxis axis_of(Pass p) { return {p == Pass::Evaluate ? kGroups : kGroupsSeam, 1, std::nullopt}; }
+graph::CutAxis axis_of(Pass p) { return {p == Pass::Evaluate ? kGroups : p == Pass::Fixup ? kGroupsSeam : kGroupsFolds, 1, std::nullopt}; }
 
 std::vector<graph::Count> counts_of(std::span<const Work> surfaces) {
   constexpr std::uint64_t group = expr::abi::kGroupSize;
-  std::uint64_t units[2] = {0, 0}, evaluations = 0, scan = 0, worst_scan = 0, deepest = 1;
-  for (const auto& [l, operations] : surfaces) {
-    const std::uint64_t s = l.seam_words;
+  std::uint64_t units[3] = {0, 0, 0}, evaluations = 0, scan = 0, worst_scan = 0, deepest = 1;
+  for (const auto& [l, operations, side] : surfaces) {
+    const std::uint64_t s = side ? 0 : l.seam_words, folds = fold_extent(l, side);
     units[0] = sat_add(units[0], extent(Pass::Evaluate, l));
-    units[1] = sat_add(units[1], extent(Pass::Fixup, l));
+    units[1] = sat_add(units[1], extent(Pass::Fixup, l, side));
+    units[2] = sat_add(units[2], folds);
     evaluations = sat_add(evaluations, sat_mul(sat_mul(l.count, l.steps), operations));
-    scan = sat_add(scan, sat_mul(sat_mul(sat_mul(s, l.steps), group), s));
-    worst_scan = std::max(worst_scan, sat_mul(group, s));
+    // Of the folds' threads those of the last two lines each way look (expr_folds.slang), no more than two for each of the seam's;
+    // and each may write a corner for every side.
+    scan = sat_add(scan, sat_mul(sat_mul(sat_add(sat_mul(s, l.steps), std::min(folds, sat_mul(2 * s, l.steps))), group), s));
+    scan = sat_add(scan, sat_mul(sat_mul(folds, group), l.sides()));
+    worst_scan = std::max(worst_scan, sat_mul(group, s + (folds ? l.sides() : 0)));
     deepest = std::max(deepest, operations);
   }
   return {{kGroups, units[0], std::nullopt},
           {kGroupsSeam, units[1], std::nullopt},
+          {kGroupsFolds, sat_add(units[1], units[2]), std::nullopt},
           {kEvaluations, evaluations, sat_mul(group, deepest)},
           {kSeamScan, scan, worst_scan},
           {kDepth, deepest, deepest, true}};

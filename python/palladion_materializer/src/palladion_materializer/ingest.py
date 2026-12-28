@@ -19,7 +19,7 @@ from .formats.speech import FLICKS_PER_SECOND
 # pixels: read so, all twelve ends of six clips are nearer to the frames they were given, by 0.04 to 1.2 dB (C7, 2026-12-22).
 UNTAGGED_COLOUR = {"matrix": "bt601", "range": "limited", "transfer": "srgb", "primaries": "bt709",
                    "chroma_location": "center"}
-_MATRIX = {"bt470bg": "bt601", "smpte170m": "bt601", "bt709": "bt709", "bt2020nc": "bt2020"}
+_MATRIX = {"gbr": "rgb", "bt470bg": "bt601", "smpte170m": "bt601", "bt709": "bt709", "bt2020nc": "bt2020"}
 _RANGE = {"tv": "limited", "pc": "full"}
 
 
@@ -46,13 +46,15 @@ def probe_video(path: str | Path, *, decode: bool = True) -> dict:
         value = video.get(tag)
         if value not in (None, "unknown", "unspecified"):
             colour[name] = names.get(value, value)
+    if in_rgb(video.get("pix_fmt") or ""):
+        colour |= {"matrix": "rgb", "range": _RANGE.get(video.get("color_range"), "full")}
     colour["tagged"] = tagged
     fmt = info["format"]["format_name"]
     times = sorted(Fraction(p["pts_time"]) for p in info["packets"]
                    if p["stream_index"] == video["index"] and "D" not in p.get("flags", "") and "pts_time" in p)
     frames = int(video.get("nb_read_frames") or video["nb_frames"]) if decode else len(times)
     irregular = irregularities(times, rate, video)
-    shown = {"turned": _turned(video), "square": Fraction(video.get("sample_aspect_ratio", "1:1").replace(":", "/").replace("0/1", "1")),
+    shown = {"turned": _turned(video), "square": _aspect(video),
              "uneven": _uneven(times, rate), "starts": times[0] if times else Fraction(0), "lasts": times[-1] - times[0] if times else Fraction(0),
              "steps": sorted(b - a for a, b in zip(times, times[1:])),
              "sound_starts": Fraction(audio["start_time"]) if audio is not None and "start_time" in audio else None}
@@ -74,8 +76,23 @@ def probe_video(path: str | Path, *, decode: bool = True) -> dict:
     }
 
 
+def in_rgb(pix_fmt: str) -> bool:
+    """Whether a pixel of ffmpeg's format `pix_fmt` is red, green and blue, or one grey, which is read as three equal ones."""
+    return any(p in pix_fmt for p in ("rgb", "bgr", "gbr")) or pix_fmt.startswith(("gray", "ya8", "ya16", "mono")) or pix_fmt == "pal8"
+
+
+def has_alpha(pix_fmt: str) -> bool:
+    return any(p in pix_fmt for p in ("yuva", "rgba", "bgra", "argb", "abgr", "gbrap")) or pix_fmt.startswith(("ya8", "ya16")) or pix_fmt == "pal8"
+
+
 def _uneven(times: list[Fraction], rate: Fraction) -> bool:
     return any(abs((t - times[0]) * rate - n) > Fraction(45, 100) for n, t in enumerate(times))
+
+
+def _aspect(video: dict) -> Fraction:
+    """A pixel's width over its height; 0:1 is how a file says that it states none."""
+    stated = video.get("sample_aspect_ratio", "1:1")
+    return Fraction(1) if stated == "0:1" else Fraction(stated.replace(":", "/"))
 
 
 def _turned(video: dict) -> Fraction:

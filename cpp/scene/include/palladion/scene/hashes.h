@@ -57,6 +57,7 @@ inline constexpr std::string_view kCloudsLightDomain = "palladion.scene.clouds-l
 inline constexpr std::string_view kDensityDomain = "palladion.scene.density.v1";
 inline constexpr std::string_view kCloudShapesDomain = "palladion.scene.cloud-shapes.v1";
 inline constexpr std::string_view kLinesDomain = "palladion.scene.lines.v1";
+inline constexpr std::string_view kAirExposureDomain = "palladion.scene.air-exposure.v1";
 inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list.v2";
 inline constexpr std::string_view kCardListDomain = "palladion.scene.card-list.v1";
 inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-step.v3";
@@ -66,7 +67,7 @@ inline constexpr std::string_view kLitAroundDomain = "palladion.scene.sections-a
 inline constexpr std::string_view kSeenLayerDomain = "palladion.scene.seen-layer.v1";
 inline constexpr std::string_view kSectionsDomain = "palladion.scene.sections.v1";
 inline constexpr std::string_view kShaderProgramDomain = "palladion.scene.shader-program.v1";
-inline constexpr std::string_view kShaderSeedDomain = "palladion.scene.shader-seed.v1";
+inline constexpr std::string_view kShaderSeedDomain = "palladion.scene.shader-seed.v2";
 inline constexpr std::string_view kFieldSampleDomain = "palladion.scene.field-sample.v1";
 inline constexpr std::string_view kMadeFieldDomain = "palladion.scene.made-field.v1";
 inline constexpr std::string_view kShaderCallDomain = "palladion.scene.shader-call.v1";
@@ -199,7 +200,8 @@ Hash view_hash(const View& v, Bytes* preimage = nullptr);
 ///   L2("palladion.scene.card-list.v1", Card leaves)), from the hashes as stored. The lights
 ///   and the environment are those of the first step; where there is more to its light than suns of the
 ///   usual kind and one even sky, all of them still, vec(light_step_hash) over the steps follows; where there are
-///   densities, densities_hash; where there are lines, lines_hash; and where not every lamp has to do with every draw,
+///   densities, densities_hash; where there are lines, lines_hash; where Scene3::air_exposure isn't 1,
+///   H("palladion.scene.air-exposure.v1", f32 of it); and where not every lamp has to do with every draw,
 ///   H("palladion.scene.draw-lamps.v1", vec(u64 lights, u64 casts), vec(u16 Scene3::lamps_of)).
 Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 
@@ -247,19 +249,20 @@ Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& l
 /// Of one that is a card (SeenLayer::leans), a hash of zeros and an empty vector.
 Hash seen_layer_hash(const SeenLayer& l, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.shader-program.v1", source, u64-counted type name, module, u64-counted compiler): what decides the
+/// H("palladion.scene.shader-program.v1", source, u64-counted type name, module, u64-counted compiler, and
+/// `formulas` where it is not zero): what decides the
 /// pixels of a shader's code. `source` is its ShaderSource resource's hash, `module` that of palladion.shader as it was
-/// compiled with. Not in it: the code, which differs by target, and what the engine wrote round it (Baked.shader_build).
+/// compiled with. `formulas` is Shader.formula_key. Not in it: the code, which differs by target, and what the engine wrote round it (Baked.shader_build).
 Hash shader_program_hash(const Hash& source, std::string_view type_name, const Hash& module, std::string_view compiler,
-                         Bytes* preimage = nullptr);
+                         const Hash& formulas = {}, Bytes* preimage = nullptr);
 /// H("palladion.scene.field-sample.v1", values, u8 bits, u8 width, u32x3 counts, u32 across): a sample of a field as it lies in
 /// a texture. `values` is the hash of its numbers.
 Hash field_sample_hash(const FieldSample& sample, const Hash& values, Bytes* preimage = nullptr);
 /// H("palladion.scene.made-field.v1", the maker's call, u8 kind, f32x4 least, f32x4 greatest).
 Hash made_field_hash(const MadeField& field, Bytes* preimage = nullptr);
-/// The first four bytes, little-endian, of H("palladion.scene.shader-seed.v1", source, u64-counted type name): the author's
-/// own files alone, so that no change to the module moves the grain of a film.
-std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes* preimage = nullptr);
+/// The first four bytes, little-endian, of H("palladion.scene.shader-seed.v2", u64-counted type name): neither a change to the module
+/// nor an author's to the text moves the grain of a film.
+std::uint32_t shader_seed(std::string_view type_name, Bytes* preimage = nullptr);
 /// H("palladion.scene.shader-call.v1", u8 point, program, vec(u32 value), vec(u8 1 and the call or the made field, or u8 0 and the image or the field's sample),
 ///   vec(u8 smooth, u8 u, u8 v)); a DataTexel's then u8 format, u32 width, u32 height; a FrameFilter's u8 reach_unit, f32
 ///   reach. The seed follows from the program's own parts, and is not in it.

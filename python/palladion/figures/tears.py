@@ -241,7 +241,7 @@ def lay(figure) -> bool:
     meta["keys"] = [known.get(k[0], k) for k in meta["keys"]]
     meta["stages"] = [s for s in m.meta["stages"] if s["kind"] in ("skin", "lattice")]
     made = Mesh(NAME, A, meta)
-    made.like, made.asks = name, {k: f"{figure.card.body['head'][0][0]}|prop:{NAME} {k}" for k in keys}
+    made.of, made.asks = name, {k: f"{figure.card.body['head'][0][0]}|prop:{NAME} {k}" for k in keys}
     skins._bind(made)
     skins.more[NAME] = made
     return True

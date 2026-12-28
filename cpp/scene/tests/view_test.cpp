@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "corpus.h"
+#include "lens.h"
 #include "palladion/eval/view_scene.h"
 
 namespace palladion::scene::test {
@@ -176,6 +177,61 @@ TEST(SceneView, AnInsetThroughAnotherCameraIsInTheScenesOwnPicture) {
   EXPECT_EQ(o->views()[0].scene->views().size(), 1u);
 }
 
+// Nor do two insets with cameras of their own see each other, for all that the paint of each lies in the scene.
+TEST(SceneView, InsetsThroughCamerasOfTheirOwnAreInNoneOfThem) {
+  Scene2 s({}, false);
+  s.s.camera();
+  std::vector<std::uint32_t> views;
+  for (const double z : {9., 12., 15.}) {
+    const std::uint32_t eye = s.s.camera();
+    s.s.base(eye, P::Translation, constant({0, 0, z}));
+    S::ViewT v;
+    v.camera = eye;
+    const auto on = s.s.path(0, unit_square());
+    styled(s.s, on);
+    views.push_back(s.s.view(std::move(v)));
+    s.s.paint_with(on, true, s.s.video_paint(views.back(), on), S::PaintUnit::Box);
+  }
+  s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view->camera = s.s.pkg->composition->nodes[views[0]]->kind.AsFootage()->view->camera;
+  s.s.video_paint(s.view, s.inset);
+  const auto o = s.open();
+  ASSERT_TRUE(o);
+  ASSERT_EQ(o->views().size(), 4u);
+  for (const auto& v : o->views()) EXPECT_TRUE(v.scene->views().empty());
+}
+
+// Two cameras of one room count its places from one: what is made of where things stand, the structure for rays first of all,
+// has one name for both.
+TEST(SceneView, CamerasThatSeeOneRoomCountFromOnePlace) {
+  constexpr std::array<double, 3> kOne{3, 2, 10}, kOther{-2, -3, 6};
+  Scene2 s({}, false);
+  const auto camera = [&](const std::array<double, 3>& at) {
+    const std::uint32_t c = s.s.camera();
+    s.s.base(c, P::Translation, constant({at[0], at[1], at[2]}));
+    s.s.base(c, P::VerticalFov, constant({.8}));
+    s.s.base(c, P::NearClip, constant({.05}));
+    return c;
+  };
+  camera(kOne);
+  s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view->camera = camera(kOther);
+  s.s.light();
+  s.s.surface(0, s.s.b.param(0) - .5, s.s.b.param(1) - .5, 0. * s.s.b.param(0) + 1.);
+  const auto o = s.open();
+  ASSERT_TRUE(o);
+  expect_same("view-one-place", *s.built);
+  const Frame at = described(o, 0);
+  const ViewUse* v = view_in(at);
+  ASSERT_TRUE(v);
+  ASSERT_EQ(at->scene3->draw_count, 1u);
+  ASSERT_EQ(v->frame->scene3->draw_count, 1u);
+  EXPECT_EQ(at->scene3->origin, v->frame->scene3->origin);
+  EXPECT_NE(at->view->hash, v->frame->view->hash);
+  const auto alone = [](const std::array<double, 3>& c) {
+    return eval::counted_from({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, c[0], c[1], c[2], 1}, eval::nearest_height(S::Projection::Perspective, .8, .05, 0));
+  };
+  EXPECT_NE(alone(kOne), alone(kOther)) << "each by itself, as of two films";
+}
+
 // A square of the scene's, and beside it a Space with a square and a ball in it.
 struct Beside : Scene2 {
   std::uint32_t space = 0, there = 0, lamp = 0;
@@ -323,6 +379,59 @@ TEST(SceneView, WhatIsLeftOutAsksForNoViewOfItsOwn) {
   const ViewUse* view = view_in(d);
   ASSERT_TRUE(view);
   EXPECT_FALSE(view_in(view->frame));
+}
+
+// A shader may read a view though nothing wears it: one that is done to the whole picture, or one that makes the numbers which a shape
+// is worked out from. The shape then shows the view, which so has everything but it.
+TEST(SceneView, OneThatAShaderAloneReadsIsSeen) {
+  for (const bool shape : {false, true}) {
+    SCOPED_TRACE(shape);
+    Package s{60, 1};
+    s.camera(), s.mesh(0);
+    const auto view = s.view(S::ViewT{});
+    if (shape) {
+      const auto grid = s.grid({eval::test::axis(8), eval::test::axis(8)});
+      const auto maker = s.shader(S::ShaderPoint::DataTexel, "Heights", "heights");
+      s.shader_of(maker).width = 8, s.shader_of(maker).height = 8;
+      s.shader_texture(maker, "seen", {}, view);
+      S::ColumnT& c = s.grid_column(grid, "height", 1);
+      c.source = S::ColumnSource::Made, c.maker = maker, c.least = {0}, c.greatest = {1};
+      auto of = std::make_unique<S::ColumnReadT>();
+      of->table = grid;
+      s.pkg->composition->column_reads.push_back(std::move(of));
+      const auto u = s.b.param(0), v = s.b.param(1);
+      const std::array at{u * 7., v * 3.5, s.b.constant(0)};
+      s.surface(0, u, v, s.b.field(nullptr, 0, at), 8);
+    } else {
+      const auto screen = s.shader(S::ShaderPoint::FrameEffect, "Screen", "screen");
+      s.shader_texture(screen, "seen", {}, view);
+      s.pkg->composition->effects = {screen};
+    }
+    s.t().root = s.frames(2);
+    const auto built = build(s, [&](ir::PackageBuild& pb) {
+      const std::vector<S::ShaderFieldT> seen{eval::test::shader_field("seen", S::ShaderFieldType::Texture)};
+      eval::test::add_shaders(pb, {{"Screen", seen}, {"Heights", seen}}, "module shader;", "1");
+    });
+    ASSERT_TRUE(built);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    const auto frame = described(o, 0);
+    ASSERT_TRUE(frame);
+    std::vector<std::shared_ptr<const ViewUse>> read;
+    each_texture(*frame, [&](const ShaderCall::Texture& t) {
+      if (t.view) read.push_back(t.view);
+    });
+    ASSERT_EQ(read.size(), 1u);
+    const auto solids = [](const FrameDescription& f) {
+      std::size_t n = 0;
+      for (const auto& p : f.scene3->runs) n += p.run->draws.size();
+      return n;
+    };
+    EXPECT_EQ(solids(*frame), shape ? 2u : 1u);
+    EXPECT_EQ(solids(*read[0]->frame), 1u);
+    EXPECT_EQ(shows_views(*frame->scene3), shape);
+  }
 }
 
 // What a lamp is for holds in a view as in the scene, of the lamps that the view has. Whatever it leaves out, a lamp, a fill or

@@ -17,7 +17,8 @@ class Mesh:
             setattr(self, k.replace(".", "_"), v)
         self.keys = [(*k, A[f"key{i}.at"], A[f"key{i}.by"]) for i, k in enumerate(meta["keys"])]
         self.n = len(self.points)
-        self.like, self.asks = None, {}
+        self.of = meta.get("of", name)  # the figure's mesh that it is another form of: whose drivers move its keys, and whose picture lies on it
+        self.asks = {}
 
 
 class _Meshes(dict):
@@ -41,11 +42,20 @@ class Skins:
                 continue
             m, a = k.split("/", 1)
             by.setdefault(m, {})[a] = v
-        self.more = {}  # meshes that were made for the figure: `Mesh.like` is the one whose shape keys they share, and `asks` where the rig is told of each of their own (`tears.py`)
+        self.more = {}  # meshes that were made for the figure: `Mesh.of` is the one whose shape keys they share, and `asks` where the rig is told of each of their own (`tears.py`)
         self.meshes = _Meshes({n: Mesh(n, by[n], m) for n, m in meta.items() if "stages" in m}, self.more)
         self.lattices = {n: {**m, **by[n]} for n, m in meta.items() if "hooks" in m}
         for m in self.meshes.values():
             self._bind(m)
+        self.unseen = {}  # what the rig bends and nobody sees: what a garment hangs from and meets (`garments.py`)
+
+    def mesh(self, name):
+        return self.meshes.get(name) or self.more.get(name) or self.unseen[name]
+
+    def hide(self, name, A, meta):
+        """Takes a mesh among those that are not seen. What is worked out of one goes by its name, so another is called otherwise."""
+        m = self.unseen[name] = Mesh(name, A, meta)
+        self._bind(m)
 
     def _bind(self, m):
         """The weights by bone, and the joints: one of a plain bone, one for each piece of a curved one."""
@@ -94,12 +104,12 @@ class Skins:
                 bone, what = m.asks[name].split("|", 1)
                 x = state.said.get((bone, what))
             else:
-                x = state.driven(f'key_blocks["{name}"].value', 0, "keys:" + (m.like or m.name))
+                x = state.driven(f'key_blocks["{name}"].value', 0, "keys:" + m.of)
             out.append(np.full(state.n, v) if x is None else np.clip(x, lo, hi))
         return out
 
     def points(self, name, state, until="end"):
-        m, n = self.meshes[name], state.n
+        m, n = self.mesh(name), state.n
         P = np.repeat(m.points[None], n, 0)
         for (_, _, _, _, at, by), v in zip(m.keys, self.key_values(m, state)):
             if v.any():
@@ -166,7 +176,7 @@ class Skins:
     # -- what is drawn -------------------------------------------------------------------
     def cage(self, name):
         """The faces of what the stages before the subdivision leave: sizes, corners, and for each corner the author's own."""
-        m = self.meshes[name]
+        m = self.mesh(name)
         sizes, corners, start = m.face_sizes, m.corners, np.cumsum(m.face_sizes) - m.face_sizes
         own = np.arange(len(corners))
         if m.hidden.any():
@@ -191,7 +201,7 @@ class Skins:
 
     def division(self, name, levels=None):
         """The surface that a mesh's cage goes to, with the points of so many levels, or as the artist has it."""
-        m = self.meshes[name]
+        m = self.mesh(name)
         if levels is not None and not hasattr(m, "divided"):
             m.few = getattr(m, "few", {})
             if levels not in m.few:
@@ -204,7 +214,7 @@ class Skins:
         return m.divided
 
     def _division(self, name, levels=None):
-        m = self.meshes[name]
+        m = self.mesh(name)
         sizes, corners, _ = self.cage(name)
         s = next(s for s in m.meta["stages"] if s["kind"] == "subdivide")
         on, number = np.nonzero(m.crease > 0)[0] if s["creases"] else [], np.where(m.hidden, -1, np.cumsum(~m.hidden) - 1)

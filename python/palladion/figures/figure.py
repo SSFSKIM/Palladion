@@ -209,7 +209,7 @@ class Figure:
         heads = {b for b, _ in c.body.get("head", ())}
         self._controls = SolidControls(heads=[n for n, (bone, *_) in c.places.items() if bone and heads & {bone, *limbs.above(bone, self.rig.bones)}], expressions=c.data.get("expressions"), shapes=c.data.get("shapes"), hands=("right", "left") if "hand" in c.body else (), feet=("right foot", "left foot") if "foot" in c.body else (),
             limbs={n: limb.ends for n, limb in c.limbs.items()}, places=self.own_places, own=self.rig.bones,
-            words=c.own, has={**c.face, **dict.fromkeys(("tearsLeft", "tearsRight") if tears.weeps(c) else (), ())}, sees=self.sees, key_sides=tuple(c.key_sides.values()))
+            words=c.own, has=[*(n for n, lines in c.face.items() if lines), *(("tearsLeft", "tearsRight") if tears.weeps(c) else ())], fingers=c.fingers, sees=self.sees, key_sides=tuple(c.key_sides.values()))
         self.chains = {n: limbs.Chain(limb, self.rig.bones) for n, limb in limbs.in_turn(c.limbs, self.rig.bones)}
         self._controls.rests = leaning.names(self)
         self.wants: dict = {}  # where each limb was last told to have its end, which may be further than it reaches
@@ -306,8 +306,7 @@ class Figure:
         values = {**self.stands._says, **values}
         feels.given(values)
         full = lambda v: np.broadcast_to(np.asarray(v, float), (n,))  # noqa: E731
-        for at, v in c.always.items():
-            out[at] = full(v)
+        add(out, c.always, full(1.0), n)
         get = lambda part, k: full(values.get((part, k), 0.0))  # noqa: E731
         add(out, c.breath, full(values.get(("face", ("number", "breath")), 0.0)), n)
         for (name, what), v in values.items():  # the rig's own controls, by their own names
@@ -505,6 +504,22 @@ class Figure:
         """The rig as what is told till now has it, a word that turns a bone by angles too: a limb or what hangs comes after the bone that a word has turned."""
         self._as_turns(out := dict(out))
         return self.rig(out, n)
+
+    def on_the_way(self, out: dict, far) -> dict:
+        """What the rig's controls are told (`said`), `far` of the way there from its rest, 0 to 1: each bone goes in what its parent has, so limbs keep their length.
+        In no pose are they where they were as its meshes were made, and its clothes begin there."""
+        way = {}
+        for at, v in out.items():
+            bone, what = at.split("|", 1)
+            if what == "rotation_quaternion":
+                v = v * np.where(v[:, :1] < 0, -1.0, 1.0)
+                way[at] = T.unit(np.array([1.0, 0.0, 0.0, 0.0]) * (1.0 - far) + v * far)
+            elif what == "prop:rot_mode":  # which of its turns is meant
+                way[at] = v
+            else:
+                rest = 1.0 if what == "scale" else self.rig.bones[bone]["props"].get(what[5:], 0.0) if what.startswith("prop:") else 0.0
+                way[at] = rest * (1.0 - far) + v * far
+        return way
 
     def _as_turns(self, out):
         """A bone that the rig turns by a quaternion, or that something here has turned by one, reads no angles: what a word or its own name tells it in
@@ -1235,7 +1250,7 @@ class Figure:
                         on, fore, down = (a + much / np.maximum(lies, 1e-6) * (b - a) for a, b in ((on, on_), (fore, fore_), (down, down_)))
                     p, lap = p + lies * (on - p), (share * lies, fore, down)
                 if kind == "foot" and g is not goals[-1][0] and not isinstance(g.at, str):  # its sole is there, and on top of a thing
-                    p = p + np.array([0.0, 0.0, float(stands[2])]) + np.stack([0.0 * by[:, 0], 0.0 * by[:, 0], np.broadcast_to(np.asarray(values.get((limb, ("half", g, 2)), 0.0), float), (n,))], 1)
+                    p = p + np.array([0.0, 0.0, float(stands[2]) - self.card.ground]) + np.stack([0.0 * by[:, 0], 0.0 * by[:, 0], np.broadcast_to(np.asarray(values.get((limb, ("half", g, 2)), 0.0), float), (n,))], 1)
                 if kind == "foot" and sits is not None and (g is goals[-1][0] or self._stands_on(g)):  # under the knees
                     p = p + self._before(limb, S, stands, sits)
                     if self._thigh(side) and "hips" in self.card.body:
@@ -1677,7 +1692,7 @@ class Figure:
                         p = self.where(g, S, values) + (by if round_ is None or (name, ("along", g)) not in values else np.einsum("nij,nj->ni", round_, by))
                         half = np.stack([full(values.get((name, ("half", g, i)), 0.0)) for i in range(3)], 1)
                         if limb.stands and not isinstance(g.at, str):
-                            high = float(chain.end[2]) * (1.0 - full(values[name, ("held", g, 3)]) if g in holds else 1.0)
+                            high = (float(chain.end[2]) - self.card.ground) * (1.0 - full(values[name, ("held", g, 3)]) if g in holds else 1.0)
                             p = p + half * np.array([0.0, 0.0, 1.0]) + np.stack([0.0 * total, 0.0 * total, high + 0.0 * total], 1)
                         elif not limb.stands:  # to the side of a thing that it comes from
                             d = T.unit(p - hangs)
@@ -2876,13 +2891,13 @@ class Figure:
         says["one side"] = [f"{s} {n}" for n in ("eye", "brow") for s in ("left", "right")]
         if not c.has - c.words and all(says[p] == ["rest"] for p in ("eyes", "brows", "mouth")):
             says = {}  # one without a face
-        says["its own words"] = sorted(c.words)
+        says["its own words"] = sorted(w for w in c.words if not c.lacks(w))
         says["single controls of the face"] = [n for n in (*SIDED, *WHOLE) if not c.lacks(n)]
         says["body"] = [n for n in BODY if n in self.card.body] + ["left shoulder", "right shoulder"] * ("shoulder" in self.card.body)
         says["hands and feet"] = [*c.hands, *c.feet]
         says["its own limbs"] = c.limbs[len(c.hands) + len(c.feet):]
-        says["how a hand is held"] = HANDS if c.hands else ()
-        says["a finger alone"] = CURLS if c.hands else ()
+        says["how a hand is held"] = HANDS if c.hands and c.fingers else ()
+        says["a finger alone"] = [k for k in CURLS if c.hands and c.has_finger(k)]
         says["places"] = self.own_places
         says["what hangs (`loose=`)"] = self.card.hangs
         low, high = self.size
@@ -2959,7 +2974,7 @@ class Figure:
         """A page of the face in each of the words it knows, or in those of `says`, `{"her words": pose}`; `of`, `wide` and `aside` as in `view`."""
         c = self._controls
         if says is None:
-            says = {n: {n: 1} for n in c.whole["face"]} | {f"{p}: {s}": {p: s} for p in ("eyes", "brows", "mouth") for s in list(c.shapes[p])[1:] if not c.lacks(p, s)} | {w: {w: 1} for w in c.words}
+            says = {n: {n: 1} for n in c.whole["face"]} | {f"{p}: {s}": {p: s} for p in ("eyes", "brows", "mouth") for s in list(c.shapes[p])[1:] if not c.lacks(p, s)} | {w: {w: 1} for w in c.words if not c.lacks(w)}
         S = self.posed(says)
         page = sheet.page(sheet.shots(self.file, S, self.view(S, of, wide, aside, turns=True), size, size, hidden=self.card.hidden), list(says), columns)
         if path:

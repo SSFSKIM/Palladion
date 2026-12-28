@@ -192,7 +192,7 @@ inline void bracket(graph::Instance& inst, const gpu::Device& d, Meter& meter) {
               if (c.name == "transparent") work.transparent += c.total;
             }
           }
-        } else if (name == "clear heads" || name == "initialize pools") stage = ClearInit;
+        } else if (name == "clear light" || name == "clear heads" || name == "initialize pools") stage = ClearInit;
         else if (name == "build" || name == "films") stage = Build;
         else if (name == "resolve") {
           stage = Shallow;
@@ -221,13 +221,13 @@ inline void bracket(graph::Instance& inst, const gpu::Device& d, Meter& meter) {
   }
   for (const auto& row : counts) {
     for (U n : row) ASSERT_GT(n, 0u);
-    ASSERT_EQ(row[ClearInit], 2u);
+    ASSERT_EQ(row[ClearInit], 3u);
     ASSERT_GE(row[TailArgsAndSort], 2u);
   }
   stamp(U(g.uses.size()), u.passes.back().work, 0, End);
   ++g.lists.back().passCount;
   // No trailing work after the end stamp, so one commit per stamp.
-  ASSERT_LE(meter.sites.size(), meter.focus ? 12u : 64u);
+  ASSERT_LE(meter.sites.size(), meter.focus ? 12u : 64u + views);  // a view's first clearing stands by itself
   ASSERT_LE(meter.sites.size(), d.facts().limits.timestampsPerSubmission);
   ASSERT_EQ(check_unit(u, d.deviceClass()), "");
 }

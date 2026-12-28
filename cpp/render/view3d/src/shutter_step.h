@@ -40,6 +40,15 @@ struct ShapePush {
   U none = 0;
   Address nearest = 0, given = 0;
 };
+struct ShapeCopiesPush {
+  Address ends, chunks, meshes, now, from, to;
+  U first, bits;
+  float scale;
+  U under;
+  float ahead;
+  U pad;
+  Address nearest = 0, given = 0;
+};
 struct Params {
   U width, height, tiles_across, tiles_down;
   float apart, tolerance;
@@ -48,7 +57,7 @@ struct Params {
   float range[2];
   float depth[4];
   float time[2][4];
-  float apart_on_screen, slow, unused[2];
+  float apart_on_screen, slow, unit, unused;
 };
 inline constexpr U kLayered = 1, kFollows = 2, kSwept = 4, kTimedPaint = 8;  // Params' flags
 static_assert(sizeof(Params) == 128);
@@ -249,5 +258,5 @@ void register_shutter_glass(graph::Registry&);
 // engine.shutter.need's and engine.shutter.motion's kinds and implementations (shutter_motion.cpp), register_shutter_lookup's first part.
 void register_shutter_motion(graph::Registry&, const ShutterOptions&);
 // engine.shutter.lookup's two members (shutter_lookup.cpp), or with `bits` their forms that end in an encoder's samples (codes_step.h).
-graph::Executable lookup_executable(bool shapes, const ShutterOptions&, std::uint32_t bits = 0, bool lined = false);
+graph::Executable lookup_executable(bool shapes, const ShutterOptions&, std::uint32_t bits = 0);
 }  // namespace palladion::render::view3d

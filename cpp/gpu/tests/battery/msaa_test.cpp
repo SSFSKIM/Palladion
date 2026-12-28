@@ -324,5 +324,49 @@ TEST(Msaa, ADepthThatAPassReadsDecidesAndIsKept) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// vsAt's corners go counterclockwise, so it shows its front. What one pass leaves out, the next one draws.
+TEST(Msaa, FacesAreLeftOutAsThePassSays) {
+    PLD_GPU_OPEN(d, testkit::options());
+    constexpr uint32_t n = 4;
+    if (!(d->facts().msaa.sampledTargetRGBA16Float & n)) GTEST_SKIP() << "no such target at 4x";
+    Kernels k(*d);
+    auto draw = pipeline(*d, n, "fsColor", Format::RGBA16Float, Format::Undefined);
+    auto load = k.compute(shaders::msaa(), "csLoadColor");
+    ASSERT_TRUE(draw && load);
+    Builder b;
+    uint32_t color[3], back[3];
+    for (uint32_t i = 0; i < 3; ++i) {
+        SlotDecl s;
+        s.kind = SlotKind::Texture, s.key = 1 + i, s.texture = ms(Format::RGBA16Float, kTexColorTarget | kTexSampled, n);
+        color[i] = b.add(s), back[i] = b.readback(16, 4 + i);
+        b.render({{color[i], W, kStageColorTarget}});
+    }
+    for (uint32_t i = 0; i < 3; ++i) b.compute({{color[i], R, kStageCompute}, {back[i], W, kStageCompute}});
+    const PassGraph g = b.build();
+    const auto out = runGraph(*d, g,
+                              [&](List& l, uint32_t p, Frame&) {
+                                  MsaaPush push;
+                                  push.sample = n - 1;
+                                  std::memcpy(&push.r, kValue, sizeof kValue);
+                                  const Attachment at[1];
+                                  PassEncoder* e = p < 3 ? l.render(p, at) : l.compute(p);
+                                  if (!e) return false;
+                                  if (p < 3) {
+                                      if (p < 2) e->cull(p ? CullFaces::Back : CullFaces::Front);
+                                      e->draw(draw.get(), &push, sizeof push, 3);
+                                  } else {
+                                      push.color = e->handle(0), push.dst = e->address(1);
+                                      e->dispatch(load.get(), &push, sizeof push, 1);
+                                  }
+                                  e->end();
+                                  return true;
+                              },
+                              {back[0], back[1], back[2]});
+    ASSERT_EQ(out.size(), 3u);
+    if (testkit::runsKernels(*d))
+        for (uint32_t i = 0; i < 3; ++i) EXPECT_EQ(words(out[i])[0], bits(i ? kValue[0] : 0.0f)) << "pass " << i;
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
 }  // namespace
 }  // namespace palladion::gpu::battery

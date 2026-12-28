@@ -295,13 +295,13 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
     }
     const float whole = 1.0 / (time.z - time.y);  // a view's motions are over its own part of the shutter
     if (meet.met.changing && (forNeed.p->flags & TIMED_PAINT) != 0u) InterlockedOr(forNeed.kinds[tile], kChanging);
-    const uint enough = enoughIn(whole * meet.met.most, whole * distance(meet.met.low, meet.met.high), meet.met.out, meet.met.changing);
+    const uint enough = enoughIn(whole * meet.met.most, whole * distance(meet.met.low, meet.met.high), meet.met.out, meet.met.changing, forNeed.p->unit);
     if (enough != 0u) {
         InterlockedOr(forNeed.kinds[tile], enough);
         if (enough == kHeld || layers < 2u || forNeed.finished == nullptr) return;
         // Past the way: a read's filter, what kAlike allows between the motions, and how far one that the lists take for
         // another goes from it by the shutter's end.
-        const float past = 2.0 + kAlike + forNeed.p->tolerance * whole * max(time.x, 1.0 - time.x);
+        const float past = 2.0 + kAlike * forNeed.p->unit + forNeed.p->tolerance * whole * max(time.x, 1.0 - time.x);
         Finishing finish;
         for (uint layer = 0; layer < layers; ++layer) {
             const List all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
@@ -353,6 +353,18 @@ bool bareAt(Params* p, OverlayRef* overlays, uint moments, uint tile) {
     }
     return true;
 }
+// The `i`th tile of the picture in blocks of 8 by 8 tiles. The lists have the tiles in the order in which they are filed, and are drawn in it. In whole
+// rows those drawn at one time spread over the width of the picture, each reading the views as far off as things move: at 2160p more than
+// the card keeps at hand, and the picture's pass took a sixth longer. (Blocks of 6 gain half as much: a power of two lies as the images do in memory.)
+uint inBlocks(Params* p, uint i) {
+    static const uint kBlock = 8u;
+    const uint2 of = p->tiles;
+    if (i >= of.x * of.y) return i;
+    const uint row = i / (kBlock * of.x), high = min(kBlock, of.y - row * kBlock);
+    const uint inRow = i - row * kBlock * of.x, column = inRow / (kBlock * high), wide = min(kBlock, of.x - column * kBlock);
+    const uint inBlock = inRow - column * kBlock * high;
+    return (row * kBlock + inBlock / wide) * of.x + column * kBlock + inBlock % wide;
+}
 void file(Params* p, uint* queue, OverlayRef* overlays, uint moments, uint tile, uint word) {
     fileTile(queue, listOf(word, kindIn(word), bareAt(p, overlays, moments, tile)), kTileLists, countOf(p), uint2(tile % p->tiles.x, tile / p->tiles.x));
 }
@@ -371,7 +383,7 @@ uint instantsOver(float way, uint least) { return max(uint(ceil(way / forKinds.p
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csKinds(uint3 id : SV_DispatchThreadID) {
-    const uint tile = id.x;
+    const uint tile = inBlocks(forKinds.p, id.x);
     open(forKinds.p, forKinds.queue, tile);
     if (tile >= countOf(forKinds.p) || !ofPicture(forKinds.p, tile)) return;
     uint word = forKinds.kinds[tile] & (kSees | kOne | kHeld | kSecond | kChanging);
@@ -410,11 +422,12 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csFile(uint3 id : SV_DispatchThreadID) {
-    open(forFile.p, forFile.queue, id.x);
-    if (id.x >= countOf(forFile.p)) return;
-    uint word = forFile.kinds[id.x];
-    const bool shown = ofPicture(forFile.p, id.x);
-    if (shown && forFile.cards != nullptr) word = amongCards(word, forFile.cards[id.x]);
-    if (forFile.to != nullptr) forFile.to[id.x] = word;
-    if (shown) file(forFile.p, forFile.queue, forFile.overlays, forFile.moments, id.x, word);
+    const uint tile = inBlocks(forFile.p, id.x);
+    open(forFile.p, forFile.queue, tile);
+    if (tile >= countOf(forFile.p)) return;
+    uint word = forFile.kinds[tile];
+    const bool shown = ofPicture(forFile.p, tile);
+    if (shown && forFile.cards != nullptr) word = amongCards(word, forFile.cards[tile]);
+    if (forFile.to != nullptr) forFile.to[tile] = word;
+    if (shown) file(forFile.p, forFile.queue, forFile.overlays, forFile.moments, tile, word);
 }

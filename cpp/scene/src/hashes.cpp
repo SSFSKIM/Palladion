@@ -127,6 +127,7 @@ std::size_t draw3_length(const Draw3& d) {
   if (!d.skin.is_zero()) n += 32;
   if (d.material.specular != 1) n += 4;
   if (d.material.throws != 1) n += 4;
+  if (d.material.in_air != 0) n += 4;
   if (d.layers) n += sizeof(SurfaceLayers);
   if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + sizeof d.copied->own : 0) + (d.copied->params.empty() ? 0 : 8 + sizeof(Copied::Param) * d.copied->params.size());
   return (n + 63) / 64 * 64;
@@ -165,7 +166,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   vec(d.model);
   const Material& m = d.material;
   put(m.base_color), put(m.metalness), put(m.roughness), put(m.emission);
-  byte(d.translucent), byte(unsigned(d.domain) | (d.shader ? 2u : 0u) | (d.cut_by.empty() ? 0u : 4u) | (d.inside_of ? 8u : 0u) | (m.specular != 1 ? 16u : 0u) | (m.throws != 1 ? 32u : 0u) | (d.layers ? 64u : 0u) | (d.skin.is_zero() ? 0u : 128u));
+  byte((d.translucent ? 1u : 0u) | (m.in_air != 0 ? 2u : 0u)), byte(unsigned(d.domain) | (d.shader ? 2u : 0u) | (d.cut_by.empty() ? 0u : 4u) | (d.inside_of ? 8u : 0u) | (m.specular != 1 ? 16u : 0u) | (m.throws != 1 ? 32u : 0u) | (d.layers ? 64u : 0u) | (d.skin.is_zero() ? 0u : 128u));
   byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u) |
        (d.lines ? 32u : 0u) | (d.vertex_colors ? 64u : 0u) | (d.copied ? 128u : 0u));
   if (const auto& c = d.color_by) {
@@ -193,6 +194,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   if (!d.skin.is_zero()) put(d.skin);
   if (m.specular != 1) put(m.specular);
   if (m.throws != 1) put(m.throws);
+  if (m.in_air != 0) put(m.in_air);
   static_assert(sizeof(SurfaceLayers) == 32);  // no bytes between them
   if (d.layers) put(*d.layers);
   if (const auto& c = d.copied) {
@@ -373,6 +375,7 @@ Hash uncut_scene_hash(const Scene3& s, Bytes* preimage) {
   }
   if (!s.densities.empty()) e.hash(densities_hash(s.densities, s.air_look));  // the lights before it say how many hashes are theirs
   if (!s.lines.empty()) e.hash(lines_hash(s.lines, s.air_look));              // of another domain than the one before
+  if (s.air_exposure != 1) e.hash(Encoder(kAirExposureDomain).f32(s.air_exposure).done());
   if (!s.lamps_of.empty()) {
     Encoder of(kDrawLampsDomain);
     of.count(s.draw_lamps);
@@ -536,16 +539,17 @@ Hash finish_hash(const Finish& f, Bytes* preimage) {
 }
 
 Hash shader_program_hash(const Hash& source, std::string_view type_name, const Hash& module, std::string_view compiler,
-                         Bytes* preimage) {
+                         const Hash& formulas, Bytes* preimage) {
   Encoder e(kShaderProgramDomain, preimage);
   e.hash(source).count(type_name).raw(type_name.data(), type_name.size());
   e.hash(module).count(compiler).raw(compiler.data(), compiler.size());
+  if (!formulas.is_zero()) e.hash(formulas);
   return e.done();
 }
 
-std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes* preimage) {
+std::uint32_t shader_seed(std::string_view type_name, Bytes* preimage) {
   Encoder e(kShaderSeedDomain, preimage);
-  e.hash(source).count(type_name).raw(type_name.data(), type_name.size());
+  e.count(type_name).raw(type_name.data(), type_name.size());
   const Hash h = e.done();
   return std::uint32_t(h.bytes[0]) | std::uint32_t(h.bytes[1]) << 8 | std::uint32_t(h.bytes[2]) << 16 | std::uint32_t(h.bytes[3]) << 24;
 }

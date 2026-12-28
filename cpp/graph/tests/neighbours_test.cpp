@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <set>
+#include <span>
 #include <tuple>
 
 #include "palladion/graph/key.h"
@@ -51,11 +52,15 @@ struct Records : World {
     b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(shown)}}));
     return built(b.build());
   }
-  /// Frame `at` of a scene of these, with those beside it.
-  Graph among(const std::vector<Graph>& scene, std::int64_t at) const {
+  /// Frame `at` of a scene of these, which jumps at `jumps`, with those beside it. `second`: where a second count of the sets begins.
+  Graph among(const std::vector<Graph>& scene, std::int64_t at, std::span<const std::int64_t> jumps = {}, std::int64_t second = 0) const {
+    const auto set = [&](std::int64_t f) { return std::uint32_t((f < second ? f : f - second) % kRecordSets); };
     std::vector<Neighbour> near;
-    for (const std::int32_t o : kRecordOffsets) near.push_back({o, at + o >= 0 && at + o < std::int64_t(scene.size()) ? &scene[std::size_t(at + o)] : nullptr});
-    BuildResult out = beside(scene[std::size_t(at)], *snapshot(), near, at);
+    const auto from = frames_beside(at, std::int64_t(scene.size()), jumps);
+    for (std::size_t k = 0; k < from.size(); ++k)
+      if (from[k] == kNoFrame) near.push_back({kRecordOffsets[k], nullptr});
+      else near.push_back({kRecordOffsets[k], &scene[std::size_t(from[k])], set(from[k])});
+    BuildResult out = beside(scene[std::size_t(at)], *snapshot(), near, set(at));
     EXPECT_TRUE(out.graph) << all(out);
     return std::move(*out.graph);
   }
@@ -77,7 +82,7 @@ std::vector<Read> read_by(const Graph& g) {
   return out;
 }
 
-// The set by the frame's own number, modulo five: so that what rests in five frames is seen under five, whatever else moves.
+// Counted along the frames, any five that are read together have five.
 TEST(Neighbours, EachBringsItsOwnContentUnderTheSetOfItsPlace) {
   const Records w;
   std::vector<Graph> moving, still, turns;
@@ -97,9 +102,26 @@ TEST(Neighbours, OneOutsideTheSceneOrWithoutARecordCountsAsThisFrame) {
   const Records w;
   std::vector<Graph> scene;
   for (int k = 0; k < 3; ++k) scene.push_back(w.frame(.1f * float(k + 1), 0));
-  EXPECT_EQ(read_by(w.among(scene, 0)), (std::vector<Read>{{0, .1f, 0}, {0, .1f, 2}, {0, .1f, 3}, {0, .1f, 4}, {1, .2f, 1}}));
+  EXPECT_EQ(read_by(w.among(scene, 0)), (std::vector<Read>{{0, .1f, 0}, {0, .1f, 1}, {0, .1f, 2}, {0, .1f, 3}, {1, .2f, 1}}));
   scene[1] = w.frame(std::nullopt, 0);
   EXPECT_EQ(read_by(w.among(scene, 0)), (std::vector<Read>{{0, .1f, 0}, {0, .1f, 1}, {0, .1f, 2}, {0, .1f, 3}, {0, .1f, 4}}));
+}
+
+// The count begins again at frame 6, where frames 3 to 5 have sets 3, 4 and 0.
+TEST(Neighbours, WhereTheCountBeginsAgainNothingIsReadTwice) {
+  const Records w;
+  std::vector<Graph> still, moving, turns;
+  for (int k = 0; k < 12; ++k) {
+    still.push_back(w.frame(.5f, float(k)));
+    moving.push_back(w.frame(.05f * float(k), 0));
+    turns.push_back(w.frame(k == 6 ? .2f : .4f, 0));
+  }
+  const std::vector<Read> five{{0, .5f, 0}, {0, .5f, 1}, {0, .5f, 2}, {0, .5f, 3}, {0, .5f, 4}};
+  for (std::int64_t k = 3; k < 9; ++k) EXPECT_EQ(read_by(w.among(still, k, {}, 6)), five) << k;
+  // Its own is what it is without those beside it, and so is that of a frame of other content.
+  EXPECT_EQ(read_by(w.among(moving, 6, {}, 6)), (std::vector<Read>{{0, .05f * 6, 0}, {-3, .05f * 3, 3}, {-1, .05f * 5, 0}, {1, .05f * 7, 1}, {3, .05f * 9, 3}}));
+  // Of the frames beside frame 6, two of one content have set 3: the record is one, and is read once.
+  EXPECT_EQ(read_by(w.among(turns, 6, {}, 6)), (std::vector<Read>{{0, .2f, 0}, {-3, .4f, 3}, {-1, .4f, 0}, {1, .4f, 1}}));
 }
 
 TEST(Neighbours, AStillSceneIsOnePictureAtEveryFrame) {
@@ -108,6 +130,34 @@ TEST(Neighbours, AStillSceneIsOnePictureAtEveryFrame) {
   std::set<ir::Hash> keys;
   for (std::int64_t k = 0; k < 7; ++k) keys.insert(frame_key(w.among(scene, k)));
   EXPECT_EQ(keys.size(), 1u);
+}
+
+// A jump is at the first frame that shows the new: that one and those after it read nothing of what stood there before, and
+// those before it nothing of what comes.
+TEST(Neighbours, NoFrameReadsAcrossAJump) {
+  using Beside = std::array<std::int64_t, 4>;
+  const std::int64_t none = kNoFrame;
+  const std::vector<std::int64_t> one{10}, close{10, 12};
+  EXPECT_EQ(frames_beside(10, 20, {}), (Beside{7, 9, 11, 13}));
+  EXPECT_EQ(frames_beside(1, 20, {}), (Beside{none, 0, 2, 4}));
+  EXPECT_EQ(frames_beside(18, 20, {}), (Beside{15, 17, 19, none}));
+  EXPECT_EQ(frames_beside(6, 20, one), (Beside{3, 5, 7, 9}));
+  EXPECT_EQ(frames_beside(7, 20, one), (Beside{4, 6, 8, none}));
+  EXPECT_EQ(frames_beside(9, 20, one), (Beside{6, 8, none, none}));
+  EXPECT_EQ(frames_beside(10, 20, one), (Beside{none, none, 11, 13}));
+  EXPECT_EQ(frames_beside(12, 20, one), (Beside{none, 11, 13, 15}));
+  EXPECT_EQ(frames_beside(13, 20, one), (Beside{10, 12, 14, 16}));
+  EXPECT_EQ(frames_beside(11, 20, close), (Beside{none, 10, none, none}));
+
+  // So two stills with a jump between them are two pictures, up to the jump and from it on.
+  const Records w;
+  std::vector<Graph> scene;
+  for (int k = 0; k < 20; ++k) scene.push_back(w.frame(k < 10 ? .2f : .7f, 0));
+  std::vector<ir::Hash> keys;
+  for (std::int64_t k = 0; k < 20; ++k) keys.push_back(frame_key(w.among(scene, k, one)));
+  for (std::size_t k = 0; k < 20; ++k) EXPECT_EQ(keys[k], keys[k < 10 ? 0 : 19]) << k;
+  EXPECT_NE(keys[0], keys[19]);
+  EXPECT_EQ(read_by(w.among(scene, 9, one)), (std::vector<Read>{{0, .2f, 0}, {0, .2f, 1}, {0, .2f, 2}, {0, .2f, 3}, {0, .2f, 4}}));
 }
 
 // Only the frames that read a frame have another picture for its sake, and under a moving label the records stay the same.

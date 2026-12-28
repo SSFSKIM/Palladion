@@ -21,7 +21,6 @@ from palladion.core.nodes import SurfaceMap
 from palladion.core.tables import Copies, Lines, Table
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import cos, sin
-from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.theme.colors import srgb_to_linear
 
@@ -180,7 +179,7 @@ def test_cards(tmp_path):
 
 def test_2d_that_changes_within_the_shutter(tmp_path):
     # A square that fades in over the frame. Over the view it mixes in encoded values at each instant, whose light is then
-    # averaged; on a card it is laid as light, and --held keeps the card's drawings as they were at the opening.
+    # averaged; on a card it is laid as light, and the card's drawings stay as they were at the opening unless --unheld lets them move.
     from palladion.expr import maximum, time
 
     def fading(**kw):
@@ -198,14 +197,14 @@ def test_2d_that_changes_within_the_shutter(tmp_path):
     want = encoded(np.mean(decoded(shares * color + (1 - shares) * encoded(behind)), axis=0))
     assert np.allclose(picture[9, 16], want, atol=1e-3)
     card = lambda: InWorld(fading(color=color), key="card")
-    _, picture, _ = draw(tmp_path, sheet(), card(), sun(), camera(), size=WIDE, options=options)
+    _, picture, _ = draw(tmp_path, sheet(), card(), sun(), camera(), size=WIDE, options=(*options, "--unheld"))
     assert np.allclose(picture[9, 16], encoded(0.5 * decoded(color) + 0.5 * behind), atol=2e-3)
-    _, picture, _ = draw(tmp_path, sheet(), card(), sun(), camera(), size=WIDE, options=(*options, "--held"))
+    _, picture, _ = draw(tmp_path, sheet(), card(), sun(), camera(), size=WIDE, options=options)
     assert np.allclose(picture[9, 16], encoded(behind), atol=1e-4)
     # One that is gone before the frame ends is there to its end while it is held.
     gone = square(color=color)
     gone.node.fill_opacity = maximum(1 - 120 * time(), 0)
-    _, picture, _ = draw(tmp_path, sheet(), InWorld(gone, key="card"), sun(), camera(), size=WIDE, options=(*options, "--held"))
+    _, picture, _ = draw(tmp_path, sheet(), InWorld(gone, key="card"), sun(), camera(), size=WIDE, options=options)
     assert np.allclose(picture[9, 16], color, atol=1e-4)
 
 
@@ -262,12 +261,138 @@ def test_an_image_in_an_overlay(tmp_path):
     assert np.allclose(picture[8, 16], [1, 0, 0], atol=1e-6) and np.allclose(picture[8, 17], [0.125, 0.875, 0], atol=1e-6)
 
 
+def test_a_view_with_3d(tmp_path):
+    """What the scene's camera sees, half as large in the middle and turned: the frame itself, drawn so large, turned."""
+    from palladion.core.footage import Footage, View
+
+    def solids():
+        near = sheet("near", positions=[(-1, -.5, .8), (1.3, -.5, .8), (1, .6, 1.1), (-.7, .4, .8)])
+        slanted = sun()
+        slanted.rotation = (.2, .1, 0., math.sqrt(.95))
+        return sheet(), near, slanted, camera()
+
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    _, frame, _ = draw(alone, *solids(), size=WIDE)
+    assert np.ptp(frame) > .3
+    for turns in (0, 1):
+        view, shows = Footage(view=View()), Square(side_length=1, stroke_width=0)
+        shows.set_fill("#ffffff", opacity=1).stretch_to_fit_width(64 / 9).stretch_to_fit_height(4)
+        image = ImagePaint(None, footage=view)
+        shows.node.fill_paint = PaintUse(image, None, "box")
+        shows.node.angle = turns * math.pi / 2
+        run, picture, record = draw(tmp_path, *solids(), Mobject(view), Mobject(image), shows, size=(64, 36))
+        assert run.returncode == 0, run.stderr
+        wanted = np.rot90(frame, turns)
+        h, w = wanted.shape[:2]
+        got = picture[18 - h // 2:18 + h // 2, 32 - w // 2:32 + w // 2]
+        assert np.abs(got - wanted).max() < 1 / 255 and record["pixels_above_tolerance"] < 10
+
+
+def test_a_view_with_3d_in_a_view(tmp_path):
+    """The scene half as large in the middle, and in that, half as large again, a view of one of its sheets alone."""
+    from palladion.core.footage import Footage, View
+
+    def scene():
+        near, lamp = sheet("near", positions=[(-1, -.5, .8), (1.3, -.5, .8), (1, .6, 1.1), (-.7, .4, .8)]), sun()
+        lamp.rotation = (.2, .1, 0., math.sqrt(.95))
+        return near, lamp, camera()
+
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    _, frame, _ = draw(alone, *scene(), size=(16, 9))
+    near, lamp, eye = scene()
+    content = [sheet(), near, lamp, eye]
+    for view, up in ((View(only=(near,), lamps=True), 2 / 9), (View(), 0)):
+        seen, shows = Footage(view=view), Square(side_length=1, stroke_width=0)
+        image = ImagePaint(None, footage=seen)
+        shows.set_fill("#ffffff", opacity=1).stretch_to_fit_width(64 / 9).stretch_to_fit_height(4).shift((0, up, 0))
+        shows.node.fill_paint = PaintUse(image, None, "box")
+        content += [Mobject(seen), Mobject(image), shows]
+    run, picture, _ = draw(tmp_path, *content, size=(64, 36))
+    assert run.returncode == 0, run.stderr
+    assert np.ptp(frame) > .3 and np.abs(picture[13:22, 24:40] - frame).max() < 1 / 255
+
+
+def test_a_set_beside_the_scene(tmp_path):
+    """Neither has anything of the other: no sky of the one keeps an automatic fill from having its own light in the other."""
+    from palladion import Stage
+    from palladion.core.footage import Footage, View
+
+    def sky():
+        out = Light(kind="environment", key="sky", casts_shadows=True)
+        out.color, out.illuminance = (1.0, 1.0, 1.0), 3.0
+        return out
+
+    far = np.array([.70, 1.036, 1.53]) / np.pi / 8  # for each lux of the sun
+    options = ("--surface", "matte")
+    beside = Stage(Mobject(sheet("other")), Mobject(sky()), background="#204060")
+    _, picture, _ = draw(tmp_path, sheet(), sun(), Light(kind="fill", key="fill"), camera(), beside, options=options)
+    assert np.allclose(picture, encoded(.5 * 2.0 * (1 / np.pi + far)), atol=6e-3)
+    beside = Stage(Mobject(sheet("other")), Mobject(sun(1.0)), Mobject(Light(kind="fill", key="fill")), background="#204060")
+    view, shows = Footage(view=View(only=(beside.node,))), Square(side_length=1, stroke_width=0)
+    shows.set_fill("#ffffff", opacity=1).stretch_to_fit_width(128 / 9).stretch_to_fit_height(8)
+    image = ImagePaint(None, footage=view)
+    shows.node.fill_paint = PaintUse(image, None, "box")
+    run, picture, _ = draw(tmp_path, sheet(), sky(), camera(), beside, Mobject(view), Mobject(image), shows, options=options, size=WIDE)
+    assert run.returncode == 0, run.stderr
+    assert np.allclose(picture, encoded(.5 * (1 / np.pi + far)), atol=6e-3)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="a video is read by ffmpeg")
+def test_footage_on_a_surface(tmp_path, monkeypatch):
+    """A file of one colour, worn by a floor that shows it as it is."""
+    from palladion import Box, VideoPaint, files
+
+    monkeypatch.setattr(files, "beside", lambda site: tmp_path / "home" / "scene.py")
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
+    made = tmp_path / "home" / "one.mkv"
+    made.parent.mkdir()
+    (made.parent / "palladion.json").write_text('{"format": "palladion.project/1", "project": "p"}\n')
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x4080c0:s=64x64:r=2:d=1,format=gbrp", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv", "-c:v", "ffv1", made], check=True)
+    floor = Box(18, 18, .2, color=VideoPaint(str(made))).shift((0, 0, -.1))
+    run, picture, _ = draw(tmp_path, floor, sun(), camera(), options=("--surface", "matte"))
+    assert run.returncode == 0, run.stderr
+    wanted = np.array(srgb_to_linear((0x40 / 255, 0x80 / 255, 0xc0 / 255))) * 2 / np.pi
+    assert np.allclose(picture, encoded(wanted), atol=8e-3), picture[2, 4]
+
+
+def test_footage_that_is_cut_out(tmp_path, monkeypatch):
+    """A file with an alpha, its own or another file's brightness, before a black ground: worn by a floor and laid on the screen."""
+    from palladion import Box, VideoMobject, VideoPaint, files
+
+    monkeypatch.setattr(files, "beside", lambda site: tmp_path / "home" / "scene.py")
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "palladion.json").write_text('{"format": "palladion.project/1", "project": "p"}\n')
+    def made(name, source, *codec):
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", source, *codec, home / name], check=True)
+        return str(home / name)
+    # The left half of every picture is there by 128 of 255, the right half whole.
+    own = made("own.mkv", "color=c=0x4080c0:s=64x64:r=2:d=2,format=gbrap,geq=r=64:g=128:b=192:a='if(lt(X,32),128,255)'", "-c:v", "ffv1")
+    matte = made("matte.mkv", "color=c=black:s=64x64:r=5:d=2,format=gray,geq=lum='if(lt(X,32),128,255)'", "-c:v", "ffv1")
+    whole = made("whole.mkv", "color=c=0x4080c0:s=64x64:r=2:d=2,format=gbrp", "-c:v", "ffv1")
+    multiplied = made("multiplied.mkv", "color=c=black:s=64x64:r=2:d=2,format=gbrp,geq=r='if(lt(X,32),32,64)':g='if(lt(X,32),64,128)':b='if(lt(X,32),96,192)'", "-c:v", "ffv1")
+    light, share = np.array(srgb_to_linear((0x40 / 255, 0x80 / 255, 0xc0 / 255))) * 2 / np.pi, 128 / 255
+    for name, options in ((own, {}), (whole, {"matte": matte}), (multiplied, {"matte": matte, "premultiplied": True})):
+        floor = Box(18, 18, .2, color=VideoPaint(name, **options)).shift((0, 0, -.1))
+        run, picture, _ = draw(tmp_path, floor, sun(), camera(), options=("--surface", "matte"))
+        assert run.returncode == 0, run.stderr
+        shown = [picture[2, 1], picture[2, 6]]
+        assert np.allclose(sorted(shown, key=sum), [encoded(light * (1 - (1 - share) ** 2)), encoded(light)], atol=8e-3), (name, shown)  # through its top its bottom shows
+        run, picture, _ = draw(tmp_path, VideoMobject(name, width=8, **options), size=WIDE)
+        assert run.returncode == 0, run.stderr
+        assert np.allclose(picture[9, 11], np.array([64, 128, 192]) / 255 * share, atol=5e-3) and np.allclose(picture[9, 21], np.array([64, 128, 192]) / 255, atol=5e-3), (name, picture[9, 11], picture[9, 21])
+
+
 def test_a_frame_without_3d(tmp_path):
     for options in ((), ("--shutter", "exact", "--instants", "2")):
         _, picture, record = draw(tmp_path, square(opacity=0.5), size=WIDE, options=options)
         assert np.allclose(picture[9, 16], [0.5, 0, 0], atol=1e-6) and np.allclose(picture[6, 16], [0.125, 0, 0], atol=1e-6)
         assert record["flat"] and record["left_out"] == {"gloss": 0}
-    assert draw(tmp_path, square(), size=WIDE, options=("--leave-out", "overlay"))[0].returncode == 3
+    run, _, _ = draw(tmp_path, square(), size=WIDE, options=("--leave-out", "overlay"))
+    assert run.returncode == 3
 
 
 def test_a_lid_under_a_sky(tmp_path):
@@ -283,7 +408,7 @@ def test_a_lid_under_a_sky(tmp_path):
     _, picture, _ = room(False)  # everywhere, while nothing else comes from all round
     assert np.allclose(picture, encoded(0.4), atol=4e-3)
     _, picture, record = room(True)  # a black lid keeps all of it off, and what comes in from the sides brings next to nothing
-    assert picture.max() < encoded(0.01) and record["fill_rule"] == "measured-2" and "sky_sent_on" not in record
+    assert picture.max() < encoded(0.01) and record["fill_rule"] == "measured-3" and "sky_sent_on" not in record
 
 
 def test_the_daylight_of_an_automatic_fill(tmp_path):
@@ -292,6 +417,12 @@ def test_the_daylight_of_an_automatic_fill(tmp_path):
     for options in ((), ("--light", "all")):
         _, picture, _ = draw(tmp_path, sheet(), sun(), Light(kind="fill", key="fill"), camera(), options=("--surface", "matte", *options))
         assert np.allclose(picture, encoded(.5 * (2.0 / np.pi + far)), atol=6e-3)
+    # What each brings by itself.
+    for left, gives in (("lamps", far), ("sent,fill", 2.0 / np.pi), ("lamps,sent,fill", 0.0)):
+        _, picture, record = draw(tmp_path, sheet(), sun(), Light(kind="fill", key="fill"), camera(), options=("--surface", "matte", "--without", left))
+        assert np.allclose(picture, np.maximum(encoded(.5 * gives), 0), atol=6e-3) and set(record["without"].split(",")) == set(left.split(","))
+    run, picture, _ = draw(tmp_path, sheet(), sun(), camera(), options=("--without", "lamp:moon"))
+    assert picture is None and "the scene's lamps are" in run.stderr
     stated = Light(kind="fill", key="fill", color=(1.0, 1.0, 1.0))
     stated.illuminance = .3
     _, picture, _ = draw(tmp_path, sheet(), sun(), stated, camera(), options=("--surface", "matte"))
@@ -351,7 +482,8 @@ def test_what_a_surface_mirrors(tmp_path):
         assert record["mirror"] == (rule[1] if rule else "sky") and record["mirror_steps"] == (light > 0)
     run, _, _ = draw(tmp_path, floor(), sun(), camera(), options=("--mirror-steps", "2"))
     assert run.returncode == 2
-    assert draw(tmp_path, floor(), sun(), camera(), options=("--mirror", "neighbours", "--mirror-steps", "3"))[2]["mirror_steps"] == 3
+    _, _, record = draw(tmp_path, floor(), sun(), camera(), options=("--mirror", "neighbours", "--mirror-steps", "3"))
+    assert record["mirror_steps"] == 3
     run, _, _ = draw(tmp_path, floor(), InWorld(square(), key="card"), sun(), camera(), options=("--mirror", "neighbours"))
     assert run.returncode == 3 and "mirrored-card" in run.stderr
     behind = InWorld(square(), key="card")
@@ -376,8 +508,10 @@ def test_all_the_light(tmp_path):
     _, picture, record = draw(tmp_path, *content(), options=("--light", "all", "--tolerance", "0.5"))
     assert np.allclose(picture, encoded(0.5 * 0.25 / 0.75), atol=0.012)
     assert record["light"] == record["mirror"] == "all" and record["stated_fills_left_out"] == 1 and "fill_reach" not in record
-    assert draw(tmp_path, *content())[2]["light"] == "page"
-    assert draw(tmp_path, *content(), options=("--light", "all", "--mirror", "neighbours"))[0].returncode == 2
+    _, _, record = draw(tmp_path, *content())
+    assert record["light"] == "page"
+    run, _, _ = draw(tmp_path, *content(), options=("--light", "all", "--mirror", "neighbours"))
+    assert run.returncode == 2
     run, _, _ = draw(tmp_path, *content(), InWorld(square(), key="card"), options=("--light", "all"))
     assert run.returncode == 3 and "mirrored-card" in run.stderr
     _, _, record = draw(tmp_path, *content(), InWorld(square(), key="card"), options=("--light", "all", "--cards-mirror", "--unchecked"))
@@ -564,7 +698,7 @@ def test_a_shutter(tmp_path, shutter):
     _, picture, record = draw(tmp_path, sheet(), lamp, camera(), options=shutter)
     assert np.allclose(picture, encoded(0.5 * 2 / math.pi), atol=1e-4)
     assert record["shutter"] == ("exact" if shutter[1] == "exact" else {"steps": 4, "angle": 360})
-    assert record["held_at_opening"] is False
+    assert record["held_at_opening"] is True
 
 
 def test_what_is_held_at_the_opening(tmp_path):
@@ -578,9 +712,9 @@ def test_what_is_held_at_the_opening(tmp_path):
 
     lit = 0.5 * 2 / math.pi
     options = ("--shutter", "exact", "--instants", "64")
-    _, picture, record = draw(tmp_path, fading(), sun(), camera(), options=(*options, "--held"))
+    _, picture, record = draw(tmp_path, fading(), sun(), camera(), options=options)
     assert np.allclose(picture, encoded(0.5 * lit), atol=1e-4) and record["held_at_opening"] is True
-    _, picture, _ = draw(tmp_path, fading(), sun(), camera(), options=options)
+    _, picture, _ = draw(tmp_path, fading(), sun(), camera(), options=(*options, "--unheld"))
     assert np.allclose(picture, encoded(0.125 * lit), atol=2e-3)
 
 
@@ -694,16 +828,18 @@ def test_copies_by_the_rows_of_a_table(tmp_path):
     def turned(q, v):
         return v + 2 * np.cross(q[:3], np.cross(q[:3], v) + q[3] * v)
 
-    def child(points, color, key):
+    dim = np.array([1, .6, 1, 1, .3, 1, 0])  # and an opacity
+
+    def child(points, color, key, dim=1):
         s = Surface(positions=[tuple(map(float, p)) for p in points], indices=SHEET["indices"], key=key, double_sided=True)
-        s.base_color, s.roughness = color, 1.0
+        s.base_color, s.roughness, s.opacity = color, 1.0, dim
         return s
 
     table = Table(n)
-    for name, values, kind in (("place", place, "place"), ("size", size, "number"), ("turn", turn, "turn"), ("color", color, "light"), ("which", which, "whole"), ("shown", shown, "whole")):
+    for name, values, kind in (("place", place, "place"), ("size", size, "number"), ("turn", turn, "turn"), ("color", color, "light"), ("which", which, "whole"), ("shown", shown, "whole"), ("dim", dim, "number")):
         table.constant(name, values, kind)
     own = tuple(table.cell("color", k) for k in range(3))
-    copies = Copies(table, child(corners, own, "small"), child(corners * (.5, 2, 1), own, "tall"), place="place", size="size", turn="turn", which="which", shown="shown")
+    copies = Copies(table, child(corners, own, "small", table.cell("dim")), child(corners * (.5, 2, 1), own, "tall", table.cell("dim")), place="place", size="size", turn="turn", which="which", shown="shown")
     copies.translation, copies.scale = (0.1, -0.1, 0.2), 1.2
     run, picture, record = draw(tmp_path, copies, sun(), camera(), size=(48, 48), options=("--tolerance", "0.5", "--unchecked"))
     assert picture is not None, run.stderr
@@ -711,7 +847,7 @@ def test_copies_by_the_rows_of_a_table(tmp_path):
     for k in range(n):
         if which[k] < 2 and shown[k]:
             points = corners * ((.5, 2, 1) if which[k] else 1) * size[k]
-            sheets.append(child([(turned(turn[k], p) + place[k]) * 1.2 + (0.1, -0.1, 0.2) for p in points], tuple(map(float, color[k])), f"row {k}"))
+            sheets.append(child([(turned(turn[k], p) + place[k]) * 1.2 + (0.1, -0.1, 0.2) for p in points], tuple(map(float, color[k])), f"row {k}", float(dim[k])))
     _, want, _ = draw(tmp_path, *sheets, sun(), camera(), size=(48, 48), options=("--tolerance", "0.5", "--unchecked"))
     assert np.count_nonzero(want.sum(2)) > 400 and np.abs(picture - want).max() < 6 / 255 and np.abs(picture - want).mean() < .2 / 255
 
@@ -759,6 +895,7 @@ def blake3(data):
 
 def built(tmp_path, scene):
     """The package that the engine's own build makes of a scene's code."""
+    tmp_path.mkdir(exist_ok=True)
     (tmp_path / "scene.py").write_text(scene)
     runtime = tempfile.mkdtemp(prefix="exact3d-")  # a socket's path is short
     env = dict(os.environ, PALLADION_DAEMON=os.environ["PLD_PALLADIOND"], PALLADION_RUNTIME_DIR=runtime, PALLADION_CACHE_DIR=str(tmp_path / "cache"))
@@ -957,11 +1094,9 @@ P.run(scene)
     x = np.arange(16) // 2
     assert np.allclose(picture[1, :, 0], encoded((x + 2) * 0.0625), atol=2e-3), picture[1, :, 0]
     assert np.allclose(picture[1, :, 2], encoded((np.arange(16) + .5) / 2 / 8 * 0.5), atol=2e-3), picture[1, :, 2]
-    # And one number of a seed that is made from the source's hash and the type's name.
-    held = container.read(package.read_bytes())
-    named = fb.ScenePackage.GetRootAs(held.ir, 0).Baked().Shaders(0).Source().Index()
-    said = b"palladion.scene.shader-seed.v1"
-    seed = blake3(len(said).to_bytes(8, "little") + said + held.resources[named][0] + (4).to_bytes(8, "little") + b"Seed")
+    # And one number of a seed that is made from the type's name.
+    said = b"palladion.scene.shader-seed.v2"
+    seed = blake3(len(said).to_bytes(8, "little") + said + (4).to_bytes(8, "little") + b"Seed")
     v = [(k * 1664525 + 1013904223) & 0xFFFFFFFF for k in (seed, 0x9E3779B9, (seed * 0x85EBCA6B + 1) & 0xFFFFFFFF)]
     for turn in range(2):
         v = [(v[k] + v[(k + 1) % 3] * v[(k + 2) % 3]) & 0xFFFFFFFF for k in range(3)]
@@ -1009,6 +1144,53 @@ P.run(scene)
     x = np.arange(4096) / 1024 + 1 / 2048  # of four metres, a pixel 256 of them
     tent = np.mean([1 - np.abs(1 - 2 * ((x + d) % 1)) for d in (np.arange(256) + .5) / 1024 - .125], axis=0)
     assert np.allclose(picture[:, 16:], encoded(tent.reshape(16, 256).mean(1)), atol=3e-3), picture[2]
+
+
+@pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
+def test_a_surfaces_shader_has_the_numbers_of_the_instant(tmp_path):
+    # Though the shutter's opening holds all else: a level that rises from 0 to a quarter while it is open shows the mean of that.
+    (tmp_path / "look.slang").write_text("""
+import palladion.shader;
+struct Level : IPaintedSurface {
+    struct Params { float much; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(float3(p.much)); }
+};
+""")
+    package = built(tmp_path, """
+import palladion as P
+x = P.ValueTracker(0)
+scene = P.Scene(fps=4, background="#000000")
+scene.camera.finish = None
+scene.add(P.Box(9, 9, .1, material=P.ShaderMaterial("look.slang", "Level", much=x.value)))
+scene.play(x.animate.set_value(1), run_time=1, rate_func=P.linear)
+P.run(scene)
+""")
+    out = tmp_path / "out"
+    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--shutter", "exact", "--size", "16x9", "--threads", "2", "--out", out, "--look", "none", "--unchecked"], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    picture = np.fromfile(out / "picture.f32", "<f4").reshape(9, 16, 3)
+    assert np.allclose(picture[4, 8], encoded(.125), atol=2e-3), picture[4, 8]
+    # And copies each a level of its own of its row: as so many boxes.
+    pictures = []
+    for name, boxes in (("copies", """P.Copies(lambda r: P.Box(2, 2, .1, material=P.ShaderMaterial("../look.slang", "Level", much=r.much)),
+        P.Rows(3, place=lambda r: (3 * r.number - 3, 0, 0), much=lambda r: x.value * (r.number + 1) / 3))"""), ("boxes", """*(P.Box(2, 2, .1,
+        material=P.ShaderMaterial("../look.slang", "Level", much=x.value * (k + 1) / 3)).shift((3 * k - 3, 0, 0)) for k in range(3))""")):
+        package = built(tmp_path / name, f"""
+import palladion as P
+x = P.ValueTracker(0)
+scene = P.Scene(fps=4, background="#000000")
+scene.camera.finish = None
+scene.add({boxes})
+scene.play(x.animate.set_value(1), run_time=1, rate_func=P.linear)
+P.run(scene)
+""")
+        out = tmp_path / ("of " + name)
+        run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "1", "--shutter", "exact", "--size", "16x9", "--threads", "2", "--out", out, "--look", "none", "--unchecked"], capture_output=True, text=True)
+        assert run.returncode == 0, run.stderr
+        pictures.append(np.fromfile(out / "picture.f32", "<f4").reshape(9, 16, 3))
+    assert pictures[0].max() > .5 and np.allclose(*pictures, atol=4e-3), np.abs(pictures[0] - pictures[1]).max()
 
 
 @pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
@@ -1062,7 +1244,7 @@ P.run(scene)
             finish = [os.environ["PLD_EXACT_FRAME"], "--finish-of", both.parent, "--out", where / "of_parts"]
             refused = subprocess.run(finish, capture_output=True, text=True)
             assert refused.returncode == 3 and "name the package" in refused.stderr, refused.stderr
-            assert subprocess.run([finish[0], package, *finish[1:]]).returncode == 0
+            subprocess.run([finish[0], package, *finish[1:]], check=True)
             assert np.abs(np.fromfile(where / "of_parts" / "picture.f32", "<f4").reshape(72, 128, 3) - pictures[name]).max() < 1e-3
     def effects(picture):
         light = np.where(picture <= .04045, picture / 12.92, ((np.maximum(picture, .04045) + .055) / 1.055) ** 2.4)
@@ -1263,7 +1445,8 @@ def test_lines_in_space(tmp_path):
     node.stroke_width, node.emission = 1.0, (1.0, 1.0, 1.0)
     run, _, _ = draw(tmp_path, node, camera(), options=("--mirror", "neighbours"))
     assert run.returncode == 3 and "mirrored-line" in run.stderr
-    assert draw(tmp_path, node.copy(), camera(), options=("--mirror", "neighbours", "--leave-out", "mirrored-line"))[2]["left_out"]["mirrored-line"]
+    _, _, record = draw(tmp_path, node.copy(), camera(), options=("--mirror", "neighbours", "--leave-out", "mirrored-line"))
+    assert record["left_out"]["mirrored-line"]
 
     # A line across its way by four pixels while the shutter is open: as filmed, for half of the shutter, and held to twice its width.
     def moving(blur, smear):
@@ -1360,7 +1543,8 @@ def test_the_finish(tmp_path):
         assert run.returncode == 1 and why in run.stderr and "draw them again" in run.stderr, run.stderr
     (both / "about.txt").write_text(said)
     (both / "value.f32").write_bytes(parts[0]["value.f32"])  # a part is missing
-    assert subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], capture_output=True).returncode
+    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], capture_output=True)
+    assert run.returncode
 
 
 def beside_the_edge(shares, sums, insides):

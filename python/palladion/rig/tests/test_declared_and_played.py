@@ -4,19 +4,18 @@ from __future__ import annotations
 
 import math
 import sys
-from hashlib import blake2b
 from typing import Callable, NamedTuple
 
 import numpy as np
 import pytest
 
 import palladion as P
-from palladion.core.tests.test_dash_bytes import versionless
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401
 from palladion.rig.passing import MISSES
 from palladion.rig.reads import now
 from palladion.rig.stances import composed
 
+from .as_it_was import NEAR, evaluated, sums
 from .test_figure import place, values, watched
 from .test_stances import BENDS, CHAINS, COATS, SEATED, STANDS, outline
 
@@ -518,13 +517,16 @@ s.play(P.Act(g, {.5: g.rest}))
 s.play(P.Walk(g, by=1))
 wire = s.to_wire()
 """
-#: Taken before figures were drawn in more than one stance (f89c9b0649), on the platforms whose sines differ in the last bit.
-BEFORE = {"linux": "aa20d7da80efc717d5067c6635480648", "darwin": "4ef4cec02a8d8b328ba8ddf79a062e01"}
+#: Taken of the same as before figures were drawn in more than one stance (f89c9b0649): how many bytes, and all numbers of the film (`as_it_was.sums`).
+BEFORE = 560576, (586595, (428.975389, -570.829805, 1076.586137, -689.102356, 229.066095, -752.229565))
 
 
-def test_a_figure_in_one_stance_is_the_bytes_it_was(monkeypatch, tmp_path) -> None:
+def test_a_figure_in_one_stance_moves_as_it_did(monkeypatch, tmp_path, pld_ir) -> None:  # noqa: F811
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["in_one_stance.py"])  # it names the script as well
     here = {"P": P}
     exec(compile(IN_ONE_STANCE, "in_one_stance.py", "exec"), here)
-    assert blake2b(versionless(here["wire"]), digest_size=16).hexdigest() == BEFORE[sys.platform]
+    size, (many, says) = BEFORE
+    got = sums(evaluated(here["wire"], pld_ir, tmp_path))
+    assert got == (many, pytest.approx(says, abs=NEAR)), got
+    assert len(here["wire"]) == pytest.approx(size, rel=.005, abs=256)  # numbers that are alike are written once, and how many are is another on another machine

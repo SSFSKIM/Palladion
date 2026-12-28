@@ -355,7 +355,7 @@ void write_surfaces(PreparedView& p, const scene::Scene3& s, std::span<const uin
   for (size_t r = 0; r < s.runs.size(); ++r) {
     const scene::Run3& run = *s.runs[r].run;
     const uint8_t have = kept.empty() ? 0 : kept[r];
-    if (!(have & kKeptPlaces)) p.runs[r].places = p.step_places, p.step_places += uint32_t(run.draws.size()), steps = std::max(steps, run.steps);
+    if (!(have & kKeptPlaces)) p.runs[r].places = p.step_places, p.step_places += uint32_t(run.draws.size()), steps = std::max(steps, run.places);
     if (!(have & kKeptLooks)) p.runs[r].looks = looks, looks += uint32_t(run.draws.size());
   }
   p.places.resize(size_t(steps) * p.step_places), p.looks.resize(looks);
@@ -677,6 +677,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   if (!s.cards.empty() && (width > 65536 || height > 65536)) throw std::invalid_argument("view3d: card anchor exceeds 16 bits");
   PreparedView p;
   p.steps3d = uint32_t(scene::scene3_steps(desc));
+  p.maps = uint32_t(desc.maps.size());
   if (p.steps3d > 2 && !s.middle && p.steps3d != settings.shutter_steps) throw std::invalid_argument("view3d: shutter step count mismatch");
   p.lights = uint32_t(s.lamps.size());
   p.draw_count = s.draw_count + uint32_t(s.cards.size());
@@ -898,6 +899,7 @@ abi::Look look_of(const scene::Draw3& d) {
   l.params[0] = mat.metalness, l.params[3] = mat.specular - 1;
   l.meta[0] = flags_of(d) | (d.shader ? kWearsShader : 0u);
   l.meta[1] = d.casts_shadows ? kCasts : 0;
+  l.meta[2] = std::bit_cast<std::uint32_t>(mat.in_air);
   return l;
 }
 
