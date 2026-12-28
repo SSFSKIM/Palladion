@@ -397,6 +397,17 @@ The page is `docs/doperpowers/specs/2026-12-25-shader-in-space.md` (palladion-ar
   Against a walk for each step it is off by .26 rms where it was .13 (a dense cloud that turns, 320 by 180), .40 for .38 (one wider than the picture), at the most 12.3 codes for 7.3 beside the edge of one dense part before another; nothing of it shows as grain.
 - **A march along a ray without an end** (mist everywhere with noise, before the sky) was refused by the checker as no number: a step of even length has none there. Its steps grow with the distance from the eye now, 1000 units far (`March`, `space.slang`).
 
+- **Where the light is decides its way, not where its box is** (2026-12-28, `c12/n6-near-slabs`, after a film of the second blind test in which a volume round its camera was smeared). The slabs lay over the box, as thick as each other in 1/s: of a box that the eye is in, the first ones take nearly all of that, and a curtain 6 away lay in one slab with the whole of a room. Now a kernel goes over a walk that several steps read and writes for each tile of it from where to where what is seen there lies (`bodies_lie.slang`, a word a tile after the records, form `bodies.v5`; whoever walks, the same kernel). A step reads those words along its line of sight and lays its slabs between the two ends, one for each 1.5 px that they are apart and eight at the most. Codes of 255 against a walk for each step, 1920 by 1080, a camera that goes sideways:
+
+  | | before | now |
+  |---|---|---|
+  | curtains 6 away, box 13, 20, 120: rms (most) | 3.8 (50), 1.4 (27), .3 (3) | .25 (3), .27 (3), .31 (3) |
+  | four walls of curtains, 2 to 16 away, the camera at 1.2 and at 4 a second | 5.6 (75), 15.6 (136) | 1.4 (32), 1.7 (34) |
+  | smoke in threads, the same two | .44 (7), .41 (6) | .44 (7), .46 (6) |
+
+  What it costs (an L4 with nothing beside it, 1920 by 1080, eight steps, ms of the GPU for the frame, median of three runs of 24 frames): mist everywhere 19.7 before and 19.8 now, banks of fog 37.9 and 37.8 (the camera turning 47.7 and 48.1), panes round a gas 61.2 and 61.3, the four walls 10.6 and 9.9, the curtains 7.8 and 8.5. The new kernel takes .1 to .5 of it, and the steps that have fewer slabs to read win most of that back.
+- **A shader that looks at neither `ray.near` nor `ray.far`** answers alike for every part of a ray, so nothing tells how far away its light is: the halves of the ray that are asked for end up anywhere. The compiler sees it (`kWithoutPlace`), says so to the author, takes the light to come first (3 evaluations and not 15), and each step of a blurred frame walks it (`c12/n6-near-volume`).
+
 ### M12: light at a mark's own place (planned 2026-12-25, `c12/n6-light-at-place` on 3d-light's cut `c5/placed-light`)
 
 *What is wanted* (`C5-cinematic-3d`'s painted film, shot 5; the form was settled with `3d-light` and `C5-3d-content`): a brush mark is told the light at its own middle, the same at every pixel of it. So no grain within a mark, none between frames, and a mark changes as a whole as the sun moves.
