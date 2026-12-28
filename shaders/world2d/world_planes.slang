@@ -393,26 +393,25 @@ struct Planes {
     uint2 pixel;
     uint counted;    // of the tile's list: how many it has, 0 without one;
     uint hidden;     // and behind how many of the layers a plane hides all that there is
-    uint next;       // those before it are open, or were
-    uint2 now;       // which that is, and what it waits for
+    uint next;       // of the list: those before it are open, or were
+    uint before;     // without one: those that may stand further forward are
     uint many;
     uint first, record;  // of a pixel that asks its looks: its first record and its last, and one; 0 of none
     bool anyWide;        // and whether one of them needs all looks
     float3 light, left;  // what lies before the last by their means
 
     __init(uint* words_, uint* found_, uint2 pixel_) {
-        words = words_, found = found_, pixel = pixel_, counted = 0u, hidden = 0u, next = 0u, now = uint2(kNone), many = 0u, first = 0u, record = 0u, anyWide = false, light = float3(0.0f), left = float3(1.0f);
+        words = words_, found = found_, pixel = pixel_, counted = 0u, hidden = 0u, next = 0u, before = kNone, many = 0u, first = 0u, record = 0u, anyWide = false, light = float3(0.0f), left = float3(1.0f);
     }
     bool shows(uint k) { return ((found[k / 8u] >> (4u * (k % 8u))) & SEEN_SHOWS) != 0u; }
     // Whether plane p may stand further forward than plane o; or as far, and is told first.
     bool sooner(uint p, uint o) { return highOf(words[p]) > highOf(words[o]) || (highOf(words[p]) == highOf(words[o]) && p < o); }
     bool listed(uint p) { return (words[p] & SEEN_SHOWS) != 0u && highOf(words[p]) >= hidden; }
-    // Makes the tile's list, all of its lanes together, and finds the first of it.
+    // Makes the tile's list, all of its lanes together.
     [mutating] void list(uint lane) {
         if (g.planes <= kWalked) {
             for (uint p = 0u; p < g.planes; ++p)
                 if ((words[p] & SEEN_HIDES) != 0u && waits(p) == kNone) hidden = max(hidden, lowOf(words[p]));
-            now = following();
             return;
         }
         if (lane == 0u) sList = 0u, sHidden = 0u;
@@ -431,15 +430,6 @@ struct Planes {
         }
         GroupMemoryBarrierWithGroupSync();
         counted = sList <= kListed ? sList : 0u;
-        now = following();
-    }
-    // The one at `next`, and what it waits for: kNone past the last. `now` is the one before it still.
-    uint2 following() {
-        if (counted != 0u) return next < counted ? uint2(sListed[next] & 0xFFFFu, sListed[next] >> 16u) : uint2(kNone);
-        uint is = kNone;
-        for (uint p = 0u; p < g.planes; ++p)
-            if (listed(p) && (now.x == kNone || sooner(now.x, p)) && (is == kNone || sooner(p, is))) is = p;
-        return uint2(is, is == kNone ? kNone : min(waits(is), kNoWait));
     }
     // The hindmost figure of the plane's that may be behind some of it in the tile.
     uint waits(uint p) {
@@ -476,19 +466,23 @@ struct Planes {
     }
     // Opens what may lie in front of layer k. All of the tile's lanes at once.
     [mutating] void ready<let SMEARS : bool>(int k, uint2 corner, uint lane, bool inside) {
-        while (now.x != kNone && int(highOf(words[now.x])) > k) {
-            const uint2 of = now;
-            const uint p = of.x;
-            ++next, now = following();
+        const bool all_ = counted == 0u;
+        for (uint i = all_ ? 0u : next; i < (all_ ? g.planes : counted); ++i) {
+            const uint p = all_ ? i : sListed[i] & 0xFFFFu, high = highOf(words[p]);
+            if (all_ && (!listed(p) || int(high) <= k || high > before)) continue;
+            if (int(high) <= k) break;  // the list goes from the foremost on
+            next = i + 1u;
             uint4* P = planeOf(p);
             float4 cells[2];
             meanOfPlane<SMEARS>(p, pixel, corner, lane, cells);
             if (!inside || (all(cells[0] == 0.0f) && all(cells[1] == 0.0f))) continue;
             Item o;
-            o.which = p, o.mask = 0u, o.waits = of.y == kNoWait ? kNone : of.y;
+            o.which = p, o.mask = 0u, o.waits = all_ ? waits(p) : sListed[i] >> 16u;
+            if (o.waits == kNoWait) o.waits = kNone;
             o.set(cells[0].xyz, (flagsOfPlane(P) & PLANE_IS_COLOURED) != 0u ? cells[1].xyz : float3(cells[0].w));
             put(o), ++many, press();
         }
+        before = uint(max(k, 0));
     }
     // How far plane i is before layer k; or what part of the pixel it is.
     float aheadOf<let PART : bool>(uint i, uint k) {
