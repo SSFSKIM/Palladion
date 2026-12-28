@@ -199,6 +199,31 @@ def test_a_hat_is_taken_off_a_head_that_nods_meanwhile(pld_ir, tmp_path) -> None
     told([ends], film(s, tmp_path, pld_ir, hat=was)["hat"], [10**6])
 
 
+@pytest.mark.parametrize("first", ["the tray", "the cup"])
+@pytest.mark.parametrize("when", ["before the film", "a line of it"])
+def test_a_group_that_goes_along_with_a_group_is_one_thing_to_hands(when, first, pld_ir, tmp_path) -> None:  # noqa: F811
+    """No hand had to do with either as the line said that the one goes along with the other; later one takes the tray, and one the cup."""
+    s, g, h = P.Scene(fps=FPS), girl(), girl().shift((-2.6, 0, 0))
+    tray = P.VGroup(P.Rectangle(width=.7, height=.06, key="tray"), P.Rectangle(width=.06, height=.1).shift((.35, .02, 0))).shift((-1.2, 2.3, 0))
+    cup = P.VGroup(P.Rectangle(width=.1, height=.16, key="cup"), P.Rectangle(width=.06, height=.06).shift((.07, 0, 0))).shift((-1.0, 2.41, 0))
+    s.add(g, h, tray, cup)
+    if when == "a line of it":
+        s.wait(.2)
+    cup.attach_to(tray)
+    was = {"tray": lies(tray[0]), "cup": lies(cup[0])}
+    lay = to(was["tray"], was["cup"])
+    if first == "the tray":
+        s.play(P.Act(g, {.5: {R: {"at": tray, "holds": tray}}, 1.0: {R: {"turn": .3}}}))
+        assert np.allclose(to(lies(tray[0]), lies(cup[0])), lay, atol=1e-3)
+    s.play(P.Act(h, {.6: {L: {"at": cup, "holds": cup}}, 1.0: {L: {"at": (-1.6, 2.7)}}}))
+    ends = {"tray": lies(tray[0]), "cup": lies(cup[0])}
+    s.wait(.4)
+    assert abs(abs(turned(was["tray"], ends["tray"])) - (.3 if first == "the tray" else 0)) < 1e-3
+    x = film(s, tmp_path, pld_ir, **was)
+    for key, said in ends.items():
+        told([said], x[key], [10**6])
+
+
 @pytest.mark.parametrize("does", ["shift", "move_to", "rotate"])
 @pytest.mark.parametrize("on", ["a tray", "a head"])
 def test_moved_in_the_play_that_moves_what_it_is_on(does, on, pld_ir, tmp_path) -> None:  # noqa: F811

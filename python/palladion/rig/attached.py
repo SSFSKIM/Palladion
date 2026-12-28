@@ -219,13 +219,22 @@ def by_hands(thing, to=None) -> bool:
 
 
 def _carried(thing) -> list:
-    """What goes along with something by the film's own nodes that is `thing` or goes along with that, `[(what, whether that is all of the thing, with what)]`."""
-    from palladion.animation.attach import FIRST
+    """What goes along with something by the film's own nodes that is `thing` or goes along with that, `[(what, whether that is all of the thing, with what)]`: what a line named, a group too,
+    unless hands take a part of it alone."""
+    from palladion.animation.attach import FIRST, NAMED, tops
     from palladion.mobject.at_line import script
 
-    its, state = {id(h) for h in thing.get_family()}, script()
-    pairs = [([x], to) for x, (_, to, *_) in FIRST.items() if state is None or x not in state.along.begun] + [(list(h.what), h.to) for h in (() if state is None else state.along.all)]
-    return [(what, mine, to) for what, to in pairs if (mine := all(id(x) in its for x in what)) or any(id(h) in its for h in to.get_family())]
+    its, state, out = {id(h) for h in thing.get_family()}, script(), {}
+    goes = [(x, to) for x, (_, to, *_) in FIRST.items() if state is None or x not in state.along.begun] + [(x, h.to) for h in (() if state is None else state.along.all) for x in h.what]
+    along = {id(x) for x, _ in goes}
+    for x, to in goes:
+        what, with_ = (ref() for ref in NAMED.get(x, (lambda: None, lambda: None)))
+        parts = [] if what is None or with_ is None else list(tops(what))
+        if parts and all(id(m) in along and [id(ref()) for ref in NAMED.get(m, ())] == [id(what), id(with_)] for m in parts) and (id(what) in its or not any(id(m) in its for m in parts)):
+            x, to = what, with_
+        if (mine := id(x) in its) or any(id(h) in its for h in to.get_family()):
+            out.setdefault(id(thing) if mine else id(x), (x, mine, to))
+    return [*out.values()]
 
 
 def comes_for(thing) -> None:
@@ -241,14 +250,14 @@ def takes_over(of) -> None:
     from palladion.mobject.at_line import script
 
     begun = () if (state := script()) is None else state.along.begun
-    for what, mine, to in _carried(of.thing()):
-        for x in [of.thing()] if mine else what:
-            for one in tops(x):
-                if one in FIRST and one not in begun:
-                    del FIRST[one]
-                else:
-                    one._attached(None)
-            attach(x, to)
+    for x, mine, to in _carried(of.thing()):
+        x = of.thing() if mine else x
+        for one in tops(x):
+            if one in FIRST and one not in begun:
+                del FIRST[one]
+            else:
+                one._attached(None)
+        attach(x, to)
 
 
 def attach(thing, to, upright: bool = False):
