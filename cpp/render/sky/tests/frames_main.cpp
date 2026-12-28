@@ -20,6 +20,7 @@
 
 #include "frames.h"
 #include "palladion/ir/container.h"
+#include "palladion/media/pictures.h"
 
 namespace {
 using namespace palladion;
@@ -60,7 +61,7 @@ int main(int argc, char** argv) try {
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);
   if (!device->facts().rays.enabled) std::cerr << "a frame with light from all round will be refused: " << gpu::rayRefusal(device->facts()) << '\n';
-  auto workers = std::make_shared<source::SceneWorkers>(scene);
+  auto workers = std::make_shared<source::SceneWorkers>(scene, source::Brought{.blobs = media::usualBlobs()});
   const std::string to = argv[2];
   std::FILE* out = to == "-" ? nullptr : std::fopen(to.c_str(), "wb");
   require(to == "-" || out, "cannot write " + to);
