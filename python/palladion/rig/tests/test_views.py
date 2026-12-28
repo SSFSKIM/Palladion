@@ -163,17 +163,17 @@ def test_an_open_mouth_hangs_straight_down_in_three_quarters(by) -> None:
     assert .3 < np.interp(p[p[:, 1].argmin(), 0], (lips.min(), lips.max()), (0, 1)) < .75
 
 
-@pytest.mark.parametrize("locks", [False, True], ids=["bald", "with hair"])
+@pytest.mark.parametrize("locks", [None, (1.2, .2, 1.05, 1.4), (1.05, -.9, 1.2, 1.5)], ids=["bald", "with hair", "larger than the head"])
 @pytest.mark.parametrize("over", [1, 1.05, 1.2])
 def test_a_far_ear_goes_in_behind_the_cheek_however_far_out_it_is_laid(over, locks) -> None:
     """Drawn over the head it stood out where the next view has none, and as far out as hair it went back to a root of its own, across the face."""
     ear = lambda x, w, **kw: P.Ellipse(width=2 * w, height=3 * w, **kw).move_to((x, 0, 0))  # noqa: E731
-    hair = [(1.05 * math.cos(a), k * math.sin(a), 0) for k, way in ((1.4, 1), (.9, -1)) for a in np.linspace(.2, PI - .2, 24)[::way]]
     drawn = []
     for yaw, at in ((0, (-1.02, 1.02)), (.8, (-.62,)), (1.57, (-.1,))):
         f = view(yaw)
         if locks:
-            f.add(P.Polygon(*hair, **COLOUR), over=1.2)
+            far, low, *out = locks
+            f.add(P.Polygon(*((x * math.cos(a), y * math.sin(a), 0) for (x, y), way in ((out, 1), ((.9, .9), -1)) for a in np.linspace(low, PI - low, 24)[::way]), **COLOUR), over=far)
         for x in at:
             f.add(ear(x, .16, fill_color="#eab38a", fill_opacity=1, stroke_width=0), ear(x, .1, stroke_color="#3a1c10", stroke_width=2, fill_opacity=0), over=over)
         drawn.append(f)
