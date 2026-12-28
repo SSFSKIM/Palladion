@@ -469,7 +469,7 @@ Light finished(const Light& light, const Light& glow, const std::vector<U>& fixe
             c = decode(top * odds / (1 + odds));
           }
         // As bright, of the colour that it was, which pales where a channel would come out above all of these.
-        const auto shown = [](Rgb3 c) { return luma({std::max(c[0], 0.), std::max(c[1], 0.), std::max(c[2], 0.)}); };
+        const auto shown = [&](const Rgb3& c) { return luma({std::max(c[0], 0.), std::max(c[1], 0.), std::max(c[2], 0.)}); };
         if (const double before = shown(was), now = shown(v); before > 1e-6) {
           const double own = std::max({was[0], was[1], was[2]}) * now / before, most = std::max({v[0], v[1], v[2]});
           const double keeps = own > most ? (most - now) / (own - now) : 1;
