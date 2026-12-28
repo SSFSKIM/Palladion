@@ -64,14 +64,14 @@ constexpr const MovingPlacesName* moving_places_of(std::string_view name) {
 }
 
 // How the edges of solids are drawn where a frame is sharp, as a command names it: by the four samples of a pixel; by how much of the pixel each
-// surface has, at what is thinner than about two pixels alone, where a viewer can see the edge, or at every edge. The first where nobody says.
-enum class Edges : std::uint8_t { thin, samples, areas, every };
+// surface has, at what is thinner than about two pixels alone, where a viewer can see the edge, or at every edge.
+enum class Edges : std::uint8_t { samples, thin, areas, every };
 struct EdgesName {
   Edges id;
   std::string_view name;
 };
-inline constexpr std::array kEdges = {EdgesName{Edges::thin, "thin"}, EdgesName{Edges::samples, "samples"}, EdgesName{Edges::areas, "areas"}, EdgesName{Edges::every, "every"}};
-constexpr std::string_view kEdgesNames = "thin, samples, areas, every";
+inline constexpr std::array kEdges = {EdgesName{Edges::samples, "samples"}, EdgesName{Edges::thin, "thin"}, EdgesName{Edges::areas, "areas"}, EdgesName{Edges::every, "every"}};
+constexpr std::string_view kEdgesNames = "samples, thin, areas, every";
 constexpr const EdgesName* edges_of(std::string_view name) {
   for (const EdgesName& e : kEdges)
     if (e.name == name) return &e;

@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -195,11 +193,8 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   if (at.half == Residence::kNowhere || at.rings.size() != f.set->meshes.size() || at.piece_of.size() != at.rings.size()) throw std::invalid_argument("view3d: a view with edges, whose frame has not asked for what they read (edge_requests)");
   const Laid there = laid(f);
   const bool thin = contrast == kThinEdges;
-  U tune[2]{0, 1};  // a trial: whether the nearest beside a thin one count, and two whole pixels or one
-  float apart = kEdgeContrasts[0];
-  if (const char* t = std::getenv("PLD_EDGE_TUNE")) std::sscanf(t, "%u,%u,%f", &tune[0], &tune[1], &apart);
-  const abi::EdgeFrame frame{residents.address(at.half), thin ? apart : contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes)), U(there.together / 4), U(there.tables / 4),
-                             shades && !asks_air(*f.source), {depth[0], depth[1]}, camera.pixel, camera.perspective, graph::look_exposure(c.nodes.front()->params.back().u), peak, c.width, thin, tune[0], tune[1]};
+  const abi::EdgeFrame frame{residents.address(at.half), thin ? kEdgeContrasts[0] : contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes)), U(there.together / 4), U(there.tables / 4),
+                             shades && !asks_air(*f.source), {depth[0], depth[1]}, camera.pixel, camera.perspective, graph::look_exposure(c.nodes.front()->params.back().u), peak, c.width, thin};
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const auto& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
   for (std::size_t m = 0; m < at.rings.size(); ++m) put(abi::EdgeRing{residents.address(at.rings[m]), at.piece_of[m][0], at.piece_of[m][1]});

@@ -60,7 +60,7 @@ void thin(int2 p, uint edge, out bool thin, out bool fine) {
             if (beside && dot(round - rest[s], way[s]) > kFine) single &= ~(1u << s);
         }
     }
-    thin = g.frame->square == 0u ? any((alike & 0x739c0u) == 0u) : any((alike & alike >> 1u & alike >> 5u & alike >> 6u & 0x7bdefu) == 0u);
+    thin = any((alike & alike >> 1u & alike >> 5u & alike >> 6u & 0x7bdefu) == 0u);
     fine = single != 0u;
 }
 
@@ -139,8 +139,8 @@ void csApartLeft(uint3 t : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     const bool some = leftPixel((uint*)g.read, t.xy, 0u, 0u, p);
     apart(lane, p, some && has(p) ? g.edge.Load(int3(p, 0)) : 0u);
 }
-// The tiles with such pixels in them or beside them: a thread each. Of a thin thing the pixels beside count where it is finer than the samples lie
-// apart, up to two on: it passes by several in a row. Of any other, where it is asked for too, the nearest do.
+// The tiles with such pixels in them or beside them: a thread each. Round a thing finer than the samples lie apart the pixels two on count too,
+// since it passes by the samples of several in a row.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csOpen(uint3 t : SV_DispatchThreadID) {
@@ -158,11 +158,10 @@ void csOpen(uint3 t : SV_DispatchThreadID) {
             fine[8u * (k / 3u) + r] |= (m[2u + (r >> 2u)] >> by & 255u) << to;
         }
     }
-    const bool nearest = g.frame->thin == 0u || g.frame->thicket != 0u;
     uint2 open = 0u;
     [ForceUnroll] for (uint r = 0; r < 8; ++r) {
         const uint five = fine[6u + r] | fine[7u + r] | fine[8u + r] | fine[9u + r] | fine[10u + r], three = seen[7u + r] | seen[8u + r] | seen[9u + r];
-        const uint its = five | five << 1u | five << 2u | five >> 1u | five >> 2u | (nearest ? three | three << 1u | three >> 1u : seen[8u + r]);
+        const uint its = five | five << 1u | five << 2u | five >> 1u | five >> 2u | three | three << 1u | three >> 1u;
         open[r >> 2u] |= (its >> 8u & 255u) << 8u * (r & 3u);
     }
     if (any(open != 0u)) ((EdgeTile*)(g.write + 1))[listed(g.write, 1u, 1u)] = {t.x, 0u, open};

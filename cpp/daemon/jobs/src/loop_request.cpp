@@ -479,13 +479,13 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
 }
 
 namespace {
-// How a request's sharp frames have the edges of solids drawn, as a group of the kinds that clean them. Without a word of it those of things
-// thinner than about two pixels by their areas, since four samples leave gaps in them that crawl as they move, and all others by samples; so
-// alike in a film, a still and a preview. By samples alone those kinds are left out, and none of their kernels made. What areas at all edges
-// that show take, and what they mend: docs/doperpowers/ledgers/2026-12-24-3d-picture-study-4-edges.md.
+// How a request's sharp frames have the edges of solids drawn, as a group of the kinds that clean them. Without a word of it by samples: those
+// kinds are left out, and none of their kernels made. `thin` is meant to be what a film, a still and a preview have without a word, and isn't
+// yet, since a picture full of fibres takes an eighth longer with it: docs/doperpowers/ledgers/2026-12-24-3d-picture-study-4-edges.md has that,
+// and what each way takes and mends.
 void set_edges(schema::PresetT& p, const W::RenderSettings* s) {
   const std::string asked = s && s->edges() ? s->edges()->str() : "";
-  ir::Edges edges = ir::Edges::thin;
+  ir::Edges edges = ir::Edges::samples;
   if (!asked.empty()) {
     const ir::EdgesName* const named = ir::edges_of(asked);
     if (!named) throw JobError("no edges \"" + asked.substr(0, 40) + "\": " + std::string(ir::kEdgesNames));

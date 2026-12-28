@@ -267,7 +267,7 @@ class _Parser(argparse.ArgumentParser):
 
 LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
 MOVING_PLACES = ("resting", "full", "none")  # the same
-EDGES = ("thin", "samples", "areas", "every")  # the same
+EDGES = ("samples", "thin", "areas", "every")  # the same
 LIGHTS = ("full", "quick")  # RenderSettings.light's
 ALL_LIGHT = 2.0  # codes of 255 that `--light all` may be off by, as `palladion --light all` has it
 OUTPUT_TRANSFORMS = ("sRGB", "Rec.709", "Display P3", "PQ")  # palladion/ir/output_transform.h's
@@ -341,9 +341,9 @@ def _parser(strict: bool) -> _Parser:
                    help="with motion blur, whether the pixel at a bright edge in 3D is developed place by place: only where it "
                         "moves by little (resting, the default), everywhere (full: smoother streaks for finals, slower) or not (none)")
     p.add_argument("--edges", choices=EDGES, default=None,
-                   help="how the edges of solids are drawn where a frame is sharp (on Linux): by how much of a pixel each surface has "
-                        "at things thinner than about two pixels, and else by four samples (thin, the default); by samples everywhere "
-                        "(samples); so wherever the edge can be seen (areas); or at every edge (every; the cleanest and slowest)")
+                   help="how the edges of solids are drawn where a frame is sharp (on Linux): by four samples a pixel (samples, the "
+                        "default), by how much of the pixel each surface has at things thinner than about two pixels alone (thin), "
+                        "wherever the edge can be seen (areas), or at every edge (every; the cleanest and slowest)")
     p.add_argument("--light", type=_light, default=None, metavar="{full,quick,all,all:CODES}",
                    help="quick: metal and gloss mirror none of the things beside them and show the sky, the lamps and the "
                         "light's mean at their place, for looks while working (default: full). all: 3D with all of its light, "
@@ -685,7 +685,7 @@ class Runner:
     look: str = ""  # --look, of every picture too; the scene's own when empty
     core: object = None  # the scene that is run, for what it says of the shutter once its wire is written
     moving_places: str = ""  # --moving-places, the preset's when empty
-    edges: str = ""  # --edges, "thin" when empty
+    edges: str = ""  # --edges, by samples when empty
     light: str = ""  # --light as it is given, full when empty
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None

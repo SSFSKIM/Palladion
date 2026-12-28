@@ -19,8 +19,6 @@ struct EdgeFrame {
     float peak;         // the brightest that the display shows, in multiples of white
     uint width;         // of the view, px
     uint thin;          // 1: of those pixels only the ones at things thinner than about two (edges_pick.slang)
-    uint thicket, square;  // a trial's
-    uint pad[2];
 };
 // Where the triangles on the other sides of a triangle's three are.
 struct EdgeRing {

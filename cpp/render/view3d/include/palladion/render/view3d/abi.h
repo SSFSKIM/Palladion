@@ -236,9 +236,9 @@ struct EdgeFrame {
   float apart;
   std::uint32_t look, pixels, together, tables, shades;
   float depth[2], pixel, perspective, exposure, peak;
-  std::uint32_t width, thin, thicket, square, pad[2];
+  std::uint32_t width, thin;
 };
-static_assert(sizeof(EdgeFrame) == 80);
+static_assert(sizeof(EdgeFrame) == 64);
 struct EdgeRing {
   std::uint64_t sides;
   std::uint32_t across, cells;  // twice the cells, and one more where exactly one of the domain's ranges runs backwards
