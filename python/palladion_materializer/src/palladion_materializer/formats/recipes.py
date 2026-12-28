@@ -27,6 +27,8 @@ class RecipeSpec:
     # its machine says; the others are free, and are simply run again.
     metered: bool = False
     form: bool = True  # whether it fits its result to what the author stated
+    # Of one that judges its first input and passes it on: its parameter that makes it take one that it finds unfit, where no other is to be had.
+    yields: str | None = None
 
 
 _THING = {"turned": "decimal", "faced": "boolean", "level": "string", "faces": "boolean", "holes": "decimal", "shells": "boolean", "specks": "decimal",
@@ -62,7 +64,7 @@ DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
     #   turned "0"      degrees about up that the file stands turned;
     #   colours "picture"  the near picture is painted on the head, and the rest led to its tones; "led" leads the tones and paints nothing; "own" keeps
     #                   those that the meshes came with: the near picture then says only where a face's marks are and what its eyes look like.
-    "person": RecipeSpec(3, "solid", {"mesh": ("solid", 1, 1), "near": ("solid", 0, 1), "picture": ("picture", 0, 1), "near_picture": ("picture", 0, 1),
+    "person": RecipeSpec(4, "solid", {"mesh": ("solid", 1, 1), "near": ("solid", 0, 1), "picture": ("picture", 0, 1), "near_picture": ("picture", 0, 1),
                                       "unlit": ("picture", 0, 1), "near_unlit": ("picture", 0, 1)},
                          {"turned": "decimal", "colours": "string"}),
     # A mesh that a service made of ``picture``, turned, sized and thinned to what our own generator would have given (``recipes.posed``): the first thing
@@ -75,4 +77,7 @@ DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
     "shorn": RecipeSpec(3, "picture", {"picture": ("picture", 1, 1)}, {"thin": "decimal"}, form=False),
     # The head with the shoulders cut out of a picture of a whole person, large, for a drawer that follows it. ``wide``: how many faces high the cut is.
     "near": RecipeSpec(1, "picture", {"picture": ("picture", 1, 1)}, {"wide": "decimal"}, form=False),
+    # Whether ``picture`` shows from near the head and shoulders of the one in ``picked`` (``near`` gave that), and nothing else (``recipes.person.portrait``):
+    # the very file where it does. ``as_it_is``: it is said what is wrong, and the picture goes on.
+    "portrait": RecipeSpec(1, "picture", {"picture": ("picture", 1, 1), "picked": ("picture", 1, 1)}, {"as_it_is": "boolean"}, form=False, yields="as_it_is"),
 })
