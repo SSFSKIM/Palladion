@@ -1407,6 +1407,12 @@ def _compose(node, clip, cuts) -> None:
         node.drop_clip(first)
 
 
+def _captures(clip) -> list:
+    """What a clip takes as it starts."""
+    exprs = [e for v in (clip.start, clip.end, clip.expr) for e in (v if isinstance(v, tuple) else (v,)) if isinstance(e, X.Expr)]
+    return [r for r in _read_targets(exprs) if r.captured]
+
+
 class _Before:
     """What an instant finds. A clip's captures at an instant are taken with every step of that
     instant applied but its own, so a scale would leave its own translation the box it has already
@@ -1453,10 +1459,7 @@ class _Before:
         shapes = self.compiler.__dict__.get("shapes")
         ways = () if shapes is None else shapes.ways  # what holds one is written at this instant, from what it finds
 
-        def moved(r) -> bool:
-            """Whether a step of the instant moves what `r` reads, or that by which a part of it stands that has become nothing."""
-            return self._reached(r, but) or shapes is not None and bool(shapes._gone) and r.channel.endswith("_box") and r.drawing is None and any(
-                self._stands_by(n, but) is not None for n in _subtree(r.node))
+        moved = partial(self._moved, but=but)
 
         def before(r):
             return X.read(replace(r, node=self._copy(r), frame=r.frame and self.copies[id(r.frame)])) if moved(r) else X.read(r)
@@ -1469,6 +1472,13 @@ class _Before:
             return reduce(X.minimum if e.owner.component < 3 else X.maximum, map(before, its)) if any(map(moved, its)) else None
 
         return X.replace_leaves(exprs, leaf)
+
+    def _moved(self, r, but) -> bool:
+        """Whether a step of the instant other than `but` moves what `r` reads, or that by which a part of it stands that has
+        become nothing."""
+        shapes = self.compiler.__dict__.get("shapes")
+        return self._reached(r, but) or shapes is not None and bool(shapes._gone) and r.channel.endswith("_box") and r.drawing is None and any(
+            self._stands_by(n, but) is not None for n in _subtree(r.node))
 
     def _stands_by(self, node, but=None):
         """The leaf by which `node`, which has become nothing, stands then, where a step of the instant other than `but` moves
@@ -1966,7 +1976,7 @@ class Maps:
                 for node, clip in clips:
                     _compose(node, clip, cuts)
             if sets := {(id(node), prop) for node, prop, _, _, mode, _ in made if mode == "SET"}:
-                self._keep_earlier(_Before(compiler, cuts, now, iv, sets), held)
+                self._keep_earlier(compiler, cuts, now, iv, sets, held)
             if edits:
                 inputs = _Inputs(compiler, iv, edits[0][0].site)
                 clocks.add(id(inputs.clock))
@@ -1989,16 +1999,28 @@ class Maps:
             if (id(node), "translation") in now:
                 clip.expr = tuple(b + d for b, d in zip(node.base("translation"), delta, strict=True))
 
-    def _keep_earlier(self, before, held) -> None:
+    def _keep_earlier(self, c, cuts, now, interval, sets, held) -> None:
         """What follows something from here on did not before, and may have had a part in what moved that one: what
-        played before reads it as it was."""
-        c, before.earlier = before.compiler, True
-        here = c.item_of[id(before.interval)]
+        played before reads it as it was. An instant that moves what it reads (a layer by its own middle) reads it as that
+        instant found it: a copy that takes the same step with it would have taken it already."""
+        def found(iv, moved) -> _Before:
+            out = _Before(c, cuts, now, iv, moved)
+            out.earlier = bool(moved)
+            return out
+
+        before, own = found(interval, sets), {}
+        here = c.item_of[id(interval)]
         for node in [*_subtree(c.core.root), *(n for nodes in held for n in nodes)]:
             for clip in node.clips():
                 by = c.item_of.get(id(clip.interval))
-                if by is not None and id(by) in c.places and c.before(by, here):
-                    before.take(clip)
+                if by is None or id(by) not in c.places or not c.before(by, here):
+                    continue
+                its = before
+                if cuts.instant(clip.interval):
+                    steps, finds = own.setdefault(id(clip.interval), (found(clip.interval, {}), found(clip.interval, sets)))
+                    if any(before._moved(r, None) and steps._moved(r, None) for r in _captures(clip)):
+                        its = finds
+                its.take(clip)
 
     def _in_order(self, compiler, cuts, around=()) -> list:
         """`(interval, edits, clips)` in time: the live places edited over each interval, and the

@@ -7,8 +7,8 @@ short film with the film's blur, made into packages by this checkout's SDK and d
 
 A shader or a pipeline that the driver refuses, a kernel given a null pointer, a daemon that dies: no compiler and no CPU
 test shows these, and any one drawn frame does. So it judges nothing but that each picture is there: drawn by the frame loop
-(no other renderer steps in, but where NOT_ON_METAL says so), in time, and not empty. How the pictures look is for tests/landing/frames.py and for eyes: DIR
-has every still and every film.
+(no other renderer steps in), in time, and not empty. How the pictures look is for tests/landing/frames.py and for eyes: DIR
+has every still and every film. One daemon draws them all: two hold 14 GB, and a Mac of 16 GB then swaps until a picture is given up.
 
 Exit status 1, and a line `FAILED ...` as each is met, for a scene that has no package, is refused, doesn't end, or is empty.
 One failure stops nothing: the other scenes are drawn, by a new daemon where the last one is gone or hangs.
@@ -58,9 +58,6 @@ SCENES = {
     # One kind of thing in the space and nothing else, before a plain background.
     **{name: (OWN, [name], 24, 12) for name in ("lone_lines", "lone_words", "lone_cloud", "lone_surface", "lone_water", "lone_points")},
 }
-# What the frame loop doesn't draw on Metal yet: light and mist in the air, a package's own shaders, clouds. There they are asked for as an
-# author asks, without naming a renderer, and either may draw them.
-METAL, NOT_ON_METAL = sys.platform == "darwin", {"signs", "finished", "water", "lone_water", "lone_cloud", "lone_points"}
 SIZE, PRESET, FILM = "1920x1080", frames.PRESET, 12  # frames of a film
 # Seconds: a package's; the first picture's, for which a driver that has kept nothing may compile for minutes; and each other one's.
 PACKAGE_S, FIRST_S, LIMIT_S = 240, 600, 120
@@ -74,14 +71,6 @@ def drawn_share(picture: np.ndarray) -> float:
     p = picture.reshape(*picture.shape[:2], 3).astype(int)
     edge = np.concatenate([p[0], p[-1], p[:, 0], p[:, -1]])
     return float((np.abs(p - np.median(edge, axis=0)).max(2) > 8).mean())
-
-
-ANY = {"PALLADION_FRAME_PATH": ""}  # frames.Tree names the loop
-
-
-def by_loop_alone(name: str) -> bool:
-    """Whether no renderer but the frame loop may draw this scene here."""
-    return not (METAL and name in NOT_ON_METAL)
 
 
 class Fault(Exception):
@@ -125,12 +114,11 @@ class Daemon:
     def __init__(self, tree: Bounded):
         self.tree, self.next_limit, self.palladion = tree, FIRST_S, tree.bin / "palladion"
 
-    def ask(self, name: str, *cmd) -> subprocess.CompletedProcess:
+    def ask(self, *cmd) -> subprocess.CompletedProcess:
         self.tree.limit, self.next_limit = self.next_limit, LIMIT_S  # drawn or not, the driver has compiled then
-        env = {} if by_loop_alone(name) else ANY
-        done = self.tree.run(self.palladion, *cmd, **env)
+        done = self.tree.run(self.palladion, *cmd)
         if done.returncode == TOO_LONG:
-            self.tree.run(self.palladion, "daemon", "stop", "--wait", 5, **env)
+            self.tree.run(self.palladion, "daemon", "stop", "--wait", 5)
             raise Fault(f"not drawn after {self.tree.limit} s, and its daemon was stopped")
         if done.returncode:
             raise Fault(" ".join(tail(done.stderr or done.stdout, 3).split()) or f"exit {done.returncode}")
@@ -140,17 +128,16 @@ class Daemon:
         return done
 
 
-def by_the_loop(name: str, renderer: str | None, why: str | None = None) -> None:
-    if renderer != "loop" and by_loop_alone(name):
+def by_the_loop(renderer: str | None, why: str | None = None) -> None:
+    if renderer != "loop":
         raise Fault(f"drawn by the renderer {renderer!r} and not by the frame loop{f': {why}' if why else ''}")
 
 
 def still(daemon: Daemon, package: Path, name: str, _fps: int, at: int, out: Path) -> float:
     ask, where = Ask(name, SIZE, (at,)), daemon.tree.work / "frames" / name
-    daemon.ask(name, "render", package, "--preset", PRESET, "--size", SIZE, *ask.shutter(), "--frames", at,
-               "--no-cache", "--out", where)
+    daemon.ask("render", package, "--preset", PRESET, "--size", SIZE, *ask.shutter(), "--frames", at, "--no-cache", "--out", where)
     said = json.loads((where / "frames.json").read_text())
-    by_the_loop(name, said.get("renderer"))
+    by_the_loop(said.get("renderer"))
     picture = raw(str(where / said["frames"][0]["file"]), SIZE)
     write_png(out / f"{name}.png", picture)  # whole: a fault of a pixel's size is gone in a smaller one
     if (share := drawn_share(picture)) < LEAST:
@@ -166,9 +153,9 @@ def film(daemon: Daemon, package: Path, name: str, fps: int, at: int, out: Path)
     script.write_text(json.dumps({"format": "palladion.film/2", "rate": [fps, 1], "passages": [], "music": [], "shots": [
         {"name": name, "package": os.path.relpath(package, script.parent), "package_hash": read(package.read_bytes()).package_hash.hex(),
          "first": at, "end": at + FILM}]}))
-    done = daemon.ask(name, "master", script, "--preset", PRESET, "--size", SIZE, "--shutter-angle", 180, "--no-cache", "--json", "--out", to)
+    done = daemon.ask("master", script, "--preset", PRESET, "--size", SIZE, "--shutter-angle", 180, "--no-cache", "--json", "--out", to)
     said = json.loads(done.stdout[done.stdout.index("{"):])["encode"]
-    by_the_loop(name, said.get("renderer"), said.get("loop_refused"))
+    by_the_loop(said.get("renderer"), said.get("loop_refused"))
     w, h = SMALL
     back = subprocess.run(["ffmpeg", "-v", "error", "-i", to, "-vf", f"scale={w}:{h}:flags=area", "-f", "rawvideo",
                            "-pix_fmt", "rgb24", "-"], capture_output=True, timeout=LIMIT_S)
@@ -231,8 +218,6 @@ def main() -> int:
         for side in (maker, tree):
             side.limit = 30
             side.stop()
-        if METAL:  # the daemon that is not the loop's alone has a socket of its own
-            tree.run(tree.bin / "palladion", "daemon", "stop", **ANY)
         for d in (work, runtime):
             shutil.rmtree(d, ignore_errors=True)
 
