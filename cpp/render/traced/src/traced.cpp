@@ -73,7 +73,7 @@ struct Frame {
 };
 static_assert(sizeof(Frame) == 64 + 8 * 192);
 constexpr U kLampCasts = 1u << 7;  // of a lamp's flags
-constexpr A kQuarters = 64, kSquare = 4;  // bytes of a pixel's records
+constexpr A kQuarters = 64, kLights = 96, kSquare = 4;  // bytes of a pixel's records
 constexpr A kPlace = 12, kMore = 16, kInPieces = 8;  // and of eight by eight pixels'
 constexpr A kWork = 16 + 16 * kMostRounds + 4 * kBins;
 struct Push {
@@ -101,7 +101,8 @@ static_assert(sizeof(LearnPush) == shaders::push::traced_learn::g::size);
 struct ShowPush {
   A light, shown, squares, places, store, state, told, ow, s, edge;
   U width, height;
-  float background[4];
+  float background[3];
+  U look;
 };
 static_assert(sizeof(ShowPush) == shaders::push::traced_show::g::size && sizeof(ShowPush) <= gpu::kPushBytes);
 static_assert(sizeof(State) == 32);
@@ -283,7 +284,7 @@ Fragment plan(std::span<const NodeShape> nodes, const materials::Asked* asked) {
 std::vector<std::vector<A>> outputs(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
   const Node& n = *c.nodes[0];
-  return {{pixels * kQuarters, n.params[kShown].u ? pixels * kQuarters : kQuarters, pixels * kSquare, places_of(c.width, c.height) * kPlace, told_bytes(n.params[kPart].u + 1), kLearned}};
+  return {{pixels * kLights, n.params[kShown].u ? pixels * kQuarters : kQuarters, pixels * kSquare, places_of(c.width, c.height) * kPlace, told_bytes(n.params[kPart].u + 1), kLearned}};
 }
 Sizes sizes(const SizeContext& c, const materials::Asked* asked) {
   const Sizes view = id_step::sizes(c);
@@ -292,9 +293,9 @@ Sizes sizes(const SizeContext& c, const materials::Asked* asked) {
   if (!s.error.empty()) return s;
   const A later = id_step::later_bytes(view_of(c.frame), shape_steps(view_of(c.frame)).size());
   s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses] + later, view.slots[view3d::raster_step::kMeshes] + later, places(*c.nodes[0], view_of(c.frame)).bytes, sizeof(A) * std::max<std::size_t>(c.nodes[0]->inputs[Rows].size(), 1),
-             places_of(c.width, c.height) * (kInPieces + kMore) + kPieces * kMore, kPieces * 64 * (kSquare + (c.nodes[0]->params[kShown].u ? 2 : 1) * kQuarters), kWork};
+             places_of(c.width, c.height) * (kInPieces + kMore) + kPieces * kMore, kPieces * 64 * (kSquare + kLights + (c.nodes[0]->params[kShown].u ? kQuarters : 0)), kWork};
   if (c.dispatch_limit && std::max<A>((std::max(c.width, c.height) + 7) / 8, (places_of(c.width, c.height) + 63) / 64) > c.dispatch_limit) s.error = "all the light: a larger picture than one dispatch covers";
-  else if (c.slot_bytes_limit && A(c.width) * c.height * kQuarters > c.slot_bytes_limit) s.error = "all the light: a slot exceeds the contiguous byte limit";
+  else if (c.slot_bytes_limit && A(c.width) * c.height * kLights > c.slot_bytes_limit) s.error = "all the light: a slot exceeds the contiguous byte limit";
   else if (asked && c.nodes[0]->params[kRounds].u != rounds(c.width, c.height)) s.error = "all the light: the graph was made for a picture of another size";
   else if (asked && rounds(c.width, c.height) > kMostRounds) s.error = "all the light: a larger picture than the rounds cover in which shaders are asked";
   else if (asked) asked->sizes(c, room_of(c.width, c.height), s);
@@ -477,7 +478,7 @@ void record_show(RecordContext& c) {
   const Node& n = *c.nodes[0];
   const auto in = [&](U part) { return address_of(c, *e, SlotRef::input(0, 0, part)); };
   const auto out = [&](U part, bool handle = true) { return address_of(c, *e, SlotRef::output(graph::Port::Main, part), handle); };
-  ShowPush p{in(Light), n.params[1].u ? in(Shown) : 0, in(Squares), in(PlacesOf), out(3, false), in(StateOf), address_of(c, *e, SlotRef::own(0)), out(0), out(1), out(2), c.width, c.height, {}};
+  ShowPush p{in(Light), n.params[1].u ? in(Shown) : 0, in(Squares), in(PlacesOf), out(3, false), in(StateOf), address_of(c, *e, SlotRef::own(0)), out(0), out(1), out(2), c.width, c.height, {}, n.params[3].u};
   std::memcpy(p.background, n.params[0].f.data(), 3 * sizeof(float));
   if (c.template_index == 1) e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   else e->dispatch(c.pipelines[1], &p, sizeof p, U((told_bytes(n.params[2].u) / 4 + 63) / 64));
@@ -488,7 +489,7 @@ void record_show(RecordContext& c) {
 
 U rounds(U width, U height) { return U((most_groups(width, height) + kRoundOf - 1) / kRoundOf); }
 U at_once(U width, U height, A limit) {
-  const A sum = A(width) * height * (2 * kQuarters + kSquare) + places_of(width, height) * kPlace + kLearned;
+  const A sum = A(width) * height * (kLights + kQuarters + kSquare) + places_of(width, height) * kPlace + kLearned;
   return U(std::clamp<A>(limit / 4 * 3 / sum, 1, 3) - 1);  // the rest is for the scene's structures; two keep the card busy: a part is long
 }
 A told_bytes(U sums) { return sizeof(State) + sizeof(State::After) * A(sums); }
@@ -570,7 +571,7 @@ NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things
     if (asks) params.push_back(Value::u32(rounds(size[0], size[1]))), inputs.push_back(textures);
     before = {Input::of(b.add(asks ? kLightSumMaterials : kLightSum, std::move(params), std::move(inputs)))};
   }
-  return b.add(kView, {Value::f32s(background_of(*d.view)), Value::boolean(shown), Value::u32(sums)}, {before});
+  return b.add(kView, {Value::f32s(background_of(*d.view)), Value::boolean(shown), Value::u32(sums), Value::u32(U(look))}, {before});
 }
 
 void register_traced(Registry& r) {
@@ -584,7 +585,7 @@ void register_traced(Registry& r) {
     return p;
   };
   const auto bytes = [](const char* name, U record) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record}; };
-  Form form{kSumForm, {bytes("light", kQuarters), bytes("shown", kQuarters), bytes("squares", kSquare), bytes("places", 4), bytes("state", 4), bytes("learned", 4)}, ""};
+  Form form{kSumForm, {bytes("light", kLights), bytes("shown", kQuarters), bytes("squares", kSquare), bytes("places", 4), bytes("state", 4), bytes("learned", 4)}, ""};
   form.for_later = true;
   require(r.add_form(std::move(form), &error));
   Raster raster;
@@ -614,7 +615,7 @@ void register_traced(Registry& r) {
   of.name = "sum";
   of.list = true;
   show.inputs = {of};
-  show.params = {param("background", ParamType::F32, 3), param("shown", ParamType::Bool), param("sums", ParamType::U32)};
+  show.params = {param("background", ParamType::F32, 3), param("shown", ParamType::Bool), param("sums", ParamType::U32), param("look", ParamType::U32)};
   show.output = view->output;
   require(r.add_kind(std::move(show), &error));
 

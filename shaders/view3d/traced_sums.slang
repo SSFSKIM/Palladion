@@ -25,12 +25,12 @@ import palladion.gpu.push;
 #include "view3d/traced_state.slang"
 
 struct Sums {
-    Quarters* light;
+    Lights* light;
     [MayBeNull] Quarters* shown;       // null: beside light there is only the background
     float* squares;
     Patch* places;
     State* state;
-    [MayBeNull] Quarters* beforeLight; // null, and all of these: there is no sum before
+    [MayBeNull] Lights* beforeLight; // null, and all of these: there is no sum before
     [MayBeNull] Quarters* beforeShown;
     [MayBeNull] float* beforeSquares;
     [MayBeNull] Patch* beforePlaces;
@@ -135,7 +135,7 @@ void csMeasure(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint in
         for (uint k = 0u; k < in.count; ++k) {
             const uint from = (in.first + k) * 64u + index;
             [ForceUnroll] for (uint q = 0u; q < 4u; ++q) {
-                g.light[here].of[q] += pieceLight(g.pieces)[from].of[q];
+                g.light[here].of[q] += pieceLight(g.pieces)[from].of[q], g.light[here].glints[q] += pieceLight(g.pieces)[from].glints[q];
                 if (g.shown != nullptr) g.shown[here].of[q] += pieceShown(g.pieces)[from].of[q];
             }
             g.squares[here] += g.pieces[from];

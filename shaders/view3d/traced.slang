@@ -73,7 +73,7 @@ struct TracedFrame {
 struct Traced {
     TracedFrame* frame;
     Shaded* shaded;
-    Quarters* light;
+    Lights* light;
     [MayBeNull] Quarters* shown;  // with `has` & 4
     float* squares;        // of each pixel's samples' brightness, summed
     More* more;            // the samples there are to follow
@@ -317,8 +317,8 @@ struct Found {
     uint marks;                 // kLit and the rest
 };
 // Of a sample: it has met something that light falls on; it goes from a surface that spreads light, and what it meets there sends on is
-// what `sends` counts; and that has been counted, once and for all.
-static const uint kLit = 1u, kSpread = 2u, kCounted = 4u;
+// what `sends` counts; that has been counted, once and for all; and what the eye sees there is a glint (traced_state.slang).
+static const uint kLit = 1u, kSpread = 2u, kCounted = 4u, kGlints = 8u;
 // A sample on its way.
 struct Walk {
     Path path;
@@ -453,6 +453,7 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     float sentOn = lightLuminance(m.s.emitted) + lightLuminance(max(lobe.matte + lobe.reflected * lobe.bounces, 0.0)) * guide.light;
     const float2 of = w.path.numbers.pair(at), chance = w.path.numbers.pair(at + 1u);
 
+    float quiet = 0.0;  // the luminance of what the lamps bring with nothing in their way
     if (f->lamps != 0u) {
         const float2 place = w.path.numbers.pair(at + 2u), picks = w.path.numbers.pair(at + 3u);
         const bool few = f->lamps <= kWeighed;
@@ -484,10 +485,13 @@ bool sendOn(inout Walk w, Hit h, Met m) {
                 o.lampOf(waysOf(as.s, as.lobe), lamps[k], k, m.from, place, chance.x, by);
             }
         if (o.all > 0.0) {
+            quiet = lightLuminance(o.light) * o.all;
             const float3 light = o.light * (o.all * arriving(lamps[o.lamp], o.lamp, m, o.to, w.path));
             w.found.light += w.part * light, sentOn += lightLuminance(light);
         }
     }
+
+    if (w.step == 0u && lightLuminance(m.s.emitted) + quiet > kGlint) w.found.marks |= kGlints;
 
     // And a way on, whose light is what things and the sky send: that of lamps is all counted above.
     tell(w, sentOn);
@@ -633,12 +637,13 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint inde
         const float3 got = ended(o.walk, o.n);
         const float4 light = float4(got, (o.walk.found.marks & kLit) != 0u ? 1.0 : 0.0), shown = float4(o.walk.found.shown, 0.0);
         const float bright = brightness(got, o.walk.found.shown);
+        const float2 glint = (o.walk.found.marks & kGlints) != 0u ? float2(lightLuminance(got), 1.0) : 0.0;
         const uint q = o.n & 3u;
         if (more.piece == 0u) {
-            g.light[here].of[q] += light, g.squares[here] += bright * bright;
+            g.light[here].of[q] += light, g.light[here].glints[q] += glint, g.squares[here] += bright * bright;
             if (both) g.shown[here].of[q] += shown;
         } else {
-            pieceLight(g.pieces)[piece].of[q] += light, g.pieces[piece] += bright * bright;
+            pieceLight(g.pieces)[piece].of[q] += light, pieceLight(g.pieces)[piece].glints[q] += glint, g.pieces[piece] += bright * bright;
             if (both) pieceShown(g.pieces)[piece].of[q] += shown;
         }
         if (++o.n == last) return;
@@ -661,7 +666,8 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint inde
     const uint here = p.y * size.x + p.x;
     const bool both = (g.frame->has & 4u) != 0u;
     // The sum of these alone first, so that a long one loses nothing of them.
-    Quarters light = {}, shown = {};
+    Lights light = {};
+    Quarters shown = {};
     float squares = 0.0;
     const uint last = more.first + more.count;
     uint n = more.first;
@@ -673,13 +679,14 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint inde
         const float3 got = ended(w, n);
         // An array that a number indexes would lie in the slowest memory an L4 has.
         [ForceUnroll] for (uint q = 0u; q < 4u; ++q)
-            if (q == (n & 3u)) light.of[q] += float4(got, (w.found.marks & kLit) != 0u ? 1.0 : 0.0), shown.of[q] += float4(w.found.shown, 0.0);
+            if (q == (n & 3u)) light.of[q] += float4(got, (w.found.marks & kLit) != 0u ? 1.0 : 0.0), light.glints[q] += (w.found.marks & kGlints) != 0u ? float2(lightLuminance(got), 1.0) : 0.0, shown.of[q] += float4(w.found.shown, 0.0);
         const float bright = brightness(got, w.found.shown);
         squares += bright * bright;
         ++n;
         if (more.piece == 0u && ((n - more.first) % kPiece == 0u || n == last)) {
             [ForceUnroll] for (uint q = 0u; q < 4u; ++q) {
                 g.light[here].of[q] += light.of[q], light.of[q] = 0.0;
+                g.light[here].glints[q] += light.glints[q], light.glints[q] = 0.0;
                 if (both) g.shown[here].of[q] += shown.of[q];
                 shown.of[q] = 0.0;
             }
