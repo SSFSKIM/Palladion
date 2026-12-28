@@ -51,6 +51,7 @@ struct Shot {
   bool notes = false;            // before its right side, turned as it is, a smaller card in the same light and one of ink
   bool ink = false;  // the one of them alone that is ink
   double glare = 0;              // of the finish
+  double sent = 0;               // what the things about send on: so much of one colour from all sides, and of another from above
   bool moves() const {
     return goes != D3{} || eye_goes != D3{} || turns != 0 || std::ranges::any_of(bars, [](const Bar& b) { return b.goes != D3{}; }) || std::ranges::any_of(lamps, [](const Lamp& l) { return l.turns != D3{}; });
   }
@@ -121,6 +122,13 @@ struct Room : eval::test::Package {
     }
     if (s.glare > 0) base(picture_finish(), P::Glare, constant({s.glare}));
     t().root = whole;
+    if (s.sent > 0) {  // as the build measures it, at one place
+      pkg->baked = std::make_unique<S::BakedT>();
+      auto& sent = pkg->baked->sent_light = std::make_unique<S::SentLightT>();
+      sent->places = {S::Vec3(0, 0, 1)}, sent->reaches = {4}, sent->frames = {0}, sent->lights = {S::SentLightKey(S::SentLightOf::Glow, 0)};
+      const auto a = float(s.sent);
+      sent->numbers = std::make_unique<S::ResourceRef>(ref(eval::test::column_data<float>({a, 0, 0, 0, 0, .3f * a, 0, .25f * a, 0, 0, .1f * a, 0, 0, .1f * a, 0})));
+    }
     const auto built = eval::test::build(*this);
     EXPECT_TRUE(built);
     ir::Diagnostics d;
@@ -357,6 +365,22 @@ TEST_F(Sheets, HaveTheShadowsThatAMeshHas) {
   like_a_mesh({.lamps = {{{.5, .6, 0}, 4, .3}}, .bars = column}, "wide lamp", 1.2, .012);
   like_a_mesh({.bars = column, .turn = .9}, "turned", 1, .006);
   like_a_mesh({.lamps = {{{.5, .6, 0}, 3}, {{-.3, -.8, 0}, 2, .05}}, .bars = column}, "two lamps", 1.2, .01);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+// And what the things about them send on, sharp and with a shutter, whose cards are lit by a node of their own.
+TEST_F(Sheets, HaveTheLightThatSurfacesSendOn) {
+  for (const bool moves : {false, true}) {
+    Shot s{.lamps = {{{.5, .6, 0}, .5, .0093, false}}, .turn = .4, .sent = 2};
+    if (moves) s.goes = {.2, 0, 0};
+    const std::string name = moves ? "sent, moving" : "sent";
+    const auto card = draw(s, Room::Card, true, name + "-card");
+    const Apart off = apart(card, draw(s, Room::Mesh, true, name + "-mesh"));
+    s.sent = 0;
+    const Apart without = apart(card, draw(s, Room::Card, true, name + "-without"));
+    std::printf("[sheets] %s: %d codes at most, %.3f in the mean; without that light %.3f\n", name.c_str(), off.most, off.mean, without.mean);
+    EXPECT_LE(off.mean, .5) << name;
+    EXPECT_GT(without.mean, 10) << name;
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 // The corners stand on the frame, so a camera that moves takes them across the card: the shadow must stay where it lies.
