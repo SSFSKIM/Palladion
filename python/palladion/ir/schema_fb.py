@@ -50,11 +50,32 @@ class Spread(object):
 class SamplesBetween(object):
     # a + f (b - a). The samples are folds, or steps that nothing may pass, and a surface over them is lit so.
     Straight = 0
-    # a + f (m + f (3 d - 2 m - n + f (m + n - 2 d))), d = b - a: the cubic through both with the slopes m and n that the samples
-    # have there, per step. A sample's slope is half the difference between those on its two sides, which past an end are
-    # those that stand there (Spread); at an end that is held it is the difference to its one neighbour, and past that end the value
-    # is the end's. So of two samples on a held axis it is the straight line. It passes the samples beside a sudden step, by at
-    # most .074 of it for one step between two levels.
+    # The cubic a + f (m + f (3 d - 2 m - n + f (m + n - 2 d))), d = b - a, with the slopes m and n that the samples have there, per
+    # step. What stands still or jumps in the samples does so between them, and round things given by a few samples are round.
+    #
+    # Slope. With e2 and e1 the second and the first step before a sample (e1 = the sample less the one before it) and s1 and
+    # s2 the first and the second after it, it is max(-r, min(r, (e1 + s1) / 2)), r = 3 min(L, R). L is |e1|, or max(|e1|, |e2|)
+    # where e2 and s1 have opposite signs; R is |s1|, or max(|s1|, |s2|) where s2 and e1 have opposite signs. (Beside a level step
+    # the numbers that turn back after it have a round top there; those that go on the same way are held, and stand still.) A step
+    # to a sample that isn't there, past an end that is held (Pad) or not finite, doesn't count: without e1 the slope is s1, without
+    # s1 it is e1, without both 0; without e2 L is |e1|, without s2 R is |s1|. Repeat and Reflect go on past their ends. So an even
+    # slope is straight to its ends, and two samples on a held axis are a straight line. A sample that isn't there has no slope.
+    #
+    # On a grid each sample has, beside its value V, the slope along each axis and the mixed ones, S_x, S_y and S_xy of two
+    # axes: S_xy = (Y(X(V)) + X(Y(V))) / 2, where X(V) are the slopes of V along x by the rule above, so that no axis goes first.
+    # Of three axes a slope along two is that of these two, and S_xyz the sum of the six orders, Z(Y(X(V))), Y(Z(X(V))),
+    # Z(X(Y(V))), X(Z(Y(V))), Y(X(Z(V))), X(Y(Z(V))), over 6. A place's value is the cubic of its cell taken along the first
+    # axis, of the values with S_x and of the slopes across with their mixed ones, then along the second, then the third.
+    # All of these are worked out in binary64 from the samples, once for each moment, in the order written; the card may hold
+    # them in less. Each moment has its own, and what is read in two moments is mixed as the column is over time.
+    #
+    # Along a held axis the place is held between the ends first: past them the value is the end's and its slope 0, on the end
+    # itself it is the end sample's own. Where f
+    # is 0 the sample itself is meant and what lies after it isn't asked. A place is there where every sample is that it asks for:
+    # a cell with a corner missing is missing, and a hole reaches to the samples round it, which are there, on every side alike.
+    #
+    # It passes its samples where nothing tells a round top from a hold: at two equal ones with a step up before and down after
+    # them (0 0 1 1 0 0), by 1/8 of the step, along two axes at once by a little over 1/4. Such a hold is Nearest or Straight.
     Curve = 1
     # a, or b from f = 1/2 on: a class, a step without a slope.
     Nearest = 2
@@ -10425,7 +10446,8 @@ class Column(object):
 
     # Of a SampledField's Number that no shader makes: how it goes from place to place, Straight or Curve. Every other column says
     # Straight, as nothing: a Whole is the nearest place's by its kind, colours and what a shader makes are mixed straight, and
-    # between two rows of a Table there is nothing.
+    # between two rows of a Table there is nothing. A rate and a SampledField's flow are read by their own word, which is that of
+    # the column they belong to: by another they put folds along the samples' lines between two moments, and none at one.
     # Column
     def Between(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
@@ -10772,8 +10794,10 @@ def FieldAxisEnd(builder):
 #
 # Between places the samples round one are taken along the first axis, then the second, then the third: a Number's as its
 # `between` says, colours mixed as two samples in time are; a Whole is the nearest place's, and of a Light whose mixed alpha is 0
-# the colour is 0. What a shader takes of a grid (ShaderTexture.column) is mixed straight whatever `between` says. Each moment is
-# read so, and between two a column is mixed as a Table's is.
+# the colour is 0. Each moment is read so, and between two a column is mixed as a Table's is.
+# What a shader takes of a grid (ShaderTexture.column) it mixes straight by `at`, whatever `between` says. A grid's flat paint
+# (the SDK's FieldPaint, with its lines) goes by `between`; and where it lies on a map that goes round after so many of the
+# grid's columns, whatever the grid says of its ends, the slopes of the samples beside that seam are by what stands next to them on the map.
 # With a `flow` it is followed: the value at x, a share w of the way through a step of h seconds, is the mix by w of
 # sample k at x - v w h and of sample k + 1 at x + v' (1 - w) h, v and v' the flow at x in k and in k + 1.
 class SampledField(object):

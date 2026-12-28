@@ -13,6 +13,7 @@
 #include "fixtures.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
+#include "palladion/render/expr/columns.h"
 #include "palladion/render/expr/tape.h"
 
 namespace palladion::render::exprnodes::test {
@@ -300,7 +301,7 @@ TEST(ExprNode, SurfacesShareTheTablesThatTheyRead) {
         needed += own.size();
         const std::uint32_t* header = &packed[r.aux + (ev == Evaluator::Tape ? s.tape_headers : s.headers)];
         const std::vector<std::uint32_t>& samples = *s.columns[0];
-        EXPECT_EQ(header[1], samples.size());
+        EXPECT_EQ(header[1], samples.size() | expr::kCurve);
         ASSERT_LE(r.aux + std::size_t(header[0]) + samples.size(), packed.size());
         EXPECT_TRUE(std::equal(samples.begin(), samples.end(), packed.begin() + r.aux + header[0]));
       }

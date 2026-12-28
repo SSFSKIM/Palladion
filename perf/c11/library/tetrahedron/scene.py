@@ -65,7 +65,7 @@ def yaw(tick):
     # The last turn slows smoothly over .8 s. Integrate just this easing
     # curve, holding its endpoints outside the 23 moving steps.
     rates = [1 - P.smooth(i / (stop+1)) for i in range(1, stop+1)]
-    brake = SampledTable(0, stop, np.cumsum([0., *rates]))
+    brake = SampledTable(0, stop, np.cumsum([0., *rates]), corners=True)
     return .35 / FPS * (ramp + cruise + sampled(brake, tick - up - sum(coast)))
 
 
@@ -168,7 +168,7 @@ def build():
     # The two adjacent rows at the join are distinct poses. Jump from
     # the held square to the lifted seed before starting the free motion.
     path = np.concatenate((flat, free))
-    table = SampledTable(0, len(path)-1, path.reshape(len(path), 12))
+    table = SampledTable(0, len(path)-1, path.reshape(len(path), 12), corners=True)  # the movie goes straight from pose to pose
     row, tick = P.ValueTracker(), P.ValueTracker(key="turn")
     pitch, hydrogen = P.ValueTracker(np.pi/2), P.ValueTracker()
     domains, guides, readout = P.ValueTracker(), P.ValueTracker(), P.ValueTracker()

@@ -1,5 +1,6 @@
 """`P.FieldPaint`: what it takes of a field, and what its shader is given."""
 
+import itertools
 import json
 
 import numpy as np
@@ -124,6 +125,58 @@ def test_coarser_copies_are_means_of_what_is_there_and_go_with_the_field() -> No
     assert np.abs(got).max() < 5 and not got[:, :10].any() and less.node.columns[1].values.reshape(23, 33)[:, :10].max() == 0
     small = P.FieldPaint(P.Field(HEAT, y=(0, 1), x=(0, 1)))
     assert small._on[0]["numbers4"] is small._on[0]["numbers"]
+
+
+def test_beside_a_gap_the_numbers_go_on_straight() -> None:
+    x, y = np.meshgrid(np.arange(12.), np.arange(9.))
+    there = np.ones(x.shape, bool)
+    there[2:7, 3:9], there[8, 11] = False, False
+    ramp = 3 * x + 2 * y
+    for mask, dtype in itertools.product((there, there.astype(np.float32)), (float, np.float16)):
+        given = P.Field(dict(heat=np.where(there, ramp, 1e4).astype(dtype), there=mask), y=(0, 8), x=(0, 11))
+        node = P.FieldPaint(given["heat"], shown=given["there"])._on[1].field
+        numbers, shown = node.columns[node.column("numbers").index], node.columns[node.column("shown").index]
+        got = numbers.values.reshape(9, 12)
+        assert numbers.values.dtype == dtype and numbers.between == "curve" and shown.kind == ("whole" if mask.dtype == bool else "number")
+        assert (shown.values.reshape(9, 12) == there).all()
+        deep = np.zeros(there.shape, bool)
+        deep[4, 5:7] = True  # farther than two samples from any
+        np.testing.assert_allclose(got[~deep], ramp[~deep], atol=1e-9)
+        assert ramp[there].min() <= got.min() and got.max() <= ramp.max()
+    folded = P.Field(dict(heat=ramp, there=there * 1.), corners=True, y=(0, 8), x=(0, 11))
+    assert [c.between for c in P.FieldPaint(folded["heat"], shown=folded["there"])._on[1].field.columns] == ["straight", "straight"]
+    use = P.Field(dict(use=np.where(there, 3, 0), there=there), smooth=False, y=(0, 8), x=(0, 11))
+    assert P.FieldPaint(use["use"], shown=use["there"])._on[0]["numbers"].of is use  # a class has no numbers between two
+
+
+def test_a_gap_is_led_on_into_round_an_end_and_across_a_corner() -> None:
+    from palladion.core.fields import Axis
+    from palladion.shader.coarser import _led_on
+
+    def led(v, axes, there):
+        v, there = (np.asarray(a).reshape(1, *(a.count for a in reversed(axes)), 1) for a in (v, there))
+        return _led_on(np.where(there, v, 99.), there, axes)[0, ..., 0].tolist()
+
+    row = [0., 1, 2, 3, 0, 0, 0, 0, 0]
+    assert led(row, (Axis(9, 0, 1),), [1, 1, 1, 1, 0, 0, 0, 0, 0]) == [0, 1, 2, 3, 4, 5, 5, 5, 5]
+    assert led(row, (Axis(9, 0, 1, "repeat"),), [1, 1, 1, 1, 0, 0, 0, 0, 0]) == [0, 1, 2, 3, 4, 5, 5, -2, -1]
+    assert led(row, (Axis(9, 0, 1),), [0, 0, 0, 1, 0, 0, 0, 0, 0]) == [3] * 9
+    one = np.zeros((4, 4))
+    one[0, 0] = 7
+    assert led(one, (Axis(4, 0, 1), Axis(4, 0, 1)), one > 0) == np.full((4, 4), 7.).tolist()
+
+
+def test_a_copy_of_a_field_goes_between_its_places_as_the_field_does() -> None:
+    rng = np.random.default_rng(0)
+    for kw, how in (({}, "curve"), (dict(corners=True), "straight")):
+        data = dict(heat=rng.normal(size=(2, 90, 90)), there=np.ones((2, 90, 90)), velocity=np.zeros((2, 90, 90, 2)))
+        data["there"][1, :20] = 0
+        gas = P.Field.from_samples(1, data, y=(0, 89), x=(0, 89), **kw)
+        for paint in (P.FieldPaint(gas["heat"]), P.FieldPaint(gas["heat"], shown=gas["there"])):
+            for of in {id(g.of): g.of for g in (paint._on[0][n] if hasattr(paint._on[0][n], "of") else gas["heat"] for n in ("numbers", "numbers4", "numbers16"))}.values():
+                assert {c.between for c in of.node.columns} == {how}
+        still = P.Field(dict(heat=data["heat"][0], there=data["there"][1]), y=(0, 89), x=(0, 89), **kw)
+        assert {c.between for c in P.FieldPaint(still["heat"], shown=still["there"])._on[0]["numbers4"].of.node.columns} == {how}
 
 
 def test_a_number_that_goes_and_comes_keeps_its_colour() -> None:

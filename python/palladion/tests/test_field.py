@@ -87,9 +87,7 @@ def test_between_places_a_curve_has_the_slope_that_the_samples_on_both_sides_hav
     f = P.Field(v, x=(0, 4))
     assert [f(x) for x in (0, 1, 2, 4, -3, 9)] == [0, 1, 4, 16, 0, 16] and f(1.5) == 2.25  # what the samples are taken from
     assert f(.5) == .5 - (2 - 1) / 8 and f(3.5) == 12.5 - (7 - 6) / 8  # at an end the slope is that of the one step inside
-    step = P.Field([0., 0, 1, 1], x=(0, 3))
     x = np.linspace(0, 3, 3001)
-    assert step(x).max() == pytest.approx(1 + 2 / 27, abs=1e-6) and step(x).min() == pytest.approx(-2 / 27, abs=1e-6)
     folded = P.Field([0., 0, 1, 1], x=(0, 3), corners=True)
     assert folded(x).max() == 1 and folded(1.25) == .25
     ring = P.Field(np.sin(np.arange(12) * np.pi / 6), x=(0, 12), wrap="x")
@@ -110,7 +108,13 @@ def test_a_curve_through_places_that_are_not_even_has_their_own_distances(wrap, 
     np.testing.assert_allclose(f(own), v, atol=1e-14)
     a = np.r_[own[-1] - period, own, own[0] + period] if wrap else np.r_[own[0], own, own[-1]]
     b = np.r_[v[-1], v, v[0]] if wrap else np.r_[v[0], v, v[-1]]
-    slope = (b[2:] - b[:-2]) / (a[2:] - a[:-2])
+    step = np.diff(b) / np.where(np.diff(a), np.diff(a), 1)
+    held = 3 * np.minimum(np.abs(step[1:]), np.abs(step[:-1]))
+    # Beside a step that is less steep the next one counts, where the numbers turn back there.
+    s = np.r_[step[-3 if wrap else 0], step, step[2 if wrap else -1]]
+    s2, s1, t1, t2 = s[:-3], s[1:-2], s[2:-1], s[3:]
+    held = 3 * np.minimum(np.where(s2 * t1 < 0, np.maximum(abs(s1), abs(s2)), abs(s1)), np.where(t2 * s1 < 0, np.maximum(abs(t1), abs(t2)), abs(t1)))
+    slope = np.clip((b[2:] - b[:-2]) / (a[2:] - a[:-2]), -held, held)
     e = way * 1e-6
     inside = slice(None) if wrap else slice(1, -1)
     for side in (e, -e):  # as steep on the one side of a sample as on the other
@@ -119,6 +123,46 @@ def test_a_curve_through_places_that_are_not_even_has_their_own_distances(wrap, 
     even = P.Field(np.arange(8.) ** 2 + np.sin(np.arange(8)), x=(0, 7))
     listed = P.Field(np.arange(8.) ** 2 + np.sin(np.arange(8)), x=[0, 1, 2, 3, 4, 5, 6, 7 + 1e-4])
     np.testing.assert_allclose(listed(np.linspace(0, 7, 50)), even(np.linspace(0, 7, 50)), atol=2e-3)
+
+
+def test_what_stands_still_or_jumps_in_the_numbers_does_so_between_them():
+    x = np.linspace(0, 1, 401)
+
+    def drawn(v, **kw):
+        """What is read in each step from one sample to the next, and the two samples."""
+        v = np.asarray(v, float)
+        f = P.Field(v, x=(0, len(v) - 1), **kw)
+        return [(f(k + x), *sorted(v[k:k + 2])) for k in range(len(v) - 1)]
+
+    for v in ([0, 0, 1, 1], [0, 0, 0, 1, 1, 1], [0, 0, 1, 1, 2, 2, 3, 3], [5, 5, 5, 2, 2, 2, 5, 5, 5],
+              [0, 0, 0, 1, 3, 9, 9, 9, 9, 4]):
+        for got, low, high in drawn(v):
+            assert low <= got.min() and got.max() <= high, v
+    for v in (np.arange(7.), 3 - 2.5 * np.arange(5.)):  # an even slope is straight to its ends
+        for got, low, high in drawn(v):
+            np.testing.assert_allclose(np.sort(got), np.linspace(low, high, 401), atol=1e-14)
+    top = max(got.max() for got, *_ in drawn([0, 0, 1, 1, 0, 0]))
+    assert top == 1.125  # the one hold that is taken for a round top
+    assert max(got.max() for got, *_ in drawn([0, 1, 2, 3, 0, 1, 2, 3])) < 3 + .07  # a cut between two that move: a share of their step
+    steep = np.array([0., 0, 1, 1, 0, 0])
+    assert P.Field(np.outer(steep, steep), y=(0, 5), x=(0, 5))(*np.meshgrid(5 * x, 5 * x)).max() == pytest.approx(1.125 ** 2)
+
+
+@pytest.mark.parametrize("round_", ["", "x", "xy"])
+def test_a_grid_with_its_axes_exchanged_is_the_same_surface(round_):
+    rng = np.random.default_rng(3)
+    v, at = rng.integers(0, 4, (3, 6, 5, 7)).astype(float), rng.uniform(-9, 15, (3, 400))
+    for k in range(3):
+        one = P.Field(v[k, 0], y=(0, 4), x=(0, 6), wrap=tuple(round_))
+        other = P.Field(v[k, 0].T, y=(0, 6), x=(0, 4), wrap=tuple({"x": "y", "y": "x"}[n] for n in round_))
+        np.testing.assert_allclose(one(at[0], at[1]), other(at[1], at[0]), atol=1e-13)
+    one = P.Field(v[0], z=(0, 5), y=(0, 4), x=(0, 6), wrap=tuple(round_))
+    other = P.Field(v[0].transpose(2, 0, 1), y=(0, 6), z=(0, 5), x=(0, 4), wrap=tuple({"x": "y", "y": "x"}[n] for n in round_))
+    np.testing.assert_allclose(one(*at), other(at[1], at[0], at[2]), atol=1e-13)
+    # One place at a time and all at once are worked out in two ways, by the samples round each and by all there are.
+    assert [one(*p) for p in at.T[:60]] == one(*at[:, :60]).tolist() == one(*np.repeat(at, 60, axis=1))[:3600:60].tolist()
+    nearly = P.Field(v[0], z=[0, 1, 2, 3, 4, 5 + 2e-6], y=(0, 4), x=(0, 6), wrap=tuple(round_))  # places that aren't even
+    np.testing.assert_allclose(nearly(*at), one(*at), atol=1e-4)
 
 
 def test_what_goes_straight_from_place_to_place_says_corners():
@@ -132,6 +176,10 @@ def test_what_goes_straight_from_place_to_place_says_corners():
     assert said(dict(h=h, k=k), corners={"h": True}, smooth=False) == {"h": "straight", "k": "nearest"}
     gas = P.Field.from_samples(1, dict(h=np.stack([h, h]), velocity=np.zeros((2, 4))), corners=True, **at)
     assert gas._between == {"h": "straight", "velocity": "straight"} and gas["h"](1.25, at=.5) == .25
+    moves = dict(h=np.stack([h, h]), k=np.stack([k, k]), velocity=np.zeros((2, 4)))  # and the velocity goes as what it carries does
+    for kw, how in ((dict(corners={"h": True, "k": True}), "straight"), (dict(corners={"h": True}), "curve"), (dict(corners={"h": True}, smooth={"k": False}), "straight"),
+                    (dict(smooth=False), "curve"), (dict(corners={"velocity": True}), "straight"), (dict(corners={"h": True, "k": True, "velocity": False}), "curve")):
+        assert P.Field.from_samples(1, moves, **kw, **at)._between["velocity"] == how
     f = P.Field(both, smooth={"k": False}, **at)
     assert [(c.kind, c.between) for c in f.node.columns] == [("number", "curve"), ("whole", "straight"), ("color", "straight")]
     for kw in (dict(corners=True, smooth=False), dict(corners={"value": True}, smooth={"value": False})):
