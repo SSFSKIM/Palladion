@@ -183,7 +183,6 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
 
 TEST_P(CopiesOverAShutter, AreThePictureOfManySteps) {
   Case c = GetParam();
-  if (const char* e = std::getenv("PLD_LARGEST")) c.largest = float(std::atof(e));
   c.shot.width = 256, c.shot.height = 144;
   c.shot.stand = {0, 0, 9};  // before the camera of the room
   flocked_.emplace(c.shot, meshes_);
