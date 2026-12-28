@@ -24,7 +24,7 @@ import numpy as np
 from palladion.core import Node, PaintUse, bakes
 from palladion.expr import Expr
 
-from . import cuts
+from . import along, cuts
 from . import stepping as _stepping
 from .stepping import CALL
 from .handle import Mobject, is_view
@@ -44,6 +44,7 @@ def copy_node(node: Node, memo: dict) -> Node:
     new = node.copy()
     memo[id(node)] = new
     _unowned(new)
+    along.node_copied(node, new, SHADOW[0] > 0)
     cuts.node_copied(new)
     stack = list(zip(node.children, new.children, strict=True))
     while stack:
@@ -56,6 +57,7 @@ def copy_node(node: Node, memo: dict) -> Node:
             continue
         memo[id(a)] = b
         _unowned(b)
+        along.node_copied(a, b, SHADOW[0] > 0)
         cuts.node_copied(b)
         stack.extend(zip(a.children, b.children, strict=True))
     return new
@@ -262,6 +264,8 @@ def _name(memo: dict) -> None:
             if (course := n.__dict__.get("course")) is not None:
                 course.copied(n, memo)
     del memo[_SAID]
+    if not SHADOW[0]:
+        along.copied(memo)
     cuts.copied(memo, SHADOW[0] > 0)
 
 
@@ -689,6 +693,11 @@ def _handles(handle) -> list:
             seen.update(id(h) for h in new)
             out.extend(new)
         i += 1
+        if i == len(out):  # and what makes lines from others of these
+            for h in along.makers(out):
+                if id(h) not in seen:
+                    seen.add(id(h))
+                    out.append(h)
     return out
 
 

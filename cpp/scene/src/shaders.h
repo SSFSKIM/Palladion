@@ -13,6 +13,7 @@
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 #include "palladion/scene/description.h"
+#include "palladion/scene/made_rows.h"
 #include "program.h"
 
 namespace palladion::scene::detail {
@@ -44,7 +45,22 @@ struct FieldPrep {
   std::shared_ptr<const FieldSample> sample(std::uint32_t column, std::uint32_t k) const;
 };
 
+struct Making {
+  struct Source {
+    std::uint32_t node;
+    Hash mesh;
+    bool reordered;
+    std::string name;
+  };
+  std::string name;
+  std::vector<Source> sources;
+  std::vector<MadeRows::Column> columns;
+  std::uint32_t frame = eval::kNone;
+  bool eye = false;
+};
+
 struct ShaderPrep {
+  std::shared_ptr<const Making> making;
   std::uint32_t node = 0;
   /// The call but for what the scene animates: its values, its reach, and what its textures' shaders make.
   ShaderCall fixed;

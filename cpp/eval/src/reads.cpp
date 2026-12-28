@@ -1102,7 +1102,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     if (const std::uint32_t inside = inside_of(*comp->nodes()->Get(i)); inside < count)
       for (const std::uint32_t c : children[inside])
         if (comp->nodes()->Get(c)->kind_as_ShaderValue()) waits_for(s, prop(c, S::PropertyId::ShaderElement));
-    for (const std::uint32_t shader : shaders_worn(*comp, i)) {
+    for (const std::uint32_t shader : shaders_given(*comp, i)) {
       if (shader >= count || !comp->nodes()->Get(shader)->kind_as_Shader()) continue;
       for (const std::uint32_t one : shaders_of(*comp, shader))
         for (const std::uint32_t c : children[one])
@@ -1284,7 +1284,25 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       waits_for(geometry(i), prop(i, S::PropertyId::Choice));
     if (const auto t = roots.told.find(i); t != roots.told.end())
       for (const std::uint32_t table : t->second.tables) waits_for(gradient(i), prop(table, S::PropertyId::SampleTime));
-    if (uses_paint(*comp->nodes()->Get(i))) takes_paints(gradient(i), i, Takes::All);
+    const auto shaders = shaders_given(*comp, i);
+    if (!shaders.empty() || uses_paint(*comp->nodes()->Get(i))) takes_paints(gradient(i), i, Takes::All);
+    for (const std::uint32_t shader : shaders) {
+      const auto* def = shader < count ? comp->nodes()->Get(shader)->kind_as_Shader() : nullptr;
+      if (!def || def->point() != S::ShaderPoint::DataRow) continue;
+      // These are the actual poses and view of this scene, not a second evaluation at a line's private time.
+      if (def->frame() < count) waits_for(geometry(i), transform(def->frame()));
+      if (def->points())
+        for (const auto* point : *def->points())
+          if (const auto n = point->surface(); n < count) {
+            waits_for(geometry(i), transform(n));
+            waits_for(geometry(i), geometry(n));
+          }
+      if (const auto row = baked_shader(pkg, shader); row >= 0 && row_reads_eye(*pkg.baked()->shaders()->Get(std::uint32_t(row)))) {
+        const Viewer eye = eye_of(*comp);
+        each_eye(*comp, eye, [&](std::uint32_t m) { waits_for(geometry(i), transform(m)); });
+        if (eye.camera < count) wait(geometry(i), eye.camera, kEyeProps);
+      }
+    }
   }
   for (const Ordered& o : ordered) {  // scene_impl.h place_shows
     waits_for(paint(o.node), prop(o.node, S::PropertyId::Order));

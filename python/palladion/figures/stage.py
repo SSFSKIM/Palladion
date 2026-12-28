@@ -599,6 +599,23 @@ class Figure(Hands, Posable, SpaceHandle):
             p._parents[id(self)] = weakref.ref(self)
         self._unsettled = True
 
+    def mesh(self, name: str) -> SurfaceHandle:
+        """The drawn surface of one skin, for example `actor.mesh("face").material = ink` before the first play.
+
+        Use a name from `actor.meshes`; where several materials divide it, name one draw as "mesh/slot".
+        This is the surface itself, not a copy or another object to add to the scene.
+        """
+        actor = self._itself
+        draws = [s for s in actor.node.children if isinstance(s, rigs.BentSurface) and s.bent.rig is actor.rig]
+        parts = [s for s in draws if actor.meshes[s.bent.part] == name]
+        if len(parts) == 1:
+            return SurfaceHandle(parts[0])
+        slots = {f"{actor.meshes[s.bent.part]}/{s._skin_slot}": s for s in parts or draws if hasattr(s, "_skin_slot")}
+        if not parts and name in slots:
+            return SurfaceHandle(slots[name])
+        choices = list(slots) if parts else actor.meshes
+        raise KeyError(f"Figure.mesh({name!r}): choose one of {', '.join(choices) or 'no meshes'}")
+
     def __getitem__(self, name) -> Part:
         """What goes with a part of it: a place of its own, a word of its body ("head", "right hand"), or a bone by its rig's name. What is added to
         it lies there in the figure's own directions as it stands: x to its left, -y forward, z up."""

@@ -846,7 +846,7 @@ class Compiler(PresenceMixin):
         """How each object stands before the camera, and the lamps by the solids, once every clip is written (`mobject/world.py`,
         `light/lamp.py`)."""
         from palladion import light
-        from palladion.mobject import membership
+        from palladion.mobject import along, membership
         from palladion.mobject.world import place
 
         if membership.HELD[0]:
@@ -855,6 +855,7 @@ class Compiler(PresenceMixin):
             holding.place(self)
         if (between := sys.modules.get("palladion.rig.between")) is not None and between.ROUND[0]:
             between.place_round(self.core)
+        along.place(self)
         place(self)
         light.stand(self)
 

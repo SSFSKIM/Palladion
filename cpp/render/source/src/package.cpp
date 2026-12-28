@@ -42,6 +42,8 @@
 #include "palladion/render/shadows/placed.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/shapes/shapes.h"
+#include "palladion/render/shapes/faces.h"
+#include "palladion/render/rows/drawing.h"
 #include "palladion/render/sky/mirror.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/traced/traced.h"
@@ -289,12 +291,18 @@ static std::uint64_t changing_points(const scene::FrameDescription& d) {
   return out;
 }
 
+// Two probes cannot establish the presence of a branch between them. The line reader
+// needs the requested steps even when both probes would have yielded identical rows.
+static bool made_lines(const scene::FrameDescription& d) {
+  return d.scene3 && std::ranges::any_of(d.scene3->lines, [](const auto& l) { return bool(l.made); });
+}
+
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
   if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments || scene_->shows_world(frame)) return nullptr;
   ir::Diagnostics later;  // what is wrong is said by the description at every step
   auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur), blur.cards, drawn_,
                               blur.middle ? scene::Worker::Shade::AtMiddle : scene::Worker::Shade::AtSteps);
-  if (!two || later.has_errors()) return nullptr;
+  if (!two || later.has_errors() || made_lines(*two)) return nullptr;
   if (scene::cutters_slide(*two)) return nullptr;  // each step has cut faces of its own
   const bool still = scene::scene3_steps(*two) == 1;
   // Equal quarters cannot prove a shader held through the exposure. The single-view mode already
@@ -1094,6 +1102,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const bool asks_shaders = worn || painted || fields || effects || (description->scene3 && !scene::space_calls(*description->scene3).empty());
   std::vector<loop::ResidentRequest> also;
   std::shared_ptr<rows::Residents> tables;
+  std::shared_ptr<rows::Drawings> drawings;
   std::size_t before_tables = 0, before_skins = 0;
   auto works = description->scene3 ? rows::works_of(*description->scene3) : std::vector<std::shared_ptr<const eval::RowWork>>{};
   if (description->around)  // and what the views from other times show (sky.h)
@@ -1103,6 +1112,30 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   try {
     if (asks_shaders && shaders) also = package::pictures(*description, *shaders, resources);
     for (const auto& r : also) before_tables += r.contents.size();
+    if (made_lines(*description)) {
+      if (!brought.shaders) return refuse("a line reads a row shader the package has not brought");
+      drawings = std::make_shared<rows::Drawings>();
+      drawings->shaders = brought.shaders;
+      std::vector<ir::Hash> orders;
+      for (const auto& line : description->scene3->lines) {
+        if (!line.made) {
+          drawings->of_line.push_back(UINT32_MAX);
+          continue;
+        }
+        auto d = rows::drawing_of(*description, line);
+        const auto i = std::ranges::find(drawings->work, d.hash, &rows::Drawing::hash);
+        drawings->of_line.push_back(std::uint32_t(i - drawings->work.begin()));
+        if (i != drawings->work.end()) continue;
+        for (const auto& source : d.sources)
+          if (!source.order.is_zero() && drawings->orders.try_emplace(source.order, std::uint32_t(before_tables + orders.size())).second)
+            orders.push_back(source.order);
+        drawings->work.push_back(std::move(d));
+      }
+      if (!orders.empty()) {
+        before_tables += orders.size();
+        also.push_back(shapes::point_order_request(std::move(orders), resources));
+      }
+    }
     if (!works.empty()) {
       tables = std::make_shared<rows::Residents>(works, description);
       also.insert(also.end(), tables->requests().begin(), tables->requests().end());
@@ -1163,7 +1196,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return *(copied = view3d::add_copies(b, *description, settings.output_width, settings.output_height, margin));
   };
   const bool whole = view3d::has_lines(*description) && graph::views_of(*description, roots) == graph::Views::Two;  // no view has its lines then
-  roots.lines = [&](graph::GraphBuilder& b) { return view3d::add_lines(b, *description, settings.output_width, settings.output_height, 0, whole); };
+  roots.lines = [&](graph::GraphBuilder& b) { return view3d::add_lines(b, *description, settings.output_width, settings.output_height, 0, whole, drawings.get()); };
   roots.bodies = [&](graph::GraphBuilder& b, std::uint32_t step) { return view3d::add_bodies(b, *description, step); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return view3d::walk_of(*description, body, step); };
   try {
@@ -1191,10 +1224,13 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     std::shared_ptr<const loop::ResidentSet> first;
     if (in_3d) first = view_of()->residents();
     else if (asked) first = store_->request(also);
-    if (tables) {
-      tables->found(first, (data.view ? data.view->first_also() : 0) + before_tables);
-      data.rows = std::make_shared<const rows::FrameData>(rows::FrameData{brought.rows, works, tables});
+    const auto first_also = data.view ? data.view->first_also() : 0;
+    if (drawings && !drawings->orders.empty()) {
+      drawings->set = first;
+      for (auto& [_, index] : drawings->orders) index = first->place(first_also + index);
     }
+    if (tables) tables->found(first, first_also + before_tables);
+    if (tables || drawings) data.rows = std::make_shared<const rows::FrameData>(rows::FrameData{brought.rows, works, tables, drawings});
     std::vector<coverage2d::LayerName> parts;  // of kept layers
     for (const auto& node : nodes) {
       if (node.context != 0) continue;
@@ -1217,7 +1253,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
           for (const auto& step : pictures.steps)
             if (step && step->drawn) data.drawn_steps.push_back(step->drawn);
       }
-      if (node.kind->id == view3d::kLines) data.lines = view3d::ViewLines::of(*description, settings.output_width, settings.output_height, 0, whole);
+      if (node.kind->id == view3d::kLines) data.lines = view3d::ViewLines::of(*description, settings.output_width, settings.output_height, 0, whole, drawings.get());
       if (node.kind->id == view3d::kCopies) data.copies = view3d::Copies::of(data.view, margin);
       if (node.kind->id == graph::kWorld2d || node.kind->id == graph::kWorld2dPlanes) data.world = world.world;
       if (node.kind->id == graph::kExprSurface && !data.expressions)

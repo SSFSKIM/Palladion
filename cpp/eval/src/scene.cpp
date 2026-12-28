@@ -1363,7 +1363,7 @@ bool Preparer::paints(std::uint32_t i) {
   if (const std::uint32_t material = material_of(*comp_->nodes()->Get(i)); material != 0xFFFFFFFFu) e_.nodes[i].shader = std::int32_t(material);
   if (const std::uint32_t matter = matter_of(*comp_, *comp_->nodes()->Get(i)); matter != 0xFFFFFFFFu) e_.nodes[i].matter = std::int32_t(matter);
   const std::uint32_t scale = scale_of(*comp_->nodes()->Get(i));
-  if (const auto shaders = shaders_worn(*comp_, i); !shaders.empty() || inside != 0xFFFFFFFFu || scale != 0xFFFFFFFFu) {
+  if (const auto shaders = shaders_given(*comp_, i); !shaders.empty() || inside != 0xFFFFFFFFu || scale != 0xFFFFFFFFu) {
     NodePrep& p = e_.nodes[i];
     const auto values = [&](std::uint32_t of) {
       for (const std::uint32_t c : e_.nodes[of].children)
@@ -1663,15 +1663,24 @@ bool Preparer::rows() {
   for (std::uint32_t i = 0; e_.space_lines && i < e_.nodes.size(); ++i) {
     if (!e_.nodes[i].space_lines) continue;
     auto made = std::make_shared<NodePrep::SpaceLinesPrep>(*e_.nodes[i].space_lines);
-    const auto columns = line_columns(*comp_->nodes()->Get(i)->kind_as_Lines());
+    const auto columns = line_columns(*made->lines);
+    const auto& source = *comp_->nodes()->Get(made->table)->kind_as_Table()->columns();
     std::vector<std::uint32_t> places, looks;
     for (std::size_t v = 0; v < kLineValues; ++v) {
       if (columns[v] == kNone) continue;
+      const auto& column = *source.Get(columns[v]);
+      if (column.source() == S::ColumnSource::Made) {  // check_tables: all made fields from one maker
+        made->maker = column.maker();
+        made->made_fields |= 1u << v;
+        made->values[v] = column.output();
+        continue;
+      }
       auto& ask = line_value_moves(LineValue(v)) ? places : looks;
       made->values[v] = std::uint32_t(ask.size());
       ask.push_back(columns[v]);
     }
-    made->places = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, places, made->values[std::size_t(LineValue::Place)]));
+    const auto place = made->maker == kNone ? made->values[std::size_t(LineValue::Place)] : kNone;
+    made->places = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, places, place));
     if (!looks.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, looks));
     const RowTable& table = *e_.rows->table(made->table);
     made->rows = table.rows();

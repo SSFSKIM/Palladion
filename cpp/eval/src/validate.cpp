@@ -3502,7 +3502,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   if (!through) return false;
   to.through = std::move(*through);
   to.order = read_graph(pkg, graph, diagnostics);
-  if (!to.order) return false;
+  if (!to.order || !check_row_dependencies(pkg, graph, diagnostics)) return false;
   if (!check_bake_reads(pkg, graph, *to.order, diagnostics)) return false;
   const std::vector<NodeFacts>& facts = to.through;
   bool ok = check_choices(pkg, graph, facts, diagnostics, resources, deferred);

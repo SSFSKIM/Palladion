@@ -129,5 +129,6 @@
 #     (no new fields).
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
-version = 86
-fingerprint = "a955c68e89f4f076536cb230b8768b604769210570ffda19d4035e7d455b9954"
+# 87: Rows by a shader: DataRow, Points and Eye, Shader.points and frame, Column.output, BakedShader.run and outputs.
+version = 87
+fingerprint = "30f4d478a87b7eb594b4c54ef57fd3f20c99dff28bce32af3f0e4a74973a54ee"

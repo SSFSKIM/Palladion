@@ -23,6 +23,7 @@ table Compile {
   asks:uint = 1;       // then: which of the kernels that ask it are to be made, a bit for each of wrapper.h's kAskers
   seed:uint;           // and its random numbers' source, which is in the code (scene/hashes.h, shader_seed)
   formulas:[Formula];  // for each field of Params that is a formula and is given
+  rows:bool;           // what gives rows of a table
 }
 
 table Field {
@@ -60,6 +61,10 @@ table Compiled {
   /// for any other.
   places:[Code];
   examined_place:[ubyte];
+  /// Of what gives rows: how many a call gives, the fields of its Row, and whether it says itself which are there (`there`); else the
+  /// engine does.
+  run:uint = 1;
+  outputs:[Field];
 }
 
 /// What a shader is tried on.
@@ -72,6 +77,7 @@ table CheckValues {
   /// Likewise: places in the bodies that it is in then, four numbers each, x, y, z at rest in metres and how far below the skin.
   /// None: how far they reach is not known, and a fault met at a place that is guessed is advice.
   places:[float];
+  stand:uint;       // of what gives rows: which of Check's
 }
 table CheckTexture {
   /// The shader that makes it, or none for an image.
@@ -119,7 +125,21 @@ table Check {
   examined_place:[ubyte];   // Compiled's
   box:[float];              // of something in space, in its own space: its least three coordinates and its greatest; none: everywhere
   tables:[CheckTable];
+  /// Of what gives rows: Compiled's, and what it reads and gives in the scene, once for each of its nodes.
+  run:uint = 1;
+  outputs:[Field];
+  stands:[CheckStand];
 }
+table CheckStand {
+  calls:uint = 1;           // that its table takes
+  points:[CheckPoints];     // by the order of the fields that are Points
+  bounds:[CheckBounds];     // by output, what the scene holds it between
+}
+/// A mesh: how many points it has, by the author's number; their places at rest with their normals, or the box that they lie in, its least
+/// three coordinates and its greatest, or neither where that isn't known. Of both the way to the space of the rows is `to`, three rows of
+/// four; absent: they are in it.
+table CheckPoints { count:uint; places:[float]; normals:[float]; box:[float]; to:[float]; }
+table CheckBounds { least:[float]; greatest:[float]; }
 table Checked { messages:[Message]; steps:ulong; runs:uint; }
 
 table Request { compile:Compile; check:Check; }

@@ -7,12 +7,14 @@
 #include <functional>
 #include <limits>
 #include <set>
+#include <stdexcept>
 #include <string_view>
 #include <type_traits>
 
 #include "palladion/eval/copies.h"
 #include "palladion/eval/fields.h"
 #include "palladion/eval/lines.h"
+#include "palladion/eval/reads.h"
 #include "palladion/eval/scales.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/time.h"
@@ -25,7 +27,8 @@ namespace {
 
 constexpr int kMostDeep = 64;  // formulas of columns one behind the other: each is worked out inside the one that reads it
 constexpr std::uint32_t kMostPlaces = 1u << 30;
-constexpr std::uint32_t kMostRows = 1u << 24;  // a row and a number are exact in 32 bits of floating point
+constexpr std::uint32_t kExactWhole = 1u << 24;  // every integer up to this magnitude is exact in a float
+constexpr std::uint32_t kMostRows = kExactWhole;
 
 template <class T>
 const T* verified(const S::ResourceRef* ref, const PackageResources& resources) {
@@ -127,6 +130,7 @@ std::uint64_t check_columns(const Columns* columns, const Samples* samples, std:
     const bool constant = x.source() == S::ColumnSource::Constant, formula = x.source() == S::ColumnSource::Formula;
     const bool made = x.source() == S::ColumnSource::Made;
     if (made != (x.maker() != kNone)) bad(made ? "which is Made, and names no shader that makes it" : "which names a shader that makes it, and is not Made");
+    if (!made && x.output()) bad("which names a shader output but is not Made");
     if (!made && (x.least() || x.greatest())) bad("which states what it lies between; only what a shader makes does");
     if (made && (size_of(x.least()) != x.width() || size_of(x.greatest()) != x.width())) {
       bad("which is Made, and states its least and its greatest in " + std::to_string(size_of(x.least())) + " and " + std::to_string(size_of(x.greatest())) + " numbers; each has " +
@@ -167,13 +171,214 @@ std::uint64_t check_columns(const Columns* columns, const Samples* samples, std:
   return total;
 }
 
+struct MadeTable {
+  std::uint32_t maker = kNone, there = kNone;
+  bool eye = false;
+};
+
+std::string field_name(const flatbuffers::String* name) { return name ? name->str() : ""; }
+
+/// A table may mix ordinary columns with outputs in any order. The index is in the Row, not the table.
+MadeTable check_outputs(const S::ScenePackage& pkg, const S::Table& t, const std::function<void(const std::string&)>& wrong) {
+  using Type = S::ShaderFieldType;
+  const auto& comp = *pkg.composition();
+  MadeTable out;
+  const S::BakedShader* row = nullptr;
+  std::set<std::uint32_t> bound;
+  for (std::uint32_t c = 0; c < size_of(t.columns()); ++c) {
+    const S::Column& x = *t.columns()->Get(c);
+    if (x.source() != S::ColumnSource::Made || x.maker() == kNone) continue;
+    const auto bad = [&](const std::string& what) { wrong("has " + column_name(*t.columns(), c) + ", " + what); };
+    if (out.maker == kNone) {
+      const auto* s = x.maker() < comp.nodes()->size() ? comp.nodes()->Get(x.maker())->kind_as_Shader() : nullptr;
+      if (!s || s->point() != S::ShaderPoint::DataRow) {
+        bad("made by " + named(comp, x.maker()) + ", which is no DataRow");
+        continue;
+      }
+      out.maker = x.maker();
+      if (const auto index = baked_shader(pkg, out.maker); index >= 0) {
+        row = pkg.baked()->shaders()->Get(std::uint32_t(index));
+        if (!row->run() || t.rows() % row->run())
+          wrong("has " + std::to_string(t.rows()) + " rows, not a whole number of runs of " + std::to_string(row->run()) + " by " + named(comp, out.maker));
+        out.eye = row_reads_eye(*row);
+      }
+    }
+    if (out.maker != x.maker()) bad("whose maker is not the table's one maker " + named(comp, out.maker));
+    const std::string output = "output " + std::to_string(x.output());
+    if (!bound.insert(x.output()).second) bad("which binds " + output + " a second time");
+    const bool whole = x.kind() == S::ColumnKind::Whole;
+    const bool there = field_name(x.name()) == "there";
+    if (there) {
+      out.there = c;
+      if (!whole || x.width() != 1 || size_of(x.least()) != 1 || size_of(x.greatest()) != 1 ||
+          x.least()->Get(0) != 0 || x.greatest()->Get(0) != 1)
+        bad("which gives presence and must be a Whole 1 wide with bounds [0, 1]");
+    }
+    const auto* f = row && x.output() < size_of(row->outputs()) ? row->outputs()->Get(x.output()) : nullptr;
+    if (whole && size_of(x.least()) == x.width() && size_of(x.greatest()) == x.width()) {
+      const int low = f && f->type() == Type::Uint ? 0 : -int(kExactWhole);
+      for (std::uint32_t k = 0; k < x.width(); ++k) {
+        const double a = x.least()->Get(k), b = x.greatest()->Get(k);
+        if (a < low || b > kExactWhole || std::trunc(a) != a || std::trunc(b) != b)
+          bad("whose Whole bounds must be integers from " + std::to_string(low) + " to " + std::to_string(kExactWhole) + ", exact in a float");
+      }
+    }
+    if (!row) continue;  // The wire package has no reflected type yet.
+    if (!f) {
+      bad("which names " + output + " but its maker has only " + std::to_string(size_of(row->outputs())));
+      continue;
+    }
+    if (field_name(x.name()) != field_name(f->name())) bad("whose " + output + " is named \"" + field_name(f->name()) + "\"");
+    if (x.width() != f->size() || f->elements() != 1) bad("whose " + output + " must be " + std::to_string(x.width()) + " numbers wide");
+    if (whole ? !(f->type() == Type::Uint || (!there && f->type() == Type::Int)) : f->type() != Type::Float)
+      bad("whose " + output + " is " + S::EnumNameShaderFieldType(f->type()) + "; expected " + (there ? "Uint" : whole ? "Int or Uint" : "Float"));
+  }
+  if (row)
+    for (std::uint32_t k = 0; k < size_of(row->outputs()); ++k)
+      if (!bound.contains(k)) wrong("has no column for output \"" + field_name(row->outputs()->Get(k)->name()) + "\" of " + named(comp, out.maker));
+  return out;
+}
+
+void check_row_spaces(const S::Composition& comp, const S::Shader& shader, const std::function<void(const std::string&)>& wrong) {
+  const auto& nodes = *comp.nodes();
+  const auto single = [&](std::uint32_t i, const std::string& what) {
+    while (i > 0) {
+      const auto parent = nodes.Get(i)->parent();
+      if (parent < 0 || std::uint32_t(parent) >= i) break;
+      i = std::uint32_t(parent);
+      if (nodes.Get(i)->kind_as_Copies()) {
+        wrong(what + ", which has no single pose below " + named(comp, i));
+        break;
+      }
+    }
+  };
+  if (const auto frame = shader.frame(); frame != kNone) {
+    if (frame >= nodes.size()) wrong("names frame " + std::to_string(frame) + ", which the composition does not have");
+    else single(frame, "uses the frame of " + named(comp, frame));
+  }
+  if (!shader.points()) return;
+  for (const auto* p : *shader.points()) {
+    const auto id = p->surface();
+    const std::string what = "takes Points \"" + field_name(p->field()) + "\" from " + named(comp, id);
+    const auto* s = id < nodes.size() ? nodes.Get(id)->kind_as_Surface() : nullptr;
+    const auto* sampled = s ? s->source_as_SampledMesh() : nullptr;
+    const auto* skin = s ? s->source_as_SkinnedMesh() : nullptr;
+    if (!(sampled && sampled->mesh()) && !(skin && skin->mesh() && !skin->slot())) {
+      wrong(what + ", which has no single sampled or skinned mesh with its own points");
+      continue;
+    }
+    single(id, what);
+  }
+}
+
+/// The only direct reader is Lines. Expressions (including indirect reads through
+/// formulas and copies) have to go through Composition.column_reads, checked separately.
+bool check_made_readers(const S::Composition& comp, const std::map<std::uint32_t, MadeTable>& made, ir::Diagnostics& d) {
+  using Source = S::ColumnSource;
+  const auto& nodes = *comp.nodes();
+  bool ok = true;
+  const auto wrong = [&](std::uint32_t i, const std::string& what) {
+    refuse(d, ir::code("TABLE_INVALID"), comp, i, named(comp, i) + " " + what);
+    ok = false;
+  };
+  std::vector<std::uint32_t> drawing(nodes.size(), kNone);
+  for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+    const S::Node& n = *nodes.Get(i);
+    const auto* l = n.kind_as_Lines();
+    const auto* copies = n.kind_as_Copies();
+    const auto* cloud = n.kind_as_Density() ? n.kind_as_Density()->cloud() : nullptr;
+    const auto t = l ? l->table() : copies ? copies->table() : cloud ? cloud->table() : kNone;
+    const auto found = made.find(t);
+    if (found == made.end()) continue;
+    const auto& columns = *nodes.Get(t)->kind_as_Table()->columns();
+    const auto is = [&](std::uint32_t k, Source source) { return k < columns.size() && columns.Get(k)->source() == source; };
+    const auto unsupported = [&](std::uint32_t k) {
+      if (is(k, Source::Made))
+        wrong(i, "reads " + column_name(columns, k) + " of " + named(comp, t) + (cloud ? " for a Cloud" : "") +
+                 "; a made column can only give Lines its place, presence, width or color");
+    };
+    if (copies) {
+      for (auto k : {copies->place(), copies->turn(), copies->size(), copies->shown(), copies->which()}) unsupported(k);
+    } else if (cloud) {
+      for (auto k : cloud_columns(*cloud)) unsupported(k);
+    } else {
+      drawing[i] = i;
+      const auto& m = found->second;
+      if (!is(l->place(), Source::Made))
+        wrong(i, "must take its place from a made column of " + named(comp, t));
+      if (m.there != kNone && l->shown() != m.there)
+        wrong(i, "must use " + column_name(columns, m.there) + " of " + named(comp, t) + " as shown so that missing points part the line");
+      if (m.there == kNone && l->shown() < columns.size() && !is(l->shown(), Source::Constant))
+        wrong(i, "takes shown from " + column_name(columns, l->shown()) + "; without a made 'there', shown must be constant");
+      if (l->line() < columns.size() && !is(l->line(), Source::Constant))
+        wrong(i, "takes its line from " + column_name(columns, l->line()) + "; membership of made lines must be constant");
+      for (auto k : {l->start(), l->end(), l->light(), l->along()}) unsupported(k);
+      if (m.eye && l->casts_shadows()) wrong(i, "would cast a shadow from rows made for an Eye; a lamp has no such view");
+    }
+  }
+
+  // A host box takes in descendants as well. Carry a witness only where the
+  // drawing contributes to its parent's box, not through a clip or mask.
+  for (std::uint32_t i = nodes.size(); i-- > 0;) {
+    const auto& n = *nodes.Get(i);
+    if (drawing[i] != kNone && takes_room(n.part()) && n.parent() >= 0 && std::uint32_t(n.parent()) < i)
+      drawing[std::uint32_t(n.parent())] = drawing[i];
+  }
+  const auto host = [&](std::uint32_t i, const std::string& what) {
+    if (i < drawing.size() && drawing[i] != kNone)
+      wrong(i, "is read by " + what + ", which cannot read the GPU points of " + named(comp, drawing[i]));
+  };
+  if (comp.reads())
+    for (const auto* r : *comp.reads())
+      if (r->drawing() == kAnyDrawing && (r->channel() == S::ReadChannel::AnchorBox || r->channel() == S::ReadChannel::PointsBox))
+        host(r->node(), "a box expression");
+  for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+    const auto& n = *nodes.Get(i);
+    if (n.avoid()) {
+      host(i, "avoidance");
+      if (n.avoid()->obstacles())
+        for (auto k : *n.avoid()->obstacles()) host(k, "avoidance");
+    }
+    if (drawing[i] == kNone || !takes_room(n.part()) || n.parent() < 0 || std::uint32_t(n.parent()) >= i) continue;
+    const auto& parent = *nodes.Get(std::uint32_t(n.parent()));
+    if ((parent.kind_as_FlexContainer() || parent.kind_as_GridContainer()) && (!n.layout_item() || n.layout_item()->in_flow()))
+      host(i, "a layout");
+  }
+  if (comp.layout_poses())
+    for (const auto* pose : *comp.layout_poses())
+      if (pose->sets())
+        for (const auto* set : *pose->sets())
+          if (const auto* item = set->state_as_LayoutItem(); item && item->in_flow() && set->fields() && set->fields()->size() && set->fields()->Get(0) == 0)
+            host(set->node(), "a layout pose");
+  if (comp.names())
+    for (const auto* group : *comp.names()) {
+      if (group->around())
+        for (auto i : *group->around()) host(i, "a label");
+      if (group->names())
+        for (const auto* name : *group->names()) {
+          host(name->words(), "a label");
+          if (name->places())
+            for (const auto* p : *name->places())
+              if (!p->point()) host(p->node(), "a label");
+        }
+    }
+  return ok;
+}
+
 }  // namespace
 
 // ------------------------------------------------------------------ what a package may state
 
+bool row_reads_eye(const S::BakedShader& row) {
+  const auto* fields = row.fields();
+  return fields && std::any_of(fields->begin(), fields->end(), [](const auto* f) { return f->type() == S::ShaderFieldType::Eye; });
+}
+
 bool check_tables(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   const S::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;
+  std::map<std::uint32_t, MadeTable> made;
+  std::map<std::uint32_t, std::uint32_t> by;
   bool ok = true;
   for (std::uint32_t i = 0; i < size_of(nodes); ++i) {
     const S::Node& n = *nodes->Get(i);
@@ -183,15 +388,19 @@ bool check_tables(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     };
     if (n.parent() >= 0 && n.parent() < std::int32_t(i) && nodes->Get(std::uint32_t(n.parent()))->kind_as_Table())
       wrong("lies under a Table, which holds nothing");
+    if (const auto* s = n.kind_as_Shader(); s && s->point() == S::ShaderPoint::DataRow) check_row_spaces(*comp, *s, wrong);
     const S::Table* t = n.kind_as_Table();
     if (!t) continue;
     if (t->rows() == 0 || t->rows() > kMostRows)
       wrong("has " + std::to_string(t->rows()) + " rows; a table has 1 to 2^24");
     check_columns(t->columns(), t->samples(), t->sample_step(), wrong);
-    for (std::uint32_t c = 0; c < size_of(t->columns()); ++c)
-      if (t->columns()->Get(c)->source() == S::ColumnSource::Made) wrong("has " + column_name(*t->columns(), c) + ", made by a shader; those of a grid alone are so far");
+    const MadeTable m = check_outputs(pkg, *t, wrong);
+    if (m.maker == kNone) continue;
+    made.emplace(i, m);
+    if (const auto [first, fresh] = by.emplace(m.maker, i); !fresh)
+      wrong("has maker " + named(*comp, m.maker) + " which already makes another table, " + named(*comp, first->second));
   }
-  return ok;
+  return ok && (made.empty() || check_made_readers(*comp, made, d));
 }
 
 namespace {
@@ -284,6 +493,7 @@ void each_field_problem(const S::SampledField& f, const Wrong& wrong) {
   for (std::uint32_t c = 0; c < size_of(f.columns()); ++c) {
     const S::Column& x = *f.columns()->Get(c);
     const auto bad = [&](const std::string& what) { wrong("has " + column_name(*f.columns(), c) + ", " + what); };
+    if (x.source() == S::ColumnSource::Made && x.output()) bad("which names an output; only a DataRow of a Table has several");
     if (x.source() == S::ColumnSource::Made && axes > 2) bad("made by a shader; a grid of three axes has none yet");
     if (x.source() == S::ColumnSource::Made && x.kind() == S::ColumnKind::Color) bad("a Color made by a shader; what a shader makes is a Number, a Light or a Whole");
     if (x.source() == S::ColumnSource::Made && x.kind() == S::ColumnKind::Light && x.width() == 4 && size_of(x.least()) == 4 && x.least()->Get(3) < 0)
@@ -370,6 +580,9 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
     } else if (x.column() >= size_of(t->columns()) && x.component() != kRowItself && x.component() != kRowNumber) {
       wrong(x.table(), what + "reads column " + std::to_string(x.column()) + " of " + named(*comp, x.table()) + ", which has " +
                            std::to_string(size_of(t->columns())));
+    } else if (x.component() != kRowItself && x.component() != kRowNumber && t->columns()->Get(x.column())->source() == S::ColumnSource::Made) {
+      wrong(x.table(), what + "reads " + column_name(*t->columns(), x.column()) + " of " + named(*comp, x.table()) +
+                           ", made on the GPU; no expression can read it, including a formula of another column");
     } else if (x.component() != kRowItself && x.component() != kRowNumber && x.component() >= t->columns()->Get(x.column())->width()) {
       wrong(x.table(), what + "reads component " + std::to_string(x.component()) + " of " + named(*comp, x.table()) + "'s " +
                            column_name(*t->columns(), x.column()) + ", which is " + std::to_string(t->columns()->Get(x.column())->width()) + " wide");
@@ -600,7 +813,7 @@ RowTable::RowTable(const RowSource& t, const PackageResources& resources) : rows
   std::uint32_t sampled = 0;
   for (std::uint32_t c = 0; c < size_of(t.columns); ++c) {
     const S::Column& x = *t.columns->Get(c);
-    Column out{x.kind(), x.width(), x.rate(), kNone, {}, {}, {}};
+    Column out{x.kind(), x.source(), x.width(), x.rate(), kNone, {}, {}, {}};
     if (x.source() == S::ColumnSource::Sampled) out.sampled = sampled++;
     if (x.source() == S::ColumnSource::Constant) {
       out.constant = numbers(x.data());
@@ -1071,6 +1284,12 @@ RowTable::Moment RowTables::moment(std::uint32_t node, const Instant& at) const 
   return at.along.empty() ? t.rows->at(at.flicks) : t.rows->after(at.along[t.nth]);
 }
 
+RowPlan::Value::Of RowTables::Held::of(std::uint32_t column) const {
+  if (formulas[column]) return RowPlan::Value::Of::Formula;
+  if (rows->stored(column)) return RowPlan::Value::Of::Stored;
+  throw std::invalid_argument("column " + std::to_string(column) + " is made by a shader, not available to an ordinary row reader");
+}
+
 bool RowTables::value(std::uint32_t node, std::uint32_t column, std::uint32_t row, const Instant& at, std::span<double> out) const {
   Working w{at, {}, {}, {}};
   return value(node, column, row, w, out);
@@ -1086,7 +1305,7 @@ bool RowTables::value(std::uint32_t node, std::uint32_t column, std::uint32_t ro
   const Held& t = tables_.at(node);
   const RowTable::Moment m = w.moment(*this, node);
   if (row >= t.rows->rows() || !t.rows->there(row, m)) return false;
-  if (!t.formulas[column]) {
+  if (t.of(column) == RowPlan::Value::Of::Stored) {
     t.rows->value(column, row, m, out);
     return true;
   }
@@ -1132,7 +1351,7 @@ ir::Hash RowTables::key(std::uint32_t node, std::uint32_t column, const Instant&
 ir::Hash RowTables::key(std::uint32_t node, std::uint32_t column, Working& w) const {
   if (const auto known = w.keys.find({node, column}); known != w.keys.end()) return known->second;
   const Held& t = tables_.at(node);
-  if (!t.formulas[column]) return w.keys[{node, column}] = t.rows->key(column, w.moment(*this, node));
+  if (t.of(column) == RowPlan::Value::Of::Stored) return w.keys[{node, column}] = t.rows->key(column, w.moment(*this, node));
   const Formula& f = *t.formulas[column];
   Preimage p("palladion.table.worked_out");
   p.u32(t.rows->rows()).u32(std::uint32_t(t.kinds[column])).u32(t.widths[column]).hash(f.graph);
@@ -1202,7 +1421,7 @@ RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>>
         } else if (n.op == ExprOp::Column) {
           const S::ColumnReadT& r = reads_[f.leaves[n.index].index];
           const bool itself = r.component == kRowItself, number = r.component == kRowNumber;
-          const Of kind = itself ? Of::Row : number ? Of::Number : tables_.at(r.table).formulas[r.column] ? Of::Formula : Of::Stored;
+          const Of kind = itself ? Of::Row : number ? Of::Number : tables_.at(r.table).of(r.column);
           n.index = use(value(kind, r.table, r.column), itself || number ? 0 : r.component);
         }
       }
@@ -1216,8 +1435,7 @@ RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>>
     out.values.push_back(std::move(v));
     return made[key] = std::uint32_t(out.values.size() - 1);
   };
-  for (const auto& [table, column] : wanted)
-    out.wanted.push_back(value(tables_.at(table).formulas[column] ? Of::Formula : Of::Stored, table, column));
+  for (const auto& [table, column] : wanted) out.wanted.push_back(value(tables_.at(table).of(column), table, column));
   if (itself != kNone) out.wanted.push_back(value(Of::Row, itself, 0));
   return out;
 }
@@ -1306,6 +1524,8 @@ RowWork RowWorking::done() {
   }
   if (made_.ask->counted != kNone) whole.u32(made_.ask->counted);  // whose key says from where
   for (std::uint32_t s = 0; s < made_.steps; ++s) whole.hash(keys_[s]);
+  // With nothing wanted no key says which rows these are, and their number lays out the result.
+  if (plan.wanted.empty()) whole.u32(made_.tables->table(made_.ask->table)->rows());
   made_.hash = whole.done();
   return std::move(made_);
 }

@@ -610,6 +610,101 @@ std::string shipped_paint(const Kernel& k, const std::string& values, const std:
          "}\n";
 }
 
+std::string output_name(const wire::FieldT& f) { return "r." + f.name; }
+std::string zeros(std::uint32_t n, const char* zero) {
+  std::string s;
+  while (n--) s += std::string(", ") + zero;
+  return s;
+}
+
+/// The call of what gives rows, with `rows` from its row `first` on.
+std::string row_call(const Kernel& k, const std::string& fill, const std::string& runs, const std::string& call, const std::string& seed) {
+  return "    " + k.type_name + ".Params p;\n" + k.asked + fill + "    RunPlace at;\n    at.run = " + call + ";\n    at.runs = " + runs + ";\n" +
+         "    Rows<" + k.type_name + ".Row> rows = pldRows<" + k.type_name + ".Row>();\n    " + k.type_name + "::eval(p, at, rows, " + seed + ");\n";
+}
+/// One call, whose points come from textures and whose rows go into pictures (RowsWord, PointsRow).
+std::string examined_rows(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::string& values, const std::string& fill) {
+  const auto point = [](std::uint32_t at) { return "pldPush.pldPoint[" + std::to_string(at) + "]"; };
+  std::string s = "struct PldPush { uint pldPoint[" + std::to_string(std::uint32_t(kRowsWords)) + "]; " + values +
+                  "DescriptorHandle<RWTexture2D<float4>> output; DescriptorHandle<RWTexture2D<uint4>> wholes; };\n"
+                  "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n"
+                  "PosedPoint pldFrom(Tex2D sheet, uint count, uint which, int i, int row) {\n"
+                  "    PosedPoint o = {};\n"
+                  "    if (count == 0u) return o;\n"
+                  "    if (i < 0 || uint(i) >= count) pldPush.wholes[uint2(which, " + std::to_string(kPastPoints) + "u)] = uint4(uint(i), 0u, 0u, 0u);\n"
+                  "    const int at = clamp(i, 0, int(count) - 1);\n"
+                  "    o.place = sheet.Load(int3(at, row, 0)).xyz;\n"
+                  "    o.normal = sheet.Load(int3(at, row + 1, 0)).xyz;\n"
+                  "    return o;\n}\n"
+                  "export public struct PldRows : IPldRows {\n";
+  for (const auto& [name, row] : {std::pair{"point", kPointsPlace}, {"own", kPointsOwnPlace}}) {
+    s += std::string("  public static PosedPoint ") + name + "(int which, int i) {\n    switch (which) {\n";
+    std::uint32_t handle = 0, of = 0;
+    for (const auto& f : fields) {
+      if (f->type == kPoints) {
+        const std::string n = std::to_string(of);
+        s += "        case " + n + ": return pldFrom(pldPush.pldHandle" + std::to_string(handle) + ", " + point(kRowsCounts + of) + ", " + n + "u, i, " + std::to_string(std::uint32_t(row)) + ");\n", ++of;
+      }
+      handle += f->type == kPoints;
+    }
+    s += "    }\n    return {};\n  }\n";
+  }
+  s += "  public static float4 eye(int row) {\n    switch (row) {\n";
+  wire::FieldT four;
+  four.type = kFloat, four.size = 4;
+  for (std::uint32_t r = 0; r < kEyeRows; ++r) s += "        case " + std::to_string(r) + ": return " + value(four, "pldPush.pldPoint", kRowsEye + 4 * r) + ";\n";
+  s += "    }\n    return 0.0;\n  }\n  public static void put<T>(int i, T row) {\n    const " + k.type_name + ".Row r = bit_cast<" + k.type_name + ".Row>(row);\n";
+  std::vector<std::size_t> order(k.outputs->size());
+  for (std::size_t o = 0; o < order.size(); ++o) order[o] = o;
+  const auto is_there = [&](std::size_t o) { return (*k.outputs)[o]->name == kThere; };
+  std::ranges::stable_partition(order, is_there);
+  for (const std::size_t o : order) {
+    const wire::FieldT& f = *(*k.outputs)[o];
+    const bool real = f.type == kFloat;
+    s += std::string("    pldPush.") + (real ? "output" : "wholes") + "[uint2(uint(i), " + std::to_string(o) + "u)] = " + (real ? "float4(" + output_name(f) + zeros(4u - f.size, "0.0") : "uint4(asuint(" + output_name(f) + ")" + zeros(4u - f.size, "0u")) + ");\n";
+    if (is_there(o)) s += "    if (r.there == 0u) return;\n";  // what else it holds nobody sees
+  }
+  return s + "  }\n};\n"
+             "[shader(\"compute\")] [numthreads(1, 1, 1)]\n"
+             "void " + kEntry + "(uint3 t : SV_DispatchThreadID) {\n"
+             "    if (" + point(kRowsAsks) + " != 0u) {\n"
+             "        pldPush.wholes[uint2(0u, " + std::to_string(kSaysRun) + "u)] = uint4(uint(" + k.type_name + "::run), 0u, 0u, 0u);\n"
+             "        return;\n"
+             "    }\n" + row_call(k, fill, point(kRowsCalls), point(kRowsCall), point(kRowsSeed)) + "}\n";
+}
+/// And every call of a dispatch, a thread for each. 32 to a group, as many as one instruction of a card runs for at once. A row is written
+/// as it is put, so that nothing of it is kept in registers, and one that is said not to be there holds zeros as one that nobody puts does; the numbers of the eye and of the meshes are read where they are used.
+std::string shipped_rows(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::string& values, const std::string& fill) {
+  const std::string run = "uint(" + k.type_name + "::run)";
+  // A Points or an Eye that is no field of Params is one that the author made: there is nothing where it would read.
+  const std::string mesh = "if (uint(which) >= " + std::to_string(std::ranges::count(fields, std::uint8_t(kPoints), &wire::FieldT::type)) + "u) return {}; ";
+  std::string s = "import palladion.graph.made_rows;\nstruct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n"
+                  "struct PldPush { PldValues* pldValues; PointsInput* points; float4* eye; RowsColumn* columns; uint first; uint calls; uint runs; uint seed; };\n"
+                  "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n"
+                  "static uint pldFirst;  // of the call that this thread runs\nexport public struct PldRows : IPldRows {\n"
+                  "  public static PosedPoint point(int which, int i) { " + mesh + "return posedPoint(pldPush.points + which, i, false); }\n"
+                  "  public static PosedPoint own(int which, int i) { " + mesh + "return posedPoint(pldPush.points + which, i, true); }\n"
+                  "  public static float4 eye(int row) { " + (std::ranges::count(fields, std::uint8_t(kEye), &wire::FieldT::type) ? "return pldPush.eye[row]" : "return 0.0") + "; }\n"
+                  "  public static void put<T>(int i, T row) {\n"
+                  "    if (uint(i) >= " + run + ") return;\n"
+                  "    const " + k.type_name + ".Row r = bit_cast<" + k.type_name + ".Row>(row);\n";
+  std::string clear;
+  for (std::size_t o = 0; o < k.outputs->size(); ++o) clear += "    clearOutput(pldPush.columns + " + std::to_string(o) + ", pldAt, pldMany, " + std::to_string((*k.outputs)[o]->size) + "u);\n";
+  s.insert(s.find("export public"), "void pldClear(uint pldAt, uint pldMany) {\n" + clear + "}\n");
+  if (std::ranges::count(*k.outputs, kThere, &wire::FieldT::name)) s += "    if (r.there == 0u) {\n        pldClear(pldFirst + uint(i), 1u);\n        return;\n    }\n";
+  for (std::size_t o = 0; o < k.outputs->size(); ++o) {
+    const wire::FieldT& f = *(*k.outputs)[o];
+    const std::string n = std::to_string(f.size), at = std::to_string(o);
+    s += "    writeOutput<" + n + ">(pldPush.columns + " + at + ", pldFirst + uint(i), " + "vector<float, " + n + ">(" + output_name(f) + ")" + ");\n";
+  }
+  return s + "  }\n};\n"
+             "[shader(\"compute\")] [numthreads(" + std::to_string(kRowsGroup) + ", 1, 1)]\n"
+             "void " + kEntry + "(uint3 t : SV_DispatchThreadID) {\n"
+             "    const uint nth = t.x + " + std::to_string(kRowsGroup * kRowsAcross) + "u * t.y;\n"
+             "    if (nth >= pldPush.calls) return;\n"
+             "    const uint call = pldPush.first + nth;\n    pldFirst = call * " + run + ";\n    pldClear(pldFirst, " + run + ");\n" + row_call(k, fill, "pldPush.runs", "call", "pldPush.seed") + "}\n";
+}
+
 std::string head(const Kernel& k) { return "import palladion.shader;\nimport palladion.graph.rounding;\nimport palladion.graph.tables;\nimport \"" + k.module_path + "\";\n" + kSetters + k.formulas; }
 
 /// What of a block holds the values and the handles, and the statements that fill Params from it.
@@ -624,9 +719,16 @@ Filling filling(const Block& b, const std::vector<std::unique_ptr<wire::FieldT>>
   std::map<std::string, std::string> told;
   std::uint32_t handle = 0;
   std::vector<std::pair<const wire::FieldT*, std::array<std::string, kGridTextures>>> grids;
+  std::uint32_t mesh = 0;
   for (std::size_t i = 0; i < fields.size(); ++i) {
     const wire::FieldT& f = *fields[i];
-    if (engines(f)) {
+    if (f.type == kPoints) {
+      const std::string n = std::to_string(mesh++);
+      if (!far) handles += "Tex2D pldHandle" + std::to_string(handle++) + "; ";
+      given.statement("    p." + f.name + " = pldPoints(" + n + ", " + (far ? "pldPush.points[" + n + "].count" : "pldPush.pldPoint[" + std::to_string(kRowsCounts + mesh - 1) + "]") + ");\n");
+    } else if (f.type == kEye) {
+      given.statement("    p." + f.name + " = pldEye();\n");
+    } else if (engines(f)) {
       told[f.name] = given.engines(i);
     } else if (numbers(f.type)) {
       given.field(i);
@@ -684,14 +786,16 @@ std::string table_type(const wire::FieldT& f, const Table& t) {
 
 Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool repeats, std::uint8_t point) {
   Block b;
-  b.repeats = repeats, b.surface = on_surface(point), b.painted = point == kPainted, b.paint = point == kPaint, b.space = point == kAlongRay, b.inside = point == kMatter;
+  b.repeats = repeats, b.surface = on_surface(point), b.painted = point == kPainted, b.paint = point == kPaint, b.space = point == kAlongRay, b.inside = point == kMatter, b.rows = point == kDataRow;
   for (const auto& f : fields) {
     if (numbers(f->type)) b.words += std::uint32_t(f->size) * f->elements;
+    else if (f->type == kEye) continue;  // in the wrapper's words
+    else if (f->type == kPoints) ++b.handles;
     else if (grid_axes(f->type)) b.words += grid_words(f->type), b.handles += kGridTextures;
     else ++b.handles, b.textures += f->type != kSampler;
   }
   b.words += b.words & 1;  // a handle lies on 8 bytes
-  b.far = b.surface || b.paint || b.space || b.inside || 4 * b.words + 8 * b.handles > b.most_bytes();
+  b.far = b.surface || b.paint || b.space || b.inside || b.rows || 4 * b.words + 8 * b.handles > b.most_bytes();
   return b;
 }
 
@@ -701,6 +805,7 @@ const char* kernel_name(Point p, Format f, bool repeats) {
   if (p == kPaint) return "paint.v2";
   if (p == kAlongRay) return "along_ray.v1";
   if (p == kMatter) return kAskers[0].kernel();
+  if (p == kDataRow) return "data_row.v1";
   if (repeats) return p != kDataTexel ? "frame_passes" : f <= kHalf4 ? "data_passes.half" : "data_passes";
   return p == kFrameEffect ? "frame_effect" : p == kFrameFilter ? "frame_filter" : f <= kHalf4 ? "data_texel.half" : "data_texel";
 }
@@ -713,6 +818,7 @@ std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::Fie
   if (surface) return head(k) + "import palladion.graph.material_points;\n" + (far ? "import palladion.graph.found_points;\n" : "") + (!far ? examined_surface(k, values, fill) : (k.reads & kAskedOnce) != 0 ? first_surface(k, values, fill) : shipped_surface(k, values, fill));
   if (b.paint) return head(k) + (far ? shipped_paint(k, values, pushed, fill) : examined_paint(k, values, fill));
   if (b.space) return head(k) + "import palladion.graph.space_rays;\n" + (far ? shipped_ray(k, values, pushed, fill) : examined_ray(k, values, fill));
+  if (b.rows) return head(k) + (far ? shipped_rows(k, fields, values, fill) : examined_rows(k, fields, values, fill));
   const std::string texel = k.point == kDataTexel ? texels[k.format] : "float4";
   std::string s = head(k);
   if (k.repeats) s += "int2 pldExtent(uint v) { return int2(int(v & 0xffffu), int(v >> 16)); }\n";

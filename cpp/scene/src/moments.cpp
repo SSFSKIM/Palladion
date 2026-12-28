@@ -347,7 +347,9 @@ static bool membership_changes(const Lines* line, const Copied* copied) {
     return to;
   };
   const auto any = [](const std::vector<char>& in, std::uint32_t value) { return value != eval::kNone && in[value]; };
-  if (line && line->places && line->places->steps > 1) {
+  // Only the maker can tell which slots survive. Equal endpoints do not rule out holes.
+  if (line && line->from_shader(Lines::Shown)) return true;
+  if (line && !line->made && line->places && line->places->steps > 1) {
     const auto& l = *line;
     const Changes its = of(*l.places);
     const auto& wanted = l.places->ask->plan.wanted;
@@ -570,12 +572,17 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
   const auto named = [](const Hash& of) { return list_root("palladion.scene.middle.v1", 1, {&of, 1}); };
   auto out = std::make_shared<FrameDescription>(two);
   if (two.view->steps.size() == 2) {
-    auto view = std::make_shared<View>(*two.view);
-    const EyeBetween eye(view->steps);
-    CameraStep middle = eye.lens(8);
-    middle.view_from_world = narrow(reversed(eye.world_from_view(8)));
-    view->steps.insert(view->steps.begin() + 1, middle);
-    view->hash = named(two.view->hash);
+    const auto of = [&](const View& v) {
+      auto view = std::make_shared<View>(v);
+      const EyeBetween eye(view->steps);
+      CameraStep middle = eye.lens(8);
+      middle.view_from_world = narrow(reversed(eye.world_from_view(8)));
+      view->steps.insert(view->steps.begin() + 1, middle);
+      view->hash = named(v.hash);
+      return view;
+    };
+    auto view = of(*two.view);
+    if (view->whole) view->whole = of(*view->whole);
     out->view = std::move(view);
   }
   if (two.scene3) {

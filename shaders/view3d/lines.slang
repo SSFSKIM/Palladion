@@ -55,21 +55,28 @@ uint drawOf(uint point) {
     }
     return d;
 }
+struct Made { float4 color; float width; };
+float3 decoded(float3 c) { return select(c <= 0.04045, c / 12.92, pow((max(c, 0.04045) + 0.055) / 1.055, 2.4)); }
+float3 encodedOf(float3 c) { return select(c <= 0.0031308, c * 12.92, 1.055 * pow(max(c, 0.0031308), 1.0 / 2.4) - 0.055); }
 struct Drawn {
     LinesHead* head;
     LineDraw* d;
     uint index;
+    bool made(uint field) { return (d->madeFields & (1u << field)) != 0u; }
+    // All columns a maker writes have the same step count, including held answers reused across steps.
+    uint madeRow(uint row, uint step) { return d->stride[LINE_PLACE] == 0u ? row : row + step * d->rows; }
     // Whether row `row` of its copy is there at a step, wherever that may be.
     bool stands(uint copy, uint row, uint step) {
         if (d->at[LINE_SHOWN] != LINE_NONE) {
-            const float s = d->places[d->at[LINE_SHOWN] + step * d->stride[LINE_SHOWN] + row];
+            float* shown = made(LINE_SHOWN) ? d->made : d->places;
+            const float s = shown[d->at[LINE_SHOWN] + step * d->stride[LINE_SHOWN] + row];
             if (!finite(s) || s == 0.0) return false;
         }
         return d->matrices == nullptr || d->which[step * d->whichStride + copy] == d->child;
     }
     // Where the camera sees it; false where that is nowhere.
     bool placed(uint copy, uint row, uint step, out float3 p) {
-        float* at = d->places + d->at[LINE_PLACE] + step * d->stride[LINE_PLACE] + 3u * row;
+        float* at = (d->made != nullptr ? d->made : d->places) + d->at[LINE_PLACE] + step * d->stride[LINE_PLACE] + 3u * row;
         p = float3(at[0], at[1], at[2]);
         bool there = finite(p.x) && finite(p.y) && finite(p.z);
         if (d->matrices != nullptr) {
@@ -134,9 +141,38 @@ struct Drawn {
         return is;
     }
     float look(uint of, uint row, float none) { return d->at[of] != LINE_NONE ? d->looks[d->at[of] + row] : none; }
+    // What a shader says of a row at a step: its width, and its colour and cover. One picture of the whole shutter shows their means over the steps at
+    // which the row is there, the colour's of the light that comes of it.
+    Made madeAt(uint row, uint step) {
+        Made m = { float4(0.0), 0.0 };
+        if (made(LINE_WIDTH)) m.width = d->made[d->at[LINE_WIDTH] + madeRow(row, step)];
+        if (made(LINE_COLOR)) {
+            const uint wide = (d->flags & LINE_ALPHA) != 0u ? 4u : 3u;
+            float* c = d->made + d->at[LINE_COLOR] + wide * madeRow(row, step);
+            m.color = float4(c[0], c[1], c[2], wide == 4u ? c[3] : 1.0);
+        }
+        return m;
+    }
+    Made madeOf(uint copy, uint row, uint step) {
+        if (head->steps != 1u || head->given == 1u || d->stride[LINE_PLACE] == 0u) return madeAt(row, step);
+        const bool encoded = (d->flags & LINE_ENCODED) != 0u;
+        Made sum = { float4(0.0), 0.0 };
+        float n = 0.0;
+        float3 p;
+        for (uint k = 0; k < head->given; ++k) {
+            const float2 when = seenFor(float2(k, k + 1u) / float(head->given), d->blur);
+            if (when.y <= when.x || !seen(copy, row, k, p)) continue;
+            const Made m = madeAt(row, k);
+            const float cover = saturate(m.color.a), part = when.y - when.x;
+            sum.color += part * float4(cover * (encoded ? decoded(saturate(m.color.rgb)) : m.color.rgb), cover), sum.width += part * m.width, n += part;
+        }
+        if (n <= 0.0) return madeAt(row, step);
+        const float3 light = sum.color.rgb / max(sum.color.a, 1e-20);
+        return { float4(encoded ? encodedOf(light) : light, sum.color.a / n), sum.width / n };
+    }
     // Its width at a distance, px.
     float width(uint copy, uint row, uint step, float z) {
-        const float w = d->width * look(LINE_WIDTH, row, 1.0);
+        const float w = d->width * (made(LINE_WIDTH) ? madeOf(copy, row, step).width : look(LINE_WIDTH, row, 1.0));
         if ((d->flags & LINE_SPACE) == 0u) return finite(w) ? max(w, 0.0) : 0.0;
         if (parts() && d->matrices != nullptr) {  // a copy that is not there has no size
             const uint2 two = about(copy, row, float(step));
@@ -198,15 +234,17 @@ void linesPoints(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         if (l.at(copy, row, 0.5 + blur * (middle - 0.5 * part - 0.5), q)) o.p0 = {q.x, q.y, q.z};
         if (l.at(copy, row, 0.5 + blur * (middle + 0.5 * part - 0.5), q)) o.p1 = {q.x, q.y, q.z};
     }
+    const uint now = givenAt(h, 0.5 + blur * (middle - 0.5));
     float4 c = float4(1.0);
     if (d->at[LINE_COLOR] != LINE_NONE) {
         const uint wide = (d->flags & LINE_ALPHA) != 0u ? 4u : 3u;
         float* at = d->looks + d->at[LINE_COLOR] + wide * row;
-        c = float4(at[0], at[1], at[2], wide == 4u ? at[3] : 1.0);
+        if (l.made(LINE_COLOR)) c = l.madeOf(copy, row, now).color;
+        else c = float4(at[0], at[1], at[2], wide == 4u ? at[3] : 1.0);
     }
     o.light = l.look(LINE_LIGHT, row, 1.0);
     if (!(finite(c.r) && finite(c.g) && finite(c.b) && finite(c.a) && finite(o.light))) c = float4(0.0), o.light = 0.0;  // no light and no cover
-    o.width = there ? l.width(copy, row, givenAt(h, middle), p.z) : -1.0;
+    o.width = there ? l.width(copy, row, l.made(LINE_WIDTH) ? now : givenAt(h, middle), p.z) : -1.0;
     c = clamp(c, 0.0, 65504.0), o.light = max(o.light, 0.0);
     o.color = {packHalf2(c.r, c.g), packHalf2(c.b, min(c.a, 1.0))};
     o.blur = blur;

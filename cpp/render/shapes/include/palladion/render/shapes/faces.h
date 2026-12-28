@@ -1,6 +1,6 @@
 // What holds at every moment of a mesh whose points are data over time (resources.fbs ShapeMesh), as it lies on the device:
 // one range, which the posing reads (shapes.slang), the raster and rays take the triangles from, and the images on it their u
-// and v. Its request alone, for who asks for it with what else a frame reads.
+// and v. A shader reading posed points may also ask for a separate inverse numbering range.
 #pragma once
 #include <cstdint>
 #include <span>
@@ -15,6 +15,7 @@
 namespace palladion::render::shapes {
 
 inline constexpr char kFacesLayout[] = "shapes.faces";
+inline constexpr char kPointOrderLayout[] = "shapes.point_order";
 
 /// Where each part lies, in words from the range's start, which the indices are at; 0: it has none.
 struct Faces {
@@ -33,5 +34,9 @@ std::string faces_problem(std::span<const std::uint8_t> bytes);
 /// The ShapeMeshes of a scene's shapes, each once, ascending.
 std::vector<ir::Hash> faces_named(const scene::Scene3&);
 loop::ResidentRequest faces_request(std::vector<ir::Hash> meshes, const regions::ResourceFn& resources);
+
+/// For meshes with nonempty eval::point_order only, in caller order. Each range holds one uint32 posed vertex
+/// index per author point, starting at number zero. Use ResidentSet::place for each input, including repeats.
+loop::ResidentRequest point_order_request(std::vector<ir::Hash> meshes, const regions::ResourceFn& resources);
 
 }  // namespace palladion::render::shapes

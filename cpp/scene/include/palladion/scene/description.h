@@ -936,8 +936,13 @@ struct Density {
 
 /// Lines in space, and points of light (package.fbs Lines): their points are the rows of a table, which engine.rows works out,
 /// and the GPU alone knows where they are (view3d/lines.h). No FrameSnapshot holds one.
+struct MadeRows;
 struct Lines {
-  /// What a row says, by its place in `values`. Those from Line on are read at the frame's instant, the others at each step.
+  // Fields made by a shader index its outputs instead of columns of places or looks.
+  std::shared_ptr<const MadeRows> made;
+  std::uint32_t made_fields = 0;
+  bool from_shader(std::uint32_t field) const { return (made_fields & (1u << field)) != 0; }
+  /// What a row says, by its place in `values`. Ordinary fields from Line on are read at the frame instant; made ones at each step.
   enum Of : std::uint8_t { Place, Shown, Start, End, Line, Width, Color, Light, Along, kOf };
   std::shared_ptr<const eval::RowWork> places;  // of Place, Shown, Start and End, those that the package names, kept in this order
   std::shared_ptr<const eval::RowWork> looks;   // of the others; null where it names none
@@ -987,6 +992,9 @@ struct View {
   /// not in `hash`: another look draws no 3D view again.
   schema::Look look = schema::Look::Film;
   Hash hash;
+  /// Of a part of a picture (render/source part_of), the whole one; else null. An author's shader that asks where something is
+  /// seen is told by the whole one: how much of a view is drawn follows from where it stands on the screen.
+  std::shared_ptr<const View> whole{};
 };
 
 using ir::LampValue;
@@ -1193,6 +1201,8 @@ struct Around {
 
 /// A shader of the package as a frame calls it (package.fbs Shader): its code by name, and what its Params holds.
 struct ShaderCall {
+  /// A DataRow's point counts in Params order, also available in the build trial before any surface has been posed.
+  std::vector<std::uint32_t> point_counts;
   schema::ShaderPoint point = schema::ShaderPoint::FrameEffect;
   /// What its pixels follow of its code (hashes.h shader_program_hash). Never the code itself.
   Hash program;

@@ -69,7 +69,7 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
       {"Things", {"only", "but"}},
       {"SampledField", {"axes", "columns", "samples", "sample_step", "flow"}},
       {"Column", {"name", "kind", "width", "source", "data", "formula", "rate",
-                  "maker", "least", "greatest"}},  // refused
+                  "maker", "least", "greatest", "output"}},  // refused
       {"SkyCap", {"direction", "half_angle", "level"}},
   };
   // A schema whose samples may have faces of their own.

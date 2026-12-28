@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "palladion/eval/point_order.h"
 #include "palladion/eval/resources.h"
 #include "palladion/ir/schema.h"
 
@@ -93,6 +94,29 @@ class Loader final : public loop::ResidentLoader {
   const regions::ResourceFn resources_;
 };
 
+class PointOrderLoader final : public loop::ResidentLoader {
+ public:
+  explicit PointOrderLoader(regions::ResourceFn resources) : resources_(std::move(resources)) {}
+  loop::ResidentLayout measure(const ir::Hash& id) const override {
+    const auto& mesh = mesh_in(resources_ ? resources_(id) : std::span<const std::uint8_t>{}, id);
+    loop::ResidentLayout out;
+    out.bytes = 4ull * mesh.points();
+    out.writeNs = 4ull * mesh.points();  // inverting the numbering
+    return out;
+  }
+  void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> to) const override {
+    // measure verified the resource. Invert only on a resident miss, not when a frame asks for the range.
+    const auto order = eval::point_order(*flatbuffers::GetRoot<schema::ShapeMesh>(resources_(id).data()));
+    if (order.empty()) throw std::invalid_argument(name(id) + ": identity needs no range");
+    if (to.size() != layout.bytes || layout.bytes != 4ull * order.size()) throw std::invalid_argument(name(id) + ": invalid destination");
+    std::memcpy(to.data(), order.data(), to.size());
+  }
+  std::string name(const ir::Hash& id) const override { return "shapes.point_order " + id.hex(); }
+
+ private:
+  const regions::ResourceFn resources_;
+};
+
 }  // namespace
 
 std::string faces_problem(std::span<const std::uint8_t> bytes) { return bytes.empty() ? "is missing" : eval::shape_mesh_problem(bytes); }
@@ -118,6 +142,14 @@ loop::ResidentRequest faces_request(std::vector<ir::Hash> meshes, const regions:
   out.layout = kFacesLayout, out.version = 1;
   out.contents = std::move(meshes);
   out.loader = std::make_shared<Loader>(resources);
+  return out;
+}
+
+loop::ResidentRequest point_order_request(std::vector<ir::Hash> meshes, const regions::ResourceFn& resources) {
+  loop::ResidentRequest out;
+  out.layout = kPointOrderLayout, out.version = 1;
+  out.contents = std::move(meshes);
+  out.loader = std::make_shared<PointOrderLoader>(resources);
   return out;
 }
 
