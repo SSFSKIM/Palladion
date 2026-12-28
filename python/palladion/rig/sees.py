@@ -128,9 +128,9 @@ class Sees(Posed):
         mine = {id(t.node): c for c, t in said.items() if c[0] == GAZE or c[1] in (("number", "look x"), ("number", "look y"))}
         others = iter(super()._recorded(builder, [c for c in changes if id(c.node) not in mine]))
         changes = [c if id(c.node) in mine else next(others) for c in changes]
-        if not any(mine.get(id(c.node)) == AT for c in changes):
-            return changes
         seconds = float(builder.run_time) if isinstance(builder.run_time, (int, float)) else 1.0
+        if not seconds or not any(mine.get(id(c.node)) == AT for c in changes):  # a line that says it plainly takes no time
+            return changes
         fit = builder.__dict__.get("_fit")
         if fit is None:
             views = builder._views.__dict__  # which the script has with the package: how far it goes is known at the script's line, where it is asked first

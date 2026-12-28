@@ -10,6 +10,7 @@
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/card_pictures.h"
 #include "palladion/render/view3d/lit.h"
+#include "palladion/render/view3d/sent_grid.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 
 namespace palladion::render::view3d {
@@ -20,7 +21,7 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
 
-enum : U { Places, Shares };            // ports
+enum : U { Places, Shares, Sent };      // ports
 enum : U { PView, PScene, PLight, PExpected };
 enum : U { Values, Row, Said, Report };  // own slots
 enum : U { Clear, Paper, Say };         // passes
@@ -51,6 +52,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   PassTemplate light{"sheet_light.paper", gpu::PassKind::Compute, 0, Axis::None,
                      {{SlotRef::own(Values), Read, cs}, {SlotRef::own(Row), Read, cs}, {SlotRef::input(Places), Read, cs | args}, {SlotRef::output(), Write, cs}, {SlotRef::own(Said), ReadWrite, cs}}, {}, {}, Row};
   for (U k = 0; k < nodes[0].inputs[Shares].size(); ++k) light.uses.push_back({SlotRef::input(Shares, std::int32_t(k)), Read, cs});
+  for (U k = 0; k < nodes[0].inputs[Sent].size(); ++k) light.uses.push_back({SlotRef::input(Sent, std::int32_t(k)), Read, cs});
   f.passes = {{"sheet_light.paper.clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Said), Write, copy}}, {}, {}}, std::move(light), {"sheet_light.paper.report", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Said), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}}};
   f.judged = {{"sheet_light.paper", {Report}}};
   f.capacities = {"places"};
@@ -58,6 +60,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
 }
 Sizes sizes(const SizeContext& c) {
   Sizes s;
+  if (c.nodes[0]->inputs[Sent].size() != sends(*view_of(c.frame).source->scene3)) s.error = "sheet_light: no grid of what the frame's surfaces send on (engine.sent_grid), or one of a frame that has none";
   s.slots = {kMoments * lamps_bytes(view_of(c.frame)), sizeof(Frame) + kMoments * lit_step::kLitWords * sizeof(A), kSaid, kSaid};
   return s;
 }
@@ -96,9 +99,10 @@ void record(RecordContext& c) {
     shares.push_back(address(UShares + k));
     held = U(std::min<A>(held, c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + c.uses[UShares + k][0]].slot].bytes / 8));
   }
+  const A sent = n.inputs[Sent].empty() ? 0 : e->handle(c.uses[UShares + n.inputs[Shares].size()][0]);
   std::memcpy(row.bytes.data(), &to, sizeof to);
   for (U m = 0; m < kMoments; ++m) {
-    const std::vector<A> lit = lit_step::head_of_places(f, address(UValues) + m * lamps_bytes(f), shares);
+    const std::vector<A> lit = lit_step::head_of_places(f, address(UValues) + m * lamps_bytes(f), shares, sent);
     std::memcpy(row.bytes.data() + sizeof to + m * lit.size() * sizeof(A), lit.data(), lit.size() * sizeof(A));
   }
   const Push p{row.address, address(UPlaces), address(UPaper), address(USaid), room, held};
@@ -121,9 +125,10 @@ std::uint64_t room_for_places(const SizeContext& c, std::uint64_t expected) {
 }
 
 NodeRef add_sheet_paper(GraphBuilder& b, const scene::FrameDescription& d, NodeRef places, std::span<const NodeRef> shares, U light, U expected) {
-  std::vector<Input> arrives;
+  std::vector<Input> arrives, sent;
+  if (sends(*d.scene3)) sent.push_back(Input::of(add_sent_grid(b, *d.scene3, light)));
   for (const NodeRef n : shares) arrives.push_back(Input::of(n));
-  return b.add(kSheetPaper, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(light), Value::u32(expected)}, {{Input::of(places)}, std::move(arrives)});
+  return b.add(kSheetPaper, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(light), Value::u32(expected)}, {{Input::of(places)}, std::move(arrives), std::move(sent)});
 }
 
 void ensure_place_forms(Registry& r) {
@@ -141,10 +146,11 @@ void register_sheet_paper(Registry& r) {
   NodeKind k;
   k.id = kSheetPaper;
   k.stage = Stage::Data;
-  PortDecl places, shares;
+  PortDecl places, shares, sent;
   places.name = "places", places.structure = Structure::Records;
   shares.name = "shares", shares.structure = Structure::Records, shares.list = true;
-  k.inputs = {places, shares};
+  sent.name = "sent", sent.list = true;
+  k.inputs = {places, shares, sent};
   for (const auto& [name, type] : {std::pair{"view", ParamType::Hash}, {"scene", ParamType::Hash}, {"light", ParamType::U32}, {"expected", ParamType::U32}}) {
     ParamDecl p;
     p.name = name, p.type = type;
@@ -158,7 +164,7 @@ void register_sheet_paper(Registry& r) {
   i.kind = kSheetPaper;
   i.id = "lamps";
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {kSheetPaperForm, "", {{kLightPlacesForm}, {kPlacedLightForm}}};
+  i.forms = {kSheetPaperForm, "", {{kLightPlacesForm}, {kPlacedLightForm}, {kSentGridForm}}};
   auto& x = i.exec;
   x.modules = {shaders::sheet_light()};
   x.pipelines = {gpu::ComputePipelineDesc{x.modules[0], "csPaper", "sheet_light.csPaper"}};

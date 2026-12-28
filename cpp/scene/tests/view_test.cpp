@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "corpus.h"
+#include "lens.h"
 #include "palladion/eval/view_scene.h"
 
 namespace palladion::scene::test {
@@ -197,6 +198,38 @@ TEST(SceneView, InsetsThroughCamerasOfTheirOwnAreInNoneOfThem) {
   ASSERT_TRUE(o);
   ASSERT_EQ(o->views().size(), 4u);
   for (const auto& v : o->views()) EXPECT_TRUE(v.scene->views().empty());
+}
+
+// Two cameras of one room count its places from one: what is made of where things stand, the structure for rays first of all,
+// has one name for both.
+TEST(SceneView, CamerasThatSeeOneRoomCountFromOnePlace) {
+  constexpr std::array<double, 3> kOne{3, 2, 10}, kOther{-2, -3, 6};
+  Scene2 s({}, false);
+  const auto camera = [&](const std::array<double, 3>& at) {
+    const std::uint32_t c = s.s.camera();
+    s.s.base(c, P::Translation, constant({at[0], at[1], at[2]}));
+    s.s.base(c, P::VerticalFov, constant({.8}));
+    s.s.base(c, P::NearClip, constant({.05}));
+    return c;
+  };
+  camera(kOne);
+  s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view->camera = camera(kOther);
+  s.s.light();
+  s.s.surface(0, s.s.b.param(0) - .5, s.s.b.param(1) - .5, 0. * s.s.b.param(0) + 1.);
+  const auto o = s.open();
+  ASSERT_TRUE(o);
+  expect_same("view-one-place", *s.built);
+  const Frame at = described(o, 0);
+  const ViewUse* v = view_in(at);
+  ASSERT_TRUE(v);
+  ASSERT_EQ(at->scene3->draw_count, 1u);
+  ASSERT_EQ(v->frame->scene3->draw_count, 1u);
+  EXPECT_EQ(at->scene3->origin, v->frame->scene3->origin);
+  EXPECT_NE(at->view->hash, v->frame->view->hash);
+  const auto alone = [](const std::array<double, 3>& c) {
+    return eval::counted_from({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, c[0], c[1], c[2], 1}, eval::nearest_height(S::Projection::Perspective, .8, .05, 0));
+  };
+  EXPECT_NE(alone(kOne), alone(kOther)) << "each by itself, as of two films";
 }
 
 // A square of the scene's, and beside it a Space with a square and a ball in it.

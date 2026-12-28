@@ -61,11 +61,12 @@ std::uint64_t glints_at(const FrameData&);
 /// lamps_of.slang's Lit, which a pass with `uses` and `front_uses` writes before the view's Shaded, and before it, where the
 /// node has any of the last three ports, its Front, and before that a Lit for each class where it makes looks of such: so many
 /// words of 8 bytes.
-inline constexpr std::uint32_t kLitWords = 66, kFrontWords = 68;
+inline constexpr std::uint32_t kLitWords = 68, kFrontWords = 68;
 template <class Node>
 std::uint32_t head_words(const Node& n) { return kLitWords + (n.inputs.size() <= Front || n.inputs[Front].empty() ? 0 : kFrontWords + (makes_through(kind_of(n)) ? 2 * kLitWords : 0)); }
 std::vector<std::uint64_t> head(const graph::RecordContext&, const gpu::PassEncoder&, const FrameData&, std::uint64_t camera);
 /// The Lit alone, of a kernel that lights places of its own: `shares` of those places, a node of lamps each, or none: all arrives.
-std::vector<std::uint64_t> head_of_places(const FrameData&, std::uint64_t camera, std::span<const std::uint64_t> shares);
+/// `sent`: a handle to the grid of what the scene's surfaces send on (sent_grid.h), where they do.
+std::vector<std::uint64_t> head_of_places(const FrameData&, std::uint64_t camera, std::span<const std::uint64_t> shares, std::uint64_t sent);
 
 }  // namespace palladion::render::view3d::lit_step
