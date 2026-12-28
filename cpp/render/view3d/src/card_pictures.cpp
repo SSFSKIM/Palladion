@@ -566,7 +566,8 @@ bool one_side(const scene::Mat4& m, const std::vector<std::array<double, 4>>& ey
 }
 
 // The same over a shutter: at each moment where the frame's pixels lie on each card's plane. `alike`, by card: alike_lit's.
-void put_swept(CardPictures& p, const scene::FrameDescription& d, U width, U height, const std::function<std::vector<bool>()>& alike) {
+// `held`: cards of a frame with more sheets than there is room for at each moment, asked at the middle of the shutter alone.
+void put_swept(CardPictures& p, const scene::FrameDescription& d, U width, U height, const std::function<std::vector<bool>()>& alike, const std::vector<bool>& held = {}) {
   const scene::Scene3& s = *d.scene3;
   const auto in_light = [&](const CardPictures::Card& c) { return s.cards[c.card].domain == schema::RadiometricDomain::SceneReferred; };
   if (std::ranges::none_of(p.cards, in_light)) return;
@@ -670,7 +671,8 @@ void put_swept(CardPictures& p, const scene::FrameDescription& d, U width, U hei
     std::array<U, 2> from{}, up_to{};
     to.moments = CardPictures::kMoments;
     double beside = 0;  // where the first pixel lies among the tiles
-    if (once[c.card] && one_side(s.cards[c.card].plane[0], eyes)) {
+    const bool still = once[c.card], holds = !still && !held.empty() && held[c.card];
+    if ((still || holds) && one_side(s.cards[c.card].plane[0], eyes)) {
       CardPictures::Then then = thens[CardPictures::kMoments / 2];
       // How far a place of the sheet that the frame shows goes.
       using D3 = std::array<double, 3>;
@@ -709,7 +711,7 @@ void put_swept(CardPictures& p, const scene::FrameDescription& d, U width, U hei
         for (std::size_t a = 0; a < 4; ++a) then.from[a] -= float(beside * (double(then.across[a]) + then.down[a]));
         for (std::size_t a = 0; a < 2; ++a) then.cells[a] -= float(beside * (double(then.turn[a]) + then.turn[2 + a]));
         then.bend[2] -= float(beside * (double(then.bend[0]) + then.bend[1]));
-        thens[0] = then, to.moments = 1;
+        thens[0] = then, to.moments = 1, to.held = holds;
         for (std::size_t a = 0; a < 3; ++a) {
           const D3 o{back[a][0] + beside * back[a][2], back[a][1] + beside * back[a][2], back[a][2]};
           for (std::size_t b = 0; b < 3; ++b) to.back[a][b] = float(o[b]);
@@ -731,7 +733,30 @@ void put_swept(CardPictures& p, const scene::FrameDescription& d, U width, U hei
   }
   if (p.thens.empty()) p.swept.clear();  // none of them shows
 }
+// Where they are more than one list has: of those that show least the light of the shutter's middle, until the rest fit.
+void put_swept_in_room(CardPictures& p, const scene::FrameDescription& d, U width, U height, const std::function<std::vector<bool>()>& alike) {
+  put_swept(p, d, width, height, alike);
+  if (p.sheet_places <= kMostAsked) return;
+  std::map<U, std::uint64_t> asks;
+  for (std::size_t k = 0; k < p.swept.size(); ++k)
+    if (const auto& w = p.swept[k]; w.moments > 1) asks[p.cards[k].card] = std::uint64_t(w.across() + 1) * (w.down() + 1);
+  std::vector<std::pair<std::uint64_t, U>> least;
+  for (const auto& [card, places] : asks) least.push_back({places, card});
+  std::ranges::sort(least);
+  std::vector<bool> held(d.scene3->cards.size());
+  std::uint64_t left = p.sheet_places;
+  for (const auto& [places, card] : least) {
+    if (left <= kMostAsked) break;
+    held[card] = true, left -= places * (CardPictures::kMoments - 1);
+  }
+  p.swept.clear(), p.thens.clear(), p.sheet_places = p.sheet_tiles = 0;
+  put_swept(p, d, width, height, alike, held);
+}
 
+// It has no other form: no paths have its paints, or the shadows that fall on it.
+bool picture_alone(const scene::Card& c, bool lit) {
+  return (lit && c.domain == schema::RadiometricDomain::SceneReferred) || only_as_picture(c.content->draws, c.content->groups);
+}
 using Barred = std::vector<bool>;  // those drawn from their paths whatever they are
 std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U width, U height, const coverage2d::CpuResources& resources,
                                          const std::shared_ptr<coverage2d::LayerCells>& cells, coverage2d::bin::PathStore* paths, coverage2d::SoftStore* soft,
@@ -766,8 +791,7 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
   };
   const auto shown = [&](U c, const std::vector<Affine>& moments) { return reach_of(at[c][seen_at[0]].to, moments, width, height); };
   for (U c = 0; c < n; ++c) {
-    const auto& content = *scene_cards[c].content;
-    alone[c] = (lit || scene_cards[c].domain == schema::RadiometricDomain::DisplayReferred) && only_as_picture(content.draws, content.groups);
+    alone[c] = (lit || scene_cards[c].domain == schema::RadiometricDomain::DisplayReferred) && picture_alone(scene_cards[c], lit);
     for (U s = 0; s < (shutter ? steps : 1); ++s) at[c].push_back(placed(d, c, shutter ? s : step, width, height));
     leans[c] = !std::ranges::all_of(at[c], &Placed::parallel);
     if (!leans[c] && shutter && alone[c]) {  // it has no other form
@@ -1072,7 +1096,7 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
     if (!o.leans) ++out->upright;
   }
   if (shutter) allow_lookup(*out, 0);
-  if (lit) shutter ? put_swept(*out, d, width, height, alike) : put_sheets(*out, d, width, height);
+  if (lit) shutter ? put_swept_in_room(*out, d, width, height, alike) : put_sheets(*out, d, width, height);
   if (!drawn.empty()) out->drawn = std::make_shared<coverage2d::DrawnCards>(std::move(drawn), std::move(inputs));
   return out;
 }
@@ -1131,7 +1155,7 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
     for (const auto& [paths, plane] : lean) {
       if (out->has(paths)) continue;
       for (const auto& [c, own] : lean)
-        if (out->has(c) && !only_as_picture(d.scene3->cards[c].content->draws, d.scene3->cards[c].content->groups) && one_plane(plane, own)) barred.resize(d.scene3->cards.size()), barred[c] = true;
+        if (out->has(c) && !picture_alone(d.scene3->cards[c], lit) && one_plane(plane, own)) barred.resize(d.scene3->cards.size()), barred[c] = true;
     }
     if (!barred.empty()) {
       for (const auto& [c, own] : lean)
@@ -1139,9 +1163,11 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
       out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, lit, barred, step, alike);
     }
   }
-  // More corners than one list has: those cards are drawn from their paths, as those that no picture holds, with no shadow on them. The pixels
-  // that ask for themselves always have room (sheet_table.slang's takePlaces).
-  if (lit && out && out->sheet_places > kMostAsked) return card_pictures(d, width, height, resources, cells, std::move(paths), std::move(soft), ordered, shutter, store, about, step, false);
+  // The pixels that ask for themselves always have room (sheet_table.slang's takePlaces); the corners of more than a hundred cards that each
+  // fill a picture of 3840 x 2160 don't. Drawn from their paths they would all lose their shadows, from one frame to the next.
+  if (lit && out && out->sheet_places > kMostAsked)
+    throw std::invalid_argument("the cards that stand in the scene's light cover more than " + std::to_string(std::uint64_t(kMostAsked) * CardPictures::kSheetTile * CardPictures::kSheetTile / (std::uint64_t(width) * height)) +
+                                " whole pictures of this size in one frame, which is more than their light is asked for: show fewer of them at once, or make a picture of those that lie behind the others");
   if (shutter) {
     // The views keep one sheet of what is see-through at a pixel. A card that would lie between two parts of it goes in too.
     const auto& cards = d.scene3->cards;
@@ -1202,7 +1228,7 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
       std::vector<bool> known(cards.size());  // one may have several pieces
       if (!sheet.empty())
         for (const auto& o : out->cards) {
-          if (known[o.card] || only_as_picture(cards[o.card].content->draws, cards[o.card].content->groups)) continue;
+          if (known[o.card] || picture_alone(cards[o.card], lit)) continue;
           known[o.card] = true;
           if (const auto own = extent(o.card)) pictures.push_back({o.card, o.leans ? &o : nullptr, *own});
         }
