@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <limits>
 
+#include "formulas.h"
 #include "own_time.h"
 #include "palladion/eval/property_set.h"
 #include "scene_impl.h"
@@ -354,7 +355,7 @@ void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, F
   for (std::size_t k = 1; k < times.size(); ++k) run_again(*this, first, out.rerun, owned, out.place, times[k], out.scenes[k]);
 }
 
-void SceneEvaluator::Impl::evaluate_stretch(std::span<const std::int64_t> times, std::span<const char> asked, const std::function<void(std::span<const char> written)>& begin,
+void SceneEvaluator::Impl::evaluate_stretch(std::span<const std::int64_t> times, std::span<const char> asked, const std::shared_ptr<const Formulas>& formulas, const std::function<void(std::span<const char> written)>& begin,
                                             const std::function<void(std::size_t k, const EvaluatedScene&)>& each) const {
   const EvaluatedScene first = [&] {
     EvaluatedScene out = evaluate(times[0]);
@@ -363,17 +364,20 @@ void SceneEvaluator::Impl::evaluate_stretch(std::span<const std::int64_t> times,
   }();
   std::vector<std::uint32_t> run = times.size() > 1 ? varying_steps(times.front(), times.back(), &first, true) : std::vector<std::uint32_t>{};
   std::erase_if(run, [&](std::uint32_t s) { return !asked[s]; });
-  std::vector<std::int32_t> place;
-  const std::vector<std::uint32_t> owned = written_by(*this, run, place);
   std::vector<char> written(nodes.size(), 0);
-  for (const std::uint32_t i : owned) written[i] = 1;
+  for (const std::uint32_t s : run) written[order[s].node] = 1;
   begin(written);
-  EvaluatedScene now = first, later;
+  // One scene for them all: what runs again is the same steps at each, and each writes all that it gives.
+  EvaluatedScene now = first;
+  const StepScene view(now);
+  FormulaTable table;
+  table.use(formulas);
+  if (table.used()) table.expect(0, times);
   each(0, now);
   for (std::size_t k = 1; k < times.size(); ++k) {
-    run_again(*this, first, run, owned, place, times[k], later);
-    for (std::size_t j = 0; j < owned.size(); ++j) now.nodes[owned[j]] = std::move(later.nodes[j]);
-    now.time = later.time, now.reads = later.reads, now.has_read = later.has_read, now.in_frame = later.in_frame, now.domain = later.domain, now.domains = later.domains;
+    follow(now, first, times[k]);
+    for (const std::uint32_t s : run) run_step(view, s, times[k], {}, table.used() ? &table : nullptr);
+    settle(now);
     each(k, now);
   }
 }

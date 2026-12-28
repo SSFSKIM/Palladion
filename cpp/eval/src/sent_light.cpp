@@ -22,6 +22,7 @@
 #include "palladion/ir/light.h"
 #include "palladion/ir/light_colour.h"
 #include "answer_cells.h"
+#include "formulas.h"
 #include "frame_light.h"
 #include "sent_inside.h"
 #include "rays.h"
@@ -370,8 +371,12 @@ class Gatherer {
     // Of a few nodes alone a frame costs next to nothing beside a stretch's first, which is worked out in full.
     const std::size_t kStretch = cuts ? std::max<std::size_t>(32, (many + threads_ - 1) / threads_) : 32;
     Gatherer about(*this, Watching{});
-    about.stands(cuts);
+    const EvaluatedScene start = about.stands(cuts);
     const std::vector<char> asked = cuts ? about.stood_by() : steps_of(followed());
+    // Their values, but for shapes, many frames at a time.
+    std::vector<std::uint64_t> together(asked.size(), 0);
+    for (const std::uint32_t s : e_.static_plan.maybe) together[s] = asked[s] && e_.order[s].kind == EvalStep::Kind::Property;
+    const auto formulas = std::make_shared<const Formulas>(e_, start.nodes, together);
     each((many + kStretch - 1) / kStretch, threads_, [&](std::size_t k) {
       Gatherer watch(about, Watching{});
       // Of the frame before the stretch and the one after it, too.
@@ -389,7 +394,7 @@ class Gatherer {
       };
       if (whole || !e_.domains.empty())  // with time of their own what stands still is not known
         for (std::size_t k = 0; k < times.size(); ++k) next(k, e_.evaluate(times[k]));
-      else e_.evaluate_stretch(times, asked, [&](std::span<const char> written) { watch.moving(written); }, next);
+      else e_.evaluate_stretch(times, asked, formulas, [&](std::span<const char> written) { watch.moving(written); }, next);
       for (std::size_t f = first; f < end; ++f) {
         const std::size_t c = f - from;
         if (!cuts) out.moved[f] = changes[c].moved;
@@ -542,12 +547,13 @@ class Gatherer {
     return out;
   }
   /// Of those that watch: where the surfaces are at the first frame, and what each is as large as. `cuts`: none is gathered from here on.
-  void stands(bool cuts) {
-    const EvaluatedScene now = evaluator_.evaluate(evaluator_.grid().frame_start(0));
+  EvaluatedScene stands(bool cuts) {
+    EvaluatedScene now = evaluator_.evaluate(evaluator_.grid().frame_start(0));
     if (!placed_) at(0, now);  // the origin
     for (const std::uint32_t i : surfaces_) stands_.push_back({float(now.nodes[i].world[12] - origin_[0]), float(now.nodes[i].world[13] - origin_[1]), float(now.nodes[i].world[14] - origin_[2])});
     carried(now);
     if (cuts) surfaces_.clear();
+    return now;
   }
   /// What may leap, by what carries it: the nearest node at or above a body whose own place or presence may ever be another. A scene has few of
   /// those, however many bodies hang on each. Of the surfaces that one rig bends the largest stands for all; the copies that a table's rows
