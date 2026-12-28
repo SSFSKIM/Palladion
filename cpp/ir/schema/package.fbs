@@ -2506,6 +2506,35 @@ table Node {
   /// name (CUT_INVALID, CUT_UNSUPPORTED): one that is no Cutter or is named twice, and what is drawn in 2D below the node.
   /// A Density below it is not cut: the glow of a solid stays that of the whole one.
   cut_by:[uint] (id: 22);
+  /// Of a node with entries in `world`, or below one: how what it and its subtree draw takes the lamps of the drawn world
+  /// (Composition.world_light), but what of it says so for itself. None on the way up to that layer: it shows its own colours. Refused by name
+  /// (LAYER_INVALID, LAYER_UNSUPPORTED) elsewhere, and inside what makes one picture of several, which is lit as one.
+  lit:Lit (id: 23);
+}
+
+/// A drawing in the light of a drawn world's lamps. At a place P of it, in linear sRGB, its colour is multiplied by
+///
+///   fill + sum over `lamps` of colour face share / (1 + (|lamp - P| / reach)^2),
+///
+/// `face` being max(n . l, 0) of the plane that its layer was laid down on, whose normal n is on the side that its layout's eye saw (of what is
+/// on a plane, WorldLayer.plane, on the side that is seen now), l the direction to the lamp. One far away falls off by nothing.
+table Lit {
+  /// Its place in WorldLight.lamps, of each lamp that lights it.
+  lamps:[uint] (id: 0);
+  /// It is a picture of something round, which the camera's side shows of a lamp (1 + n . l) / 2 on the average, and not a surface.
+  body:bool (id: 1);
+  /// It gives its light itself: it shows its own colours, whatever its layer has. Then nothing else is said.
+  unlit:bool (id: 2);
+}
+
+/// The lamps of the drawn world. FillColor of each is its colour, encoded as every colour, and multiplied by LightGain and by how far the
+/// lamp shows (Opacity).
+table WorldLight {
+  /// FormLamps, 32 at most, each a layer in the world or inside one: a Near one where that stands, its reach in its own units and none where that is 0; of a
+  /// Far one the direction as the picture of its layer's layout has it, x to the right, y up and z towards us.
+  lamps:[uint] (id: 0);
+  /// A FormLamp whose place says nothing: the light that is there without them. 0xFFFFFFFF: white.
+  fill:uint = 4294967295 (id: 1);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose
@@ -3098,6 +3127,8 @@ table Composition {
   /// Of a view's scene, as the engine makes it from the scene's (View), and in no package: the eye that layers were laid out
   /// for and that a Seen read asks for. Such a scene names no finish.
   laid_for:Eye (id: 21);
+  /// What lights those of its layers in the world that say so (Node.lit).
+  world_light:WorldLight (id: 22);
 }
 
 /// What a frame is seen by: a Camera, and the Group whose transform is that camera's in the frame. Absent: none.

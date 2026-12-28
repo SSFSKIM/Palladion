@@ -629,6 +629,7 @@ class Writer {
   // The frame's sections, taken step by step (run()).
   std::vector<std::shared_ptr<const OverlayStep>> steps_;
   std::vector<SeenLayer> world_;
+  std::shared_ptr<const WorldLight> world_light_;  // what shines there
   std::vector<Card> planes_;  // the layers on planes
   std::vector<std::shared_ptr<const OverlayStep>> world_kept_;  // the same of world_: by layer the kept content, or null
   std::vector<std::shared_ptr<const OverlayStep>> layered_;  // with FrameContext::layers, per step: the same with layers, or null
@@ -830,6 +831,9 @@ class Writer {
   /// The draws of `source`'s content and its groups; of a card's under `stretch`, with its strokes widened.
   std::vector<DrawGroup> content_drawn(std::uint32_t source, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out,
                                        const std::optional<Affine2d>& stretch = std::nullopt, double width = 1);
+  void world_lamps();
+  /// How a layer of `node`, or a part of one, is lit whose lit_of is `of`.
+  std::optional<Lit> lit_as(std::uint32_t of, bool upright, std::uint32_t node) const;
   std::vector<SeenLayer> world_layers(const Scene& sc);
   std::shared_ptr<const OverlayStep> layer_content(std::uint32_t node, const Scene& sc);
   /// The layers on planes, which are the frame's cards, and the eye that sees them (camera_steps_).

@@ -306,7 +306,7 @@ FramePlanes frame_planes(const scene::FrameDescription& frame, int width, int he
   std::vector<coverage2d::DrawnCard> drawn;
   std::vector<coverage2d::DrawnCards::Input> laid;
   for (auto& [of, cards] : by) {
-    std::ranges::sort(cards, {}, [](const scene::Card* c) { return c->layer->rank; });
+    std::ranges::stable_sort(cards, {}, [](const scene::Card* c) { return c->layer->rank; });  // the runs of one that is lit in parts have one rank
     // Its distance and its disc are those of the first that is drawn, for all.
     std::optional<std::pair<std::array<double, 3>, std::array<double, 3>>> plane;
     std::array<double, 3> gains{};

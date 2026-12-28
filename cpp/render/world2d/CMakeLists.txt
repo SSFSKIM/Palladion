@@ -9,9 +9,12 @@ pld_test(pld_world2d_planes_gpu_test SOURCES tests/planes_gpu_test.cpp DEPS ${_w
 target_compile_definitions(pld_world2d_planes_gpu_test PRIVATE PLD_PLANES_EXACT="${CMAKE_CURRENT_SOURCE_DIR}/tests/planes_exact")
 pld_scene_kit(pld_world2d_planes_gpu_test)
 target_include_directories(pld_world2d_planes_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/scene/src")
+pld_test(pld_world2d_light_gpu_test SOURCES tests/light_gpu_test.cpp DEPS ${_world2d_gpu} pld_scene_key_contract pld_reference_paint_scene LABELS gpu)
+pld_scene_kit(pld_world2d_light_gpu_test)
+target_include_directories(pld_world2d_light_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/scene/src")
 if(APPLE)  # Metal reads its validation switches when the process starts
   # The front passes that make the pictures fit with API validation but not with shader instrumentation (bin_gpu_test.cpp).
-  set_tests_properties(pld_world2d_gpu_test pld_world2d_planes_gpu_test PROPERTIES ENVIRONMENT
+  set_tests_properties(pld_world2d_gpu_test pld_world2d_planes_gpu_test pld_world2d_light_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=0;MTL_DEBUG_LAYER_ERROR_MODE=assert;PALLADION_GPU_API_VALIDATION_ONLY=1")
 endif()
 # Drawings and clips on a GPU, against sums by hand and the reference: their pictures and their times.

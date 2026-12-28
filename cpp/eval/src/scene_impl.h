@@ -1600,6 +1600,23 @@ struct SceneEvaluator::Impl {
   std::vector<std::uint32_t> entry_at;
   mutable std::vector<std::shared_ptr<LayoutMemo>> layouts;
   bool in_world = false, planes = false;  // some entry stands in the world, and some on a plane there
+  /// The lamps of the drawn world (package.fbs WorldLight), by nodes, and by node how it is lit: 0 not at all, else a place in `lits`, counted from 1.
+  struct Lit {
+    std::uint32_t lamps = 0;  // a bit each
+    bool body = false;
+    bool operator==(const Lit&) const = default;
+  };
+  std::vector<std::uint32_t> world_lamps;
+  std::int32_t world_fill = -1;
+  std::vector<Lit> lits;
+  std::vector<std::uint32_t> lit_of;  // empty: nothing is lit
+  /// Where one of them is, and how long a unit of its own is there; of a Far one the direction, as long as its Translation. In the world's
+  /// units and axes. Nothing where its layer stands nowhere.
+  struct LampStands {
+    Vec3d at{};
+    double unit = 1;
+  };
+  std::optional<LampStands> lamp_stands(std::uint32_t lamp, const StepScene& scene) const;
   /// What a frame's layers are placed by (frame_layers.h): positions in ReadGraph::order.
   std::vector<std::uint32_t> layer_steps;
   std::vector<std::uint32_t> layer_run;  // steps_of(layer_steps): positions in `order`

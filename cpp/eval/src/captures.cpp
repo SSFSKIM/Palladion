@@ -1888,6 +1888,20 @@ SceneEvaluator::Impl::LampIn SceneEvaluator::Impl::lamp_in(std::uint32_t lamp, b
   return {direction_between(from.plane, above, {d[0], d[1], d[2]}, to.plane, to.own)};
 }
 
+std::optional<SceneEvaluator::Impl::LampStands> SceneEvaluator::Impl::lamp_stands(std::uint32_t lamp, const StepScene& scene) const {
+  const auto two = lying(lamp, lamp, scene, {});
+  if (!two || (*two)[0].stands != S::Stands::World) return std::nullopt;
+  Lying from = (*two)[0], world;  // the world's own axes, as a part that lies there
+  world.own = {1, 0, 0, 1, 0, 0};
+  if (pkg->composition()->nodes()->Get(lamp)->kind_as_FormLamp()->kind() == S::FormLampKind::Near)
+    return LampStands{place_by({from, world}, lamp, scene, {}), size_between(from.plane, from.own, world.plane, world.own)};
+  const std::uint32_t k = std::uint32_t(clip_graph->layer_of(std::uint32_t(from.layer))), up = std::uint32_t(nodes[lamp].parent);
+  from.plane = picture_of(layout_of(k, choice_of(k, scene.node(std::uint32_t(from.layer))).value_or(0) - 1).laid);
+  const std::array<double, 6> above = up == from.space || lamp == from.space ? std::array<double, 6>{1, 0, 0, 1, 0, 0} : affine2(relative(scene, up, from.space, {}));
+  const auto& d = scene.node(lamp)[S::PropertyId::Translation];
+  return LampStands{direction_between(from.plane, above, {d[0], d[1], d[2]}, world.plane, world.own), 1};
+}
+
 std::optional<std::array<Vec3d, 4>> SceneEvaluator::Impl::room_in(std::uint32_t part, std::uint32_t sheet, const StepScene& scene) const {
   const auto two = lying(sheet, part, scene, {}, true);
   return two ? std::optional(space_between((*two)[1].plane, (*two)[1].own, (*two)[0].plane, (*two)[0].own)) : std::nullopt;

@@ -1030,6 +1030,31 @@ void Preparer::layers(const S::ScenePackage& pkg) {
       below.insert(below.end(), e_.nodes[below[k]].children.begin(), e_.nodes[below[k]].children.end());
     }
   }
+  if (const auto* light = comp_->world_light(); light && light->lamps()) {
+    e_.world_lamps.assign(light->lamps()->begin(), light->lamps()->end());
+    if (light->fill() < comp_->nodes()->size()) e_.world_fill = std::int32_t(light->fill());
+    for (const std::uint32_t n : e_.world_lamps)
+      for (std::int32_t m = std::int32_t(n); m >= 0 && std::uint32_t(m) != e_.view_group; m = e_.nodes[std::size_t(m)].parent) take(std::uint32_t(m), K::Transform);
+    std::vector<std::uint32_t> givers = e_.world_lamps;
+    if (e_.world_fill >= 0) givers.push_back(std::uint32_t(e_.world_fill));
+    for (const std::uint32_t n : givers) take(n, K::Paint, {P::FillColor, P::LightGain, P::LampReach});
+    e_.lit_of.assign(e_.nodes.size(), 0);
+    for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
+      if (const std::int32_t up = e_.nodes[i].parent; up >= 0) e_.lit_of[i] = e_.lit_of[std::size_t(up)];
+      const S::Lit* l = comp_->nodes()->Get(i)->lit();
+      if (!l) continue;
+      SceneEvaluator::Impl::Lit is{0, l->body()};
+      if (l->lamps())
+        for (const std::uint32_t k : *l->lamps()) is.lamps |= std::uint32_t(1) << k;
+      if (l->unlit()) {
+        e_.lit_of[i] = 0;
+        continue;
+      }
+      const auto have = std::ranges::find(e_.lits, is);
+      e_.lit_of[i] = std::uint32_t(have - e_.lits.begin()) + 1;
+      if (have == e_.lits.end()) e_.lits.push_back(is);
+    }
+  }
   // Where each lies among the others (frame_layers.cpp): the keys of it, of those above it, and of what one of them may
   // stand beside; and which nodes may stand beside one.
   std::vector<std::uint32_t> places;

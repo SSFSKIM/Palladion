@@ -109,6 +109,21 @@ class FrameLayers {
   };
   std::vector<Picture> pictures();
 
+  /// What shines on the frame's world (package.fbs WorldLight), in linear sRGB and the world's units and axes; nothing in a scene without.
+  struct Lamps {
+    std::array<double, 3> fill{1, 1, 1};
+    struct One {
+      bool far = false;
+      Vec3d at{};  // of a far one a unit in the direction in which it stands
+      std::array<double, 3> colour{};
+      double reach = 0;  // 0: none
+    };
+    std::vector<One> lamps;
+  };
+  std::optional<Lamps> lamps();
+  /// The plane that a layer which faces the camera has for light: that on which it was laid down.
+  LaidPlane laid(std::uint32_t node);
+
   /// The layers on planes, by `rank`. Such a frame, or one with a layer that Picture::leans, is seen by eyes() at each of
   /// moments(), which are the shutter's where one of these is smeared, else the middle alone.
   bool any_plane() const { return planes_; }

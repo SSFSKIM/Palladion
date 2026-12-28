@@ -1352,8 +1352,8 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     for (const schema::Track* tr : *tracks)
       if (tr->node() < count && tr->clips() && tr->clips()->size()) states(tr->node(), tr->property());
   bool any = false;
-  for (std::uint32_t i = 0; i < count && !any; ++i) any = has(i) || brightness[i];
-  if (!any) return true;
+  for (std::uint32_t i = 0; i < count && !any; ++i) any = has(i) || brightness[i] || nodes->Get(i)->lit();
+  if (!any && !comp->world_light()) return true;
 
   bool ok = true;
   const auto refuse = [&](const ir::DiagnosticCode& code, std::uint32_t i, const std::string& what) {
@@ -1556,6 +1556,38 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (e.anchor() && !(std::isfinite(e.anchor()->x()) && std::isfinite(e.anchor()->y())))
         refuse(ir::code("LAYER_INVALID"), i, entry + " has an anchor that is not finite");
     }
+  }
+
+  // The lamps of the drawn world, and who is in their light (Composition.world_light, Node.lit).
+  const auto lamp = [&](std::uint32_t n) { return n < count && kind(n) == K::FormLamp; };
+  const auto called = [&](std::uint32_t n) { return n < count ? name(n) : "node " + std::to_string(n); };
+  const schema::WorldLight* light = comp->world_light();
+  const std::uint32_t lamps = light && light->lamps() ? light->lamps()->size() : 0;
+  if (light) {
+    const std::uint32_t at = light->fill() < count ? light->fill() : 0;
+    if (lamps > 32) refuse(ir::code("LAYER_UNSUPPORTED"), at, "Composition.world_light has " + std::to_string(lamps) + " lamps; a drawn world has 32 at most");
+    if (light->fill() != kWorldFrame && !lamp(light->fill())) refuse(ir::code("LAYER_INVALID"), at, "Composition.world_light.fill is " + called(light->fill()) + ", which is no FormLamp");
+    for (std::uint32_t k = 0; k < lamps; ++k) {
+      const std::uint32_t n = light->lamps()->Get(k);
+      if (!lamp(n)) refuse(ir::code("LAYER_INVALID"), n < count ? n : 0, "Composition.world_light.lamps[" + std::to_string(k) + "] is " + called(n) + ", which is no FormLamp");
+      else if (!world[n]) refuse(ir::code("LAYER_INVALID"), n, name(n) + " shines on the drawn world and has no place there: it is no layer that stands in it, nor in one");
+    }
+  }
+  std::vector<char> inside(count, 0);  // what makes one picture of several, within a layer
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const std::int64_t up = parent(i);
+    if (up >= 0) inside[i] = layer[i] == std::int64_t(i) ? 0 : inside[std::size_t(up)] || one[std::size_t(up)] || nodes->Get(i)->part() != schema::Part::Content;
+    const schema::Lit* l = nodes->Get(i)->lit();
+    if (!l) continue;
+    if (!world[i]) refuse(ir::code("LAYER_INVALID"), i, name(i) + " is in the light of the drawn world (Node.lit), and no layer that stands there, nor in one");
+    if (inside[i])
+      refuse(ir::code("LAYER_UNSUPPORTED"), i, name(i) + " has a light of its own (Node.lit) in what makes one picture of several (a clip, a mask, a blend, a layer_opacity, an isolate), which is "
+                                                         "lit as one. Say it of that, or take the node out of it");
+    const std::uint32_t many = l->lamps() ? l->lamps()->size() : 0;
+    if (l->unlit() && (many || l->body())) refuse(ir::code("LAYER_INVALID"), i, name(i) + " is unlit, and lit too (Node.lit)");
+    if (!light && !l->unlit()) refuse(ir::code("LAYER_INVALID"), i, name(i) + " is lit in a scene without Composition.world_light");
+    for (std::uint32_t k = 0; k < many; ++k)
+      if (l->lamps()->Get(k) >= lamps) refuse(ir::code("LAYER_INVALID"), i, name(i) + " is lit by lamp " + std::to_string(l->lamps()->Get(k)) + " of Composition.world_light, which has " + std::to_string(lamps));
   }
   return ok;
 }
