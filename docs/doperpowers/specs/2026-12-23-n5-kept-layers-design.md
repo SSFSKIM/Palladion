@@ -430,12 +430,12 @@ So the rule finds the choice that takes the frame least. A layer that is kept co
 | one | .15 ms | .18 | .25 | .26 | .23 | .25 | .26 |
 | six | .17 | .24 | .47 | .50 | .38 | .53 | .63 |
 
-So a run takes .14 to .2 ms before it has drawn anything to speak of, and a shape in it .005 to .07. An L4 takes 2.3 times as long, which makes the run six to nine readings and not three. Reading a layer as small as these takes .012 ms, about half of one that covers the frame. The rule now counts six readings for a run (`run_costs`), and for a layer one for each picture it is cut into and two times the share of the frame that it covers. So a few small soft shapes over kept layers are kept, too. Of nine films only the one with the shafts keeps other layers for it: two shadows that multiply and three shafts that screen, over `painted`, the overlay on the GPU a frame and 360 frames (L40S, three runs):
+So a run takes .14 to .2 ms before it has drawn anything to speak of, and a shape in it .005 to .07. An L4 takes 2.3 times as long, which makes the run six to nine readings and not three. Reading a layer as small as these takes .012 ms, about half of one that covers the frame. The rule now counts six readings for a run (`run_costs`), and for a layer one for each picture it is cut into and two times the share of the frame that it covers. So a few small soft shapes over kept layers are kept, too. Of nine films only the one with the shafts keeps other layers for it: two shadows that multiply and three shafts that screen, over `painted`, the overlay on the GPU a frame and 360 frames (an L4 with nothing beside it, three runs within 2%):
 
 | | no layers kept | kept, the shafts drawn | all kept |
 |---|---|---|---|
-| 1080p | 1.12 ms, 1.03 s | .66 ms, .66 s | .35 ms, .57 s |
-| 4K | 3.01 ms, 2.21 s | 2.07 ms, 1.54 s | 1.22 ms, 1.31 s |
+| 1080p | 2.66 ms, 1.27 s | 1.70 ms, 1.08 s | 1.15 ms, .93 s |
+| 4K | 8.09 ms, 4.20 s | 5.76 ms, 3.63 s | 3.95 ms, 2.94 s |
 
 With two times the share for each picture of a layer, `orbits` drew its main layer, of three pictures, from frame 2,444 on, and took .09 ms a frame longer there.
 
