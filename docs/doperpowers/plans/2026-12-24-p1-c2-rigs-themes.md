@@ -246,32 +246,31 @@ Found while time of its own was tested (2026-12-25) and while heads were put on 
 | The lint `JUMPS` on what moves fast in a layer on twos | Warns though all is right | A false warning |
 | `pld-scene describe --digests` on a package with a form | Aborts | A tool for us alone |
 
-## Under way: smooth borders where a painting folds (`c2/fold-edges`, 2026-12-27)
+## Smooth borders where a painting folds (`c2/fold-edges`, 2026-12-28, for the 55th landing)
 
-C9's exact picture of `rig_painted`, frame 17, showed a staircase inside a bent elbow: a pixel's place at rest was one place, so it was whole of the one part or whole of the other, and where the painting is squeezed beside the fold a line across it had steps too. The rule that mends it is in `specs/2026-12-24-c2-rest-and-field-paint-design.md` ("A pixel may lie at several places at rest"). The pictures are done; the cost is not, so the branch waits for one more step.
+C9's exact picture of `rig_painted`, frame 17, showed a staircase inside a bent elbow: a pixel's place at rest was one place, so it was whole of the one part or whole of the other, and where the painting is squeezed beside the fold a line across it had steps too. The rule that mends it is in `specs/2026-12-24-c2-rest-and-field-paint-design.md` ("A pixel may lie at several places at rest"). Tiles in which it can matter have a class and two kernels of their own; all others run the kernels that they had.
 
-**Pictures**, off the truth in codes of 255. In C9's box round the elbow, against C9's exact picture: pixels off by more than 16 from 21 to 2, the largest from 76 to 60 (a single pixel at the tip of the fold), the root of the mean square from 4.8 to 2.1. An elbow bent 125 degrees that fills the picture, against 16 samples a pixel: pixels off by more than 16 from 173 to 19; swinging, with 8 steps of the shutter, against 4 samples a pixel, from 250 to 2. In 46 frames of eight figure scenes every pixel is the same in 29; the others change where a painting folds or is squeezed, at most in 1,519 pixels.
+**Pictures**, off the truth in codes of 255. In C9's box round the elbow, against C9's exact picture: pixels off by more than 16 from 21 to 2, the largest from 76 to 60 (a single pixel at the tip of the fold), the root of the mean square from 4.8 to 2.1; with 8 steps of the shutter from 32 to 15, from 71 to 34, and from 5.3 to 3.0. An elbow bent 125 degrees that fills the picture, against 16 samples a pixel: pixels off by more than 16 from 173 to 19; swinging, with 8 steps of the shutter, against 4 samples a pixel, from 250 to 2.
 
-**Cost** of the 2D node on an NVIDIA L4 beside other jobs, the joined head and the branch in turns, medians in milliseconds:
+**What older films change**, of 59 frames at 1080p against `c2/figures-54`: nothing where nothing folds or is squeezed (`boy`, `dress`, `drawn_head`, `fox`: every byte). Else the pixels at folds and in squeezed paint, which are now a mean where they were one sample: `boy_painted` up to 3,466 of 2 million pixels and `fox_painted` up to 1,412, some 120 of them by more than 8 codes; `rig_painted` 612, 63 by more than 8; `turnaround` up to 1,519, one by more than 8; `cloth` up to 503, `smithy` up to 82, `portrait_painted` 2. Bent drawings on leaning cards, too, share a pixel where they fold.
 
-| Frame | 1080p | 4K |
-|---|---|---|
-| `boy` 50, nothing folds | .246 to .252 | .412 to .403 |
-| `dress` 50, nothing folds | .628 to .628 | .772 to .770 |
-| `turnaround` 10, no pixel changes | 2.18 to 2.59 | 7.28 to 8.88 |
-| `turnaround` 120, 1,519 pixels change | 2.19 to 2.61 | 7.38 to 8.98 |
-| `fox_painted` 30, 1,412 pixels change | 1.28 to 1.98 | 2.79 to 3.24 |
-| the elbow that fills the picture | .22 to .51 | .52 to .87 |
+**Cost** of the 2D node on an NVIDIA L4 with nothing beside it, `c2/figures-54` and the branch in turns, medians in milliseconds:
 
-The turning head pays the same .42 and 1.6 ms whether a pixel changes or not, and pays by the number of pixels: it is the larger shader, which every tile runs that has a bent paint under light. What the fox and the elbow pay beside that hardly grows with the size of the picture: the few pixels at a fold. (That "nothing folds" at frame 10 is taken from the picture; how many cells of its net say that something may was not counted.)
+| Frame | Tiles of the class, 1080p and 4K | 1080p | 4K |
+|---|---|---|---|
+| `boy` 50 | 0 | .249 to .247 | .405 to .412 |
+| `dress` 50 | 0 | .628 to .601 | .772 to .777 |
+| `turnaround` 10 | 0 | 2.07 to 2.09 | 6.52 to 6.57 |
+| `turnaround` 120 | 157, 386 | 2.07 to 2.11 | 6.51 to 6.67 |
+| `fox_painted` 30 | 103, 307 | 1.29 to 1.42 | 2.69 to 2.85 (the least; its medians at 4K jumped with either) |
+| `boy_painted` 70 | 158, 463 | .62 to .87 | 1.27 to 1.38 |
+| `rig_painted` 17, C9's elbow | 155, 508 | .25 to .52 | .53 to .65 |
 
-**The step that is left:** tiles in which a cell of a net says that it folds or is squeezed (`NET_LAPS`, `NET_SQUEEZES`) get a class and a kernel of their own, and all others run the kernel that they had.
+- What folds pay is the time of the longest tile, about a quarter of a millisecond, hardly the number of them: they run beside one another. So they are drawn first, and the rest of the frame runs beside them; drawn last, the fox paid .7 instead of .13.
+- To gain later: a pixel's samples are shared out among the triangles once for each of its two parts, since holding both would cost registers. Finding both at once, or testing the samples by whole masks, would shorten the longest tile, thus what `rig_painted` and `boy_painted` pay.
+- `kCreasedWeight`, what such a tile counts in the price of a dispatch on `apple_tile`, is taken from the L4 (some 16 plain tiles) and not measured on a Mac.
 
-- It is built on `c2/figures-54`, whose join with the 53rd brings a second set of kernels and lists that Metal draws in several dispatches. How tiles are split into classes there is `light-transport`'s to say first: tiles that one lit paint fills have kernels of their own already, and this may be one more of that kind, with a price of its own.
-- Aim: no scene without a fold more than 2 per cent above the head it stands on, and what fold tiles cost goes with how many there are. The elbow that fills the picture may cost what it does.
-- Not by fewer samples or places: the picture stays.
-- First count the cells that say so in a few figures. If many do where nothing shows, the test in `place_net` is too wide, and the class would hold tiles that don't need it.
-- Then again: the GPU against the CPU in all test frames on an L4 and on Metal (for the present head on Mesa's CPU driver alone; the version before it on an L4 too), the whole C++ suites and the figures' Python tests (passed for the version before).
+**What has run:** the C++ suites on the CPU, the figures' Python tests, and the GPU against the CPU in all test frames, on Mesa's CPU driver and an NVIDIA L4 (with `PALLADION_GPU_SHARE_MEMORY=0`: without it frames that blur pictures for themselves differ, by the fault of the base that `79ccc0b8ab` mends). On Metal the kernels compile (groups of 256 and 32 threads, no group memory) and have not run.
 
 The scene of the shut elbow and the scripts of these measurements are in `~/.local/share/palladion-rigs/fold-edges/src`, the pictures beside each other one folder up.
 
