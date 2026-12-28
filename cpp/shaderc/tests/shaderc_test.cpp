@@ -1801,6 +1801,7 @@ TEST(ShadercEdits, MetalsTextAskedForAloneIsTheSame) {
   for (const edits::Sample& s : all)
     if (s.kind == &wire::CompileT::material) once.push_back(std::regex_replace(std::string(s.text), std::regex("reads = 0"), "reads = kAskedOnce"));
   ASSERT_EQ(once.size(), 2u);
+  once.push_back(std::regex_replace(once[0], std::regex("reads = kAskedOnce"), "kReadsOnce = kAskedOnce;\n    static const uint reads = kReadsOnce"));  // by another name
   for (const std::string& text : once) all.push_back({"asked once", text.c_str(), &wire::CompileT::material, 0, 0});
   for (const edits::Sample& s : all) {
     auto both = edits::edited(s, 5, true), alone = edits::edited(s, 5, true);

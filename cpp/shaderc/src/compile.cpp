@@ -935,10 +935,10 @@ class Job {
 
   /// A surface's shader whose points may be asked at more than one place has a second kernel, for the first answers alone (wrapper.cpp, first_surface).
   bool asked_again(const Block& block) const { return block.surface && !(out_->reads & kAskedOnce); }
-  /// Whether `reads` may say so: false where every one in its files is 0 or made of names of the mesh's. What it is, reads() finds out, for which the
+  /// Whether `reads` may say so: false where every one in its files is 0 or made of the mesh's four names, and of no other, which may stand for anything. What it is, reads() finds out, for which the
   /// examined kernel has to be there.
   bool may_be_asked_once() const {
-    static const std::regex any("\\breads\\s*="), plain("\\breads\\s*=\\s*(0u?|kReads\\w+(\\s*\\|\\s*kReads\\w+)*)\\s*[;,]");
+    static const std::regex any("\\breads\\s*="), plain("\\breads\\s*=\\s*(0u?|kReads(Uv2?|Color|Value)(\\s*\\|\\s*kReads(Uv2?|Color|Value))*)\\s*[;,]");
     for (const auto& f : q_.files) {
       const std::string code = code_of(f->text);
       const auto count = [&](const std::regex& of) { return std::distance(std::sregex_iterator(code.begin(), code.end(), of), std::sregex_iterator()); };
