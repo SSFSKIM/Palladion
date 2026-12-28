@@ -748,6 +748,33 @@ def test_a_flyer_without_a_tail_or_legs_is_hung_from_its_shoulders(tmp_path):
     assert {"hips", "head", "left wing 5", "right wing 5"} <= names.keys() and "tail 1" not in names
 
 
+def test_a_flyer_seen_from_one_side_finds_its_front_without_feet(tmp_path):
+    b = standin_figures.standing(form("bird", extent=list(WINGED["bird"]), wings=2, lands=False))
+    c, s = np.cos(np.radians(-40)), np.sin(np.radians(-40))
+    b.moved(lambda p: (c * p[0] - s * p[1], s * p[0] + c * p[1], p[2]))
+    done = run(tmp_path, rig("bird", of=b, stray=False), "bird", wings=2, lands=False, extent=list(WINGED["bird"]),
+               parameters={"wings": 2, "level": "rest", "faced": True, "turned": "-40"})
+    assert done["ok"], done
+    at = places(tmp_path / "out" / done["main"])
+    assert at["head"][1] < at["hips"][1] < at["tail 1"][1]
+    assert abs(at["left wing 4"][1] - at["right wing 4"][1]) < .04
+
+
+def test_a_fork_at_the_bill_does_not_turn_the_beak_instead_of_the_head(tmp_path):
+    b = standin_figures.standing(form("bird", extent=list(WINGED["bird"]), wings=2, lands=False))
+    # A strong bone at the tip of the beak and a second one beside it, on a nearly level head.
+    b.bones["head"] = "neck 2", (0, -.17, .79)
+    b.bones["jaw"] = "head", (0, -.22, .88)
+    b.bones["snout 1"] = "head", (0, -.31, .85)
+    b.ball((0, -.28, .88), (.03, .03, .03), "jaw", around=10)
+    b.ball((0, -.31, .86), (.03, .05, .03), "snout 1", around=20)
+    mesh = rig("bird", of=b, stray=False)
+    done = run(tmp_path, mesh, "bird", wings=2, lands=False, extent=list(WINGED["bird"]), parameters={"wings": 2})
+    assert done["ok"], done
+    at = places(tmp_path / "out" / done["main"])
+    assert at["head"][1] > at["snout 1"][1]
+
+
 def test_wings_on_a_body_that_has_none_are_refused(tmp_path):
     assert "wings on a body" in run(tmp_path, rig("fish"), "fish", parameters={"wings": 2})["reason"]
     assert "no left wing" in run(tmp_path, rig("bird"), "bird", parameters={"wings": 2})["reason"]

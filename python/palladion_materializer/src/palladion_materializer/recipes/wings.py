@@ -88,6 +88,23 @@ def _smoothed(v: np.ndarray, points: np.ndarray, faces: np.ndarray, far: float) 
     return v
 
 
+def _shoulder(much: np.ndarray, points: np.ndarray, arm: float) -> np.ndarray:
+    """A smooth hold through the whole shoulder. A mesh can run from dense feather tips to sparse
+    triangles on the breast in one edge, so diffuse in space, not in a fixed number of neighbours."""
+    from scipy.ndimage import gaussian_filter, map_coordinates
+
+    cell = max(.04 * arm, np.ptp(points, axis=0).max() / 160)
+    at = (points - points.min(0)) / cell
+    grid = np.round(at).astype(int)
+    shape = grid.max(0) + 2
+    fill = np.zeros((*shape, 2))
+    np.add.at(fill, tuple(grid.T), np.column_stack([much, np.ones_like(much)]))
+    fill /= np.maximum(fill[..., 1:], 1)
+    blurred = gaussian_filter(fill, (0.12 * arm / cell,) * 3 + (0,))
+    held, total = (map_coordinates(x, at.T, order=1) for x in np.moveaxis(blurred, -1, 0))
+    return _smooth((held / np.maximum(total, 1e-12) - .04) / .92)
+
+
 class Arm(NamedTuple):
     """A wing as it was drawn: where its arm comes out of the body, where it has its wrist, its tip, and which way its blade goes from it."""
 
@@ -124,6 +141,7 @@ def laid(its: Named, points: np.ndarray, faces: np.ndarray, tall: float) -> Laid
     keep = [i for i in range(len(names)) if i not in {*wing["left"], *wing["right"]}]
     out = Named([names[i] for i in keep], [], its.places[keep], its.weights[:, keep])
     out.parents = [out.names.index(names[its.parents[i]]) if its.parents[i] >= 0 else -1 for i in keep]
+    aloft = not any(" leg " in n for n in names)
     trunk, cell = _trunk(its, points), 0.03 * tall
     body, wide = points[trunk > 0.5], _wide(points[trunk > 0.9], cell)
     for side, sign in SIDES:
@@ -137,8 +155,16 @@ def laid(its: Named, points: np.ndarray, faces: np.ndarray, tall: float) -> Laid
         inner = q[(q - arm.wrist) @ (arm.wrist - root) < 0]
         go = np.stack([(sign, 0, 0), (0, 1.0, 0), (0, 0, sign)], 1) @ _frame(arm.wrist - root, inner if len(inner) > 50 else q, arm.blade).T
         here = lambda p: (p - root) @ go.T * (sign, 1, 1)  # out along the arm, back over the blade, up  # noqa: E731, B023
+        if aloft:
+            # The root of a spread wing can run the length of the back. Interpolate its whole turn
+            # across the surface, including points on the trunk side of the rigger's boundary.
+            held = _shoulder(much, points, here(arm.wrist)[0])
+            on = np.flatnonzero(held > 1e-3)
+            q, held = points[on], held[on]
         local, elbow, w, end = here(q), here(arm.elbow), here(arm.wrist), here(arm.tip)
-        fan, lead = _fan(local, w, end)
+        fan, lead = _fan(local, w, end, aloft)
+        if aloft:
+            fan *= held
         # Laid open: the arm with its feathers goes as one, and the fan by what its front edge lacks, and level with the arm.
         opens, edge = min(SWEPT - lead, 0.0), np.array([np.cos(lead), np.sin(lead), 0])
         lifts = np.arctan2(end[2] - w[2], max(np.hypot(*(end - w)[:2]), 1e-9))
@@ -146,11 +172,12 @@ def laid(its: Named, points: np.ndarray, faces: np.ndarray, tall: float) -> Laid
         flat = (np.einsum("nij,nj->ni", bent, local - w) + w) * (sign, 1, 1)
         # What lies outside the body's own outline is wing, a feather beside the flank, too. Into the body it goes by its own turn's share, so that the skin
         # between is neither pinched nor torn.
-        at_side = np.array([wide.get(k, (-1.0, -1.0))[sign < 0] for k in map(tuple, np.round(q[:, 1:] / cell).astype(int).tolist())])
-        outside = np.where(at_side < 0, 1.0, (sign * q[:, 0] - at_side) / (0.10 * w[0]))
-        held = np.zeros(len(points))
-        held[on] = np.clip(np.maximum(outside, local[:, 0] / (0.25 * w[0])), 0, 1) * _smooth((much[on] - 0.5) * 4)
-        held = _smooth(_smoothed(held, points, faces, 0.05 * w[0]))[on]
+        if not aloft:
+            at_side = np.array([wide.get(k, (-1.0, -1.0))[sign < 0] for k in map(tuple, np.round(q[:, 1:] / cell).astype(int).tolist())])
+            outside = np.where(at_side < 0, 1.0, (sign * q[:, 0] - at_side) / (0.10 * w[0]))
+            held = np.zeros(len(points))
+            held[on] = np.clip(np.maximum(outside, local[:, 0] / (0.25 * w[0])), 0, 1) * _smooth((much[on] - 0.5) * 4)
+            held = _smooth(_smoothed(held, points, faces, 0.05 * w[0]))[on]
         axis, angle = _axis(go)
         mirror = np.diag([sign, 1.0, 1.0])
         turned = _about(axis, angle * held) @ go.T @ mirror @ bent @ mirror @ go
@@ -165,6 +192,7 @@ def laid(its: Named, points: np.ndarray, faces: np.ndarray, tall: float) -> Laid
         weights = out.weights.copy()
         weights[weights.sum(1) < 1e-3, hung] += much[weights.sum(1) < 1e-3]
         some = much > 0
+        some[on] = True
         weights[some] *= (1 - share[some].sum(1, keepdims=True)) / np.maximum(weights[some].sum(1, keepdims=True), 1e-9)
         fingers = w + 0.12 * np.linalg.norm(end - w) * np.array([np.cos(lead + opens), np.sin(lead + opens), 0])
         joints = [root + p * (sign, 1, 1) for p in (np.zeros(3), np.zeros(3), elbow, w, fingers)]
@@ -184,7 +212,7 @@ def _trunk(its: Named, points: np.ndarray) -> np.ndarray:
 
 
 
-def _fan(local: np.ndarray, wrist: np.ndarray, tip: np.ndarray) -> tuple[np.ndarray, float]:
+def _fan(local: np.ndarray, wrist: np.ndarray, tip: np.ndarray, aloft: bool) -> tuple[np.ndarray, float]:
     """How far each point is round the wrist from the last feather of the arm, 0, to the wing's front edge, 1; and which way that goes."""
     away = local[:, :2] - wrist[:2]
     round_ = np.arctan2(away[:, 1], away[:, 0])
@@ -193,6 +221,8 @@ def _fan(local: np.ndarray, wrist: np.ndarray, tip: np.ndarray) -> tuple[np.ndar
     begins = max(np.radians(95), lead + np.radians(30))
     fan = np.clip((begins - round_) / (begins - lead), 0, 1)
     near = 0.12 * wrist[0]  # at the wrist itself every angle is there: over it the one passes into the other
+    if aloft:  # ahead of the wrist there is no fan angle: continue the blend along the leading edge
+        away[:, 1] = np.maximum(away[:, 1], 0.0)
     r = _smooth(np.linalg.norm(away, axis=1) / near)
     return fan * r + _smooth(away[:, 0] / near / 2 + 0.5) * (1 - r), lead
 

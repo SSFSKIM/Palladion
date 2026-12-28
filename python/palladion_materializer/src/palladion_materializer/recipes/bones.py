@@ -555,7 +555,8 @@ def _named_trunk(tree: Tree, body: str, said: dict[int, str], trunk: list[int], 
         raise NotFound("nothing goes on from its back to a head")
     # The head is where ears hang; without ears, where the neck has come to its top and turns forward.
     ears_at = [b for b in neck if sum(1 for c in tree.kids(b) if c not in neck) >= 1 and P[b, 2] > P[neck, 2].max() - 0.12 * tall]
-    head = ears_at[-1] if ears_at and body == "four-legged" else next(b for b in neck if P[b, 2] > P[neck, 2].max() - 0.03 * tall)
+    # A level neck may end in a fork too: the bill and the crown. Turn them together, not just the foremost tip.
+    head = ears_at[-1] if ears_at and (body == "four-legged" or not legs) else next(b for b in neck if P[b, 2] > P[neck, 2].max() - 0.03 * tall)
     if head == neck[-1] and len(neck) > 1 and tree.weights[:, head].sum() < 0.15 * tree.weights[:, neck[-2]].sum():
         head = neck[-2]  # the last one is the tip of its nose
     at = neck.index(head)
