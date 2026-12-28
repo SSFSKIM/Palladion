@@ -272,6 +272,12 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   };
   // What the package's shaders make of the surfaces that wear one, of a view and its surfaces: for the last port of what lights it.
   const auto worn = scene::material_calls(s3);
+  const auto worn_textures = [&] {
+    std::vector<Input> out;
+    for (const auto& c : worn)
+      for (Input& i : made(*c)) out.push_back(std::move(i));
+    return out;
+  };
   // Painted surfaces are told what light arrives; a wide view then says whose step's light that is.
   const bool painted = std::ranges::any_of(worn, [](const auto& c) { return c->point == schema::ShaderPoint::PaintedSurface; });
   const auto say = [](Params& what, const TodayRoots::Placed& p) { what.push_back(Value::u32(p.how)), what.push_back(Value::u32(p.opaque)), what.push_back(Value::u32(p.sheer)); };
@@ -279,9 +285,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // earlier tables alive, not their point pools, even across a replay of a suffix.
   std::vector<Input> marks, through_marks;
   const auto materials = [&](bool wide, Params what, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, std::uint32_t light, bool whole) {
-    std::vector<Input> textures;
-    for (const auto& c : worn)
-      for (Input& i : made(*c)) textures.push_back(std::move(i));
+    std::vector<Input> textures = worn_textures();
     std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}};
     TodayRoots::Placed placed;
     if (painted) {
@@ -388,10 +392,14 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     return Params{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
   };
   const Value look = look_param(view.look, has3d && d.finish ? d.finish->exposure : 1);
-  if (has3d && roots.traced) v3[0] = roots.traced(b, surfaces);
+  // Where nothing changes in the shutter but the shaders' numbers, and light perhaps, a pixel has the same surfaces at every step. They
+  // are found once then, and so is what arrives at them where the light holds; each step shades them with its own numbers.
+  const bool stand = steps3 > 1 && scene::moving_steps(d) > 1 && scene::placing_steps(d) == 1;
+  const bool alike = stand && scene::light_steps(s3) == std::size_t(1);
+  if (has3d && roots.traced) v3[0] = roots.traced(b, surfaces, worn_textures());
   else if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
-      const Params what = view_params(k);
+      const Params what = view_params(k), found = stand ? view_params(0) : what;
       if (!roots.card_steps.empty()) {
         const auto& step = roots.card_steps.at(k);
         cards = read_cards(step.kept, step.drawn);
@@ -407,11 +415,11 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       }
       // What lies over the opaque things is held against their raster, and an edge is cleaned from it.
       const bool over = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
-      const NodeRef seen = b.add(over || clean ? "engine.surfaces.drawn" : "engine.surfaces", what, {surfaces});
-      const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k);
-      auto [shares, around] = arriving(seen, step, lamps_alone);
+      const NodeRef seen = b.add(over || clean ? "engine.surfaces.drawn" : "engine.surfaces", found, {surfaces});
+      const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k), under = alike ? 0 : step;
+      auto [shares, around] = arriving(seen, under, lamps_alone);
       std::array<std::vector<Input>, 3> front;
-      if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", seen, what, step, lamps_alone);
+      if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", seen, found, under, lamps_alone);
       std::vector<Input> made, clear;
       if (!worn.empty()) made = materials(false, what, seen, shares, around, 0, lamps_alone), clear = through(false, what, seen, front, 0, lamps_alone);
       auto mirror = mirrored(seen, shares, around, made, step, step, lamps_alone);

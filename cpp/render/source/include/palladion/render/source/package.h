@@ -100,6 +100,22 @@ bool has_3d(const scene::FrameDescription&);
 bool reads_beside(const scene::FrameDescription&, const Blur&);
 // Which those are, of frame `frame` of the scene (graph::frames_beside).
 std::array<std::int64_t, graph::kRecordOffsets.size()> frames_beside(const scene::OpenedScene&, std::int64_t frame);
+// The set of rays of each frame's record (graph/neighbours.h): the frame's place, modulo graph::kRecordSets, in the item of the
+// timeline that it lies in, so that an edit which lengthens a pause or a play changes the pictures of no other item. What lies
+// between two items counts on from the end of the one before, and so do items shorter than kCounted: each beginning anew, a row
+// of them would show every frame under the same few sets. An edit in such a row reaches the next long one. At thirty frames
+// the four at a border, two of which may have one set, are an eighth of an item at most.
+class RecordSets final {
+ public:
+  static constexpr std::int64_t kCounted = 30;  // frames
+  explicit RecordSets(const scene::OpenedScene&);
+  std::uint32_t at(std::int64_t frame) const;
+  // Of a frame and of those at graph::kRecordOffsets from it, in their order.
+  std::array<std::uint32_t, 5> around(std::int64_t frame) const;
+
+ private:
+  std::vector<std::int64_t> from_;  // the frames that a count begins at, in order
+};
 // Whether a preset's frames read kept pictures of what stands still on the overlay, wherever a scene has it; and whether it
 // has the nodes for any kept picture, a card's or a layer's in the world.
 bool keeps_layers(const graph::ResolvedPreset&);
@@ -152,6 +168,7 @@ class SceneWorkers final {
   const std::string name;
   // brought_by(scene), once.
   const Brought brought;
+  const RecordSets sets;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn = {});
 
  private:
@@ -187,6 +204,9 @@ class InSteps final {
   void add(const std::string& why, std::size_t steps, const std::string& frame);
   // The views of a scene that may hold more than an sRGB screen shows, in a video that goes brighter than its white.
   void white(const scene::OpenedScene& scene);
+  // The things of a frame that traced::held names, and the scene that they are of.
+  void held(std::span<const std::uint32_t> entities);
+  void scene(std::shared_ptr<const scene::OpenedScene>);
   // A warning for each reason and each such view, once.
   void tell(ir::Diagnostics&);
 
@@ -197,11 +217,15 @@ class InSteps final {
   };
   void add(const std::string& why, std::size_t steps, const std::string& shot, const std::string& frame);
   void white(const scene::OpenedScene& scene, const std::string& shot);
+  void held(std::span<const std::uint32_t> entities, const std::string& shot);
+  void scene(std::shared_ptr<const scene::OpenedScene>, const std::string& shot);
   const std::shared_ptr<InSteps> of_;
   const std::string shot_;
   std::mutex mutex_;
   std::map<std::string, Frames> why_;
   std::map<std::tuple<std::string, std::string, std::uint32_t, std::uint64_t>, std::string> white_;  // shot, file, line and entity: the node's name
+  std::set<std::pair<std::string, std::uint32_t>> held_;  // by shot
+  std::map<std::string, std::shared_ptr<const scene::OpenedScene>> scenes_;
 };
 
 // From a frame's description to what the loop draws of it: its graph, the plan of that, and what its nodes read on the
@@ -226,16 +250,18 @@ class FrameMaker final {
       regions::ResourceFn resources, const Brought& brought, bool alone = false, std::uint32_t beside = 1) const;
 
   // Tells whoever asked what the views of a scene that it draws leave out (InSteps::white).
-  void tell_white(const scene::OpenedScene& scene) const;
-  // `own`, the scene's frame `frame` as it made it, which has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null where frames_beside has none.
-  std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames, std::int64_t frame) const;
+  void tell_of(const std::shared_ptr<const scene::OpenedScene>& scene) const;
+  // A frame it made that has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null where
+  // frames_beside has none. `sets`: RecordSets::around the frame.
+  std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames,
+                                          const std::array<std::uint32_t, 5>& sets) const;
 
   const graph::TodayRoots& roots() const { return roots_; }
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
   // How a frame that it makes is described.
   Blur blur() const {
-    Blur out = blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids && !roots_.samples);
-    if (roots_.samples) out.all_light = true, out.beside = false;
+    Blur out = blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids && !roots_.sums);
+    if (roots_.sums) out.all_light = true, out.beside = false;
     return out;
   }
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }

@@ -9,6 +9,8 @@ import palladion.timeline as TL
 from palladion import expr as X
 from palladion.animation.attach import AttachRefused
 from palladion.animation.tests.golden import Evaluated
+from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401 (fixtures)
+from palladion.ir.diagnostics import DiagnosticError
 
 R, UP, RIGHT, OUT = P.ReplacementTransform, P.UP, P.RIGHT, P.OUT
 
@@ -543,3 +545,109 @@ def test_what_is_let_go_goes_along_until_then_with_what_follows_a_value(film) ->
     cup.detach()
     s.wait(.1)
     assert np.allclose([x[-1] for x in film(s, "other", "cup")], [(0, -1, 0), (2, 1, 0)], atol=1e-6)
+
+
+def ball(*at):
+    return P.Sphere(radius=.2).shift(at or (0, 0, 0))
+
+
+def box(*at):
+    return P.Box(.3, .3, .3).shift(at or (0, 0, 0))
+
+
+def _at_a_height():
+    v = P.ValueTracker(0)
+    a = ball()
+    a.always.set_z(v.get_value())
+    return a, box(1, 0, 3), v.animate.set_value(2), (1, 0, 1)
+
+
+SOLIDS = {  # the one, the other, what is played before, and how far the other lies from the one by then
+    "a ball and a box": lambda: (ball(), box(1, 0, 1.4), None, (1, 0, 1.4)),
+    "moved before": lambda: (a := ball(), box(3, 0, 1), a.animate.shift(RIGHT), (2, 0, 1)),
+    "at the height of a value": _at_a_height,
+    "groups": lambda: (P.Group(ball(), ball(.5, 0, 0)), P.Group(box(1, 0, 1), box(2, 0, 1)), None, (1.25, 0, 1)),
+    "a group that is turned": lambda: (a := P.Group(ball(), ball(0, 0, -1)), box(1, 0, 1), P.Rotate(a, P.PI / 2, axis=RIGHT), (1, 0, 1.5)),
+    "a flat thing and a box": lambda: (square("flat"), box(1, 0, 1), None, (1, 0, 1)),
+    "a layer and a box": lambda: (P.Layer(square("flat")), box(1, 0, 1), None, (1, 0, 1)),
+    "two flat things": lambda: (square("flat"), square("other", 1).shift(OUT), None, (1, 0, 0)),  # its points say a z that nobody sees
+}
+
+
+@pytest.mark.parametrize("which", SOLIDS)
+def test_what_goes_along_with_a_solid_goes_along_with_what_takes_its_place(which, film) -> None:
+    s, cup, (a, b, before, far) = P.Scene(fps=10), square("cup", 0, 1), SOLIDS[which]()
+    s.add(a, cup)
+    if before is not None:
+        s.play(before, run_time=.2)
+    cup.attach_to(a)
+    s.wait(.1)
+    s.play(P.FadeTransform(a, b, rate_func=P.linear), run_time=.4)
+    said = last(cup)
+    s.play(b.animate.shift(UP), run_time=.2)
+    it = film(s, "cup")
+    start, far = np.array((0., 1, 0)), np.array(far)
+    k = 1 + 2 * (before is not None)
+    assert np.allclose(it[k:k + 5], start + far * np.arange(5)[:, None] / 4, atol=1e-6)
+    assert np.allclose(it[-1], start + far + UP, atol=1e-6) and np.allclose(said, start + far, atol=1e-6)
+
+
+def _written(tex: bool, words: str, *at):
+    return (P.MathTex if tex else P.Text)(words).move_to(at)
+
+
+@pytest.mark.parametrize("kind, tex", [(P.Transform, False), (R, False), (P.FadeTransform, False), (P.Transform, True), (P.FadeTransform, True),
+                                       (P.TransformMatchingTex, True)])
+def test_what_goes_along_with_a_text_goes_along_with_what_it_becomes(kind, tex, release, tmp_path, pld_ir) -> None:
+    from palladion.animation.tests.ink import middle, run
+
+    s, a, b, cup = P.Scene(fps=10), _written(tex, "ab", 0, 0, 0), _written(tex, "cb", 2, 1, 0), square("cup", 0, 1)
+    s.add(a, cup)
+    cup.attach_to(a)
+    s.wait(.1)
+    s.play(kind(a, b), run_time=.4)
+    s.wait(.1)
+    ev = run(s, tmp_path, pld_ir.exe)
+    assert np.allclose(middle(ev, len(ev.frames) - 1, "cup"), (2, 2, 0), atol=2e-3)
+
+
+def test_what_becomes_a_group_with_a_solid_is_refused_by_name() -> None:
+    s, a, cup = P.Scene(fps=10), square("a"), square("cup", 1)
+    s.add(a, cup)
+    cup.attach_to(a)
+    s.wait(.1)
+    s.play(P.Transform(a, P.Group(ball(), square("b"))))
+    with pytest.raises(DiagnosticError, match="SUBJECT_GEOMETRY_UNAVAILABLE"):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("which", ["all", 0, 1])
+def test_what_goes_along_with_a_group_that_is_matched_goes_the_way_of_all_of_it(which, film) -> None:
+    s, cup = P.Scene(fps=10), square("cup", 0, 1)
+    a = P.VGroup(square("a"), P.Circle(.2).shift(RIGHT))
+    b = P.VGroup(square("b", 3), P.Triangle().scale(.3).shift(5 * RIGHT))  # one has a partner, one fades
+    s.add(a, cup)
+    cup.attach_to(a if which == "all" else a[which])
+    far = b.get_center() - a.get_center()
+    s.play(P.TransformMatchingShapes(a, b), run_time=.4)
+    assert np.allclose(last(cup), far + UP) and np.allclose(film(s, "cup")[-1], far + UP, atol=1e-6)
+
+
+@pytest.mark.parametrize("kind", [R, P.Transform])
+@pytest.mark.parametrize("far", [(0, 0, 0), (2, 1, 0)])
+@pytest.mark.parametrize("which", ["all", 0])
+def test_what_goes_along_with_what_goes_as_one_shape_goes_the_way_of_the_whole(kind, far, which, film) -> None:
+    """Of a part too, for there are no parts on the way; and where the two stand at one place it stays."""
+    s, cup = P.Scene(fps=10), square("cup", 0, 1)
+    a, b = P.VGroup(square("a"), P.Circle(.2).shift(RIGHT)), P.VGroup(P.Circle(.2), square("b", 1)).shift(far)
+    b[1].shift(.4 * UP)  # so that the first part goes another way than the whole
+    s.add(a, cup)
+    cup.attach_to(a if which == "all" else a[0])
+    to = b.get_center() - a.get_center() + UP
+    s.play(kind(a, b, as_one=True), run_time=.4)
+    if kind is R:
+        assert np.allclose(last(cup), to, atol=1e-6)
+    else:  # the parts it had are none any more, and nothing is read by one
+        with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+            last(cup)
+    assert np.allclose(film(s, "cup")[-1], to, atol=1e-6)
