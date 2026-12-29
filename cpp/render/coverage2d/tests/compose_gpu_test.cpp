@@ -650,7 +650,7 @@ TEST(CoverageCompose, TheResidentPicturesGiveTheSameBytes) {
           if (const auto& set = f.data->residents()) ranges += set->size();
           of_layers += f.layer_ranges;
         });
-    EXPECT_EQ(of_layers > 0, d->deviceClass() == gpu::DeviceClass::VulkanCore);
+    EXPECT_GT(of_layers, 0u);  // on apple_tile too, where the front passes make kept layers
     EXPECT_GT(diff.frames, 20u);
     EXPECT_GT(ranges, 20u);
     EXPECT_EQ(diff.all(), 0u) << diff.first;
