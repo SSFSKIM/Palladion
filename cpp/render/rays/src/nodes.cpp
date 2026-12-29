@@ -116,8 +116,8 @@ Need rays() {
 //
 // Built into its product at the size the device states for it, and never copied. A device can copy a structure into less
 // room (gpu::PassEncoder::compact), but how little holds it is known only once that very build has run, and is no bound on
-// the next build of the same triangles: on an M2 Pro one mesh in sixty of four films took 256 to 1,024 bytes more or less
-// from one build to the next, and the copy wrote on past its room. So a smaller one is to be made of a structure that is
+// the next build of the same triangles: on an M2 Pro 22 of the 1,218 meshes of four films took up to 1,024 bytes more or
+// less from one build to the next, and the copy wrote on past its room. So a smaller one is to be made of a structure that is
 // stored, at the size measured on that one, by a later submission.
 
 namespace mesh {

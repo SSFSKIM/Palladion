@@ -6183,8 +6183,8 @@ void PassImpl::buildBottom(std::span<const BottomBuild> builds) {
             why = me + " has " + std::to_string(b.triangles.size()) + " sets of triangles where its description has " +
                   std::to_string(b.desc->triangles.size());
         else if (b.from && !b.desc->refit) why = me + " is refitted, and its description does not say it may be";
-        // A refit may be into a compacted copy's bytes: only the copy's maker knows them.
-        else if (!b.from && b.into.bytes < z.structure)
+        // A refit may be into a compacted copy's bytes, which only the copy's maker knows; but Metal builds it anew (gpu.h).
+        else if ((!b.from || dev.class_ == DeviceClass::AppleTile) && b.into.bytes < z.structure)
             why = me + " is given " + std::to_string(b.into.bytes) + " bytes and takes " + std::to_string(z.structure);
         if (why.empty()) why = structureAt(b.into, true, "structure #", v.into, int64_t(i));
         if (why.empty() && b.from) why = structureAt(*b.from, false, "structure #'s source", v.from.emplace(), int64_t(i));
