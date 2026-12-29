@@ -4,6 +4,8 @@
 
 Written 27 to 29 December 2026, at the owner's pause. Where the heads stand then, all one commit each and offered for the 55th: `c12/crowd-told` (574ec48c41), `c12/hidden-in-space` (8aa0d54bb3), `c12/skin-on-card-55` (916c4785b4) and `c12/crowd-lights-55` (860a7558ee) are all in `c1/55-next`. Open of these: `pld_shapes_gpu_test` on a Mac, which the landing's gate is asked for.
 
+**From the 55th on `men.py` does not build:** cloth is baked at the build then, and the bake refuses a man's coat, which lies in a stretched space (`BAKE_NOT_DONE_YET`, c12-landing-and-merges, 29 December; on the bake's list of what it refuses as yet, `plans/2026-12-26-p3-bake-job.md`, which comes with the 55th). So the crowd has no figure on the 55th until the coat is laid in an unstretched space or the bake takes a stretched one.
+
 The bar: 43 acting people at 1080p60 with an open shutter under 40 ms a frame on an L4 and under 4 GB, and 200 as copies of eight.
 
 ## 1. The scenes
