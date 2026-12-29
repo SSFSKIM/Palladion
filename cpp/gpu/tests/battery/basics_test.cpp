@@ -11,8 +11,13 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <numeric>
+#include <optional>
+#include <set>
+#include <utility>
 
 namespace palladion::gpu::battery {
 namespace {
@@ -741,6 +746,63 @@ TEST(Fills, BlameNoSlotForWhatChangesByItself) {
         EXPECT_EQ(j.slot, "") << turns;
     }
     EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// The environment with other values, until it goes.
+struct Environment {
+    explicit Environment(std::vector<std::pair<const char*, std::string>> with) {
+        for (const auto& [name, value] : with) {
+            const char* const had = std::getenv(name);
+            was.emplace_back(name, had ? std::optional<std::string>(had) : std::nullopt);
+            ::setenv(name, value.c_str(), 1);
+        }
+    }
+    ~Environment() {
+        for (const auto& [name, value] : was) value ? ::setenv(name, value->c_str(), 1) : ::unsetenv(name);
+    }
+    std::vector<std::pair<const char*, std::optional<std::string>>> was;
+};
+
+// From outside the process: a file names the slots that take the second pattern, and one beside it says which were filled.
+TEST(Fills, AreAskedForByTheEnvironmentToo) {
+    PLD_GPU_OPEN(plain, testkit::options());
+    if (plain->facts().backend != Backend::Vulkan) GTEST_SKIP() << "filled on Vulkan alone";
+    PLD_GPU_COMPARES_KERNEL_BYTES(*plain);
+    const std::string file = (std::filesystem::temp_directory_path() / ("pld-fill-slots-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))).string();
+    const std::string filled = file + ".filled", slot = partlyWords().front().name;
+    std::string why;
+    const auto open = [&](const std::string& says) {
+        if (!says.empty()) std::ofstream(file) << says;
+        const Environment with({{"PALLADION_GPU_FILL_LIVES", "0x7f7f7f7f"}, {"PALLADION_GPU_FILL_SLOTS", file}});
+        why.clear();
+        return testkit::open(testkit::options(), &why);
+    };
+    std::size_t many = 0;
+    // The bytes of slots that nobody wrote whole, with the second pattern in the one named.
+    const auto drawn = [&](const std::string& named) {
+        auto d = open("0x3f800000\n" + named);
+        const testkit::Drained a(d);
+        std::string out;
+        if (!d) return ADD_FAILURE() << why, out;
+        EXPECT_FALSE(d->options().shareMemory);
+        out = partly(*d, slot);
+        EXPECT_TRUE(testkit::noErrors(*d));
+        std::set<std::string> names;
+        std::ifstream from(filled);
+        for (std::string line; std::getline(from, line);) names.insert(line);
+        many = names.size();
+        std::filesystem::remove(filled);
+        return out;
+    };
+    const std::string none = drawn("");
+    EXPECT_EQ(many, partlyWords().size() + 2);  // the two targets
+    EXPECT_NE(drawn(slot + "\n"), none);
+    EXPECT_EQ(drawn("b.target\nno such slot\n"), none);  // whole, so nothing of it shows
+    EXPECT_EQ(open(slot + "\n"), nullptr) << "it says no pattern";
+    EXPECT_NE(why.find(file), std::string::npos) << why;
+    std::filesystem::remove(file);
+    EXPECT_EQ(open(""), nullptr) << "there is no file";
+    EXPECT_NE(why.find(file), std::string::npos) << why;
 }
 
 // The environment, which every device reads, turns no sharing on where the slots are judged.

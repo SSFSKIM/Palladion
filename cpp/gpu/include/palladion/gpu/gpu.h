@@ -178,7 +178,9 @@ struct DeviceOptions {
     std::optional<uint32_t> fillLives;
     // With fillLives (and then PALLADION_GPU_SHARE_MEMORY is left aside), the pattern of each slot by its name: its graph's label, which has its node or its product's in it, or
     // "slot <index>" where it has none. Asked on the threads that record, as a slot is filled: fills.h finds by it the slot
-    // whose contents show though nobody wrote them.
+    // whose contents show though nobody wrote them. From outside the process: PALLADION_GPU_FILL_SLOTS=<file> beside
+    // PALLADION_GPU_FILL_LIVES, whose first line is the pattern of the slots that the lines after it name, the others keeping
+    // the variable's; the name of each slot filled is written to <file>.filled. Slots don't share memory then. A file that says no pattern opens no device.
     std::function<uint32_t(const std::string& slot)> fillOf;
     // Guard: a shader's access past the end of what it was given is an error, with the address and the shader's place,
     // and the access is not made. The layer reads its reports once the work has run, so the error counts against every
