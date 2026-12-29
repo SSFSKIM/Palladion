@@ -24,8 +24,9 @@ HERE = Path(__file__).resolve().parent
 MOST = 1.2
 ALWAYS = "wide/1/buildings_and_cities"  # six times as long with the fifty-second, by a wait that no pass and no frame showed
 WARM = "wide/1/history"  # what each daemon draws first: the shortest film with lamps, not compared
-# Films of the recorded sets by authors outside this work that took 7 to 45 seconds on the fifty-first (3D under lamps) and 1 to 10 (flat).
-LIT = ("wide/1/language_and_letters", "wide/1/astronomy", "wide/1/mathematics_in_space", "wide/1/life_and_the_body", "wide/1/food", "wide/1/animals_and_people", "wide/1/music", "wide/1/drawn_and_strange",
+# Films of the recorded sets by authors outside this work that took 7 to 45 seconds on the fifty-first (3D under lamps) and 1 to 10 (flat), made from
+# tracked files alone: wide/1/astronomy opens pictures and a face that its make/ builds, which are in no commit.
+LIT = ("wide/1/language_and_letters", "wide/1/mathematics_in_space", "wide/1/life_and_the_body", "wide/1/food", "wide/1/animals_and_people", "wide/1/music", "wide/1/drawn_and_strange",
        "wide/1/medicine", "unseen/2/lens_aperture", "unseen/2/life_star", "unseen/1/saddle", "unseen/1/hub_gear", "unseen/1/reading_room", "unseen/1/container_port")
 FLAT = ("unseen/2/riemann_sums", "unseen/2/graphs", "unseen/2/computing_limits", "unseen/2/asymptotes", "unseen/2/1d_motion", "unseen/2/atom_spectra", "unseen/2/molarity_representations", "unseen/2/properties_k",
         "unseen/1/accumulation", "unseen/1/fourier", "unseen/1/orbits", "unseen/1/kirchhoff")
@@ -41,6 +42,18 @@ def lot(of):
 def commit_of(tree):
     pin = tree/".pld-sync-commit"  # tools/on's; a checkout has its own commit
     return pin.read_text().strip() if pin.exists() else subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tree, text=True).strip()
+
+
+def running(programs):
+    """The processes whose program lies in this directory."""
+    found = []
+    for process in Path("/proc").glob("[0-9]*"):
+        try:
+            if Path(os.readlink(process/"exe")).parent == programs:
+                found.append(int(process.name))
+        except OSError:  # it ended, or is another user's
+            continue
+    return found
 
 
 @contextmanager
@@ -75,6 +88,10 @@ class Tree:
 
     def __exit__(self, *_):
         subprocess.run([self.bin/"palladion", "daemon", "stop", "--wait", "60"], env=self.env, capture_output=True)
+        for _ in range(100):  # its shader compilers see that it is gone a moment later, and tools/measure asks for them as soon as this ends
+            if not running(self.bin):
+                break
+            time.sleep(.1)
         if (made := self.scratch/"cache/pipelines").exists():
             shutil.copytree(made, self.kept, dirs_exist_ok=True)
 

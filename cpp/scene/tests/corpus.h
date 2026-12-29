@@ -198,6 +198,9 @@ inline ::testing::AssertionResult clean(const VerifyResult& r) {
   return ::testing::AssertionFailure() << summary(r);
 }
 
+/// What else a binary holds each fixture of expect_same to, where it reaches the program's own parts (corpus_test.cpp).
+inline void (*also_expected)(const std::string& name, const OpenedScene& o) = nullptr;
+
 /// Every mode of `--all-modes` over frames [0, duration + 2): no differing frame, no frame refused
 /// by one side only, no class split or merged (a split allowed with a view group, D18). Returns the
 /// results, for a fixture's own checks. `split`: a class may be split, of a scene in which one picture has two descriptions.
@@ -217,6 +220,7 @@ inline std::vector<VerifyResult> expect_same(const std::string& name, const Buil
   // The direct-store encoder (leaf4.h) writes the Encoder's bytes for every record of the fixture:
   // every overlay and card draw of every frame, at 1 and 8 shutter steps.
   if (const auto o = OpenedScene::open(b.file, d, OpenOptions{})) {
+    if (also_expected) also_expected(name, *o);
     Worker w(o);
     std::size_t records = 0;
     for (std::uint32_t steps : {1u, 8u})

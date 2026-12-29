@@ -243,6 +243,8 @@ class Source:
         return 0 if i not in self.parent else 1 + self._deep(self.parent[i])
 
     def write(self, folder):
+        from palladion_materializer import signs
+
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         name = folder.name
@@ -252,6 +254,8 @@ class Source:
             A |= {f"{n}/{k}": v for k, v in a.items()}
             looks[n] = self._look(m["material"], pictures)
         rig = files.rig_data(name, self.bones(), {n: [k for k, *_ in of["keys"]] for n, of in meta.items()}, {n: m["halfway"] for n, m in self.meshes.items()}, licence=self.vrm.get("meta", {}))
+        if marks := signs.model(self.file.json, self.file.view):
+            rig["signs"] = marks
         json.dump(rig, open(folder / f"{name}.rig.json", "w"), ensure_ascii=False)
         np.savez_compressed(folder / f"{name}.skin.npz", meta=json.dumps(meta), **A)
         np.savez_compressed(folder / f"{name}.look.npz", meta=json.dumps(looks), **pictures)
@@ -390,7 +394,9 @@ def draft(s: Source, name: str) -> str:
     front = lambda x, z: _front(s, x, z)  # noqa: E731
     v = lambda p: "[" + ", ".join(f"{x:.4g}" for x in p) + "]"  # noqa: E731
     fm = np.array([0, head[1] - .03, mid[2] - .3 * (mid[2] - lips[2])])
-    out += [f"face_middle = {v(fm)}", "", "[body]", 'hips = "hips"', f'chest = "{"upperChest" if "upperChest" in B else "chest" if "chest" in B else "spine"}"']
+    chest = "upperChest" if "upperChest" in B else "chest" if "chest" in B else "spine"
+    out += [f"face_middle = {v(fm)}", f'breath = ["{chest} turn.x -.025"{', "*Shoulder ~turn.y -.03"' if has("Shoulder") else ""}]']
+    out += ["", "[body]", 'hips = "hips"', f'chest = "{chest}"']
     if "neck" in B:
         out += ['neck = "neck"', 'head = [["neck", 0.3], ["head", 0.7]]             # how much of the head\'s turn each takes']
     else:
@@ -409,7 +415,7 @@ def draft(s: Source, name: str) -> str:
         rows |= {"thumb": r} if (r := row("Thumb", "Metacarpal", "Proximal", "Distal")) else {}
         out += ["", "[fingers]", *(f"{f} = {r}" for f, r in rows.items())]
     out += ["", "[places]                                          # a point of the figure at rest, and the bone it goes with"]
-    chest, hips = "upperChest" if "upperChest" in B else "chest" if "chest" in B else "spine", B["hips"]
+    hips = B["hips"]
     drop = mid[2] - lips[2]
     put = lambda n, bone, p: out.append(f'"{n}" = ["{bone}", {v(p)[1:]}')  # noqa: E731
     put("mouth", "head", front(0, lips[2])), put("chin", "head", front(0, lips[2] - .55 * drop)), put("forehead", "head", front(0, mid[2] + .75 * drop))
@@ -418,6 +424,8 @@ def draft(s: Source, name: str) -> str:
         put("nape", "head", (0, nape[1] + float(np.clip(_front(s, 0, nape[2], -1)[1] - nape[1], .2 * abs(up), .7 * abs(up))), nape[2]))
     for q, x in (("left", 1), ("right", -1)):
         put(f"{q} cheek", "head", front(x * .62 * apart, mid[2] - .6 * drop))
+    for q, x in (("left", 1), ("right", -1)):
+        put(f"{q} ear", "head", _ear(s, x, mid[2] - .25 * drop, .6 * drop, 2.2 * apart, mid + (0, .8 * abs(up), 0)))
     top = B.get("leftUpperArm", B["head"])[2]
     put("chest", chest, front(0, top - .06)), put("belly", "hips", front(0, hips[2] + .35 * (top - hips[2])))
     for q, x in (("left", 1), ("right", -1)):
@@ -503,6 +511,16 @@ def _moved(s, key):
                 P.append(m["points"]), W.append(np.linalg.norm(d, axis=1))
     P, W = np.concatenate(P), np.concatenate(W)
     return (P * W[:, None]).sum(0) / W.sum()
+
+
+def _ear(s, x, z, high, far, else_):
+    """What stands out farthest to one side of a head about so high: an ear, or the hair over it. Nothing there: a place beside `else_`."""
+    P = np.concatenate([m["points"] for m in s.meshes.values()])
+    P = P[(np.abs(P[:, 2] - z) < high) & (x * P[:, 0] > 0) & (np.abs(P[:, 0]) < far)]
+    if not len(P):
+        return np.array([x * far / 2, else_[1], z])
+    top = P[np.argmax(x * P[:, 0])]
+    return np.array([.94 * top[0], top[1] - .06 * abs(top[0]), top[2]])
 
 
 def _front(s, x, z, way=1):

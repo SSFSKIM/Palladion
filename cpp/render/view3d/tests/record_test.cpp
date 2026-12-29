@@ -1106,6 +1106,19 @@ TEST(View3dRecord, AppleTailMayExceedTheTargetWithoutReplayingStalePages) {
   });
 }
 
+TEST(View3dRecord, AStackThatOutgrowsTheFrameNamesTheSurfacesAndNotTheWalkLimit) {
+  auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  testing::with_pressure(trace->device(), 1920, 1080, 1, 1000, false, 0, [&](InstanceContext& ctx) {
+    const CapacityId id{"engine.view3d", "abuf_px_cs", "nodes", ctx.preset->key};
+    ctx.demands[id] = 1920ull * 1080 * 1000;
+    const auto made = instantiate(ctx);
+    ASSERT_FALSE(made.instance);
+    for (const char* word : {"1920x1080", "transparency", "entity 1", "fewer"})
+      EXPECT_NE(made.error.find(word), std::string::npos) << made.error;
+    EXPECT_EQ(made.error.find("walk limit"), std::string::npos);
+  });
+}
+
 TEST(View3dRecord, AnInjectedUnmeetableTailDemandIsATerminalMarkerOnApple) {
   auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::AppleTile);
   testing::with_pressure(trace->device(), 320, 180, 1, 1, false, 100'000, [&](InstanceContext& ctx) {

@@ -82,6 +82,7 @@ struct FrameLight {
   ir::Within<ir::FillValue> fill;
   ir::SentAround sent;
   ir::Within<ir::PictureValue> picture;  // of the scene's sky_picture
+  float sends = 1;                       // with all the light: how much of what surfaces send on counts, the automatic fill's strength; 1 without one
 };
 
 /// Which of a frame's lamps have to do with each of its draws and cards, as the frame holds it (snapshot.fbs DrawLamps).
@@ -151,8 +152,8 @@ class LightSteps {
       else if (ir::is_lamp(kind))
         lamps_.push_back({i, {}});
       else
-        around_.push_back(i), alone_ = alone_ && kind == Kind::Fill && e.nodes[i].automatic, automatic_ = automatic_ || (kind == Kind::Fill && e.nodes[i].automatic),
-        sky_sends_ = sky_sends_ || (kind != Kind::Fill && e.nodes[i].casts_shadows),
+        around_.push_back(i), alone_ = alone_ && (mirrored_alone(e.nodes[i]) || (kind == Kind::Fill && e.nodes[i].automatic)), automatic_ = automatic_ || (kind == Kind::Fill && e.nodes[i].automatic),
+        sky_sends_ = sky_sends_ || (kind != Kind::Fill && e.nodes[i].casts_shadows && !mirrored_alone(e.nodes[i])),
         parted_ = parted_ || e.nodes[i].parted || e.nodes[i].track[std::size_t(P::LightSpecular)] >= 0 || e.nodes[i].track[std::size_t(P::LightDiffuse)] >= 0;
     }
     if (!e.sent || all) return;  // what surfaces send on is among all the light that is followed
@@ -174,6 +175,15 @@ class LightSteps {
       shining_[k] = {};
       if (n.visible) shining_[k] = light_of(n, P::Emission);
     }
+  }
+
+  /// Before the steps of a frame, whose instants lie from `from` to `to`: Impl::sent_goes_on.
+  bool within(std::int64_t from, std::int64_t to) {
+    held_.reset();
+    if (!sent_on_ || !e_.sent_changes(from, to)) return false;
+    if (e_.sent_goes_on(from, to)) return true;
+    held_ = e_.grid.frame_start(e_.grid.frame_at(from));
+    return false;
   }
 
   /// The next step, at `time`: `node(i)` is the EvaluatedNode of i at it, `world(i)` its world transform, `origin` the view's.
@@ -230,7 +240,9 @@ class LightSteps {
       const double strength = n[P::Illuminance][0];
       const std::pair<Round*, double> parts[] = {{&matte, part(n, P::LightDiffuse)}, {&glints, part(n, P::LightSpecular)}};
       if (p.sky_image) {
-        for (std::size_t k = 0; k < 3; ++k) seen.color[k] = float(n[P::LightColor][k] * strength);
+        for (std::size_t k = 0; k < 3; ++k)
+          seen.color[k] = float(n[P::LightColor][k] * strength), seen.mirrored[k] = float(n[P::LightColor][k] * strength * part(n, P::LightSpecular)),
+          seen.matte[k] = float(n[P::LightColor][k] * strength * part(n, P::LightDiffuse));
         if (!p.sky_image->seen && seen.color == std::array<float, 3>{}) continue;  // one that is seen is black there, and no background
         const auto turn = turn_of(world(i));
         for (std::size_t k = 0; k < 9; ++k) seen.turn[k] = turn ? float((*turn)[k]) : std::numeric_limits<float>::quiet_NaN();  // refused with the frame
@@ -264,10 +276,11 @@ class LightSteps {
       for (std::size_t k = 0; k < 3; ++k)
         matte.even[k] = kDaylight * suns / std::numbers::pi * ir::to_light(kDaylightColor)[k] * node(*day_)[P::Illuminance][0], matte.horizon[k] = matte.ground[k] = matte.even[k];
     if (day_ && alone_) glints = matte;
+    if (day_) sends_ = node(*day_).visible ? std::max(node(*day_)[P::Illuminance][0], 0.0) : 0;
     given[lamp] = matte.even, given[lamp + 1] = matte.horizon, given[lamp + 2] = matte.ground, given[lamp + 3] = {1, 1, 1};
     if (automatic_ && alone_)
       for (std::size_t k = 0; k < 3; ++k) given[lamp + 4][k] = kDaylight * suns / std::numbers::pi * ir::to_light(kDaylightColor)[k];
-    if (sent_on_) send(time, given, scale);
+    if (sent_on_) send(held_.value_or(time), given, scale);
     else  // nothing was seen that sends any on or darkens
       for (Round* of : {&matte, &glints})
         for (std::size_t k = 0; k < 3; ++k) of->fill[k] += scale * given[lamp + 4][k];
@@ -292,13 +305,18 @@ class LightSteps {
       if (!value.dark()) out.lamps.push_back({i, std::move(value)});
     }
     out.sky = ir::Within<ir::SkyValue>::of(sky_);
+    out.sends = float(sends_);
     out.fill = ir::Within<ir::FillValue>::of(fill_);
     out.picture = ir::Within<ir::PictureValue>::of(picture_);
     if (!e_.sent || sent_.empty()) return out;
     out.sent.light = ir::Within<ir::SentValue>::of(sent_);
     if (out.sent.light.dark()) return out;
     out.sent.reaches = e_.sent->reaches, out.sent.near = float(e_.sent->near);
-    for (const auto& p : e_.sent->places) out.sent.places.push_back({float(p[0] - origin_[0]), float(p[1] - origin_[1]), float(p[2] - origin_[2])});
+    const double step = ir::sent_step(out.sent.reaches);
+    for (const auto& p : e_.sent->places) {
+      auto& at = out.sent.places.emplace_back();
+      for (std::size_t k = 0; k < 3; ++k) at[k] = float(std::nearbyint(p[k] / step) * step - origin_[k]);
+    }
     return out;
   }
 
@@ -330,6 +348,12 @@ class LightSteps {
   using P = schema::PropertyId;
   /// LightDiffuse or LightSpecular as it counts: below 0 as 0.
   static double part(const EvaluatedNode& n, P id) { return std::max(n[id][0], 0.0); }
+  /// Whether a light is there for what is polished to mirror, and nothing else: a picture that no camera sees and that lights
+  /// nothing matte at any time. It has no say in what surfaces send on.
+  static bool mirrored_alone(const NodePrep& p) {
+    constexpr std::size_t kDiffuse = std::size_t(P::LightDiffuse);
+    return p.sky_image && !p.sky_image->seen && p.track[kDiffuse] < 0 && !p.base[kDiffuse].program && p.base[kDiffuse].values[0] <= 0;
+  }
   /// What a light's colour is as light.
   static std::array<double, 3> light_of(const EvaluatedNode& n, P property) { return ir::to_light(std::array<double, 3>{n[property][0], n[property][1], n[property][2]}); }
   /// The measured numbers (package.fbs SentLight) at `time`, of all lights together.
@@ -337,7 +361,7 @@ class LightSteps {
     const SentLight& s = *e_.sent;
     const std::size_t places = s.places.size(), lights = s.lights.size();
     const auto [one, next, share] = s.between(e_.grid, time);
-    std::array<std::array<std::array<double, SentLight::kNumbers>, 3>, ir::kMostSentPlaces> sum{};
+    std::vector<std::array<std::array<double, SentLight::kNumbers>, 3>> sum(places);
     for (std::size_t l = 0; l < lights; ++l)
       for (std::size_t c = 0; from_[l] != kNoLight && c < 3; ++c) {
         const bool shines = s.lights[l].of == SentLight::Of::Glow || s.lights[l].of == SentLight::Of::Shine;  // whatever fill there is
@@ -348,7 +372,7 @@ class LightSteps {
           for (std::size_t x = 0; x < SentLight::kNumbers; ++x) sum[k][c][x] += much * (double(a[x]) + (double(b[x]) - double(a[x])) * share);
         }
       }
-    ir::SentValue v;
+    ir::SentValue v{std::vector<ir::SentValue::Place>(places)};
     for (std::size_t k = 0; k < places; ++k)
       for (std::size_t c = 0; c < 3; ++c)
         for (std::size_t x = 0; x < SentLight::kNumbers; ++x) v.at[k][c][x] = float(sum[k][c][x]);
@@ -361,11 +385,13 @@ class LightSteps {
   };
   const SceneEvaluator::Impl& e_;
   const bool sent_on_;      // what surfaces send on is asked of what was measured
+  std::optional<std::int64_t> held_;  // and when, for all of the frame's steps
   std::vector<Lamp> lamps_;
   std::vector<std::uint32_t> around_;  // skies, environments and fills
   bool alone_ = true;       // they are all automatic fills
   bool automatic_ = false;  // one of them is
   std::optional<std::uint32_t> day_;  // of all the light: the automatic fill, of which nothing counts but its daylight
+  double sends_ = 1;        // that fill's strength, as the shutter closes
   bool sky_sends_ = false;  // a sky or an environment, whose light things keep off and send on
   std::vector<std::uint32_t> shines_;             // the surfaces that change how they shine
   std::vector<std::array<double, 3>> shining_;    // and how each does in the frame

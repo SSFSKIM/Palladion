@@ -69,14 +69,48 @@ struct CardPictures {
   // two at the same depth the later one is in front, either way.
   // With a shutter all are in one order, which holds in both views wherever two of them lie over one another (card_order.h).
   static constexpr std::size_t kMost = 32 * 32, kPlaneBits = 32;
+  // One that stands in the scene's light, as shaders/view3d/sheet.slang has it: the light on it is asked at the corners of the
+  // frame's tiles of kSheetTile, those over which its picture lies.
+  struct Sheet {
+    std::array<float, 3> normal{};
+    float off = 0;                          // from the camera, along that
+    std::uint32_t places = 0, tiles = 0;    // the numbers of its first corner and of its first tile
+    std::uint32_t corner = 0, size = 0;     // in tiles, x | y << 16; no size: it isn't lit, or is not to be seen
+    std::uint32_t across() const { return size & 0xffff; }
+    std::uint32_t down() const { return size >> 16; }
+  };
+  static constexpr std::uint32_t kSheetTile = 8;
+  std::vector<Sheet> sheets;                // of a frame that has some, one for each of `cards`
+  // With a shutter the same at each of its moments (shaders/view3d/sheet_table.slang's SweptSheet and SheetThen). The pieces of one card
+  // have the same numbers.
+  struct Swept {
+    std::uint32_t places = 0, tiles = 0, corner = 0, size = 0;
+    std::uint32_t first = 0, table = 0, moments = 0, held = 0;  // kMoments, or 1 where the light on it is the same all along, or `held`: that of the shutter's middle
+                                                                                // stands for it, where a frame has more sheets than room
+    float back[3][4]{};
+    std::uint32_t across() const { return size & 0xffff; }
+    std::uint32_t down() const { return size >> 16; }
+  };
+  struct Then {
+    float across[4]{}, down[4]{}, from[4]{}, eye[4]{}, turn[4]{}, cells[4]{}, bend[4]{};
+  };
+  std::vector<Swept> swept;                 // one for each of `cards`, in the place of `sheets`
+  std::vector<Then> thens;
+  std::array<std::array<float, 4>, kMoments> eyes{};  // as Then has them
+  bool lit() const { return !sheets.empty() || !swept.empty(); }
+  std::uint32_t sheet_places = 0, sheet_tiles = 0;  // of them all
   std::vector<Card> cards;
   std::vector<Plane> planes;                // with a shutter
   std::size_t upright = 0;
   bool ordered = true;
   bool shutter = false;                     // each at its moments; all else is as at the first view's
   std::vector<std::uint32_t> words;         // the places, one after another
-  std::shared_ptr<const coverage2d::DrawnCards> drawn;  // those drawn for this frame alone, whose products follow the kept parts'; or null
+  std::shared_ptr<coverage2d::DrawnCards> drawn;  // those drawn for this frame alone, whose products follow the kept parts'; or null
   std::size_t products() const { return layers.names.size() + (drawn ? drawn->cards().size() : 0); }
+  // Of the nodes that make them, as the frame's list of pictures has them: a kept part each, and one for all drawn cards of a sort.
+  std::size_t makers() const { return layers.names.size() + (drawn ? drawn->makers().size() : 0); }
+  // Where each lies, by its number. `at`: a maker's product.
+  std::vector<std::uint64_t> addresses(const std::function<std::uint64_t(std::size_t maker)>& at) const;
   coverage2d::StepLayers layers;            // the names, in the order of the view's list of pictures
   std::vector<std::shared_ptr<const scene::PictureContent>> contents;  // that they are parts of
   std::uint64_t tiles = 0;                  // of all that is shown
@@ -86,6 +120,12 @@ struct CardPictures {
   std::vector<double> nearer;
   bool has(std::uint32_t card) const { return pictured.at(card); }
 };
+// A place in the frame's pixels, counted by their middles from 0 on, to one in the cells of a card's picture at one of the shutter's
+// moments: `turn` times it plus `from`; of a card that leans over `bend` times it and 1. moment_cards.slang's MomentCard.
+struct CellsAt {
+  float turn[4]{}, from[2]{}, bend[4]{};
+};
+CellsAt cells_at(const CardPictures::Card&, std::uint32_t moment);
 // More than 32 distinct planes: extend the boxes of any that share a bit by the reach of the views' lookups.
 void allow_lookup(CardPictures&, double pixels);
 // Whether some card of the frame is none of `pictures`, which may be null: it is drawn from its paths.
@@ -106,25 +146,26 @@ struct CardFrames {
   void inputs(graph::TodayRoots&, std::vector<graph::Params>& kept, std::vector<graph::Params>& drawn) const;
 };
 
-// Those of the frame's cards that are of display-referred light, parallel to the picture or at any angle to it. Null: none.
+// Those of the frame's cards that are of display-referred light, parallel to the picture or at any angle to it; and `lit`, of a
+// frame with nothing in its air, those that stand in the scene's light, which are sheets then. Null: none.
 // An upright card whose content stands still for long enough (scene::Card::still) is read from kept parts, one that changes
 // is drawn for the frame, or left to its paths where the 2D function's front passes don't take it. `ordered`: false has
 // each pixel put them in order by itself, as cards at an angle to one another need, for a test.
 //
 // `shutter`: for a frame that engine.shutter makes; without it, the sharp picture of `step`. That
 // node lays what is drawn from paths, and transparent surfaces, as one sheet among the pictures, so a card between two of
-// those, or that goes through one, is drawn from its paths too, unless it has none (only_as_picture). `store` tells where
+// those, or that goes through one, is drawn from its paths too, unless it has none (only_as_picture; one in the light, whose paths take no shadow). `store` tells where
 // the meshes are, and `about` where a surface given as a formula lies about at a step, in its own space, its least and then
 // its greatest; without them they may be anywhere.
 using FormulaBox = std::function<std::optional<std::array<float, 6>>(const scene::Kernel&, std::uint32_t step)>;
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
                                                   const coverage2d::CpuResources&, const std::shared_ptr<coverage2d::LayerCells>&,
                                                   std::shared_ptr<coverage2d::bin::PathStore> = {}, std::shared_ptr<coverage2d::SoftStore> = {}, bool ordered = true,
-                                                  bool shutter = false, loop::ResidentStore* store = nullptr, const FormulaBox& about = {}, std::uint32_t step = 0);
+                                                  bool shutter = false, loop::ResidentStore* store = nullptr, const FormulaBox& about = {}, std::uint32_t step = 0, bool lit = false);
 
 CardFrames card_frames(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
                        const coverage2d::CpuResources&, const std::shared_ptr<coverage2d::LayerCells>&,
                        std::shared_ptr<coverage2d::bin::PathStore>, std::shared_ptr<coverage2d::SoftStore>, bool ordered,
-                       graph::Views, loop::ResidentStore*, const FormulaBox& about = {});
+                       graph::Views, loop::ResidentStore*, const FormulaBox& about = {}, bool lit = false);
 
 }  // namespace palladion::render::view3d

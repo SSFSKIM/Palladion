@@ -15,6 +15,13 @@
 #include "palladion/shaderc/passes.h"
 
 namespace palladion::render::package {
+namespace {
+#ifdef __APPLE__
+constexpr auto kHere = schema::ShaderTarget::Metal;
+#else
+constexpr auto kHere = schema::ShaderTarget::Spirv;
+#endif
+}  // namespace
 
 class PassRules {
  public:
@@ -122,25 +129,27 @@ std::shared_ptr<const Package> Package::open(const ir::Container& container) {
         if (!b) throw std::runtime_error("the package's rule for the passes of \"" + x.name + "\" is no ShaderBinary");
         x.passes = std::make_shared<PassRules>(std::span(b->code()->data(), b->code()->size()), *own, x.name);
       }
-      // The code of a kernel of it; null where it has none.
+      // The code of a kernel of it; null where it has none. It must be there for the backend of this host and is named by that one's: a package that
+      // is only drawn here has none for the other, and the pipelines made for it serve the whole one that follows.
       const auto module_of = [&](const std::string& kernel, bool surface) -> std::shared_ptr<const gpu::ShaderModule> {
         auto module = std::make_shared<gpu::ShaderModule>();
         std::string entry;
         std::vector<std::uint8_t> id;
+        bool has = false;
         for (const S::ShaderCode* c : *row->codes()) {
           if (text(c->kernel()) != kernel || c->engine()) continue;
+          has = true;
           const ir::Hash code = hash_of(c->code());
           const S::ShaderBinary* found = binary_of(container, *c->code());
           if (!found) throw std::runtime_error("the package's code for \"" + x.name + "\" is no ShaderBinary");
           const S::ShaderBinary& b = *found;
           entry = text(b.entry());
-          id.insert(id.end(), code.bytes.begin(), code.bytes.end());
+          if (c->target() == kHere) id.insert(id.end(), code.bytes.begin(), code.bytes.end());
           if (c->target() == S::ShaderTarget::Spirv) module->spirv.assign(b.code()->begin(), b.code()->end());
           else module->msl.assign(reinterpret_cast<const char*>(b.code()->data()), b.code()->size());
         }
-        if (id.empty()) return nullptr;
-        if (module->spirv.empty() || module->msl.empty())
-          throw std::runtime_error("the package holds no " + kernel + " of \"" + x.name + "\" for " + (module->spirv.empty() ? "Vulkan" : "Metal") + "; build it again");
+        if (!has) return nullptr;
+        if (id.empty()) throw std::runtime_error("the package holds no " + kernel + " of \"" + x.name + "\" for " + (kHere == S::ShaderTarget::Spirv ? "Vulkan" : "Metal") + "; build it again");
         module->id = "package." + kernel + "." + ir::blake3(id).hex().substr(0, 32);
         module->noContract = true;
         gpu::ShaderEntry e;

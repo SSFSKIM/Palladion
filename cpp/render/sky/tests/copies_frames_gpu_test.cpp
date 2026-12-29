@@ -68,7 +68,7 @@ struct Film : eval::test::Rows {
     base(block(g, {0, 0, .5}, {1.2, 1, .1}), P::Opacity, constant({.5}));
   }
 
-  std::shared_ptr<const scene::OpenedScene> open(bool copies) {
+  std::shared_ptr<const scene::OpenedScene> open(bool copies, bool field = false) {
     const auto eye = camera();
     base(eye, P::Translation, constant({-.3, 0, 9}));
     base(eye, P::ExposureEv100, constant({0}));
@@ -86,7 +86,12 @@ struct Film : eval::test::Rows {
     t().root = frames(kFrames);
     if (copies) {
       const auto rows = table(kRows);
-      const E k = b.param(0);
+      E k = b.param(0);
+      if (field) {  // the same numbers through a field; no surface or shader asks for its texture
+        const auto f = grid({eval::test::axis(2, 0, 64)});
+        grid_column(f, "height", 1, eval::test::numbers({0, 64}));
+        k = b.field(nullptr, reads(f, 0), std::array{k, b.constant(0)});
+      }
       formula(rows, "place", place(k), Kind::Place), formula(rows, "turn", turn(k), Kind::Turn), formula(rows, "size", {size(k)}), formula(rows, "tint", tint(k), Kind::Light);
       std::vector<float> which;
       for (std::uint32_t i = 0; i < kRows; ++i) which.push_back(float(i % 2));
@@ -114,6 +119,24 @@ struct Film : eval::test::Rows {
     return o;
   }
 };
+
+TEST(CopiesFrames, AFieldTheRowsAloneReadIsThereForTheLightToo) {
+  auto options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  std::vector<ir::Hash> direct;
+  for (const bool field : {false, true}) {
+    const auto scene = Film().open(true, field);
+    ASSERT_TRUE(scene);
+    const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {3}, {160, 90, 2});
+    ASSERT_EQ(made.failure, "");
+    ASSERT_EQ(made.bytes.size(), 1u);
+    if (!field) direct = made.bytes;
+    else EXPECT_EQ(made.bytes, direct);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
 
 TEST(CopiesFrames, TheSameBytesWhoeverDrawsAndThePictureOfAsManyNodes) {
   const auto field = Film().open(true), nodes = Film().open(false);

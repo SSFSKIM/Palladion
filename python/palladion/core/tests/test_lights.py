@@ -9,8 +9,9 @@ import pytest
 
 import palladion as P
 import palladion.expr as E
-from palladion.core import Camera, ColorBy, Group, Light, Scene, Surface, SurfaceLines
+from palladion.core import Camera, ColorBy, Group, Light, Path, Scene, Surface, SurfaceLines
 from palladion.core import lighting
+from palladion.core.tests.test_compiling import SQUARE
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
@@ -201,7 +202,8 @@ def test_a_lamp_and_its_copy_have_a_strength_each_and_an_aimed_one_keeps_its_lux
     (dict(kind="lamp"), "'directional', 'environment', 'rectangle', 'sky', 'fill', 'ball'"), (dict(radius=1), "of a ball light"),
     (dict(kind="rectangle"), "size="), (dict(kind="rectangle", size=(1, 0)), "above 0"),
     (dict(kind="rectangle", size=3), "size="), (dict(size=(1, 1)), "of a rectangle light"),
-    (dict(kind="sky", two_sided=True), "of a rectangle light"), (dict(angular_size=4), "pi radians"),
+    (dict(kind="sky", two_sided=True), "of a rectangle light"), (dict(angular_size=4), "pi radians"), (dict(angular_size=(.3, 0)), "window far away"), (dict(angular_size=(1, 2, 3)), "window far away"),
+   
     (dict(kind="fill", angular_size=0.1), "of a directional light"), (dict(horizon=(1, 1, 1)), "of a sky light"),
     (dict(kind="environment", ground=(1, 1, 1)), "of a sky light"),
     (dict(kind="fill", casts_shadows=True), "of a directional or rectangle or sky or environment or ball light")])
@@ -439,6 +441,51 @@ def test_what_a_fill_reads_of_copies_goes_by_where_they_stand():
     assert area == pytest.approx(400) and middle == pytest.approx((0, 100, 5), abs=1) and 30 < reach < 32
 
 
+def test_a_fill_reads_sizes_that_go_by_a_moment_of_the_script():
+    from palladion import expr as X
+    from palladion.core import Copies, Table
+    from palladion.core.lighting import WRITTEN, _Unknown, preorder, surfaces
+
+    table = Table(40)
+    since = X.Expr(X.SINCE, X.Type.F64, (X.time(),), 0.0, 0, "the start of a play")
+    table.formula("size", 1.0 - since * X.where(table.row() < 20, 1.0, 3.0))
+    order = preorder(Copies(table, surface(), size="size"))
+    token = WRITTEN.set(lambda e, node: e.args[0] - 2.0)  # which begins at 2 s
+    try:
+        assert surfaces(order)[1] == pytest.approx(20 * 9 + 20 * 49)
+    finally:
+        WRITTEN.reset(token)
+
+    def unknown(e, node):
+        raise _Unknown
+
+    token = WRITTEN.set(unknown)
+    try:
+        assert surfaces(order)[1] == 0
+    finally:
+        WRITTEN.reset(token)
+
+
+def test_a_fill_reads_copies_that_go_by_where_a_thing_stands():
+    from palladion.core import Copies, Table
+    from palladion.core.lighting import preorder, surfaces
+
+    thing, holds, table = surface(), Group(), Table(30)
+    holds.scale, holds.translation = 2.0, (0, 0, 7)
+    Group(holds.add(thing)).translation = (5, 0, 0)
+    table.formula("place", [thing.read_world(12 + k) + table.row() * float(k == 1) for k in range(3)], "place")
+    table.formula("size", thing.read_world(0))
+    copies = Copies(table, surface(), place="place", size="size")
+    group = Group(copies)
+    group.scale = 4.0
+    copies.scale = 1 / group.read_world(0)  # it undoes what holds it
+    _, area, middle, _ = surfaces(preorder(group))
+    assert area == pytest.approx(30 * 4) and middle == pytest.approx((6, 15.5, 7))
+    copies.scale = 1 / copies.read_world(0)  # which nothing can say
+    with pytest.raises(lighting._Unknown):
+        lighting._Start().placed(copies)
+
+
 def test_metal_sends_nothing_on_evenly_and_dark_things_as_much_as_a_grey():
     def mean(*nodes):
         ((t, _),) = written(*nodes, Light(kind="fill"))
@@ -478,7 +525,7 @@ def test_a_frame_alone_reads_the_surfaces_of_the_whole_scene():
         s = Scene()
         first, then = s.beat(1), s.beat(1)
         s.timeline = s.seq(first, then)
-        late = Group(*(surface() for _ in range(40)))
+        late = Group(*(surface() for _ in range(40)), *(Path(*SQUARE) for _ in range(9)))  # the drawings are left out
         late.visible = 0.0
         late.tween("visible", to=1.0, start=1.0, during=then)
         s.add(Camera(), surface(), late, Light(kind="fill"))
@@ -511,6 +558,20 @@ def test_a_scene_says_how_strong_the_light_from_all_round_is():
     whole = fills()
     assert len(whole) == 2 and fills(fill_light=.5) == [.5 * v for v in whole] and fills(fill_light=0) == []
     assert fills(Light(), fill_light=.5) == [.5] and fills(Light()) == []  # beside a lamp of one's own it is asked for
+    # Beside a sky or an environment it is what surfaces send on, which is there without a word where that one casts: 0 has to be written.
+    for kind in ("sky", "environment"):
+        assert [fills(Light(kind=kind), fill_light=k) for k in (None, 0, .5)] == [[], [0], [.5]]
+        assert fills(Light(kind=kind), fill_light=0, light="evening") == [0]
+    # The sky that a named light has is the scene's own and goes with it; what is only mirrored doesn't.
+    def polished() -> Surface:
+        s = surface()
+        s.roughness = .1
+        return s
+
+    kinds = lambda **kw: {t.Kind(): constants(n).get(Light.illuminance.pid, (1.0,))[0] for t, n in written(polished(), light="evening", reflections="room", **kw)}
+    whole, half, none = (kinds(fill_light=k) for k in (None, .5, 0))
+    assert half[fb.LightKind.Sky] == .5 * whole[fb.LightKind.Sky] and half[fb.LightKind.Environment] == whole[fb.LightKind.Environment]
+    assert fb.LightKind.Sky not in none and fb.LightKind.Environment in none
 
 
 def test_with_a_fill_by_default_a_scene_of_suns_and_panels_gets_one(monkeypatch):

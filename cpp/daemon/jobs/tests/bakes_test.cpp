@@ -22,12 +22,14 @@ namespace j = palladion::daemon::jobs;
 namespace S = palladion::schema;
 namespace ir = palladion::ir;
 namespace sim = palladion::sim;
+using palladion::eval::test::axis;
 using palladion::eval::test::constant;
 using palladion::eval::test::expr;
 using palladion::eval::test::Blocks;
 using palladion::eval::test::Flag;
 using palladion::eval::test::Package;
 using palladion::eval::test::Plume;
+using palladion::eval::test::Poured;
 using palladion::eval::test::messages;
 using P = S::PropertyId;
 using E = palladion::eval::Builder::E;
@@ -756,6 +758,190 @@ TEST(Smoke, TheBuildPutsInWhatTheStoreHas) {
   EXPECT_EQ(names(some), all);
 }
 
+// ---- Liquids -------------------------------------------------------------------------------------------------------------
+
+std::vector<std::uint8_t> skin_file(std::uint32_t points, std::uint32_t triangles) {
+  S::ShapeMeshT m;
+  m.points = points, m.indices.assign(3 * triangles, 0), m.bare = true;
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(S::ShapeMesh::Pack(b, &m));
+  return {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};
+}
+const std::vector<std::uint8_t> kSkin = skin_file(3, 1);
+const sim::Digest kDry = starts().put(202, 512), kDryFaces = starts().store.put(kSkin);
+Poured poured() { return Poured(kDry, 512, kDryFaces, kSkin.size()); }
+std::vector<ir::Hash> liquid_with(const std::function<void(Poured&)>& change = {}) {
+  Poured f = poured();
+  if (change) change(f);
+  return names(packed(f));
+}
+
+TEST(Poured, ARunThatCannotBeIsRefusedByWhatIsWrongWithIt) {
+  Poured good = poured();
+  EXPECT_EQ(refused(good), "");
+  const std::vector<std::pair<std::function<void(Poured&)>, std::string>> cases = {
+      {[](Poured& f) { f.solver().cell = 0; }, "is of no liquid there is"},
+      {[](Poured& f) { f.solver().tension = -1; }, "is of no liquid there is"},
+      {[](Poured& f) { f.solver().fills.clear(); }, "is nowhere as it begins"},
+      {[](Poured& f) { f.solver().fills[0]->of.clear(); }, "fills nothing"},
+      {[](Poured& f) { f.solver().fills[0]->of = {f.water}; }, "holds something"},
+      {[](Poured& f) { f.solver().fills[0]->level = 1.5; }, "no amount there is"},
+      {[](Poured& f) { f.run().space = f.vessel; }, "a liquid lies in the scene"},
+      {[](Poured& f) { f.run().gravity = std::make_unique<S::Vec3>(1, 0, -9.81); }, "a liquid falls along z"},
+      {[](Poured& f) { f.shape().sample_step *= 2; }, "samples"},
+      {[](Poured& f) { f.set(f.vessel, P::Scale, {0, 1, 1}); }, "has no size"},
+  };
+  for (const auto& [change, why] : cases) {
+    Poured f = poured();
+    change(f);
+    const std::string said = refused(f);
+    EXPECT_NE(said.find(why), std::string::npos) << why << "\n  said: " << said;
+  }
+}
+
+TEST(Poured, AStepsNameHangsOnAllThatActsOnTheStepAndOnWhatCameBefore) {
+  const auto plain = liquid_with();
+  ASSERT_EQ(plain.size(), 37u);
+  const auto same_until = [&](const std::function<void(Poured&)>& change) { return shared(plain, liquid_with(change)); };
+  EXPECT_EQ(same_until([](Poured& f) { f.solver().fills[0]->level = .6; }), 0u);
+  EXPECT_EQ(same_until([](Poured& f) { f.solver().fills[0]->level = 0, f.solver().fills[0]->litres = 500; }), 0u);
+  EXPECT_EQ(same_until([](Poured& f) { f.solver().weight = 900; }), 0u);
+  EXPECT_EQ(same_until([](Poured& f) { f.set(f.floor, P::Translation, {0, 0, -.6}); }), 0u);
+  // How it is drawn costs nothing, nor that its vessel isn't seen.
+  EXPECT_EQ(plain, liquid_with([](Poured& f) { f.set(f.water, P::BaseColor, {1, 0, 0}); }));
+  // Two vessels that move by different ways are the same until they part.
+  const auto tips = [](double to) { return liquid_with([=](Poured& f) { f.turns(f.vessel, P::Translation, {0, 0, 1}, {to, 0, 1}, 15, 20); }); };
+  EXPECT_EQ(shared(tips(1), tips(2)), 6u + 16);
+}
+
+TEST(Poured, TheBuildPutsInWhatTheStoreHas) {
+  Folder f;
+  const sim::Digest dry = f.put(202, 512), skin = f.store.put(kSkin);
+  Poured poured(dry, 512, skin, kSkin.size());
+  const Built none = packed(poured, f.at);
+  ASSERT_EQ(none.states.size(), 1u);
+  EXPECT_EQ(none.states[0].of, 31u); EXPECT_EQ(none.states[0].called, "Liquid");
+  const auto all = names(none);
+  {
+    sim::List list(f.at, all[0]);
+    for (std::uint32_t n = 0; n < 16; ++n) {
+      const auto faces = skin_file(3 + n, 1 + n);
+      sim::Entry e;
+      e.moment = n, e.name = all[n], e.machine = "here";
+      e.samples.push_back({f.put(std::uint8_t(n)), 64, {0, 0, 0}, {1, 1, float(n)}, {2, 2, 2}});
+      e.samples.push_back({f.store.put(faces), faces.size(), {}, {}, {}});
+      list.add(e);
+    }
+  }
+  const Built some = packed(poured, f.at);
+  const S::ScenePackage& p = *some.container->package();
+  const S::SampledMesh& s = *p.composition()->nodes()->Get(poured.water)->kind_as_Surface()->source_as_SampledMesh();
+  ASSERT_EQ(s.samples()->size(), 10u);  // from the first that is seen on
+  for (std::uint32_t k = 0; k < 10; ++k) {
+    const S::ShapeSample& at = *s.samples()->Get(k);
+    EXPECT_EQ(at.count(), 9 + k); EXPECT_EQ(at.triangles(), 7 + k); EXPECT_EQ(at.high()->z(), 6 + k); EXPECT_EQ(at.fastest()->x(), 2);
+    EXPECT_EQ(p.blobs()->Get(at.points())->role()->str(), "shape"); EXPECT_EQ(p.blobs()->Get(at.mesh())->role()->str(), "faces");
+  }
+  EXPECT_EQ(names(some), all);
+}
+
+/// A part of a sea, 24 by 26 cells: what `Poured` fills is none of it, and goes through it.
+struct Splashing : Poured {
+  std::uint32_t top, thin, first;  // the field, the surface of what is thin, and the first of the trackers that say how it goes
+
+  explicit Splashing(const sim::Digest& dry = kDry, const sim::Digest& skin = kDryFaces) : Poured(dry, 512, skin, kSkin.size(), 30, 0) {
+    using palladion::eval::test::axis;
+    using palladion::eval::test::column_data;
+    top = grid({axis(24, .025, .05, S::Spread::Repeat), axis(26, .025, .05, S::Spread::Repeat)}, frame);
+    grid_column(top, "top", 3);
+    grid_samples(top, 1, {column_data(std::vector<float>(24 * 26 * 3))});
+    along_time(top);
+    for (int k = 0; k < 6; ++k) {
+      S::NodeKindUnion t;
+      t.Set(S::TrackerT{});
+      const std::uint32_t at = add(std::move(t), 0, "Tracker");
+      if (k == 0) first = at;
+      base(at, P::Value, k == 5 ? expr({b.time().id, b.constant(0).id}) : constant({k == 4 ? 1. : .1 * k, 0}));
+    }
+    auto sea = std::make_unique<S::LiquidSeaT>();
+    sea->high = .1, sea->wide = std::make_unique<S::Vec3>(1.2, 1.3, 1.2), sea->lots = {2}, sea->top = top;
+    sea->waves = std::make_unique<S::ResourceRef>(ref(column_data(std::vector<float>{1, 0, 3, 1, .05f, 0, 0, 2, 4, 1, 0, .02f})));
+    for (std::uint32_t k = 0; k < 6; ++k) sea->of.push_back(first + k);
+    solver().fills.clear(), solver().sea = std::move(sea);
+    S::NodeKindUnion same;
+    same.Set(S::SurfaceT(*pkg->composition->nodes[water]->kind.AsSurface()));
+    thin = add(std::move(same), 0, "Liquid");
+    along_time(thin);
+    run().gives.push_back(top), run().gives.push_back(thin);
+  }
+};
+
+TEST(Splashing, ARunThatCannotBeIsRefusedByWhatIsWrongWithIt) {
+  Splashing good;
+  EXPECT_EQ(refused(good), "");
+  const std::vector<std::pair<std::function<void(Splashing&)>, std::string>> cases = {
+      {[](Splashing& f) { f.run().gives.pop_back(); }, "gives not three things"},
+      {[](Splashing& f) { f.solver().sea->top = f.water; }, "no field of two axes"},
+      {[](Splashing& f) { f.grid_of(f.top).columns[0]->width = 2; }, "no field of two axes"},
+      {[](Splashing& f) { f.solver().sea->depth = 0; }, "is a part of no sea there is"},
+      {[](Splashing& f) { f.solver().sea->wide = nullptr; }, "is a part of no sea there is"},
+      {[](Splashing& f) { f.solver().sea->of.pop_back(); }, "a Tracker for each number"},
+      {[](Splashing& f) { f.solver().sea->of[1] = f.floor; }, "which has none"},
+      {[](Splashing& f) { f.solver().sea->lots = {3}; }, "waves of its sea"},
+      {[](Splashing& f) { f.solver().sea->lots.assign(13, 0), f.solver().sea->of.assign(30, f.first); }, "12 at most"},
+      {[](Splashing& f) { f.run().settle = 3; }, "going for a while"},
+  };
+  for (const auto& [change, why] : cases) {
+    Splashing f;
+    change(f);
+    const std::string said = refused(f);
+    EXPECT_NE(said.find(why), std::string::npos) << why << "\n  said: " << said;
+  }
+}
+
+TEST(Splashing, TheBuildPutsInHowHighItStands) {
+  Folder f;
+  const sim::Digest dry = f.put(202, 512), skin = f.store.put(kSkin), clear = f.put(203, 64);
+  Splashing sea(dry, skin);
+  const Built none = packed(sea, f.at);
+  const auto all = names(none);
+  ASSERT_EQ(all.size(), 31u);
+  const auto high = [](std::uint32_t n) {
+    std::vector<float> v(24 * 26 * 3);
+    for (std::size_t k = 0; k < v.size(); ++k) v[k] = float(1000 * n + k);
+    return v;
+  };
+  {
+    sim::List list(f.at, all[0]);
+    for (std::uint32_t n = 0; n < 5; ++n) {
+      const auto top = palladion::eval::test::column_data(high(n));
+      sim::Entry e;
+      e.moment = n, e.name = all[n], e.machine = "here";
+      e.samples.push_back({f.put(std::uint8_t(n)), 64, {0, 0, 0}, {1, 1, 1}, {2, 2, 2}});
+      e.samples.push_back({skin, kSkin.size(), {}, {}, {}});
+      e.samples.push_back({clear, 64, {0, 0, 0}, {1, 2, 1}, {2, 2, 2}});
+      e.samples.push_back({skin, kSkin.size(), {}, {}, {}});
+      e.samples.push_back({f.store.put(top), top.size(), {}, {}, {}});
+      list.add(e);
+    }
+  }
+  const Built some = packed(sea, f.at);
+  const auto& nodes = *some.container->package()->composition()->nodes();
+  EXPECT_EQ(nodes.Get(sea.water)->kind_as_Surface()->source_as_SampledMesh()->samples()->size(), 5u);
+  const auto& thin = *nodes.Get(sea.thin)->kind_as_Surface()->source_as_SampledMesh()->samples();
+  ASSERT_EQ(thin.size(), 5u);
+  EXPECT_EQ(some.blob(thin.Get(3)->points()), clear);
+  EXPECT_EQ(thin.Get(3)->high()->y(), 2);
+  const auto& samples = *nodes.Get(sea.top)->kind_as_SampledField()->samples();
+  ASSERT_EQ(samples.size(), 1u);
+  EXPECT_EQ(samples.Get(0)->count(), 5u);
+  const auto held = some.container->resource(samples.Get(0)->values()->Get(0)->index());
+  const auto* v = flatbuffers::GetRoot<S::ColumnData>(held.data())->singles();
+  ASSERT_EQ(v->size(), 5u * 24 * 26 * 3);
+  EXPECT_EQ(v->Get(4 * 24 * 26 * 3 + 7), 4007.f);
+  EXPECT_EQ(names(some), all);
+}
+
 // ---- Stiff bodies --------------------------------------------------------------------------------------------------------
 
 std::vector<ir::Hash> stiff_names(const std::function<void(Blocks&)>& change = {}, std::int64_t until = 0) {
@@ -1218,8 +1404,29 @@ TEST(Loose, WhatReachesIntoAnotherIsSaidByName) {
 TEST(Loose, TheBuildPutsInWhereTheyAre) {
   Folder f;
   Blocks blocks(3, 100);
+  // What a shader is told of how one of them went (package.fbs Followed): the wake of what is thrown into a sea.
+  S::NodeKindUnion follows;
+  follows.Set(S::TrackerT{});
+  const std::uint32_t goes = blocks.add(std::move(follows), 0, "Tracker");
+  blocks.base(goes, S::PropertyId::Value, expr({blocks.read(blocks.blocks[1], S::ReadChannel::World, 12).id, blocks.b.constant(0).id}));
+  const std::uint32_t went = blocks.grid({axis(1, 0, 1. / 120), axis(1)});
+  {
+    std::vector<float> one(1);
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    fbb.Finish(S::CreateColumnDataDirect(fbb, &one));
+    blocks.grid_column(went, "place", 1, {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()});
+    auto& of = *blocks.pkg->composition->nodes[went]->kind.AsSampledField();
+    of.followed = std::make_unique<S::FollowedT>(), of.followed->of = {goes};
+  }
+  const auto way = [&](const Built& b, double frame) {
+    const auto& field = *b.container->package()->composition()->nodes()->Get(went)->kind_as_SampledField();
+    const auto& rate = *b.container->package()->frame_rate();
+    return flatbuffers::GetRoot<S::ColumnData>(b.container->resource(field.columns()->Get(0)->data()->index()).data())->singles()->Get(std::uint32_t(std::lround(frame * rate.den() / rate.num() * 120)));
+  };
   const Built none = packed(blocks, f.at);
   ASSERT_EQ(none.states.size(), 1u);
+  EXPECT_FLOAT_EQ(way(none, 50), 0) << "it isn't known yet that it goes";
   EXPECT_EQ(none.states[0].called, "Loose"); EXPECT_EQ(none.states[0].of, 101u);
   const auto number = [](const Built& b, const S::Table& t, std::uint32_t piece, std::uint32_t column, std::uint32_t at) {
     return flatbuffers::GetRoot<S::ColumnData>(b.container->resource(t.samples()->Get(piece)->values()->Get(column)->index()).data())->singles()->Get(at);
@@ -1246,6 +1453,8 @@ TEST(Loose, TheBuildPutsInWhereTheyAre) {
   EXPECT_EQ(t.samples()->Get(0)->count(), 64u); EXPECT_EQ(t.samples()->Get(1)->count(), 2u);
   EXPECT_FLOAT_EQ(number(some, t, 1, 1, 4 * 3 + 4 + 2), 24 + 65 + .18f);  // of moment 65 the second block's turn, z
   EXPECT_FLOAT_EQ(number(some, t, 0, 3, 3 * 3 * 2 + 8), 24 + 2 + .38f);   // of moment 2 the third's spin about z
+  EXPECT_FLOAT_EQ(way(some, 2), 24 + 2 + .13f) << "what was worked out is what is followed";
+  EXPECT_FLOAT_EQ(way(some, 50), 24 + 50 + .13f);
   EXPECT_EQ(names(some), all);
 }
 
@@ -1304,8 +1513,8 @@ TEST(Together, TheirNamesHangOnAllOfBoth) {
 TEST(Together, WhatCannotBeIsRefusedByWhatIsWrongWithIt) {
   const std::vector<std::pair<std::function<void(Blocks&, S::BakeT&)>, std::string>> cases = {
       {[](Blocks&, S::BakeT&) {}, ""},
-      {[](Blocks& f, S::BakeT& b) { b.with = f.floor; }, "only a cloth is, with stiff bodies"},
-      {[](Blocks& f, S::BakeT& b) { f.run().with = b.with; }, "only a cloth is, with stiff bodies"},
+      {[](Blocks& f, S::BakeT& b) { b.with = f.floor; }, "only a cloth or a liquid is, with stiff bodies"},
+      {[](Blocks& f, S::BakeT& b) { f.run().with = b.with; }, "only a cloth or a liquid is, with stiff bodies"},
       {[](Blocks& f, S::BakeT& b) { b.step = f.frame / 2, f.pkg->composition->nodes[f.cloth]->kind.AsSurface()->source.AsSampledMesh()->sample_step = f.frame / 2; }, "which goes in other steps"},
       {[](Blocks& f, S::BakeT& b) { b.with = 0xFFFFFFFFu; (void)f; }, "one simulation that goes by another's is not done yet"},
       {[](Blocks& f, S::BakeT&) { f.set(f.cloth, P::Translation, {-.5, -.5, .43}); }, "inside Box at line"},

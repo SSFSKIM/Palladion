@@ -18,6 +18,7 @@ it has none. Its shapes keep their names, and what a pose says of what isn't the
 
 from __future__ import annotations
 
+import functools
 import math
 from dataclasses import dataclass
 from typing import Mapping, NamedTuple, Sequence
@@ -119,6 +120,8 @@ WEDGE, RISES = .6, .5
 AHEAD = .5
 #: How far an iris goes across its eye when `look` is 1, in halves of that.
 ACROSS = .46
+#: What of a mouth's shape a muscle at one corner does by itself, and at which end that is, the figure's right one first (`Features._with_corners`).
+CORNERS = {"right corner": 0, "left corner": 1}
 #: Which of the seven places along a mouth lie by the five of its bite, and within its corners: of a whole one, and of the half that is
 #: seen of a face from its right side or its left.
 _FIVE = {None: [0, 2, 3, 4, 6], "right": [0, 2, 3], "left": [0, 1, 3]}
@@ -224,8 +227,6 @@ class Stroke(NamedTuple):
 #: What the head is seen in of which the mouth is seen from the side: all but the opening before its lips. Of its outline as cubics: the opening, from far off
 #: below it in to the lips and out again above, and how many points of that go with the lower lip.
 OPENS, OPENING, LOWER = "before the lips", slice(6, 22), 8
-#: The edge of the upper lip over that opening, which a face that is one view of a head has none of: there the line of its skin goes on round the lips (`view.View`).
-LIP = "upper lip's edge"
 
 
 class Run(NamedTuple):
@@ -412,7 +413,7 @@ class Features:
         self.pieces: list[Piece] = []
         self._size: dict[str, np.ndarray] = {}
         self._shrink: dict[str, dict] = {}
-        self._jaw, self._open, self._closed, self.high, self.opens, self.opens_in_head = {}, set(), set(), 1.0, None, None
+        self._jaw, self._open, self._closed, self.high, self.opens = {}, set(), set(), 1.0, None
         #: How far aside of its middle, in halves of the eye, an iris stands that looks straight ahead.
         self.ahead = AHEAD * math.copysign(1, math.sin(form.view[0])) if form.side else 0.0
         tall = max((np.linalg.norm(np.subtract(b[-1], b[0])) for b in brows.values()), default=0.0) if form.side else 0.0
@@ -429,13 +430,24 @@ class Features:
         self.drawings = {part: tuple(shapes[what]) for part, what in (("right eye", "eyes"), ("left eye", "eyes"), ("mouth", "mouth"), ("right brow", "brows"), ("left brow", "brows"))}
         self.pairs = {"eyes": ("right eye", "left eye"), "brows": ("right brow", "left brow")}
 
-    def _add(self, name, part, draw, shapes, colour, inside=None, **paint) -> None:
+    def _add(self, name, part, draw, shapes, colour, inside=None, jaw=None, **paint) -> None:
+        """`jaw`: the line of the mouth, for what its jaw takes along (`Form.lifted`)."""
         made = [draw(s) for s in shapes.values()]
         if hasattr(made[0], "outlines"):
             verbs, points = made[0].outlines(made)
         else:
             verbs, points = made[0][0], np.array([p for _, p in made], float)
-        self.pieces.append(Piece(name, part, Alike(verbs, dict(zip(shapes, points)), self.form), colour, inside, **paint))
+        self.pieces.append(Piece(name, part, Alike(verbs, self._with_corners(shapes, points) if part == "mouth" else dict(zip(shapes, points)), self.form, jaw), colour, inside, **paint))
+
+    def _with_corners(self, shapes, points) -> dict:
+        """The shapes of a piece of the mouth, and that of each corner alone pulled up as in a smile (`felt.CORNERS`), which no pose names."""
+        ways = dict(zip(shapes, points))
+        low, high = self._corners
+        for n, end in CORNERS.items():
+            at = np.clip((ways["rest"][:, 0] - low) / max(high - low, 1e-9), 0.0, 1.0)
+            u = np.clip(1.0 - (at if end == 0 else 1.0 - at) / .62, 0.0, 1.0)  # all of it at the corner, nothing a little past the middle
+            ways[n] = ways["rest"] + (u * u * (3 - 2 * u))[:, None] * (ways["smile"] - ways["rest"])
+        return ways
 
     def _eye(self, part: str, own: np.ndarray, shapes: dict) -> None:
         rest = shapes["rest"]
@@ -524,7 +536,7 @@ class Features:
         if way:  # it is as high as from the front, and as wide as it is seen
             at, size = at + (rest[0] + rest[-1]) / 2 * (0, size - size / FROM_ASIDE), np.array([size, size / FROM_ASIDE])
         off, ink = own - (at + rest * size), self.ink
-        self.high = high = float(np.max(size))
+        self.high, self.line = (high := float(np.max(size))), own[np.argsort(own[:, 0])]
         thick = ink.lips * high
 
         def on(p, more=off, cut=cut) -> np.ndarray:
@@ -539,6 +551,10 @@ class Features:
                 p[:, 0] -= way * (BACK * np.maximum(at[1] - .3 * high - p[:, 1], 0) + ROUND * size[0] * low * far)
             return p
 
+        #: From where to where along the face the mouth goes at rest; of one that is seen from the side its other corner is as far past its front.
+        self._corners = [float(own[0, 0]), float(own[-1, 0])]
+        if aside:
+            self._corners[1 if aside == "right" else 0] += (1 if aside == "right" else -1) * abs(own[-1, 0] - own[0, 0])
         front, corner = (0, -1) if way < 0 else (-1, 0)
         edge = float(own[front, 0])
 
@@ -559,15 +575,14 @@ class Features:
         self._size[part] = np.array([high, high])
         press = lambda w, cut=cut: np.array(w)[cut] * thick  # noqa: E731
 
-        def ends(s, round_by=(.30, .36)) -> tuple:
-            """Seen from the side: the front of the open mouth, the two places by which that goes in between the lips, and the way each lip goes round
-            to the edge of the face, the upper one and the lower, rounded by so much."""
+        def ends(s) -> tuple:
+            """Seen from the side: the front of the open mouth, the two places by which that goes in between the lips, and the way each lip goes out
+            to the edge of the face, the upper one and the lower: nearly straight, for the skin has its own lips drawn there (`skin.Jaw`)."""
             u, l = s["upper"][front], s["lower"][front]
             tall = u[1] - l[1]
             o = float(np.clip(tall / (.6 * high), 0, 1))
             o, into = o * o * (3 - 2 * o), np.array([-way * .08 * tall, 0])
-            up, down = round_by
-            round_ = [np.array([p, p + (.30 * w, y * .08), p + (.75 * w, y * .45), p + (w, y)]) for p, y in ((u, up * high * o), (l, -down * high * o))
+            round_ = [np.array([p, p + (.30 * w, y * .08), p + (.75 * w, y * .45), p + (w, y)]) for p, y in ((u, .06 * high * o), (l, -.06 * high * o))
                       for w in (way * (max(way * (edge - p[0]), 0) + .30 * high),)]
             return into + (3 * u + l) / 4, into + (u + 3 * l) / 4, round_
 
@@ -588,27 +603,33 @@ class Features:
             a, b = (curve(s[n] if way > 0 else s[n][::-1]) for n in ("upper", "lower"))  # each from the corner to the front
             return [_V.MoveTo, *[_V.CubicTo] * (len(a) // 3 + 1 + len(b) // 3), _V.Close], np.r_[a, ends(s)[:2], b[::-1]]
 
-        self._add("mouth inside", part, inside, made, ink.mouth, share=.4)
-        self._add("tongue", part, lambda s: Between(s["tongue"], under(s)), made, ink.tongue, "mouth inside", share=.5)
-        self._add("teeth", part, lambda s: Between(s["upper"], s["teeth"]), made, ink.teeth, "mouth inside", share=.7)
-        self._add("bite", part, lambda s: Stroke(s["bite"], press([.0, .5, .5, .5, .0], five) * ("bite" in s["s"])), made, ink.line, "mouth inside")
-        self._add("lower lip", part, lambda s: Stroke(s["lower"], press([.55, .9, 1, 1, 1, .9, .55])), made, ink.line)
-        self._add("upper lip", part, lambda s: Stroke(s["upper"], press([.6, .95, 1, 1, 1, .95, .6])), made, ink.line)
-        if aside is None:
+        add = functools.partial(self._add, jaw=self.line)
+        add("mouth inside", part, inside, made, ink.mouth, share=.4)
+        add("tongue", part, lambda s: Between(s["tongue"], under(s)), made, ink.tongue, "mouth inside", share=.5)
+        add("teeth", part, lambda s: Between(s["upper"], s["teeth"]), made, ink.teeth, "mouth inside", share=.7)
+        add("bite", part, lambda s: Stroke(s["bite"], press([.0, .5, .5, .5, .0], five) * ("bite" in s["s"])), made, ink.line, "mouth inside")
+        add("lower lip", part, lambda s: Stroke(s["lower"], press([.55, .9, 1, 1, 1, .9, .55])), made, ink.line)
+        add("upper lip", part, lambda s: Stroke(s["upper"], press([.6, .95, 1, 1, 1, .95, .6])), made, ink.line)
+        if aside is None:  # that lies on the chin
             self._add("chin fold", part, lambda s: Stroke(s["chin"], press([.0, .6, .0]) * s["s"].get("chin", 0.0)), made, ink.fold)
         else:  # it opens the edge of the face: all of the head is seen but what lies before the open lips, which go round to that edge
-            tip = lambda s: Stroke(ends(s)[2][0], np.array([1, .8, .5, 0]) * thick * (np.ptp(ends(s)[2][0][:, 1]) > 0))  # noqa: E731
-            self._add(LIP, part, tip, made, ink.line)
             far = 6 * float(max(self.form.radii))
             verbs = [_V.MoveTo, *[_V.LineTo] * 3, *[_V.CubicTo] * 3, *[_V.LineTo] * 3, _V.Close]
 
-            def seen(m, *round_by) -> np.ndarray:
-                a, b, (up, low) = ends(m, *round_by)
+            def seen(m) -> np.ndarray:
+                a, b, (up, low) = ends(m)
                 return np.array([(-way * far, -far), (way * far, -far), (way * far, low[3, 1]), low[3], low[2], low[1], m["lower"][front], b, a, m["upper"][front], up[1], up[2], up[3],
                                  (way * far, up[3, 1]), (way * far, far), (-way * far, far)])
 
-            # As one view of a head it has the skin's own lips drawn there, so between them it goes nearly straight out (`skin.Jaw`).
-            self.opens, self.opens_in_head = (Piece(OPENS, part, Alike(verbs, {n: seen(m, *by) for n, m in made.items()}, self.form), ink.mouth) for by in ((), ((.06, .06),)))
+            self.opens = Piece(OPENS, part, Alike(verbs, self._with_corners(made, [seen(m) for m in made.values()]), self.form, self.line), ink.mouth)
+
+    def wear(self, drawings: Mapping[str, Sequence[str]], also: Mapping[str, Sequence[str]] = {}) -> None:
+        """Has some of them be drawings of their own, by their names, which are shapes a pose may say too: nothing else is drawn there, and the chin goes as it does.
+        `also`: those of another view of its head."""
+        self.pieces = [p for p in self.pieces if p.part not in drawings]
+        self.drawings |= {part: (*(had := self.drawings[part]), *(n for n in names if n not in had)) for part, names in {**also, **drawings}.items()}
+        if "mouth" in drawings:
+            self.opens = None
 
     def __deepcopy__(self, memo) -> "Features":
         return self  # never changed
@@ -654,12 +675,13 @@ class Features:
         w["shut"] = w["shut"] + blink
         return w
 
-    def comes_to(self, part: str, much: float, but: str = "") -> list[tuple[dict, np.ndarray]]:
+    def comes_to(self, part: str, much: float) -> list[tuple[dict, np.ndarray]]:
         """Where the outlines of a part come to on the form in each of its shapes, `much` of it: the pose, and the places in the head's own space. An
-        eye's with its lids up, down and shut as well; its iris is seen in it alone. `but`: a piece that isn't there."""
-        ways, out = [p.draws for p in self.pieces if p.part == part and p.name != but and isinstance(p.draws, Alike)], []
-        for n in (None, *ways[0].names[1:]):
-            told = {k: much * (k == n) for k in ways[0].names[1:]}
+        eye's with its lids up, down and shut as well; its iris is seen in it alone."""
+        ways, out = [p.draws for p in self.pieces if p.part == part and isinstance(p.draws, Alike)], []
+        shapes = [n for n in ways[0].names[1:] if n not in CORNERS]
+        for n in (None, *shapes):
+            told = {k: much * (k == n) for k in shapes} | dict.fromkeys(CORNERS, 0.0)
             each = [self._lids(dict(told), up, shut, np) for up, shut in ((0, 0), (1, 0), (-1, 0), (0, 1))] if part.endswith("eye") else [told]
             out.append(({} if n is None else {(part, ("drawing", n)): much}, np.concatenate(
                 [d.columns[0] + sum(float(w[k]) * c for k, c in zip(d.names[1:], d.columns[1:]) if w[k]) for d in ways for w in each])))

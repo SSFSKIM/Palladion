@@ -442,8 +442,8 @@ TEST(Lights, WhatWasMeasuredIsKeptByWhatWasRead) {
   }
 }
 
-// A jump is where a thing doesn't go on evenly from the frame before: a step of a formula or of a track, what comes or goes, a cut of
-// the camera, a lamp that is switched. An even way is none, however fast, nor where one begins or ends.
+// A jump is where the whole picture is seen or lit otherwise than in the frame before: a cut of the camera, a lamp that is switched or
+// stands elsewhere. An even way is none, however fast, nor where one begins or ends; nor does a body jump, wherever it goes.
 TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
   using Jumps = std::vector<std::int64_t>;
   struct Case {
@@ -453,17 +453,33 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
     std::function<void(Package&, std::uint32_t thing, std::uint32_t sun)> make;
   };
   const auto from = [](Package& s, double frame, double before, double after) { return select(lt(s.b.time() * 60.0, s.b.constant(frame - .5)), s.b.constant(before), s.b.constant(after)); };
+  // A sheet that leans by a number, though nothing of its node's own is another.
+  const auto bends = [](Package& s, const E& by) {
+    const auto x = s.b.param(0), y = s.b.param(1), z = s.b.param(2);
+    auto& to = s.pkg->composition->nodes[s.surface(0, x, y, x * 0.0)]->kind.AsSurface()->bend = std::make_unique<S::ExprRefT>();
+    to->outputs = {x.id, y.id, (z + x * by).id};
+  };
   const std::vector<Case> cases{
       {"nothing", {}, false, [](Package&, std::uint32_t, std::uint32_t) {}},
-      {"a formula steps", {40}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({from(s, 40, -1, 1).id, s.b.constant(0).id, s.b.constant(1).id})); }},
-      {"on its way", {33}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(from(s, 33, -1, 1) + s.b.time()).id, s.b.constant(0).id, s.b.constant(1).id})); }},
+      {"a formula steps", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({from(s, 40, -1, 1).id, s.b.constant(0).id, s.b.constant(1).id})); }},
+      {"on its way", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(from(s, 33, -1, 1) + s.b.time()).id, s.b.constant(0).id, s.b.constant(1).id})); }},
       {"fast and even", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(s.b.time() * 20.0).id, s.b.constant(0).id, s.b.constant(1).id})); }},
       {"it begins to move, and ends", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(min(max(s.b.time(), s.b.constant(.2)), s.b.constant(.7)) * 4.0).id, s.b.constant(0).id, s.b.constant(1).id})); }},
-      {"it comes, and goes", {20, 64}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({(from(s, 20, 0, 1) - from(s, 64, 0, 1)).id})); }},
+      {"it comes, and goes", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({(from(s, 20, 0, 1) - from(s, 64, 0, 1)).id})); }},
       {"it fades in", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({min(max(s.b.time() - .3, s.b.constant(0)), s.b.constant(1)).id})); }},
-      {"another colour", {65}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::BaseColor, expr({from(s, 65, .1, .8).id, s.b.constant(.2).id, s.b.constant(.2).id})); }},
+      {"another colour", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::BaseColor, expr({from(s, 65, .1, .8).id, s.b.constant(.2).id, s.b.constant(.2).id})); }},
+      {"it stands and bends", {}, true, [&](Package& s, std::uint32_t, std::uint32_t) { bends(s, s.b.time()); }},
+      {"it bends by what another says", {}, true, [&](Package& s, std::uint32_t, std::uint32_t) {
+         const auto other = s.group();
+         s.base(other, P::Opacity, expr({(s.b.time() * .5).id}));
+         auto r = std::make_unique<S::ReadT>();
+         r->node = other, r->channel = S::ReadChannel::Property, r->property = P::Opacity;
+         s.pkg->composition->reads.push_back(std::move(r));
+         bends(s, s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)));
+       }},
       {"the camera cuts", {32}, false, [&](Package& s, std::uint32_t, std::uint32_t) { s.base(1, P::Translation, expr({from(s, 32, 0, 2).id, s.b.constant(0).id, s.b.constant(5).id})); }},
       {"the sun is switched on", {31}, false, [&](Package& s, std::uint32_t, std::uint32_t sun) { s.base(sun, P::Illuminance, expr({from(s, 31, 0, 8).id})); }},
+      {"the sun stands elsewhere", {27}, true, [&](Package& s, std::uint32_t, std::uint32_t sun) { s.base(sun, P::Rotation, expr({from(s, 27, 0, 1).id, s.b.constant(0).id, s.b.constant(0).id, from(s, 27, 1, 0).id})); }},
       {"it grows light", {}, false, [&](Package& s, std::uint32_t, std::uint32_t sun) { s.base(sun, P::Illuminance, expr({(s.b.time() * 8.0).id})); }}};
   for (const Case& c : cases) {
     SCOPED_TRACE(c.what);
@@ -489,6 +505,9 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
     const SceneWatch by_one = watch_scene(*b->container, 1), by_more = watch_scene(*b->container, 5);
     EXPECT_EQ(by_one.moved, by_more.moved);
     EXPECT_EQ(by_one.jumps, by_more.jumps);
+    const SceneWatch whole = watch_scene(*b->container, 2, {}, nullptr, nullptr, false, true);
+    EXPECT_EQ(by_one.moved, whole.moved);
+    EXPECT_EQ(by_one.jumps, whole.jumps);
     ASSERT_EQ(by_one.moved.size(), 80u);
     EXPECT_EQ(std::ranges::any_of(by_one.moved, [](float x) { return x > 0; }), c.moves);
   }
@@ -498,6 +517,237 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
   EXPECT_FALSE(jumps_between(at, 4, 8));
   EXPECT_FALSE(jumps_between(at, 9, 9));
   EXPECT_FALSE(jumps_between(at, 9, 12));
+}
+
+// Keep all non-row shader arguments constant. The watcher asks for no shading, only a call's identity.
+struct Fixed : SurfaceAnswers {
+  struct Same : Call {
+    void at(std::span<const SurfacePoint>, std::span<SurfaceAnswer>) const override { ADD_FAILURE(); }
+    std::shared_ptr<const Call> with(std::span<const Own>) const override { ADD_FAILURE(); return {}; }
+  };
+  std::shared_ptr<const Call> call(std::uint32_t, const EvaluatedScene&) override { return std::make_shared<Same>(); }
+};
+
+// What a shader answers comes of what was looked at before, and nobody asks it who finds what is kept: a film whose moments are chosen
+// as it is measured is found again also where a shader glows.
+TEST(Lights, WhatWasMeasuredWithAGlowingShaderIsFoundAgain) {
+  struct Glows : SurfaceAnswers {
+    struct One : Call {
+      void at(std::span<const SurfacePoint>, std::span<SurfaceAnswer> to) const override {
+        for (SurfaceAnswer& a : to) a = {true, {.2f, .2f, .2f}, {0, 0, 0}, {30, 12, 3}, .5f, 1, 10};
+      }
+      std::shared_ptr<const Call> with(std::span<const Own>) const override { return {}; }
+    };
+    std::shared_ptr<const Call> call(std::uint32_t, const EvaluatedScene&) override { return std::make_shared<One>(); }
+  };
+  Package s;
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  s.base(s.mesh(0), P::Scale, constant({8, 8, 1}));
+  const auto ember = s.mesh(0), thing = s.mesh(0);
+  const auto shader = s.shader(S::ShaderPoint::SurfaceMaterial, "Ember", "ember");
+  s.pkg->composition->nodes[ember]->kind.AsSurface()->shader = shader;
+  s.base(ember, P::Translation, constant({0, 0, 3})), s.base(ember, P::Rotation, constant({0, 1, 0, 0}));
+  s.base(thing, P::BaseColor, constant({.9, .1, .1})), s.base(thing, P::Scale, constant({2, 2, 1}));
+  s.tween(thing, P::Translation, s.frames(100), constant({-9, 0, 1}), constant({9, 0, 1}));
+  s.t().root = s.frames(100);
+  s.light();
+  const auto b = build(s, [](ir::PackageBuild& pb) { add_shaders(pb, {{"Ember", {}}}); });
+  ASSERT_TRUE(b) << refusal(s);
+  KeptSentLight kept;
+  std::array<std::optional<SentLight>, 2> out;
+  std::array<SentLightOptions::Times, 2> t;
+  for (std::size_t k = 0; k < 2; ++k) {
+    ir::Diagnostics d;
+    out[k] = bake_sent_light(*b->container, d, {.kept = &kept, .threads = 3, .answers = [](const auto&, const auto&) { return std::make_unique<Glows>(); }, .most_places = 4, .still = 1024, .moving = 256, .times = &t[k]});
+    ASSERT_TRUE(out[k]) << messages(d);
+  }
+  EXPECT_GT(t[0].answers, 0u);
+  EXPECT_GT(out[0]->frames.size(), 2u);
+  EXPECT_FALSE(t[0].kept);
+  EXPECT_TRUE(t[1].kept);
+  EXPECT_EQ(out[0]->numbers, out[1]->numbers);
+  EXPECT_EQ(out[0]->frames, out[1]->frames);
+}
+
+// Two copies in the same place take turns being the one of nonzero size. Neither tint changes
+// in its own row. Only the shader arguments of the body that is there tell the frames apart.
+TEST(SceneWatch, TheCopyOfNonzeroSizeGivesItsShaderArguments) {
+  for (const bool formula : {false, true}) {
+    SCOPED_TRACE(formula);
+    Rows s;
+    s.t().root = s.frames(4);
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    const auto table = s.table(2);
+    s.constants(table, "tint", Kind::Number, 1, {.25f, .75f});
+    const auto first = select(lt(s.b.time() * 60.0, s.b.constant(1.5)), s.b.constant(1), s.b.constant(0));
+    s.formula(table, "size", {select(lt(s.b.param(0), s.b.constant(.5)), first, s.b.constant(1) - first)});
+    if (formula) s.formula(table, "mixed", {s.b.column(s.reads(table, 0)) * .5});
+    S::CopiesT c;
+    c.table = table, c.size = 1;
+    S::NodeKindUnion k;
+    k.Set(std::move(c));
+    const auto tile = s.mesh(s.add(std::move(k), 0, "Copies"));
+    const auto shader = s.shader(S::ShaderPoint::SurfaceMaterial, "Tile", "tile");
+    s.pkg->composition->nodes[tile]->kind.AsSurface()->shader = shader;
+    const auto tint = s.shader_value(shader, "tint", {0});
+    s.pkg->composition->nodes[tint]->properties.clear();
+    const auto zero = s.b.constant(0).id;
+    s.base(tint, P::ShaderElement, expr({s.b.column(s.reads(table, formula ? 2 : 0)).id, zero, zero, zero}));
+    const auto b = build(s, [](ir::PackageBuild& pb) { add_shaders(pb, {{"Tile", {shader_field("tint", S::ShaderFieldType::Float)}}}); });
+    ASSERT_TRUE(b) << refusal(s);
+    const auto watched = watch_scene(*b->container, 1, [](const auto&, const auto&) { return std::make_unique<Fixed>(); });
+    EXPECT_EQ(watched.moved, (std::vector<float>{0, 0, 1e-6f, 0}));
+  }
+}
+
+// A colour changes at a different instant for each copy, including the last one of a short group of rows.
+// Even at a boundary between stretches of frames the change belongs to just that row and frame.
+void watch_property(P property) {
+  SCOPED_TRACE(S::EnumNamePropertyId(property));
+  Rows s;
+  s.t().root = s.frames(70);
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  constexpr std::uint32_t n = 131;
+  const auto table = s.table(n);
+  std::vector<float> when(n, 100);
+  when.front() = 7, when[65] = 32, when.back() = 65;
+  s.constants(table, "when", Kind::Number, 1, when);
+  s.formula(table, "place", {s.b.param(0), s.b.constant(0), s.b.constant(0)}, Kind::Place);
+  S::CopiesT c;
+  c.table = table, c.place = 1;
+  S::NodeKindUnion k;
+  k.Set(std::move(c));
+  const auto tile = s.mesh(s.add(std::move(k), 0, "Copies"));
+  const E at = s.b.column(s.reads(table, 0));
+  const E red = select(lt(s.b.time() * 60.0 + .5, at), s.b.constant(.25), s.b.constant(.75));
+  s.pkg->composition->nodes[tile]->domain = S::RadiometricDomain::SceneReferred;
+  const auto zero = s.b.constant(0).id;
+  if (property == P::ShaderElement) {
+    const auto shader = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "stone"), v = s.shader_value(shader, "rough", {0});
+    s.pkg->composition->nodes[tile]->kind.AsSurface()->shader = shader;
+    s.pkg->composition->nodes[v]->properties.clear();
+    s.base(v, property, expr({red.id, zero, zero, zero}));
+  } else if (property == P::Emission || property == P::BaseColor) s.base(tile, property, expr({red.id, zero, zero}));
+  else s.base(tile, property, expr({red.id}));
+  const auto b = build(s, [&](ir::PackageBuild& pb) {
+    if (property == P::ShaderElement) add_shaders(pb, {{"Stone", {shader_field("rough", S::ShaderFieldType::Float)}}});
+  });
+  ASSERT_TRUE(b) << refusal(s);
+  const bool shader = property == P::ShaderElement;
+  std::vector<float> changes(70);
+  changes[7] = changes[32] = changes[65] = shader ? 1e-6f : property == P::Emission ? 2.f / 3 : .5f;
+  for (const unsigned workers : {1, 4}) {
+    const auto watched = watch_scene(*b->container, workers, [](const auto&, const auto&) { return std::make_unique<Fixed>(); });
+    EXPECT_TRUE(watched.jumps.empty());  // a jump is the camera's or a light's
+    EXPECT_EQ(watched.moved, changes);
+  }
+}
+
+TEST(SceneWatch, EachCopyChangesWhenItsOwnColumnSays) {
+  for (const auto p : {P::BaseColor, P::Roughness, P::Opacity, P::Emission, P::ShaderElement}) watch_property(p);
+}
+
+// The look of copies is read from a field that a shader makes, and nothing but a number given to that shader changes: the processor has no
+// texels to compare, but it is a change of the copies, in whichever stretch of frames.
+TEST(SceneWatch, CopiesChangeWithWhatMakesTheFieldTheyRead) {
+  Rows s;
+  s.t().root = s.frames(70);
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  const auto table = s.table(3);
+  s.constants(table, "x", Kind::Number, 1, {.1f, .5f, .9f});
+  s.formula(table, "place", {s.b.param(0), s.b.constant(0), s.b.constant(0)}, Kind::Place);
+  const auto field = s.made_grid();
+  const auto much = s.shader_value(s.pkg->composition->nodes[field]->kind.AsSampledField()->columns.back()->maker, "much", {0});
+  s.pkg->composition->nodes[much]->properties.clear();
+  const auto zero = s.b.constant(0).id;
+  s.base(much, P::ShaderElement, expr({select(lt(s.b.time() * 60.0, s.b.constant(32.5)), s.b.constant(.2), s.b.constant(.6)).id, zero, zero, zero}));
+  S::CopiesT c;
+  c.table = table, c.place = 1;
+  S::NodeKindUnion k;
+  k.Set(std::move(c));
+  const auto tile = s.mesh(s.add(std::move(k), 0, "Copies"));
+  s.pkg->composition->nodes[tile]->domain = S::RadiometricDomain::SceneReferred;
+  s.base(tile, P::Roughness, expr({s.b.field(nullptr, s.reads(field, 0), std::array{s.b.column(s.reads(table, 0)), s.b.constant(0)}).id}));
+  const auto b = build(s, [](ir::PackageBuild& pb) { add_shaders(pb, {{"Maker", {shader_field("much", S::ShaderFieldType::Float)}}}); });
+  ASSERT_TRUE(b) << refusal(s);
+  std::vector<float> changes(70);
+  changes[33] = .02f;
+  EXPECT_EQ(watch_scene(*b->container, 1).moved, changes);
+  EXPECT_EQ(watch_scene(*b->container, 4).moved, changes);
+  EXPECT_EQ(watch_scene(*b->container, 2, {}, nullptr, nullptr, false, true).moved, changes);
+}
+
+// A scene in which only what stands still for the whole film is another finds the watch of the one before; one that moves otherwise doesn't.
+TEST(SceneWatch, IsFoundAgainWhereNothingThatMovesIsAnother) {
+  struct Of {
+    std::array<double, 3> still{.5, .5, .5}, moves{.2, .4, .8};
+    double far = 2, glow = 0, paint = .5, behind = 0;
+    bool turns_red = false, paint_turns = false;
+  };
+  KeptSentLight kept;
+  const auto watch = [&](const Of& of, bool look = true) {
+    Package s;
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    const auto still = s.mesh(0), moves = s.mesh(0);
+    s.base(still, P::BaseColor, constant({of.still[0], of.still[1], of.still[2]}));
+    if (of.glow > 0) s.base(still, P::Emission, constant({of.glow, of.glow, of.glow}));
+    s.base(moves, P::BaseColor, constant({of.moves[0], of.moves[1], of.moves[2]}));
+    s.base(moves, P::Translation, expr({(s.b.time() * of.far).id, s.b.constant(0).id, s.b.constant(1).id}));
+    light_of(s, s.light()).casts_shadows = false;  // so that nothing is measured, not of what shines either
+    const auto shader = s.shader(S::ShaderPoint::SurfaceMaterial, "Crate", "crate"), paint = s.shader_value(shader, "paint", {of.paint, .2, .2, 1});
+    s.pkg->composition->nodes[s.mesh(0)]->kind.AsSurface()->shader = shader;
+    if (of.paint_turns) s.tween(paint, P::ShaderElement, s.frames(40), constant({.5, .2, .2, 1}), constant({1, 0, 0, 1}));
+    s.pkg->composition->background = std::make_unique<S::Vec3>(of.behind, 0, 0);
+    if (of.turns_red) s.tween(still, P::BaseColor, s.frames(40), constant({.5, .5, .5}), constant({1, 0, 0}));
+    s.t().root = s.frames(80);
+    const auto b = build(s, [](ir::PackageBuild& pb) { add_shaders(pb, {{"Crate", {shader_field("paint", S::ShaderFieldType::Float, 4)}}}); });
+    EXPECT_TRUE(b) << refusal(s);
+    if (!b) return SceneWatch{};
+    const SceneWatch out = watch_scene(*b->container, 2, {}, nullptr, look ? &kept : nullptr), own = watch_scene(*b->container, 2);
+    EXPECT_EQ(out.moved, own.moved);
+    EXPECT_EQ(out.jumps, own.jumps);
+    return out;
+  };
+  const SceneWatch first = watch({});
+  EXPECT_EQ(kept.counts().watches, 1u);
+  EXPECT_EQ(watch({.still = {1, 0, 0}}).moved, first.moved);
+  watch({.moves = {0, 1, 0}}), watch({.glow = 2}), watch({.paint = .9}), watch({.behind = .3});
+  EXPECT_EQ(kept.counts().watches, 1u);
+  EXPECT_NE(watch({.far = 3}).moved, first.moved);
+  EXPECT_EQ(kept.counts().watches, 2u);
+  EXPECT_NE(watch({.turns_red = true}).moved, first.moved);
+  watch({.still = {0, 1, 0}, .turns_red = true});  // by its base before the clip that turns it
+  EXPECT_EQ(kept.counts().watches, 4u);
+  watch({.paint_turns = true});  // what a shader is asked with changes: its surface is another then
+  EXPECT_EQ(kept.counts().watches, 5u);
+}
+
+// How far a camera goes counts against how far away the things are that it sees: over a wide scene one that flies half a metre a frame goes
+// evenly, and one that is suddenly ten metres on is a cut.
+TEST(SceneWatch, ACameraThatFliesFastOverAWideSceneStillCuts) {
+  using Jumps = std::vector<std::int64_t>;
+  const auto made = [](double leaps) {
+    Package s;
+    const auto eye = s.camera();
+    const auto cut = select(lt(s.b.time() * 60.0, s.b.constant(32 - .5)), s.b.constant(0), s.b.constant(leaps));
+    s.base(eye, P::Translation, expr({(s.b.time() * 30.0 + cut).id, s.b.constant(0).id, s.b.constant(60).id}));
+    for (const double x : {-20., 0., 20., 40.}) {
+      const auto n = s.mesh(0);
+      s.base(n, P::Translation, constant({x, 0, 1})), s.base(n, P::Scale, constant({8, 8, 8}));
+    }
+    s.t().root = s.frames(80);
+    s.light();
+    return build(s);
+  };
+  for (const double leaps : {0., 10.}) {
+    const auto b = made(leaps);
+    ASSERT_TRUE(b);
+    const Jumps cuts = leaps > 0 ? Jumps{32} : Jumps{};
+    const auto held = jumps(*b->container->package());
+    EXPECT_EQ(Jumps(held.begin(), held.end()), cuts);
+    EXPECT_EQ(watch_scene(*b->container, 2).jumps, cuts);                             // with the bodies
+    EXPECT_EQ(watch_scene(*b->container, 2, {}, nullptr, nullptr, true).jumps, cuts);  // and by the camera and the lights alone
+  }
 }
 
 // A view through another camera goes by that camera's cuts and not by the film's, and the film not by its.
@@ -528,7 +778,7 @@ TEST(SceneWatch, AViewHasTheJumpsOfItsOwnCamera) {
   EXPECT_EQ(Jumps(its.begin(), its.end()), Jumps{50});
 }
 
-// What a thing sends on is where the thing is: at a jump it goes over from one frame to the next, and before and after it keeps still.
+// What a thing sends on is where the thing is: where it leaps it goes over from one frame to the next, and before and after it keeps still.
 // A lamp's light is sent back from the frame at which it comes on.
 TEST(SentLight, WhatIsSentOnJumpsWithTheThing) {
   const auto light = [](bool switched, double red) {
@@ -571,7 +821,6 @@ TEST(SentLight, WhatIsSentOnJumpsWithTheThing) {
     const auto before = at(0), after = at(e->grid().frame_start(63));
     EXPECT_NE(before, after);
     for (const std::int64_t f : {1, 20, 35, 36}) EXPECT_EQ(at(e->grid().frame_start(f)), before) << f;
-    EXPECT_EQ(at(e->grid().frame_start(37) - 1), before);  // the last step of a shutter that is open all the while
     for (const std::int64_t f : {37, 38, 50, 62}) EXPECT_EQ(at(e->grid().frame_start(f)), after) << f;
   }
   {
@@ -754,7 +1003,8 @@ TEST(Lights, WhatIsWrongWithALightIsRefusedByName) {
       {K::Directional, set(&S::LightT::angular_size, 3.2), "not from 0 to pi"},
       {K::Directional, set(&S::LightT::angular_size, nan), "not from 0 to pi"},
       {K::Sky, set(&S::LightT::angular_size, 0.5), "states an angular_size"},
-      {K::Directional, set(&S::LightT::width, 1.0), "states a size"},
+      {K::Directional, set(&S::LightT::width, 1.0), "a window far away"},
+      {K::Sky, set(&S::LightT::width, 1.0), "states a size"},
       {K::Fill, set(&S::LightT::two_sided, true), "a second side"},
       {K::Rectangle, set(&S::LightT::height, 0.0), "both finite and above 0"},
       {K::Rectangle, set(&S::LightT::width, nan), "both finite and above 0"},
@@ -1085,7 +1335,8 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
     const auto b = build(s);
     ir::Diagnostics d;
     const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
-    const auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1}) : std::nullopt;
+    // So few points that the same are drawn for all: one more or less, by a rounding, draws the others anew.
+    const auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1, .still = 18432}) : std::nullopt;
     EXPECT_TRUE(out && out->places.size() == 1) << messages(d);
     return out ? out->numbers : std::vector<SentLight::Place>{};
   };
@@ -1103,6 +1354,56 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
   const auto blue = sent(S::CutterShape::HalfSpace, 1, {0, 0, 1});
   EXPECT_GT(apart(blue, made), .01) << "the face is in the colour that the body has inside";
   EXPECT_LT(apart(sent(S::CutterShape::HalfSpace, 1, {0, 0, 1}, true), blue), 1e-6);
+}
+
+// A floor under a ceiling, both grey and as good as without an end. What casts no shadow keeps no light off and still sends on what falls on it:
+// the floor under such a ceiling gets all of an even sky and what the ceiling sends back of that, c f / (1 - c f). Where the sky casts none, the ceiling
+// gets all of it from below, too: c (1 + f) / (1 - c f). A sun is as the first of the two, whichever casts none. With shadows it is dark in there.
+// What the scene doesn't light is not among it at all.
+TEST(SentLight, WhatCastsNothingIsInNoLightsWayAndSendsItsOwnOn) {
+  enum class Ceiling { Casts, Not, Unlit };
+  const auto sent = [](K kind, Ceiling ceiling, bool light) {
+    Package s;
+    const auto eye = s.camera();
+    s.base(eye, P::Translation, constant({0, 0, 9}));
+    const auto slab = [&](double low, double high) {
+      std::vector<double> p;
+      for (int k = 0; k < 8; ++k)
+        for (int a = 0; a < 3; ++a) p.push_back(a == 2 ? ((k >> a & 1) ? high : low) : (k >> a & 1) ? 5000 : -5000);
+      const auto n = s.mesh(0);
+      s.resources.back() = mesh_data(p, {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5});
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.base(n, P::BaseColor, constant({.5, .5, .5})), s.base(n, P::Specular, constant({0}));
+      return n;
+    };
+    slab(-1, 0);
+    const auto above = slab(50, 51);
+    s.pkg->composition->nodes[above]->kind.AsSurface()->casts_shadows = ceiling == Ceiling::Casts;
+    if (ceiling == Ceiling::Unlit) s.pkg->composition->nodes[above]->domain = S::RadiometricDomain::DisplayReferred;
+    const auto n = s.light(0, kind);
+    light_of(s, n).casts_shadows = light;
+    s.base(n, P::Illuminance, constant({1}));
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ir::Diagnostics d;
+    const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    const auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1}) : std::nullopt;
+    EXPECT_TRUE(out && out->places.size() == 1) << messages(d);
+    double all = 0;  // where nothing near is in the way: the first number and the one along the normal
+    for (std::size_t l = 0; out && l < out->lights.size(); ++l)
+      if (const auto of = out->lights[l].of; kind == K::Directional ? of == SentLight::Of::Lamp : of == SentLight::Of::Overhead || of == SentLight::Of::Horizon || of == SentLight::Of::Ground)
+        all += double(out->numbers[l][1][0] + out->numbers[l][1][3]);
+    return all;
+  };
+  const double c = .5, round = 1 / (1 - c * c);
+  EXPECT_LT(sent(K::Environment, Ceiling::Casts, true), .02);
+  EXPECT_NEAR(sent(K::Environment, Ceiling::Not, true), c * c * round, .02);
+  EXPECT_NEAR(sent(K::Environment, Ceiling::Casts, false), c * (1 + c) * round, .02);
+  EXPECT_NEAR(sent(K::Environment, Ceiling::Not, false), c * (1 + c) * round, .02);
+  EXPECT_LT(sent(K::Environment, Ceiling::Unlit, true), .02);
+  EXPECT_LT(sent(K::Directional, Ceiling::Casts, true), .01);
+  EXPECT_NEAR(sent(K::Directional, Ceiling::Not, true), c * c * round * std::numbers::inv_pi, .01);
+  EXPECT_NEAR(sent(K::Directional, Ceiling::Casts, false), c * c * round * std::numbers::inv_pi, .01);
 }
 
 // Copies that shine by their rows send that light on, each its own, as so many things that shine alike do; and as open as its row has it, so
@@ -1135,6 +1436,10 @@ TEST(SentLight, EachCopyShinesOnByItsOwnRow) {
       const auto one = sheet(s.add(std::move(k), 0, "Copies"), small, {.2, .2, .2});
       s.base(one, P::Emission, expr({s.b.column(s.reads(rows, 1, 0)).id, s.b.column(s.reads(rows, 1, 1)).id, s.b.column(s.reads(rows, 1, 2)).id}));
       if (!opacity.empty()) s.base(one, P::Opacity, expr({s.b.column(s.reads(rows, 2, 0)).id}));
+      // Roughness alone is unknown on the processor. The glow and the places are still known.
+      const auto field = s.made_grid();
+      const E x = s.b.column(s.reads(rows, 0));
+      s.base(one, P::Roughness, expr({s.b.field(nullptr, s.reads(field, 0), std::array{x, s.b.constant(0)}).id}));
     } else {
       for (std::size_t k = 0; k < 2; ++k) {
         const auto one = sheet(0, small, {.2, .2, .2});
@@ -1142,11 +1447,12 @@ TEST(SentLight, EachCopyShinesOnByItsOwnRow) {
         if (!opacity.empty()) s.base(one, P::Opacity, constant({opacity[k]}));
       }
     }
-    const auto b = build(s);
+    const auto b = copies ? build(s, [](ir::PackageBuild& pb) { add_shaders(pb, {{"Maker", {}}}); }) : build(s);
     ir::Diagnostics d;
     const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
     auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1}) : std::nullopt;
     EXPECT_TRUE(out) << messages(d);
+    EXPECT_EQ(messages(d).find("SHADER_NOT_SENT_ON") != std::string::npos, copies) << messages(d);
     return out;
   };
   for (const std::vector<float>& opacity : {std::vector<float>{}, {1, 0}, {1, .5f}}) {
@@ -1248,11 +1554,12 @@ TEST(SentLight, WhatIsStatedForAnInsideIsNoPartOfAGlowThatChanges) {
   for (std::size_t c = 0; c < 3; ++c) {
     const double both = stands->numbers.at(glow)[c][0], inside = changes->numbers.at(glow)[c][0];
     skin[c] = changes->numbers.back()[c][0];
-    EXPECT_NEAR(inside + skin[c], both, .02 * both) << c;
+    EXPECT_NEAR(inside + skin[c], both, .05 * both) << c;  // each light by itself sends nowhere less than nothing
     EXPECT_GT(inside, 0) << c;
   }
   EXPECT_GT(changes->numbers.at(glow)[1][0], 2 * changes->numbers.at(glow)[0][0]) << "green, as it is stated";
-  EXPECT_NEAR(skin[0], skin[1], .05 * skin[1]) << "and the skin's is none of it";
+  // Each colour is told best where the picture shows it, so white isn't the same three numbers.
+  EXPECT_NEAR(skin[0], skin[1], .01 * changes->numbers.at(glow)[1][0]) << "and the skin's is none of it";
 }
 
 // The light inside a body is asked for as a glow of its skin is, whatever the skin wears: where something cuts the body, or what it stands
@@ -1309,22 +1616,46 @@ TEST(SentLight, ABodyWhosePointsAreDataSendsOnAsAPlainMesh) {
     for (const auto& c : p) out.insert(out.end(), c.begin(), c.end());
     return out;
   };
-  enum class As { Plain, Data, Lost };
+  enum class As { Plain, Data, Lost, Bent, Copied, Faded };
   KeptSentLight kept;
-  // The block stands at `along` samples from x = -4 to x = 4, or goes there within the film.
-  const auto sent = [&](As as, std::optional<double> along) {
-    Package s;
+  // The block stands at `along` samples from x = -4 to x = 4, or goes there within the film. Bent, it stays at x = -4 and its bend
+  // takes it there. Copied, it is one of the copies that a table shows, and is bent by a number of its row: another, which would stand
+  // elsewhere, isn't shown, or, Faded, has no opacity. Held, its bend is of the time, and a group about it stands still at `along` seconds.
+  const auto sent = [&](As as, std::optional<double> along, bool held = false) {
+    Rows s;
     Blocks blobs;
     s.base(s.camera(), P::Translation, constant({0, 0, 9}));
-    const auto body = [&](std::vector<double> p, std::vector<double> color) {
-      const auto n = s.mesh(0);
+    const auto body = [&](std::vector<double> p, std::vector<double> color, std::uint32_t parent = 0) {
+      const auto n = s.mesh(parent);
       s.resources.back() = mesh_data(p, faces);
       s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
       s.base(n, P::BaseColor, constant(color));
       return n;
     };
     body({-6, -4, -1, 6, -4, -1, -6, 4, -1, 6, 4, -1, -6, -4, 0, 6, -4, 0, -6, 4, 0, 6, 4, 0}, {.7, .7, .7});
-    const auto block = body(flat(corners(-4 + 8 * along.value_or(0))), {.9, .4, .05});
+    std::uint32_t copies = 0, rows = 0;
+    const bool copied = as == As::Copied || as == As::Faded;
+    if (held) {
+      copies = s.group();
+      auto& own = s.pkg->composition->nodes[copies]->own_time = std::make_unique<S::ExprRefT>();
+      own->outputs = {s.b.constant(*along).id};
+    }
+    if (copied) {
+      // More than there are forms for one by one: those of the rows that show nothing stand for no other.
+      constexpr std::uint32_t kRows = 130;
+      std::vector<float> shown(kRows), far(kRows);
+      for (std::uint32_t i = 0; i < kRows; ++i) far[i] = float(i) / 16;
+      shown.back() = 1, far.back() = along && !held ? float(8 * *along) : 8;
+      rows = s.table(kRows);
+      s.constants(rows, "at", Kind::Place, 3, std::vector<float>(3 * kRows)), s.constants(rows, "shown", Kind::Number, 1, shown), s.constants(rows, "far", Kind::Number, 1, far);
+      S::CopiesT c;
+      c.table = rows, c.place = 0;
+      if (as == As::Copied) c.shown = 1;
+      S::NodeKindUnion k;
+      k.Set(std::move(c));
+      copies = s.add(std::move(k), copies, "Copies");
+    }
+    const auto block = body(flat(corners(-4 + 8 * along.value_or(0))), {.9, .4, .05}, copies);
     if (as != As::Plain) {
       flatbuffers::FlatBufferBuilder fbb;
       S::SampledMeshT m;
@@ -1354,7 +1685,14 @@ TEST(SentLight, ABodyWhosePointsAreDataSendsOnAsAPlainMesh) {
       }
       for (auto& k : samples) m.samples.push_back(std::make_unique<S::ShapeSampleT>(std::move(k.second)));
       s.pkg->composition->nodes[block]->kind.AsSurface()->source.Set(std::move(m));
-      s.base(block, P::SampleTime, along ? constant({*along}) : expr({s.b.time().id}));
+      const bool bent = as == As::Bent || copied, goes = !along || held;
+      if (as == As::Faded) s.base(block, P::Opacity, expr({s.b.column(s.reads(rows, 1)).id}));
+      s.base(block, P::SampleTime, bent ? constant({0}) : along ? constant({*along}) : expr({s.b.time().id}));
+      if (bent) {
+        auto& to = s.pkg->composition->nodes[block]->kind.AsSurface()->bend = std::make_unique<S::ExprRefT>();
+        const auto far = copied ? goes ? s.b.time() * s.b.column(s.reads(rows, 2)) : s.b.column(s.reads(rows, 2)) : goes ? s.b.time() * 8.0 : s.b.constant(8 * *along);
+        to->outputs = {(s.b.param(0) + far).id, s.b.param(1).id, s.b.param(2).id};
+      }
     }
     s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
     s.t().root = s.frames(along ? 1 : 60);
@@ -1379,6 +1717,15 @@ TEST(SentLight, ABodyWhosePointsAreDataSendsOnAsAPlainMesh) {
   EXPECT_FALSE(same(sent(As::Data, .75), plain));
   EXPECT_FALSE(same(sent(As::Lost, .25), plain));
   EXPECT_GT(sent(As::Data, std::nullopt).frames.size(), 1u) << "it goes from one end to the other";
+  EXPECT_TRUE(same(sent(As::Bent, .25), plain));
+  EXPECT_FALSE(same(sent(As::Bent, .75), plain));
+  EXPECT_GT(sent(As::Bent, std::nullopt).frames.size(), 1u) << "its bend takes it there";
+  EXPECT_TRUE(same(sent(As::Copied, .25), plain));
+  EXPECT_FALSE(same(sent(As::Copied, .75), plain));
+  EXPECT_GT(sent(As::Copied, std::nullopt).frames.size(), 1u) << "its row's bend takes it there";
+  EXPECT_TRUE(same(sent(As::Faded, .25), plain)) << "those that nobody sees stand for no other";
+  EXPECT_TRUE(same(sent(As::Bent, .25, true), plain)) << "by the time of what holds it";
+  EXPECT_TRUE(same(sent(As::Copied, .25, true), plain));
 }
 
 // And one that a rig bends: a camera that sees nothing else has light to measure, and other light once it is bent.

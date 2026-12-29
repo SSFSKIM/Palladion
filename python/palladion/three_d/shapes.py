@@ -16,14 +16,16 @@ TAU = 2 * math.pi
 
 # How many sides a round thing has: few numbers, so that like solids share a mesh.
 SIDES = (24, 32, 48, 64, 96, 128, 192, 256, 384, 512)
-PIXELS_PER_UNIT = 2160 / 8  # in a 4K picture eight units high
+LIVE_SIDES = 128  # of a round thing whose size is not known when it is made
+PICTURE = 2160  # pixels, the height of a 4K picture
+PIXELS_PER_UNIT = PICTURE / 8  # in one eight units high; what is seen from nearer is made again (`roundness.py`)
 OUTLINE_ERROR = 0.1  # pixels between the polygon's side and the circle
 
 
-def sides_for(radius: float) -> int:
-    """The fewest sides whose outline, a circle of `radius` in a 4K picture eight units high, is nowhere further than
+def sides_for(radius: float, pixels: float = PIXELS_PER_UNIT) -> int:
+    """The fewest sides whose outline, a circle of `radius` where a unit takes so many `pixels`, is nowhere further than
     OUTLINE_ERROR from the circle: a side of `n` misses it by r (1 - cos(pi/n))."""
-    r = abs(radius) * PIXELS_PER_UNIT
+    r = abs(radius) * pixels
     need = math.pi / math.acos(1 - OUTLINE_ERROR / r) if r > OUTLINE_ERROR else 0
     return next((n for n in SIDES if n >= need), SIDES[-1])
 
@@ -143,7 +145,10 @@ def standing(make, n: int):
     """A cylinder's or a cone's mesh whose middle, here its foot, is the origin: a line drawn on from its start."""
     shape = make(n)
     points, triangles, normals = shape
-    return Shape(points + (0.0, 0.0, 0.5), triangles, normals, shape.uvs, shape.closes, shape.body)
+    points = points + (0.0, 0.0, 0.5)
+    # u along it and v once round, as on a tube through points (tubes.py): `turned` gives each row its angles in order.
+    round_ = np.concatenate([np.arange(n + 1) / n, (np.arange(n) + 0.5) / n, *[np.arange(n + 1) / n] * 2]) if make is cone else np.tile(np.arange(n + 1) / n, len(points) // (n + 1))
+    return Shape(points, triangles, normals, np.column_stack([points[:, 2], 1 - round_]), (False, True), shape.body)
 
 
 @functools.lru_cache(64)
@@ -200,6 +205,58 @@ def rounded_box(x: float, y: float, z: float, bevel: float, steps: int):
     top = (len(b) - 1) * len(a)
     triangles = np.vstack([lattice(len(b), len(a)), lid[:, ::-1], lid + top])
     return Shape(points, _solid_triangles(points, triangles), normals.reshape(-1, 3))
+
+
+def _along(rows: np.ndarray, low: float = 0.0) -> np.ndarray:
+    """How far along a profile each of its points is, from `low` to 1."""
+    far = np.append(0.0, np.cumsum(np.linalg.norm(np.diff(rows, axis=0), axis=1)))
+    return low + (1 - low) * far / far[-1]
+
+
+@functools.lru_cache(64)
+def rounded_cylinder(radius: float, height: float, bevel: float, n: int, steps: int):
+    """A cylinder whose two rims are rounded by `bevel`. An image goes once round and from one flat end to the other, and is
+    cut round for each end."""
+    c, s = _arc(steps)
+    flat, up = radius - bevel, height / 2 - bevel
+    side = np.vstack([np.column_stack([flat + bevel * s, -up - bevel * c]), np.column_stack([flat + bevel * c, up + bevel * s])])
+    facing = np.vstack([np.column_stack([s, -c]), np.column_stack([c, s])])
+    h = height / 2
+    if flat > 1e-9 * radius:
+        rows, normals = [(0, -h), (flat, -h), *side, (flat, h), (0, h)], [(0, -1), (0, -1), *facing, (0, 1), (0, 1)]
+        v = [(0, -1), (1, -1), *_along(side), (1, 1), (0, 1)]
+    else:
+        rows, normals, v = side, facing, list(_along(side))
+    return Shape(*turned(rows, normals, n), _wrapped(v, n), (True, False))
+
+
+def foot(radius: float, height: float, bevel: float) -> tuple[float, float]:
+    """Of a cone whose foot is rounded by `bevel`: how far in from its rim the rounding begins, along the foot and along the
+    side alike, and how far that turns, in radians."""
+    lean = math.atan2(height, radius)
+    return bevel / math.tan(lean / 2), math.pi - lean
+
+
+@functools.lru_cache(64)
+def rounded_cone(radius: float, height: float, bevel: float, n: int, steps: int):
+    """A cone whose foot is rounded by `bevel` and whose tip is a tip."""
+    away, turn = foot(radius, height, bevel)
+    flat, h, long = radius - away, height / 2, math.hypot(radius, height)
+    a = np.linspace(0, turn, max(2, math.ceil(steps * turn / (math.pi / 2))) + 1)
+    c, s = np.cos(a), np.sin(a)
+    out, up = np.array([height, radius]) / long
+    c[-1], s[-1] = -up, out
+    side = np.column_stack([flat + bevel * s, -h + bevel - bevel * c])
+    rows, normals, v = side, np.column_stack([s, -c]), _along(np.vstack([side, (0, h)]))
+    rims = [*v[:-1]]
+    if flat > 1e-9 * radius:
+        rows, normals = np.vstack([[(0, -h), (flat, -h)], rows]), np.vstack([[(0, -1), (0, -1)], normals])
+        rims = [(0, -1), (1, -1), *rims]
+    points, triangles, normal = turned(rows, normals, n)
+    half, j, last = (np.arange(n) + 0.5) * TAU / n, np.arange(n), len(points) - (n + 1)  # a tip for each side, as `cone` has it
+    tips = np.tile((0., 0., h), (n, 1)), np.column_stack([np.cos(half) * out, np.sin(half) * out, np.full(n, up)])
+    return Shape(np.vstack([points, tips[0]]), np.vstack([triangles, np.stack([last + j, last + j + 1, len(points) + j], 1)]),
+                 np.vstack([normal, tips[1]]), np.vstack([_wrapped(rims, n), np.column_stack([(j + 0.5) / n, np.ones(n)])]), (True, False))
 
 
 def _arc(steps: int) -> tuple[np.ndarray, np.ndarray]:

@@ -50,7 +50,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Lines
-from palladion.core.nodes import CAPS, JOINS, Cutter, CutterPlace, _Path2D
+from palladion.core.nodes import CAPS, JOINS, Cutter, CutterPlace, SurfaceMark, _Path2D
 from palladion.ir import schema_fb as fb
 from palladion.theme.colors import (BLACK, Color, LiveColor, ManimColor, _computed, _live, exact_srgb, is_color,
                                     srgb_to_linear)
@@ -280,7 +280,7 @@ def is_solid(handle) -> bool:
 
 def refuse_solids(handle, method: str) -> None:
     for m in drawn(handle):
-        if is_solid(m):
+        if is_solid(m) and not (method == "set_z_index" and isinstance(m.node, SurfaceMark)):  # which lie on one another by that
             raise NotImplementedError(
                 f"{method}: {m!r} stands in space, and there what is nearer the camera hides what is behind it. "
                 "Move it nearer the camera or away from it")
@@ -469,6 +469,10 @@ class StyleMixin:
 
     def _set_material(self, name: str, value) -> None:
         node = self.node
+        if name == "fill_color" and node.clear is not None:
+            from palladion.three_d.clear import refuse_beside
+
+            refuse_beside(type(self).__name__, "color", node._clear_said)
         if name == "fill_color" and node.shader is not None:
             from palladion.three_d.materials import refuse_color
 

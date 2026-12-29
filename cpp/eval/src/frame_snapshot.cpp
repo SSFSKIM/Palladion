@@ -422,7 +422,8 @@ class Realizer {
     }
     if (e.camera >= 0) {
       const EvaluatedNode& cam = steps_.scenes[0].nodes[std::size_t(e.camera)];
-      origin_ = counted_from(cam.world, nearest_height(e.nodes[std::size_t(e.camera)].projection, cam));
+      const S::Projection projection = e.nodes[std::size_t(e.camera)].projection;
+      origin_ = counted_from(cam.world, projection, nearest_height(projection, cam), e.seen_by_several);
     }
     // A resource under path operations goes out by its hash only when every step draws it so;
     // with one scene, each draw is that scene's own route, as on a card, drawn at the opening alone.
@@ -1041,9 +1042,12 @@ class Realizer {
       if (prep(i).kind == S::NodeKind::Light) lights.push_back(i);
     LightSteps steps(e_, lights);
     steps.open([&](std::uint32_t i) -> const EvaluatedNode& { return steps_.opened(i); });
-    for (std::size_t k = 0; k < steps_.size(); ++k)
-      steps.add(steps_.scenes[k].time, origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); },
-                [&](std::uint32_t i) -> const Mat4& { return steps_.node(k, i).world; });
+    // With one scene for all of the steps what surfaces send on may still go on from step to step.
+    const std::size_t each = steps.within(times_.front(), times_.back()) ? times_.size() : steps_.size();
+    for (std::size_t n = 0; n < each; ++n) {
+      const std::size_t k = std::min(n, steps_.size() - 1);
+      steps.add(times_[n], origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); }, [&](std::uint32_t i) -> const Mat4& { return steps_.node(k, i).world; });
+    }
     const FrameLight light = steps.done();
     const auto vec = [](const std::array<float, 3>& v) { return S::Vec3f(v[0], v[1], v[2]); };
     for (const FrameLight::Lamp& l : light.lamps) {
@@ -1078,15 +1082,15 @@ class Realizer {
       for (const ir::DrawLamps& r : reach.rows) t->draw_lamps.push_back(S::DrawLamps(r.lights, r.casts));
       for (std::size_t k = 0; k < reach.of.size(); ++k) (k < nodes.size() ? t->draws[k]->lamps : t->cards[k - nodes.size()]->lamps) = reach.of[k];
     }
-    if (!light.sky.dark()) {
+    if (const auto sky = ir::matte_part(light.sky); !sky.dark()) {
       t->sky = std::make_unique<S::SkyLightT>();
-      for (const ir::SkyValue& v : light.sky.values) t->sky->values.push_back(S::SkyValue(vec(v.overhead), vec(v.horizon), vec(v.ground)));
-      t->sky->steps = light.sky.steps;
+      for (const ir::SkyValue& v : sky.values) t->sky->values.push_back(S::SkyValue(vec(v.overhead), vec(v.horizon), vec(v.ground)));
+      t->sky->steps = sky.steps;
     }
-    if (!light.fill.dark()) {
+    if (const auto fill = ir::matte_part(light.fill); !fill.dark()) {
       t->fill = std::make_unique<S::FillLightT>();
-      for (const auto& v : light.fill.values) t->fill->values.push_back(vec(v.color));
-      t->fill->steps = light.fill.steps;
+      for (const auto& v : fill.values) t->fill->values.push_back(vec(v.color));
+      t->fill->steps = fill.steps;
     }
     if (!light.sent.places.empty()) t->sent = ir::sent_table(light.sent);
     return t;
@@ -1167,7 +1171,8 @@ class Realizer {
     const std::uint32_t cam = std::uint32_t(e_.camera);
     for (std::size_t k = 0; k < steps_.size(); ++k) {
       const EvaluatedNode &n = steps_.node(k, i), &c = steps_.node(k, cam);
-      if (holds_eye(prep(i).closed_in(n), n.world, eye_box(c, c.world, prep(cam).projection, e_.frame_size))) return true;
+      const auto [time, reads] = e_.taken_by(i, steps_.scenes[k]);
+      if (holds_eye(prep(i).closed_in(n, time, reads), n.world, eye_box(c, c.world, prep(cam).projection, e_.frame_size))) return true;
     }
     return false;
   }
@@ -1431,7 +1436,7 @@ std::vector<std::uint8_t> finished(const SceneEvaluator::Impl& e, const FrameLay
   if (s->tier1->draws.empty() && s->tier1->cards.empty() && e.draws_3d()) v.beside_3d();
   f.above_white = e.above_white, f.overlay_above = e.shines;
   f.bloom = v.bloom, f.bloom_from = v.bloom_from, f.halation = v.halation, f.glare = v.glare, f.vignette = v.vignette;
-  f.contrast = v.contrast, f.contrast_around = v.contrast_around, f.saturation = v.saturation;
+  f.contrast = v.contrast, f.contrast_around = v.contrast_around, f.saturation = v.saturation, f.contrast_color = v.contrast_color;
   f.tint_darks = std::make_unique<S::Vec3f>(v.tint_darks[0], v.tint_darks[1], v.tint_darks[2]);
   f.tint_lights = std::make_unique<S::Vec3f>(v.tint_lights[0], v.tint_lights[1], v.tint_lights[2]);
   f.grain = v.grain, f.exposure = v.exposure, f.time = v.time;
@@ -1811,6 +1816,11 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
                     "a FrameSnapshot holds no SoftPicture, ImagePaint, FieldPaint, FormPaint, Edge, grain or paint at rest; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
+  if (impl_->vertex_paint >= 0) {
+    diagnostics.add(ir::code("SURFACE_COLOR_INVALID"),
+                    "a FrameSnapshot holds no colours at vertices; the frame program (cpp/scene) describes this package's frames");
+    return std::nullopt;
+  }
   if (impl_->densities) {
     diagnostics.add(ir::code("DENSITY_INVALID"),
                     "a FrameSnapshot holds no Density; the frame program (cpp/scene) describes this package's frames");
@@ -1836,9 +1846,19 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
                     "a FrameSnapshot holds no copies; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
+  if (impl_->bends) {
+    diagnostics.add(ir::code("PACKAGE_INVALID"),
+                    "a FrameSnapshot holds no surface that is bent; the frame program (cpp/scene) describes this package's frames");
+    return std::nullopt;
+  }
   if (impl_->effects || impl_->materials) {
     diagnostics.add(ir::code("SHADER_INVALID"),
                     "a FrameSnapshot holds no shader; the frame program (cpp/scene) describes this package's frames");
+    return std::nullopt;
+  }
+  if (impl_->clears) {
+    diagnostics.add(ir::code("SURFACE_CLEAR_INVALID"),
+                    "a FrameSnapshot holds no clear solid; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
   // A spring without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).

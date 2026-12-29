@@ -62,6 +62,14 @@ inline std::uint64_t first_edges(std::uint64_t pixels) { return first_room(pixel
 /// every frame that has the product's key. How many bits number a chunk's triangles, and over five bits the scene's chunks;
 /// the draw of each; and for every copy's, which come after them, the number of draws.
 std::vector<std::uint32_t> chunk_draws(const FrameData&);
+/// Of each draw, how far off its surface a ray has to begin whatever a pixel is: past what the floats of its corners' places
+/// are worth, in the thing's own space and where the thing stands. A camera a hair's breadth off a table sees pixels finer than
+/// that. Of one that is kFarReaching the same with a minus: to that height over it a ray passes over the draw itself, and begins
+/// where any does. Empty where a pixel's share is more on every draw, seen by this camera at `step`.
+std::vector<float> draw_starts(const FrameData&, const SurfaceCamera&, std::uint32_t step);
+/// chunk_draws' words, but of each chunk its draw's, as a float's bits, and after them chunk_draws' own; empty where that is.
+/// No more than twice as many as those.
+std::vector<std::uint32_t> chunk_starts(const FrameData&, const SurfaceCamera&, std::uint32_t step);
 
 /// The same view with a margin round the frame, for a reader that needs what is about to come into the picture. Two more
 /// parameters give its size in pixels, the frame's and as much more on every side, and what is made from it takes its own
@@ -79,7 +87,7 @@ inline constexpr char kWideDrawnSurfaces[] = "engine.surfaces.wide.drawn";
 /// a pane, or at a thing that fades in, is asked for as at anything else. Only of what is lit and not wholly clear. What
 /// lies behind a sample's nearest is in no list. A frame asks for it only where it draws such a surface
 /// (FrameData::front). One parameter more, the last, says of which draws: 0 of those that only fade now, 1 of those that
-/// are never opaque in the scene (scene::Draw3::glass). Neither kind hides the other here, so that a thing which begins to
+/// are never opaque in the scene (scene::Draw3::glass), 2 of clear solids (scene::Clear). No kind hides another here, so that a thing which begins to
 /// fade in before a pane takes no light from it, nor a pane from a thing that turns opaque behind it. The shading of a transparent fragment finds its surface by frontSurface (surfaces.slang).
 /// One port more, the last, `drawn`: none, or the same view's opaque things in form kDrawnForm, which are then not drawn
 /// again; `open` says nothing more then.
@@ -98,6 +106,13 @@ inline constexpr std::uint32_t kOpenWords = 8;  // before the tiles
 /// Its kind; and its implementation, for Vulkan alone.
 void register_under_surfaces_kind(graph::Registry&);
 void register_under_surfaces(graph::Registry&);
+
+/// Which pixels show nothing of the view's opaque surfaces, for whoever would work out a light there that nobody sees: what the surfaces
+/// mirror (cpp/render/sky/mirror.h). Not how much light arrives, which a way that is bent or mirrored may bring from behind. Input: nearest surfaces
+/// that hide all behind them, one kFrontSurfaces or more, each of what is opaque all over: clear solids (cpp/render/clear), and whatever else covers.
+///   bits  a bit a pixel, its rows a whole number of 32-bit words
+/// Of a moment, as they are: what a shutter's lookup finds at a place that the solid has left has the light of the open sky's closed form there.
+inline constexpr char kHidden[] = "engine.hidden", kHiddenForm[] = "hidden.v1";
 
 /// The kinds and the three forms; after register_today_kinds.
 void register_surfaces_kind(graph::Registry&);

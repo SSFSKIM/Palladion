@@ -241,7 +241,7 @@ def test_copies_are_one_node_that_names_its_table() -> None:
 def test_their_box_holds_them_all() -> None:
     rows = P.Rows(place=AT, size=[1, 2, 1])
     field = P.Copies(P.Cube(1), rows)
-    assert (field.width, field.height) == pytest.approx((6.5, 3.5))
+    assert (field.width, field.depth, field.height) == pytest.approx((6.5, 3.5, 4.5))
     field.shift(P.RIGHT)
     assert field.get_center() == pytest.approx((2.25, .75, 1.25))
     moving = P.Copies(P.Cube(1), P.Rows(3, place=lambda r: (r.number, 0, X.time())))
@@ -354,3 +354,53 @@ def test_a_copy_lets_as_much_light_through_as_its_row_says() -> None:
     assert given[fb.PropertyId.Opacity] == given[fb.PropertyId.BaseColor] == fb.Value.ExprRef
     with refused("TABLE_INVALID", "opacity=r.share"):
         P.Rows(place=AT, tint=[P.ManimColor([1, 0, 0, .3])] * 3)
+
+
+def _fill(scene, **at) -> tuple:
+    """What the fill of a scene reads of its surfaces: their area, and their mean colour."""
+    c = package(scene, **at).Composition()
+    lamps = [n for n in (c.Nodes(i) for i in range(c.NodesLength())) if n.KindType() == fb.NodeKind.Light]
+    t, = [t for t in (kind_of(n, fb.Light) for n in lamps) if t.Automatic()]
+    m = t.MeanColor()
+    return t.Area(), m.X(), m.Y(), m.Z()
+
+
+@pytest.mark.parametrize("size", [lambda go: lambda r: P.stops({0: 1, go.end: 2}), lambda go: lambda r: 1 - X.time(since=go) * (1 + r.k)])
+def test_a_frame_alone_has_the_fill_of_the_film_where_sizes_go_by_a_moment(size, pld_ir) -> None:  # noqa: F811
+    s, dot = P.Scene(), P.Cube(1, color=P.RED)
+    s.add(dot)
+    s.wait(1)
+    go = s.play(dot.animate.shift(P.UP))
+    s.add(P.Copies(P.Cube(1, color=P.BLUE), P.Rows(place=np.eye(3), k=[0, 1, 2], size=size(go))))
+    s.wait(1)
+    film = _fill(s)
+    assert _fill(s, at=0) == film
+    assert film[0] >= 24  # none is left out: a cube has 6 and each of the three as much, or more where it starts larger
+
+
+def test_a_fill_reads_the_copies_that_lie_on_a_thing() -> None:
+    def area(*more):
+        s, ball = P.Scene(), P.Sphere(color=P.RED)
+        s.add(P.Group(ball, *(m(ball) for m in more)).stretch(-2, 0))
+        return _fill(s)
+
+    bare, studded = area(), area(lambda ball: P.Copies(P.Cube(.1, color=P.BLUE), P.Rows.on(ball, 1000)))
+    assert studded[0] - bare[0] == pytest.approx(1000 * .06 * 2 ** (2 / 3), rel=.01)  # they grow as the thing's volume does
+    assert studded[3] > 2 * bare[3]
+
+
+def test_far_copies_may_be_fewer_only_where_they_stand_close() -> None:
+    """Fur, grass and what stands shoulder to shoulder; not stars, not a few, not drawings, and not what follows a value that nobody knows."""
+    rng = np.random.default_rng(3)
+    meadow = np.c_[rng.uniform(-3, 3, (9000, 2)), np.zeros(9000)]
+    blade = lambda: P.Mesh([(-.02, 0, 0), (.02, 0, 0), (0, 0, .3)], [(0, 1, 2)])  # noqa: E731
+    ball = P.Sphere()
+    grid = P.Rows(4000, place=lambda r: ((r.number % 50) * .1, X.floor(r.number / 50) * .1, .1 * X.sin(X.time())))
+    close = [P.Copies(blade(), P.Rows(place=meadow)), P.Copies(P.Cone(.012, .24), P.Rows.on(ball, 9000)), P.Copies(P.Box(.1, .1, .1), grid)]
+    apart = [P.Copies(P.Sphere(radius=.01), P.Rows(place=20 * rng.normal(size=(5000, 3)))), P.Copies(blade(), P.Rows(place=meadow, size=.05)),
+             P.Copies(P.Box(), P.Rows(place=meadow[:100])), P.Copies(P.Dot(), P.Rows(place=meadow)), P.Copies(P.Cone(.004, .02), P.Rows.on(ball, 900))]
+    assert [c.node.thins for c in close] == [True] * 3 and [c.node.thins for c in apart] == [False] * 5
+    scene = P.Scene()
+    scene.add(ball, close[1], apart[4])
+    scene.wait()
+    assert [kind_of(n, fb.Copies).Thins() for n in nodes_of(scene) if n.KindType() == fb.NodeKind.Copies] == [True, False]

@@ -44,10 +44,12 @@ class Along:
     # -- a play ------------------------------------------------------------------------------------
     def begin(self, play, leaves, order) -> None:
         """Before `play` is taken: what goes along from the film's start, and what goes where updaters take it."""
+        from .script_state import _reach_uncompiled  # a part of an equation without a page yet is asked for none
+
         self._leaves, self._order, self.done = leaves, order, set()
         if len(FIRST) > len(self.begun):  # of whatever film: those of this one have to do with what it plays
             state = self.state
-            its = {id(x) for leaf in leaves for h in _operands(leaf.item) for x in reachable([h])}
+            its = {id(x) for leaf in leaves for h in _operands(leaf.item) for x in _reach_uncompiled([h])[0]}
             for h in [h for h in FIRST if h not in self.begun]:
                 to = FIRST[h][1]
                 if any(id(x) in its or id(x) in state.facts.pinned or id(x) in state.memo for x in reachable([h, to])):
@@ -62,7 +64,7 @@ class Along:
         self.own.clear()
         self.alone = {}
         changed = [{id(x) for h in (*(s for s, _ in swaps(leaf.item)), *([] if leaf.item._reshapes is None else [leaf.item._reshapes]))
-                    for x in reachable([self.state.stands(h)])} for leaf in leaves] if self.all else ()
+                    for x in _reach_uncompiled([self.state.stands(h)])[0]} for leaf in leaves] if self.all else ()
         for h, x in [(h, x) for h in self.all for x in h.what] if len(leaves) > 1 and any(changed) else ():
             its = [leaf for leaf, ids in zip(leaves, changed, strict=True) if id(x) in ids]
             for leaf, ids in zip(leaves, changed, strict=True) if its else ():

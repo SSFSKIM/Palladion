@@ -35,10 +35,11 @@ struct NodeVaries {
 
 constexpr PropertySet kTransformSet(kTransformProps), kPaintSet(kPaintProps), kGeometrySet(kGeometryProps);
 
-/// A closed interval of Flicks: a frame's first to last shutter step, or all time.
+/// A closed interval of Flicks: a frame's first to last shutter step, or all time; or from one frame to another (evaluate_stretch).
 struct Span {
   std::int64_t t0 = std::numeric_limits<std::int64_t>::min();
   std::int64_t t1 = std::numeric_limits<std::int64_t>::max();
+  bool frames = false;  // then a clip that holds within a frame may change, too
   bool all() const {
     return t0 == std::numeric_limits<std::int64_t>::min() && t1 == std::numeric_limits<std::int64_t>::max();
   }
@@ -56,12 +57,12 @@ bool clips_vary(const StaticPlan::Track& tr, Span span) {
   return moving != tr.moving.begin() && span.t0 < std::prev(moving)->second;
 }
 
-/// The same over a stretch of a domain's own time, which may lie in several of its frames: a clip that holds within one may
-/// change from one to the next.
-bool clips_vary(const SceneEvaluator::Impl& e, std::int32_t track, Span span, bool own_time) {
+/// The same; `frames`: over a stretch of a domain's own time or of a film, which may lie in several frames: a clip that holds within
+/// one may change from one to the next.
+bool clips_vary(const SceneEvaluator::Impl& e, std::int32_t track, Span span, bool frames) {
   const StaticPlan::Track& tr = e.static_plan.tracks[std::size_t(track)];
   if (clips_vary(tr, span)) return true;
-  if (!own_time || span.all() || e.grid.frame_at(span.t0) == e.grid.frame_at(span.t1)) return false;
+  if (!frames || span.all() || e.grid.frame_at(span.t0) == e.grid.frame_at(span.t1)) return false;
   return std::any_of(tr.stepping.begin(), tr.stepping.end(),
                      [&](const auto& run) { return run.first <= span.t1 && span.t0 < run.second; });
 }
@@ -75,7 +76,7 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span scene,
                 SceneEvaluator::Impl::Opened opened = SceneEvaluator::Impl::Opened::None) {
   const NodePrep& p = e.nodes[step.node];
   Span span = scene;
-  const bool own_time = !e.domains.empty() && e.domain_of[step.node] != 0;
+  const bool own_time = !e.domains.empty() && e.domain_of[step.node] != 0, frames = own_time || scene.frames;
   if (own_time) {
     if (!scene.all()) span = {domains[e.domain_of[step.node]].first, domains[e.domain_of[step.node]].last};
     if (span.t0 == span.t1) return false;  // nothing of its own changes, nor what it sees of the rest
@@ -87,7 +88,7 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span scene,
       const std::int32_t t = p.track[std::size_t(step.property)];
       // A base value under clips is read only where none is in force; taken as read.
       return p.base[std::size_t(step.property)].time ||
-             (t >= 0 && clips_vary(e, t, span, own_time));
+             (t >= 0 && clips_vary(e, t, span, frames));
     }
     case Kind::Transform: {
       if (p.layout.size() > 1) {  // the key pose in force, by frame
@@ -113,20 +114,20 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span scene,
     case Kind::Content:
       return false;
     case Kind::Geometry: {
-      if (p.timed() || (p.surface && p.surface_time) || (p.skin && p.skin->rig->timed)) return true;
+      if (p.timed() || p.surface_time || (p.skin && p.skin->rig->timed)) return true;
       if (p.uses_rows() && p.uses_rows()->time) return true;
       // A StepTrail's range (trail.h) grows every frame a clip of its track runs, whatever the values:
       // the track holds only StepClips of 2 or more components (check_trails), none of which holds
       // (ClipEval::holds), so clips_vary counts every clip of the track running over the span.
       if (p.trail) {
         const std::uint32_t of = e.domains.empty() ? 0 : e.domain_of[e.tracks[p.trail->track].node];
-        if (of == 0 || own_time || scene.all()) return clips_vary(e, std::int32_t(p.trail->track), span, own_time);
+        if (of == 0 || own_time || scene.all()) return clips_vary(e, std::int32_t(p.trail->track), span, frames);
         // Of a node with time of its own: as far as that has come.
         const Span its{domains[of].first, domains[of].last};
         return its.t0 != its.t1 && clips_vary(e, std::int32_t(p.trail->track), its, true);
       }
       const std::int32_t w = p.track[std::size_t(S::PropertyId::Geometry)];
-      return w >= 0 && clips_vary(e, w, span, own_time);
+      return w >= 0 && clips_vary(e, w, span, frames);
     }
   }
   return true;
@@ -250,7 +251,7 @@ void SceneEvaluator::Impl::plan_static_path() {
 }
 
 std::vector<std::uint32_t> SceneEvaluator::Impl::varying_steps(std::int64_t t0, std::int64_t t1,
-                                                              const EvaluatedScene* first) const {
+                                                              const EvaluatedScene* first, bool frames) const {
   std::vector<std::uint32_t> out;
   if (static_plan.maybe.empty()) return out;
   const std::vector<TimeSpan> own = domain_spans(t0, t1);
@@ -258,7 +259,7 @@ std::vector<std::uint32_t> SceneEvaluator::Impl::varying_steps(std::int64_t t0, 
   std::vector<NodeVaries> flags(nodes.size());
   std::vector<char> marks(picture_waits_at.size(), 0);
   for (std::uint32_t s : static_plan.maybe)
-    if (varies(*this, s, Span{t0, t1}, own, flags, marks, first)) {
+    if (varies(*this, s, Span{t0, t1, frames}, own, flags, marks, first)) {
       out.push_back(s);
       if (!marks.empty()) marks[s] = 1;
     }
@@ -276,15 +277,17 @@ bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step) {
       p.maps.empty() && p.inside < 0 && !p.shader_values.empty() &&
       std::ranges::all_of(p.shader_values, [&](std::uint32_t i) { return nodes[i].at_hit; }))
     return false;
+  if (p.holds_mark && property && step.property == P::PaintRank) return true;
   if (is_shader(p.kind) || p.kind == S::NodeKind::FrameFinish || p.kind == S::NodeKind::Footage) return property;
-  if (p.kind == S::NodeKind::Surface &&
+  if ((p.kind == S::NodeKind::Surface || p.kind == S::NodeKind::SurfaceMark) &&
       (step.kind == Kind::Paint || step.kind == Kind::Gradient ||
        (property && (step.property == P::BaseColor || step.property == P::Emission || step.property == P::Metalness ||
-                     step.property == P::Roughness || step.property == P::ColorByShare || step.property == P::CutColor || step.property == P::RestSize || step.property == P::InsideShare))))
+                     step.property == P::Roughness || step.property == P::ColorByShare || step.property == P::CutColor || step.property == P::RestSize || step.property == P::InsideShare || step.property == P::Coat ||
+                     step.property == P::CoatRoughness || step.property == P::ZIndex))))
     return true;
   if (p.kind == S::NodeKind::Density && (step.kind == Kind::Paint || step.kind == Kind::Gradient || (property && (step.property == P::LightColor || step.property == P::Strength || step.property == P::Age)) || step.kind == Kind::Geometry)) return true;
   if (p.kind == S::NodeKind::Lines && (step.kind == Kind::Paint || (property && is_line_look(step.property)))) return true;
-  if (const auto* rows = p.by_rows(); rows && rows->looks) return step.kind == Kind::Geometry;  // what its rows make of it, or of the surfaces below it
+  if (const auto* rows = p.by_rows(); rows && (rows->looks || (p.copies && p.copies->marks))) return step.kind == Kind::Geometry;  // what its rows make of it, or of the surfaces or marks below it
   if (p.card < 0) return false;
   if (std::uint32_t(p.card) == step.node)  // the card itself: its plane is a value of each step
     return step.kind != Kind::Transform && !(property && kTransformSet.has(step.property));
@@ -351,6 +354,30 @@ void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, F
   first.in_frame.clear();
   const std::vector<std::uint32_t> owned = written_by(*this, out.rerun, out.place);
   for (std::size_t k = 1; k < times.size(); ++k) run_again(*this, first, out.rerun, owned, out.place, times[k], out.scenes[k]);
+}
+
+void SceneEvaluator::Impl::evaluate_stretch(std::span<const std::int64_t> times, std::span<const char> asked, const std::function<void(std::span<const char> written)>& begin,
+                                            const std::function<void(std::size_t k, const EvaluatedScene&)>& each) const {
+  const EvaluatedScene first = [&] {
+    EvaluatedScene out = evaluate(times[0]);
+    out.in_frame.clear();
+    return out;
+  }();
+  std::vector<std::uint32_t> run = times.size() > 1 ? varying_steps(times.front(), times.back(), &first, true) : std::vector<std::uint32_t>{};
+  std::erase_if(run, [&](std::uint32_t s) { return !asked[order[s].node]; });
+  std::vector<std::int32_t> place;
+  const std::vector<std::uint32_t> owned = written_by(*this, run, place);
+  std::vector<char> written(nodes.size(), 0);
+  for (const std::uint32_t i : owned) written[i] = 1;
+  begin(written);
+  EvaluatedScene now = first, later;
+  each(0, now);
+  for (std::size_t k = 1; k < times.size(); ++k) {
+    run_again(*this, first, run, owned, place, times[k], later);
+    for (std::size_t j = 0; j < owned.size(); ++j) now.nodes[owned[j]] = std::move(later.nodes[j]);
+    now.time = later.time, now.reads = later.reads, now.has_read = later.has_read, now.in_frame = later.in_frame, now.domain = later.domain, now.domains = later.domains;
+    each(k, now);
+  }
 }
 
 void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const {

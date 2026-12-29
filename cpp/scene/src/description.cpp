@@ -71,20 +71,21 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
   const auto largest = [&](double x) { r.reach = std::isfinite(x) ? std::max(r.reach, std::fabs(x)) : HUGE_VAL; };
   for (const Draw3& d : r.draws) {
     r.opaque += !d.translucent;
-    r.steps = std::max(r.steps, std::uint32_t(d.model.size()));
+    r.places = std::max(r.places, std::uint32_t(d.model.size()));
     if (d.shader) r.steps = std::max(r.steps, std::uint32_t(d.shader->moments()));
     if (d.cut_shader) r.steps = std::max(r.steps, std::uint32_t(d.cut_shader->moments()));
     const bool scene = d.domain == schema::RadiometricDomain::SceneReferred || shows_sky(d);
-    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader || d.cut_shader;
+    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader || d.cut_shader, r.clear |= d.clear.has_value();
     r.layers |= d.layers != nullptr;
-    r.images |= !d.maps.empty() || d.layers || d.lines || d.vertex_colors || (d.color_by && (d.color_by->scale || d.color_by->value > schema::SurfaceValue::Z));
+    r.images |= !d.maps.empty() || !d.marks.empty() || d.layers || d.lines || d.vertex_colors || (d.color_by && (d.color_by->scale || d.color_by->value > schema::SurfaceValue::Z));
     r.cut |= !d.cut_by.empty();
-    if (d.copied) r.copied = true, r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
+    for (const DrawMark& m : d.marks) r.places = std::max(r.places, std::uint32_t(m.into.size()));
+    if (d.copied) r.copied = true, r.places = std::max({r.places, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
     if (d.kind == Draw3::Kind::Shape) {
-      r.sampled = true, r.steps = std::max(r.steps, std::uint32_t(d.shape->at.size()));
+      r.sampled = true, r.places = std::max(r.places, shape_steps(*d.shape));
     } else if (d.kind == Draw3::Kind::Kernel) {
       r.formula = true;
-      r.steps = std::max(r.steps, d.kernel.steps());
+      r.places = std::max(r.places, leaf_steps(d.kernel));
     } else if (r.meshes.empty() || r.meshes.back() != d.mesh) {
       r.meshes.push_back(d.mesh);
     }
@@ -94,11 +95,24 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
       for (const double x : p.at) largest(x);
     }
   }
+  r.steps = std::max(r.steps, r.places);
   std::sort(r.meshes.begin(), r.meshes.end());
   r.meshes.erase(std::unique(r.meshes.begin(), r.meshes.end()), r.meshes.end());
   r.hash = run3_hash(r.leaves.leaves);
   if (block) return block->make(std::move(r));
   return std::make_shared<const Run3>(std::move(r));
+}
+
+float clear_takes(const Draw3& d) {
+  if (!d.clear) return 0;
+  const float n = d.clear->ior, once = (n - 1) * (n - 1) / ((n + 1) * (n + 1)), less = std::min(n - 1, .3f);
+  // Fresnel's over a cosine: by Schlick within .01 up to a diamond, and near air's index, where his rule leaves a twentieth, as little as it is.
+  const float even = once + (1 - once) * .0481f * less * (5.4f - 7 * less);
+  const auto& c = d.material.base_color;
+  // By the colour that it lets through best: what lies under it is mostly seen through it too, which takes the others.
+  const float keeps = std::clamp(std::max({c[0], c[1], c[2]}), 0.f, 1.f);
+  if (d.clear->thin) return c[3] * (1 - (1 - even) / (1 + even) * keeps);  // both of its faces
+  return c[3] * (1 - (1 - even) * std::sqrt(keeps));
 }
 
 const Draw3& Scene3::draw(std::uint32_t number) const {
@@ -278,7 +292,7 @@ static void each_texture(const ShaderCall& c, const std::function<void(const Sha
 static void each_texture(const Scene3& s, const std::function<void(const ShaderCall::Texture&)>& take) {
   for (const auto& all : {material_calls(s), space_calls(s)})
     for (const auto& c : all) each_texture(*c, take);
-  for (const FrameTexture& t : surface_fields(s))
+  for (const FrameTexture& t : kernel_fields(s))
     if (t.maker()) each_texture(*t.maker(), take);
 }
 void each_texture(const FrameDescription& d, const std::function<void(const ShaderCall::Texture&)>& take) {
@@ -303,10 +317,14 @@ std::uint32_t map_of(const FrameDescription& d, const Hash& image, bool numbers)
 
 bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.dark() || !s.sent.places.empty() || s.picture; }
 
+std::uint32_t forms_of(const Shape& s) { return s.forms ? s.forms->count : 1; }
+std::uint32_t shape_steps(const Shape& s) { return std::max({std::uint32_t(s.at.size()), bent(s) ? leaf_steps(s.bend) : 1u, told_steps(s)}); }
+std::uint32_t told_steps(const Shape& s) { return s.told ? s.told->steps : 1; }
 bool shape_changes(const Draw3& d) {
-  if (d.kind == Draw3::Kind::Shape) return std::ranges::any_of(d.shape->at, [&](const auto& a) { return !(a == d.shape->at.front()); });
-  if (d.kind != Draw3::Kind::Kernel) return false;
-  const Kernel& k = d.kernel;
+  if (d.kind == Draw3::Kind::Shape && told_steps(*d.shape) > 1) return true;
+  if (d.kind == Draw3::Kind::Shape && std::ranges::any_of(d.shape->at, [&](const auto& a) { return !(a == d.shape->at.front()); })) return true;
+  if (d.kind == Draw3::Kind::Mesh || (d.kind == Draw3::Kind::Shape && !bent(*d.shape))) return false;
+  const Kernel& k = d.kind == Draw3::Kind::Shape ? d.shape->bend : d.kernel;
   for (std::size_t i = k.leaf_count; i < k.params.size(); ++i)
     if (std::memcmp(&k.params[i], &k.params[i - k.leaf_count], sizeof k.params[i])) return true;
   for (std::size_t i = k.texture_count; i < k.textures.size(); ++i)
@@ -314,13 +332,23 @@ bool shape_changes(const Draw3& d) {
   return false;
 }
 bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1 || d.copied->below.size() > 1); }
-bool paint_changes(const Draw3& d) { return (d.shader && d.shader->moments() > 1) || (d.cut_shader && d.cut_shader->moments() > 1); }
+bool coarsens(const Draw3& d) {
+  return d.kind == Draw3::Kind::Mesh && d.copied && d.copied->triangles >= kCoarserFrom && !d.translucent && !has_holes(d) && !d.inside_of;
+}
+bool has_coarser(const FrameDescription& d) {
+  return d.picture_height && d.view && d.scene3 &&
+         std::ranges::any_of(d.scene3->runs, [](const Scene3::Placed& p) { return p.run->copied && std::ranges::any_of(p.run->draws, coarsens); });
+}
+bool paint_changes(const Draw3& d) {
+  return (d.shader && d.shader->moments() > 1) || (d.cut_shader && d.cut_shader->moments() > 1) || std::ranges::any_of(d.marks, [](const DrawMark& m) { return m.into.size() > 1; });
+}
 
-std::size_t moving_steps(const FrameDescription& d) {
+// `paint`: with their shaders' numbers.
+static std::size_t steps_of(const FrameDescription& d, bool paint) {
   std::size_t n = d.view ? std::max<std::size_t>(d.view->steps.size(), 1) : 1;
   if (d.scene3) {
     for (const Scene3::Placed& p : d.scene3->runs) {
-      n = std::max<std::size_t>(n, p.run->steps);
+      n = std::max<std::size_t>(n, paint ? p.run->steps : p.run->places);
       if (!p.run->cut) continue;
       for (const Draw3& w : p.run->draws)
         for (const std::uint32_t c : w.cut_by) n = std::max(n, d.scene3->cutters.at(c).place.size());
@@ -328,7 +356,7 @@ std::size_t moving_steps(const FrameDescription& d) {
     for (const Card& c : d.scene3->cards) n = std::max(n, c.plane.size());
     for (const Density& a : d.scene3->densities) {
       n = std::max(n, a.pose.size());
-      if (a.shader) n = std::max(n, a.shader->moments());
+      if (a.shader && paint) n = std::max(n, a.shader->moments());
     }
     for (const Lines& l : d.scene3->lines) {
       n = std::max({n, l.pose.size(), l.part.size(), l.places ? std::size_t(l.places->steps) : 1});
@@ -337,6 +365,9 @@ std::size_t moving_steps(const FrameDescription& d) {
   }
   return n;
 }
+
+std::size_t moving_steps(const FrameDescription& d) { return steps_of(d, true); }
+std::size_t placing_steps(const FrameDescription& d) { return steps_of(d, false); }
 
 std::size_t scene3_steps(const FrameDescription& d) {
   return std::max(moving_steps(d), d.scene3 ? light_steps(*d.scene3).value_or(1) : 1);
@@ -461,7 +492,7 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   close_run();
   if (!scene3_->runs.empty() || !scene3_->densities.empty() || !scene3_->lines.empty()) scene3_->origin = origin_;
   if (scene3_->runs.empty()) scene3_->cutters.clear();
-  if (scene3_->develops()) scene3_->air_look = view_->look;
+  if (scene3_->develops()) scene3_->air_look = view_->look, scene3_->air_exposure = finish_ ? finish_->exposure : 1;
   scene3_->hash = scene3_hash(*scene3_);
   d->view = std::move(view_);
   d->scene3 = std::move(scene3_);
@@ -711,6 +742,9 @@ class Integrity {
     if (p.alpha != u.tinted) fail(at + ".tinted", "is not what the blurred picture was made for");
     for (const double s : p.sigma)
       if (!(s >= 0) || !std::isfinite(s)) fail(at + ".sigma", "negative or not finite");
+    for (const double v : {p.growth.by[0], p.growth.by[1], p.growth.by[2], p.growth.horizon[0], p.growth.horizon[1]})
+      if (!std::isfinite(v)) fail(at + ".growth", "not finite");
+    if (p.growth.even() ? p.growth != ir::Growth{} : p.sigma == std::array<double, 2>{}) fail(at + ".growth", "of a blur that does not grow, which its sigma alone says");
     if (p.light != schema::Interpolation::Encoded && p.light != schema::Interpolation::Linear)
       fail(at + ".light", "neither encoded nor linear");
     if (!p.content) return fail(at + ".content", "absent");
@@ -735,6 +769,13 @@ class Integrity {
     if (!t.field) return;
     shader(at, t.maker(), For::Texture);
     check(at, t.field->hash, made_field_hash(*t.field), "hash");
+  }
+
+  void rows(const std::string& at, const std::shared_ptr<const eval::RowWork>& w) {
+    if (!w || !w->ask) return;
+    if (std::size_t(w->steps) * w->ask->plan.textures != (w->textures ? w->textures->size() : 0)) fail(at, "not as many field textures at each step as the rows read");
+    if (w->textures)
+      for (const auto& t : *w->textures) field(at, t);
   }
 
   enum class For { Effect, Surface, Texture, Paint, Volume };
@@ -955,12 +996,18 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
           return out;
         }
         const std::size_t moments = x.shape ? x.shape->skinned() ? x.shape->bent.size() : x.shape->samples.size() : 0;
-        const auto held = [&](const Shape::At& a) { return a.from < moments && a.to < moments && a.share >= 0 && a.share <= 1; };
+        const auto held = [&](const Shape::At& a) { return a.from < moments && a.to < moments && (x.shape->slides ? a.from == a.to && std::isfinite(a.share) : a.share >= 0 && a.share <= 1); };
         if (x.shape && (x.shape->at.empty() || !held(x.shape->middle) || !std::ranges::all_of(x.shape->at, held))) in.fail(at + ".shape", "stands at no sample it has");
+        if (x.shape && bent(*x.shape) && (x.shape->bend.outputs.size() != 3 || leaf_steps(x.shape->bend) == 0 || x.shape->bend.params.size() != std::size_t(leaf_steps(x.shape->bend)) * x.shape->bend.leaf_count ||
+                                          (x.shape->at.size() > 1 && leaf_steps(x.shape->bend) > 1 && leaf_steps(x.shape->bend) != x.shape->at.size())))
+          in.fail(at + ".shape.bend", "leaves of other steps than its samples'");
         if (x.shape && (x.shape->skinned() == x.shape->skin.is_zero() || (x.shape->skinned() && !x.shape->samples.empty()))) in.fail(at + ".shape", "a rig bends it without a skin, or a skin has samples");
         if (x.shape && !std::ranges::all_of(x.shape->bent, [&](const auto& b) { return b && b->size() == x.shape->bent[0]->size(); })) in.fail(at + ".shape", "is bent by nothing, or by other numbers at one step than at another");
+        if (x.shape && (bool(x.shape->forms) != bool(x.shape->told) || (x.shape->forms && (!x.copied || x.shape->uses.empty() || !bent(*x.shape) || x.shape->forms->values != x.shape->told->ask || (x.shape->told->steps > 1 && leaf_steps(x.shape->bend) > 1 && leaf_steps(x.shape->bend) != x.shape->told->steps)))))
+          in.fail(at + ".shape.forms", "a form for each copy of what is not copied or not bent, or its rows' numbers are others or of other steps");
         if (x.copied && (!x.copied->places || !x.copied->places->ask->placing || x.copied->below.empty()))
           in.fail(at + ".copied", "copies without places");
+        if (x.copied) in.rows(at, x.copied->places), in.rows(at, x.copied->looks);
         if (x.copied && !x.copied->params.empty() && (!x.shader || !x.copied->looks || x.copied->params.back().word >= x.shader->values.size()))
           in.fail(at + ".copied.params", "values of the copies' own for a shader that has no such");
         for (const Pose& p : x.model)
@@ -977,12 +1024,13 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (r.leaves != made->leaves) in.fail(rj + ".leaves", "are not its draws' hashes, or its pieces not theirs");
       if (r.opaque != made->opaque || r.steps != made->steps || r.meshes != made->meshes || r.casts != made->casts ||
           r.lit != made->lit || r.display != made->display || r.formula != made->formula || r.sampled != made->sampled ||
-          r.coloured != made->coloured || r.images != made->images || r.shaded != made->shaded || r.copied != made->copied || r.reach != made->reach)
+          r.coloured != made->coloured || r.images != made->images || r.shaded != made->shaded || r.clear != made->clear || r.copied != made->copied || r.reach != made->reach)
         in.fail(rj, "what it says of its draws is not theirs");
     }
     if (t.draw_count != number) in.fail("tier1.draw_count", "is not the draws of its runs");
     if (t.runs.empty() && t.densities.empty() && t.lines.empty() && t.origin != Vec3d{}) in.fail("tier1.origin", "of a frame without a draw");
     if (t.air_look != (t.develops() ? d.view->look : schema::Look::Film)) in.fail("tier1.air_look", "is not the view's look");
+    if (t.air_exposure != (t.develops() && d.finish ? d.finish->exposure : 1)) in.fail("tier1.air_exposure", "is not the finish's");
     for (std::size_t k = 0; k < t.densities.size(); ++k) {
       const Density& a = t.densities[k];
       const std::string at = "tier1.densities[" + std::to_string(k) + "]";
@@ -1030,6 +1078,13 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (!(l.most_smear >= 0) || !std::isfinite(l.most_smear)) in.fail(at + ".most_smear", "is no length");
       for (const float v : l.color)
         if (!(v >= 0) || !std::isfinite(v)) in.fail(at + ".color", "is no light");
+      in.rows(at, l.places), in.rows(at, l.looks);
+      if (l.copied) in.rows(at, l.copied->places);
+      for (const float v : l.glow_color)
+        if (!(v >= 0) || !std::isfinite(v) || (v > 0 && l.glow != schema::LineGlow::Stated)) in.fail(at + ".glow_color", "is no light, or of a glow that states none");
+      if (l.glow == schema::LineGlow::None ? l.glow_size != 0 || l.glow_strength != 0
+                                           : !(l.glow_size > 0 && l.glow_strength > 0) || !std::isfinite(l.glow_size + l.glow_strength))
+        in.fail(at + ".glow", "is of no size or strength, or there is none and it says of one");
       if (l.copied && (!l.copied->places || !l.copied->places->ask->placing || l.copied->below.empty())) in.fail(at + ".copied", "copies without places");
     }
     for (std::size_t k = 0; k < t.lamps.size(); ++k)  // which a snapshot has no place for
@@ -1203,7 +1258,9 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       const auto stand = [&](const auto& a) {
         Card& c = scene->cards.emplace_back();
         for (const Pose& p : a.pose) c.plane.push_back(seen_from(p, d.scene3->origin));
-        c.domain = a.domain, c.content = std::make_shared<const CardContent>(), c.entity = a.entity;
+        // As light where the view develops light because of them, which gives it its look: a line that is drawn may have a glow.
+        c.domain = d.scene3->develops() ? schema::RadiometricDomain::SceneReferred : a.domain;
+        c.content = std::make_shared<const CardContent>(), c.entity = a.entity;
         if (!scene->lamps_of.empty()) scene->lamps_of.push_back(0);
       };
       std::ranges::for_each(d.scene3->densities, stand);
@@ -1236,14 +1293,26 @@ std::vector<std::shared_ptr<const ShaderCall>> space_calls(const Scene3& s) {
   return all;
 }
 
-std::vector<FrameTexture> surface_fields(const Scene3& s) {
+std::vector<FrameTexture> kernel_fields(const Scene3& s) {
   std::vector<FrameTexture> all;
   std::set<Hash> had;
+  const auto take = [&](const std::vector<FrameTexture>& textures) {
+    for (const auto& t : textures)
+      if (had.insert(texture_hash(t)).second) all.push_back(t);
+  };
+  const auto rows = [&](const std::shared_ptr<const eval::RowWork>& w) {
+    if (w && w->textures) take(*w->textures);
+  };
   for (const Scene3::Placed& p : s.runs)
-    if (p.run->formula)
-      for (const Draw3& d : p.run->draws)
-        for (const FrameTexture& t : d.kernel.textures)
-          if (had.insert(texture_hash(t)).second) all.push_back(t);
+    if (p.run->formula || p.run->copied)
+      for (const Draw3& d : p.run->draws) {
+        take(d.kernel.textures);
+        if (d.copied) rows(d.copied->places), rows(d.copied->looks);
+      }
+  for (const auto& l : s.lines) {
+    rows(l.places), rows(l.looks);
+    if (l.copied) rows(l.copied->places);
+  }
   return all;
 }
 

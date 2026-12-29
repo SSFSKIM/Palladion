@@ -468,7 +468,8 @@ class VMobject(VectorFamily, Mobject):
         edit of where and how it stands is the node's."""
         if _IN_CALL and CALL.get() is not None:
             return False
-        return self._bent is not None or not self.node.is_unturned() and (not numbers(self.node) or self._turned_whole())
+        # Rows.along, like a rig, needs the local points to stay put when the path moves.
+        return self._bent is not None or "row_outline" in vars(self.node) or not self.node.is_unturned() and (not numbers(self.node) or self._turned_whole())
 
     def _turned_whole(self) -> bool:
         """Whether its node keeps a turn by numbers too: its points follow values, and it is painted with what goes with its
@@ -794,6 +795,10 @@ class VMobject(VectorFamily, Mobject):
             node.verbs, node.points = verbs, tuple(map(lift, X.folded(points.tolist(), fold)[0]))
         else:
             node.verbs, node.points = verbs, points.astype(float, copy=False)
+        if "row_outline" in vars(node):
+            from .handle import _authored_method
+
+            node.row_outline = node.row_outline[0] + 1, _authored_method()
         if old is not None:
             from palladion.paint.node import carried
 

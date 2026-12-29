@@ -25,6 +25,7 @@ from .parts import all_along
 from .reads import now
 from .sheet import spread
 from .skin import Together
+from .twins import Along, beside, pairs
 
 
 class Side(NamedTuple):
@@ -38,7 +39,8 @@ class Side(NamedTuple):
 class Over(NamedTuple):
     """How two drawings go over into one another: the way of each to where the other has the same places, how sure it is of what is painted inside them that these are the same,
     0 to 1, how far apart they still have that of the marks both show which they miss by most, as a share of their size, and how much of them has no place in the other however the way goes, and where that lies: too much of it is a drawing that is missing between them. `round`: how
-    much farther round, to the right, the first has what is the same than the second, as on a body that is round between the edges of the drawing: by so much it has turned between them."""
+    much farther round, to the right, the first has what is the same than the second, as on a body that is round between the edges of the drawing: by so much it has turned between them.
+    `twins`: what both draw by itself on the rest, a button, a lapel, a belt (`twins.pairs`): by its number in the first and in the second, how it goes to its like."""
 
     one: Toward
     other: Toward
@@ -47,6 +49,7 @@ class Over(NamedTuple):
     apart: float
     where: tuple[float, float] | None
     round: float = 0.0
+    twins: tuple[dict[int, Toward], dict[int, Toward]] = ({}, {})
 
     @property
     def lasts(self) -> float:
@@ -65,8 +68,9 @@ def going_over(a: Side, b: Side, same: Sequence[tuple] = ()) -> Over:
         _FOUND[key] = by_content("ways-over", key, lambda: _find((a, b), laid, same))
         while len(_FOUND) > 200:
             del _FOUND[next(iter(_FOUND))]
-    (one, two), sure, missed, apart, where, turned = _FOUND[key]
-    return Over(_as_way(one, b.way), _as_way(two, a.way), sure, missed, apart, where, turned)
+    (one, two), sure, missed, apart, where, turned, twins = _FOUND[key]
+    one, two = _as_way(one, b.way), _as_way(two, a.way)
+    return Over(one, two, sure, missed, apart, where, turned, tuple({n: _twin(its, whole) for n, *its in them} for them, whole in zip(twins, (one, two))))
 
 
 #: How far out of shape the worst of two drawings may be pulled where they change places, a logarithm, and how far their marks may miss one another, of their size, before another way is tried.
@@ -74,6 +78,8 @@ TORN, MISSED = 1.15, .012
 
 #: How sure it has to be that two drawings show the same for the paint of the one to go over into the other's; else both would be seen at once, and the one takes the other's place.
 SURE = .45
+#: How far from one another two drawings of one thing, a button, a belt, may be where they change places, as a share of how wide the drawings are.
+LIKE = .5
 #: And how far apart, of their size, the two may have any one of what is marked in both, an eye, for the paint of the one to go over into the other's: with more there would be two of it to
 #: see. Up to the first it takes its time, from there on less and less, and from the second on it is done at once.
 MISSES = .02, .04
@@ -86,10 +92,10 @@ def _made_by() -> bytes:
     """A digest of the code that finds them, so that what an older one found isn't taken for its own."""
     from palladion.morph import laid
 
-    from . import light, meets
+    from . import light, meets, twins
 
     out = blake2b()
-    for file in sorted([Path(__file__), Path(light.__file__), Path(meets.__file__), *Path(laid.__file__).parent.glob("*.py")]):
+    for file in sorted([Path(__file__), Path(light.__file__), Path(meets.__file__), Path(twins.__file__), *Path(laid.__file__).parent.glob("*.py")]):
         out.update(file.read_bytes())
     return out.digest()
 
@@ -117,16 +123,21 @@ def _find(sides: Sequence[Side], laid: Sequence, same: Sequence[tuple]) -> tuple
     if len(same) > 1 and (best.torn > TORN or best.missed > MISSED):
         best = min(best, _Laid(sides, laid, same, first=True), key=lambda f: (f.missed > MISSES[1], f.torn + 8 * f.off + 1 - f.sure))
     apart, where = best.met.apart
-    return tuple(map(_numbers, best.ways)), best.sure, best.missed, float(apart), None if where is None else tuple(np.asarray(where, float).ravel()[:2].tolist()), best.round
+    return tuple(map(_numbers, best.ways)), best.sure, best.missed, float(apart), None if where is None else tuple(np.asarray(where, float).ravel()[:2].tolist()), best.round, best.twins
 
 
 class _Laid:
     """Two drawings laid on each other, `first`: after their marks were brought together. `ways`: how each goes to the other; `torn`: how far the worst two hundredth of what is painted
-    is pulled out of shape halfway, a logarithm; `missed`: how far apart the two have the mark there that they miss by most, as a share of the drawing's size, and `off`: in the mean of all; `sure`: how much of the paint agrees."""
+    is pulled out of shape halfway, a logarithm; `twins`: what both draw by itself, which goes from the one to the other by itself, and the rest is laid on the rest without it; `missed`: how far apart the two have the mark there that they miss by most, as a share of the drawing's size, and `off`: in the mean of all; `sure`: how much of the paint agrees."""
 
     def __init__(self, sides: Sequence[Side], laid: Sequence, same: Sequence[tuple], first: bool = False):
         plain = lies = [Lies(s.way, np.asarray(s.moved, float), np.eye(2), np.zeros(2), _painted(s, them)) for s, them in zip(sides, laid)]
         marks = np.asarray(same, float).reshape(-1, 2, 2)
+        them = [[(l, p.h, p.shape) for p in of] for l, of in zip(plain, laid)]
+        wide = max(float(np.ptp(np.concatenate([l.there(shape.points) for l, _, shape in of])[:, 0])) for of in them)
+        both = pairs(*them, LIKE * wide)
+        self.twins = [(n, *beside(own, its, *plain)) for n, (own, its, _) in both.items()], [(m, *beside(its, own, *plain[::-1])) for own, its, m in both.values()]
+        laid = [[p for n, p in enumerate(of) if n not in own] for of, own in zip(laid, (both.keys(), {m for *_, m in both.values()}))]
         self.by: Sequence = (None, None)
         if first:
             self.by = [(Marks({str(i): p for i, p in enumerate(marks[:, k])}, loose=1e-3), marks.mean(1) - marks[:, k]) for k in (0, 1)]
@@ -205,6 +216,14 @@ class Then:
 
 def _numbers(w: Toward) -> tuple:
     return tuple((s.low, s.cell, np.stack(s._by, -1)) for s in (w.across, w.rest, w.off)), w.A, w.b, w.M, w.t, *w.halfway
+
+
+def _twin(numbers: Sequence, whole: Toward) -> Toward:
+    """The way of what goes to its like by itself, where the rest of the drawing goes by `whole`."""
+    line, across, left = numbers
+    out = Toward(Along(line, across), np.eye(2), np.zeros(2), Along(line, left), whole.other, whole.M, whole.t, np.zeros((0, 2)), np.zeros((0, 2)))
+    out.halfway = whole.halfway
+    return out
 
 
 def _as_way(numbers: tuple, other) -> Toward:

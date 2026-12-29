@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "palladion/eval/loose_curves.h"
+#include "palladion/eval/watch.h"
 #include "palladion/graph/neighbours.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
@@ -61,10 +62,10 @@ Shown shown_by(const scene::OpenedScene&, const scene::FrameDescription&, const 
 // What a picture is cached and drawn once by: `own` itself, unless it is made from the frames beside it (graph/neighbours.h).
 // Then by those too, in the places of graph::kRecordOffsets, one that it may not read (null, graph::frames_beside), or that
 // shares nothing, as the frame itself. So the picture of a still stretch has one name, but for the frames at its ends that read
-// what moves there. Where they differ the name has the frame's number in its scene too, modulo graph::kRecordSets, which says
-// what rays each of them brings.
+// what moves there. Where they differ the name has the sets of rays of each too (`sets`: render/source's RecordSets, around the
+// frame).
 using Near = std::array<const Shown*, palladion::graph::kRecordOffsets.size()>;
-ir::Hash named(const Shown& own, const Near&, std::int64_t frame);
+ir::Hash named(const Shown& own, const Near&, const std::array<std::uint32_t, 5>& sets);
 
 // Each of `frames` under its name, on as many threads as help. Nothing, with the reason, when one has no description. The curves they draw
 // unresolved go to `loose`.
@@ -92,9 +93,11 @@ struct PackageFacts {
   std::string wears = {};                 // the first surface that wears a shader (wears_a_shader below); "": none
   bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)
   bool draws_3d = false;
+  bool in_world = false;                  // a layer stands in the world
   std::vector<media::PictureFile> pictures = {};  // the files that it names for its pictures
   std::string unfinished = {};            // the first simulation that isn't worked out to its end, and how far it is; "": none
   std::string draft = {};                 // the first that is a draft (Bake.draft); "": none
+  std::string bends = {};                 // the first clear solid that bends light (bends_light below); "": none
   std::vector<std::int64_t> jumps = {};   // eval/watch.h
 };
 PackageFacts facts_of(const dl::PackageFrames&);
@@ -113,6 +116,9 @@ std::string lamp_that_casts(const schema::ScenePackage&);
 // The first surface whose look a shader of the package gives, or that of its inside, as "node 3 ('vase') wears a shader": it has a plain look where
 // the loop's device runs none on a surface (tell_looks).
 std::string wears_a_shader(const schema::ScenePackage&);
+// The first clear solid that bends light, which a `thin` one doesn't, as "node 3 ('tumbler') is a clear solid": it is a film where the loop's
+// device doesn't follow light through it (tell_looks).
+std::string bends_light(const schema::ScenePackage&);
 // Of what a package is the loop's alone here, "" where it is not. The one place that decides it for shadows, which the loop
 // draws only on a device that traces rays, and `traces_rays` is asked only of a package that has some. There the loop draws
 // it by default on every platform, and what it refuses of it stops: the present renderer would leave the shadows out. Any
@@ -140,9 +146,10 @@ Layers3D layers_3d(const schema::ScenePackage&);
 // itself, and is known, by its name, once those it is made from are told as well.
 class PlannedFrames {
  public:
-  // `jumps`: the package's (eval/watch.h).
-  PlannedFrames(std::size_t frames, render::source::Brought by, std::span<const std::int64_t> jumps)
-      : brought(std::move(by)), jumps_(jumps.begin(), jumps.end()), keys_(frames), shown_(frames), told_(frames), state_(frames) {}
+  PlannedFrames(const std::shared_ptr<const scene::OpenedScene>& scene)
+      : brought(render::source::brought_by(scene)), sets_(*scene),
+        jumps_(eval::jumps(*scene->container().package()).begin(), eval::jumps(*scene->container().package()).end()), keys_(std::size_t(scene->duration())),
+        shown_(keys_.size()), told_(keys_.size()), state_(keys_.size()) {}
   const render::source::Brought brought;  // render/source's brought_by
   // The name of every frame; one that is not known() is not to be read.
   std::span<const ir::Hash> keys() const { return keys_; }
@@ -162,6 +169,7 @@ class PlannedFrames {
   void name(std::size_t frame);  // if all of it is told
 
   enum : std::uint8_t { kUnknown, kTelling, kKnown };
+  const render::source::RecordSets sets_;
   const std::vector<std::int64_t> jumps_;
   std::vector<ir::Hash> keys_;
   std::vector<Shown> shown_;

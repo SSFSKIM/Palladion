@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 import palladion as P
-from palladion.figures import grasp, skin, vrm
+from palladion.figures import grasp, record, skin, vrm
 from palladion.figures import turns as T
 from palladion.rig.reads import current_value, now
 
@@ -156,6 +156,14 @@ def claw():
     return P.Figure.made("claw", bones, parts=parts, limbs={"claw": {"bones": ("boom", "stick", "claw"), "to": (0, -1.03, .8), "fingers": {"thumb": ("t 1", "t 2", "t 3"), "index": ("f 1", "f 2", "f 3")}}})
 
 
+def test_a_limbs_hand_is_looked_at_before_its_program_is_recorded():
+    act = claw().plain.act({0: {}, 1.0: {"claw": {"at": (.2, -.7, .6), "palm": "down", "fingers": "forward"}}}, seconds=2)
+    F = act.figure
+    type(F).hand.cache_clear()
+    record.Recording(F, {k: float(np.ravel(v)[0]) for k, v in act.inputs(np.array([1.0])).items()}, lambda told: F.rig(F.said(told, 1), 1), [])
+    assert isinstance(F.hand("claw").frame, np.ndarray)
+
+
 def test_a_claw_takes_a_ring_by_its_side_and_not_by_its_hole():
     s, arm = P.Scene(), claw()
     ring = P.Torus(.05, .012).move_to((.3, -.5, .3))
@@ -266,3 +274,14 @@ def test_what_is_on_a_flat_hand_lies_on_it(file):
     up = M[2, 3] + float(np.max(hand.inside[:, 2]))
     assert plate.get_center()[2] - .005 == pytest.approx(up, abs=.02)  # not a hand's breadth over it, as `by` would have it
     assert now([current_value(girl._value(("right hand", ("drawing", "flat"))))], "it")[0] == 1
+
+
+def test_how_much_of_a_thing_a_hand_hides(file):
+    """Of a disc, a watch, a coin: half by a hand that lies over it, little by one that has it by its edge; for this a pinch pays."""
+    hand = P.Figure(file).plain.hand("right")
+    long, one = grasp._long(hand), np.eye(3)[None]
+    task = grasp.Task(_field(P.Cylinder(radius=.35 * long, height=.08 * long), 3.2 * long), np.zeros(3), np.zeros(3), np.array((0, 0, -1.0)))
+    flat = {f: grasp.row("flat", f, hand) for f in hand.bones}
+    tips = max(float(grasp.places(hand, f, a[None])[0, -1, 0]) for f, a in flat.items())
+    over, edge = (grasp._hidden(task, grasp.Rows(np.array([(x, 0.0, .1 * long)]), one), hand, flat) for x in (.9 * long, tips + .3 * long))
+    assert over > .15 and edge < .3 * over

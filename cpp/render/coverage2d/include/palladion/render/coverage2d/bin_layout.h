@@ -23,8 +23,10 @@
 #define G2_WHITE 8u               // a solid of opaque white
 // Tiles where it paints nothing, or hides all below, are told apart (paint_tiles.h): the words of its colour then are the
 // word, from the draws' start, where two bits a tile begin, sixteen tiles a word and each row its own; the first tile's
-// x | y << 16; and the tiles across and down, the same.
+// x | y << 16; and the tiles across and down, the same. The last word of a bent draw's colour, PAINT_BENT, is where its net's map of
+// creased tiles begins (CREASES_*), from the draws' start; 0: it has none.
 #define G2_TILED 64u
+#define G2_CREASES 14  // that word in a draw's
 #define G2_NOTHING 1u
 #define G2_WHOLE 2u
 #define G2_DX_WORDS 8     // tx0, ty0, bw, bh, verb base, path-tile base, row base, reserved
@@ -34,6 +36,12 @@
 #define G2_HEADER 6       // verbs, first point word, bounds x0 y0 x1 y1
 #define G2_CHORD_WORDS 3
 #define G2_VERB_WORDS 3   // points in verb incl start, start point index, first following point
+// Or a side of a stroke's cubic (stroke_sides.h): 2 | G2_SIDE | its chords << 8, the point it starts from, which the one it
+// ends in follows, and the first of the cubic's four points, with G2_SIDE_BACK where it goes along them from the last on.
+// A path with sides has two words before its points: how many points after one of a cubic's there is what rounding it left out
+// (0: it has none), and half the stroke's width.
+#define G2_SIDE 0x80u
+#define G2_SIDE_BACK 0x80000000u
 #define G2_GRID_BITS 10
 #define G2_GRID (1 << G2_GRID_BITS)
 #define G2_TILE_GRID_BITS (G2_GRID_BITS + 4)
@@ -100,7 +108,8 @@
 #define C_DEEP_BITS (C_ABOVE + 7) // a bit a tile: whether it is one of those
 #define C_UNNAMED (C_ABOVE + 8)   // whether the step folds for this alone: then no tile's record says that all of it is opaque, as the CPU's don't
 #define C_CELLS (C_ABOVE + 9)     // whether a pixel is a cell of a blurred picture: sixteen bits a channel in place of halves, and no alphas at its points
-#define C_WORDS (C_ABOVE + 10)
+#define C_MADE (C_ABOVE + 10)     // so many paints of tiles have room to be made before the tiles are laid (V_MADE); 0: none are
+#define C_WORDS (C_ABOVE + 11)
 #define G2_RUN_WORDS 4   // x | end << 16, first path tile, draw, row of tiles
 #define G2_DEEP_WORDS 4  // tile, first word in R_ROOM, entries and steps at most
 
@@ -129,7 +138,9 @@
 #define H_SAMPLED 0x80000000u
 #define H_LIT 0x08000000u  // a single FORM_SIMPLE or FORM_BRUSH, with no edge
 #define H_BRUSH 0x04000000u
+#define H_CREASED 0x02000000u  // with a draw whose pixels may show more than one place at rest (CREASES_*, paint_layout.h)
 #define H_VALUE 0x40000000u
+#define H_MADE 0x01000000u  // its dear paints can be made before it is laid
 #define H_KIND(word) (((word) >> 28) & 3u)  // edged, few, many or drawn (streams.h)
 // In R_STEPS: the record's entries, then for each edged one its own cover and
 // its innermost clip, then for each clip its cover and the next one out. The
@@ -149,24 +160,36 @@
 // lists of held tiles {tile, record's first word}, those of the second half the
 // tiles with complex pixels; then the tiles of one value, 256 a group; and
 // these one a group.
-#define V_KINDS 4
+#define V_KINDS 5
+#define V_MADE 4        // the tiles whose dear paints are made before (paint_layout.h, MADE_BY)
 #define V_VALUES (2 * V_KINDS)
+#define V_MANY 2
 #define V_DRAWN 3
 #define V_LIT (V_VALUES + 2)  // H_LIT tiles, from the far end of V_DRAWN's list
 #define V_BRUSH (V_LIT + 1)  // likewise from the far end of the drawn complex list
-#define V_ARGS (V_BRUSH + 1)
-#define V_FIRST 40      // where the lists begin; the values' count is the word before
+#define V_MAKE (V_BRUSH + 1)  // by MADE_BY, the paints to make
+#define V_CREASED (V_MAKE + MADE_CLASSES)  // H_CREASED tiles, from the far end of V_MANY's list, and those of them with complex pixels from that of its complex one
+#define V_ARGS (V_CREASED + 2)
+#define V_FIRST 64      // where the lists begin; the word before is the values' count, and the one before that how many paints are to be made
+#define V_MADE_COUNT (V_FIRST - 2)
 #define V_LISTS 0       // two words a tile, V_VALUES + 1 lists of as many as the frame has
 #define V_RAW 1         // by cover: G2_RAW_WORDS
 #define V_PIXELS 2      // of the covers, three words each: the area and its four points as in a record, the mask
 #define V_HEADS 3       // the records without their chunks
 #define V_CHUNKS 4
-#define V_COUNT 5
+#define V_JOBS 5         // of the paints to make: C_MADE pairs {tile, row}, and by class as many of their numbers
+#define V_COUNT 6
 #define G2_RAW_WORDS 24  // sixteen rows (covered | touched << 16), then by two rows the first of V_PIXELS
 
 // Report. P0 writes the entire slot, then every pass keeps its own
 // (promised, found) pairs. Passes read only completed predecessors' errors.
 #define K_ARGS 0    // P4 -> P6 indirect dispatch, xyz
+// A blurred picture's two passes (coverage2d_soft.slang), their `how`: of colours; from bit SOFT_HALVINGS on, three wide, n where a
+// cell is the mean of 2^n by 2^n of the drawing's; and from bit SOFT_TAPS on how many taps follow the middle's, each with the one across from it. Such a tap: x, y within 31, 2^-16.
+#define SOFT_COLOUR 1u
+#define SOFT_HALVINGS 1
+#define SOFT_TAPS 8
+#define SOFT_TAP(x, y, weight) ((weight) | (((x) + 32) << 17) | (((y) + 32) << 23))
 #define K_ERROR 3   // six words: defect or out of capacity per stage
 #define K_PAIRS 9
 #define K_WORDS (K_PAIRS + 2 * B_COUNT)  // what is read back
@@ -199,4 +222,5 @@
 #define B_HEADS 34
 #define B_CHUNK_WORDS 35
 #define B_ROUGH 36       // promised 1: B_PIXELS and B_CHUNK_WORDS are what there is room for, and may be passed (Upload::rough)
-#define B_COUNT 37
+#define B_MADE 37        // paints that can be made before their tiles are laid; where they are more than C_MADE, none is
+#define B_COUNT 38

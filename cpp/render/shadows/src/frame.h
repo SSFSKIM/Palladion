@@ -37,10 +37,12 @@ struct Frame {
   std::uint32_t sheer;  // whether anything translucent casts: 1; and 2 more where some of it moves in the shutter
   std::uint32_t reach, insides;  // bytes from here to put_reach's words, or of many lamps to many.cpp's Many, and to put_insides'; 0: none
   std::uint32_t answers;  // bytes from here to put_answers' words, or 0
+  std::uint32_t starts;   // to view3d::chunk_starts', or 0
+  std::uint32_t pad[3];
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };
-static_assert(sizeof(Frame) == 64 + 80 + 64 * 24 + 32 * 512);
+static_assert(sizeof(Frame) == 64 + 96 + 64 * 24 + 32 * 512);
 
 /// A lamp as it stands at a shutter step.
 CastLamp cast_lamp(const scene::Lamp&, std::size_t step);
@@ -64,8 +66,11 @@ struct Movers {
   std::vector<std::uint32_t> draws;   // those whose surfaces move with a transform
   std::vector<std::uint32_t> shapes;  // those that change their shape: none of the others, though they may move as well
   bool copies = false;                // whether some draw is of copies that move: which do so and how the GPU alone knows
+  bool cuts = false;                  // a cutter moves relative to the surface, even if the surface itself is still
 };
 Movers movers(const scene::FrameDescription&, std::uint32_t step);
+/// Of each of its `draws` and each of kMoments moments the three rows that take a point of it there from where it is at `step`.
+void put_rows(const scene::FrameDescription&, const Movers&, std::uint32_t step, std::byte* to);
 /// What follows Frame, as trace.slang has it: `taken` (taken_by's, or empty), and where `m.any` how each mover moves and
 /// whose each of view3d::chunk_draws' chunks is. put_after sets Frame::moves, writes past the Frame that will be at `base`,
 /// and gives the bytes, a multiple of 16. The view's data is read for `taken`'s images and, where `m.copies`, with `copies`.
@@ -87,9 +92,14 @@ bool lights_some(const scene::Scene3&, std::span<const std::uint32_t> lamps);
 
 /// Whether a lamp that casts differs within the shutter: a shadow then goes past though no thing does.
 bool lamps_move(const scene::FrameDescription&);
-/// engine.many_lamps' part of add_shares, and its kind.
+/// The first view of a shutter that a second one has its light from.
+struct TakenFrom {
+  graph::NodeRef surfaces, shares;
+  std::uint32_t step;
+};
+/// engine.many_lamps' part of add_shares and of add_shares_from_first, and its kinds.
 graph::NodeRef add_many(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::span<const CastScenes> scenes, std::uint32_t step,
-                        bool whole, float opacity);
+                        bool whole, float opacity, const TakenFrom* taken = nullptr);
 void register_many(graph::Registry&);
 
 /// The draws that answer light by colours of their own (scene::answers_light): their colours step where a shadow's edge is, so
@@ -133,6 +143,7 @@ std::vector<graph::Input> inputs_of(const CastScenes&), copies_of(const Reads&, 
 
 /// placed.cpp's part of register_shadows, and clouds.cpp's.
 void register_placed(graph::Registry&);
+void register_sheets(graph::Registry&);  // sheets.cpp
 void register_clouds(graph::Registry&);
 
 }  // namespace palladion::render::shadows

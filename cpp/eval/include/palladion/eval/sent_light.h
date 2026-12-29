@@ -72,12 +72,11 @@ struct SentLightOptions {
   unsigned threads = 0;
   /// Who answers for the surfaces that wear a shader. Without one, and where it has no answer, each is its BaseColor, all over and matte.
   OpenSurfaceAnswers answers = {};
-  const SceneWatch* watch = nullptr;  // of the package, where it is there already
   const ir::Blobs* blobs = nullptr;  // where the points of a SampledMesh are; without them, or where one is missing, such a body is left out
   const OpensShaderSays* says = nullptr;  // without it what a shader draws sends light back as its stand-in does, without its colour
-  std::uint32_t most_places = 64;
+  std::uint32_t most_places = 1024;  // where the picture shows that more help
   std::uint32_t most_moments = 24;
-  std::uint32_t still = 16384, moving = 2048, rays = 16;  // the points of a scene that keeps still, those of each moment of another, and the rays of a point
+  std::uint32_t still = 65536, moving = 2048, rays = 16;  // the points of a scene that keeps still, those of each moment of another, and the rays of a point
   std::uint32_t check = 0;                               // rays of each of a few thousand other points, by which `times->against` is found
   /// Seconds that each part took, for who times a build.
   struct Times {

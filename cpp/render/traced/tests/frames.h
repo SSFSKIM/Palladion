@@ -1,9 +1,11 @@
 // A package's frames with all of their light, through the frame loop: for the tests and for pld-traced-frames.
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <memory>
@@ -12,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/graph/preset.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
@@ -34,6 +37,27 @@ struct FramesMade {
   double seconds = 0;
   std::vector<ir::Hash> bytes;  // of each frame
   std::vector<State> states;    // and of its sum, where it was made one after another
+};
+
+/// Sums on a device that runs no kernel (cpp/gpu/testkit's trace device, whose refusals are what counts there): it tells zeros of each,
+/// and none would ever be good enough. Here the fifth of every frame is.
+class Answered final : public loop::JobSource {
+ public:
+  explicit Answered(std::shared_ptr<source::SumsSource> of) : of_(std::move(of)) {}
+  std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override { return of_->describe(stream, pos); }
+  std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override { return of_->frames(stream, pos); }
+  void told(std::uint32_t stream, std::uint32_t pos, std::span<const std::byte>) override {
+    constexpr float kMany = 1e9f;
+    const State::After poor{kMany, 0}, good{0, kMany}, after[]{poor, poor, poor, poor, good, good};
+    State state;
+    state.samples = kMany, state.places = 1, state.parts = std::uint32_t(std::size(after));
+    std::vector<std::byte> words(told_bytes(state.parts));
+    std::memcpy(words.data(), &state, sizeof state), std::memcpy(words.data() + sizeof state, after, sizeof after);
+    of_->told(stream, pos, words);
+  }
+
+ private:
+  const std::shared_ptr<source::SumsSource> of_;
 };
 
 /// An engine and what its jobs share.
@@ -93,6 +117,11 @@ class Frames {
       auto& s = *preset.settings;
       s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps;
       if (ask.steps > 1) s.shutter_angle = ask.angle;
+      if (parts.formulas && std::ranges::any_of(parts.formulas->surfaces(), [](const auto& f) { return f.error.empty() && !f.tape_error.empty(); })) {  // as the daemon has it
+        s.expr_evaluator = schema::ExprEvaluator::Kernel;
+        for (auto& line : preset.class_preferences)
+          if (line->implementations == std::vector{std::string(graph::expr_group(schema::ExprEvaluator::Tape))}) line->implementations = {std::string(graph::expr_group(s.expr_evaluator))};
+      }
     });
     // What a frame waits for comes first: a machine that has none of them compiles all for ten minutes, in 25 GB of its memory.
     job.pipelines = pipelines_ = source::begin_pipelines(*job.registry, *job.preset, device_, pipelines_.get(), 2);
@@ -116,6 +145,7 @@ class Frames {
         return;
       }
       job.source = sums;
+      if (device_.facts().adapter.starts_with("trace ")) job.source = std::make_shared<Answered>(sums);
     } else {
       job.spec.streams.push_back({std::uint32_t(frames.size()), 0});
       job.source = of(ask.enough ? ask.at_once : 0);

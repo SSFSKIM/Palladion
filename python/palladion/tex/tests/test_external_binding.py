@@ -107,7 +107,7 @@ def test_write_wire_publishes_cold_ink_but_inspection_does_not(project, recorded
     # whether a process has made views, stages, layers in the world, cuts and seas is its own to know, so that no other test decides here
     for of, name in ((inset, "_ANY"), (stage, "_ANY"), (world, "_ANY"), (cuts, "ANY")):
         monkeypatch.setattr(of, name, [beside != "nothing"])
-    monkeypatch.setattr(sea, "_ALL", [SimpleNamespace(_place=lambda *a, **k: None, _taken_away=lambda: None)] if beside != "nothing" else [])
+    monkeypatch.setattr(sea, "_ALL", [SimpleNamespace(_place=lambda *a, **k: None, _settled=lambda: None, _taken_away=lambda: None)] if beside != "nothing" else [])
     script, _ = project
     scene = scene_for((script.with_name("selected.py"), BlobStore(script.parent / "selected-blobs")))
     ink = part(equation())

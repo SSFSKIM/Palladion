@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import subprocess
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -11,7 +13,8 @@ import palladion as pl
 from palladion.core import Light
 from palladion.core.lighting import _Start
 from palladion.expr import _evaluate
-from palladion.water import Sea, afloat
+from palladion.timeline.tests.test_at_distance import pld_ir  # noqa: F401
+from palladion.water import Sea, afloat, riding, wakes
 from palladion.water import spectrum as W
 
 
@@ -283,3 +286,240 @@ def test_a_sea_kept_from_an_earlier_run_is_the_same_sea(tmp_path, monkeypatch) -
     monkeypatch.setattr(W, "squeezed", lambda *a, **k: pytest.fail("it was kept"))
     again = [wire(foam=foam) for foam in (1.0, .3)] + [wire(spectrum=mine, size=(60, 40))]
     assert first == anew and again == anew and len(set(anew)) == 3
+
+
+def test_what_goes_through_a_sea_makes_waves_by_its_own_size(monkeypatch):
+    told = []
+    made = wakes.Wakes.__init__
+    monkeypatch.setattr(wakes.Wakes, "__init__", lambda self, goers, *a: (told.extend((g.hull, g.much) for g in goers), made(self, goers, *a))[1])
+    sea = Sea(3, size=(60, 60))
+    boat = pl.Group(pl.Box(6, 2, 1), pl.Box(1, 1, 5).shift((0, 0, 2))).shift((2 + pl.time(), 1, .1)).always.float_on(sea, draught=.4)
+    turned = pl.Box(4, 2, 1).rotate(math.pi / 2).shift((-9 + pl.time(), 0, 0)).always.float_on(sea)
+    none, stone = pl.Box(1, 1, 1).shift((pl.time(), 0, 0)).always.float_on(sea, wake=0), pl.Sphere(radius=.2).shift((5 * pl.time(), 8, 3))
+    s = scene(sea, boat, turned, none, stone)
+    sea.feels(stone, wake=2)
+    s.to_wire()
+    assert len(told) == 3, "the largest first; what is to have no wake has none"
+    (hull, much), (across, _), (ball, twice) = told
+    assert hull.half == pytest.approx((3, 1), abs=1e-5) and much == 1, "the hull is what lies widest on the water, not the mast"
+    assert across.half == pytest.approx((1, 2), abs=1e-4)
+    assert ball.high - ball.low == pytest.approx(.4, abs=.01) and twice == 2
+
+
+def program(*things, **said) -> str:
+    """Which of its programs a sea is drawn by with what `things` add to the scene, each a function of it and its sea."""
+    sea = Sea(3, size=(60, 60), **said)
+    s = scene(sea)
+    for add in things:
+        add(s, sea)
+    s.wait(1)
+    s.to_wire()
+    return sea._look.node.label
+
+
+def floats(s, sea, **how):
+    s.add(x := pl.Group(pl.Box(3, 1, 1)).always.float_on(sea, **how))
+    return x
+
+
+@pytest.mark.parametrize("paint", ["", "Painted"])
+def test_a_sea_is_drawn_by_a_program_that_holds_what_is_in_it_alone(paint):
+    """A card keeps room for all that a program could do, so a sea that nothing goes through has none with things' waves in it."""
+    said = dict(material=pl.PaintedMaterial("#6b8f86")) if paint else {}
+
+    def felt(s, sea):
+        s.add(x := pl.Box(1, 1, 1))
+        sea.feels(x)
+
+    def falls(s, sea):
+        s.add(ball := pl.Sphere(radius=.2), pl.Liquid(sea, touches=ball, finest=.1, size=(2, 2, 1)))
+
+    assert program(**said) == paint + "Water"
+    assert program(felt, **said) == paint + "Stirred"
+    assert program(falls, **said) == paint + "Worked"
+
+
+def test_what_goes_with_the_water_alone_makes_no_waves():
+    def held(s, sea):
+        s.add(pl.Group(pl.Box(3, 1, 1).always.float_on(sea)).shift((pl.time(), 0, 0)))
+
+    def once(s, sea):
+        x = floats(s, sea)
+        s.wait(1)
+        x.shift((4, 0, 0))
+
+    def fades(s, sea):
+        s.play(pl.FadeIn(pl.Box(3, 1, 1).always.float_on(sea)))
+
+    assert program(floats) == program(fades) == program(floats, current=(1, 0)) == "Water"
+    goes = [lambda s, sea: floats(s, sea).shift((pl.time(), 0, 0)), lambda s, sea: s.play(floats(s, sea).animate.shift((4, 0, 0))), held, once,
+            lambda s, sea: s.add(pl.Box(3, 1, 1).always.float_on(sea).add_updater(lambda m, dt: m.shift((dt, 0, 0)))), lambda s, sea: s.play(floats(s, sea)[0].animate.shift((0, 0, 2)))]
+    assert [program(f) for f in goes] == ["Stirred"] * len(goes)
+    assert program(lambda s, sea: floats(s, sea, drifts=False)) == "Stirred", "the water goes by it"
+
+
+@pytest.mark.parametrize("say, says", [
+    (lambda sea, x: x.always.float_on(sea, wake=-1), "how much of a wake"), (lambda sea, x: sea.feels(x, wake=0), "a number above 0"),
+    (lambda sea, x: sea.feels("whale"), "a thing of the scene"), (lambda sea, x: sea.feels(x.animate), "a thing of the scene"),
+])
+def test_a_wake_that_cannot_be_is_refused(say, says):
+    with pytest.raises((ValueError, TypeError), match=says):
+        say(Sea(3), pl.Box(1, 1, 1))
+
+
+def test_copies_ride_a_sea_by_formulas_of_their_rows():
+    """Each row reads the sea's own tiles on the card; a script finds its table as it said it, and one copy can still be asked."""
+    sea = Sea(6, size=(80, 80))
+    spots = pl.Rows(place=np.array([[0., 0, .1], [5, 2, .1], [-7, 3, .1]]), size=np.array([1., 2, .5]), turn=np.array([0., 1, 2]))
+    floes = pl.Copies(pl.Box(2, 1.5, .4), spots).always.float_on(sea)
+    held = pl.Copies(pl.Box(1, 1, .2), pl.Rows(place=np.array([[1., 1, 0], [2, 2, 0]]))).always.float_on(sea, drifts=False)
+    carts = pl.Copies(pl.Box(1, 1, .2), pl.Rows(place=np.array([[1., 1, 0], [2, 2, 0]]))).always.float_on(lambda x, y: .3 * pl.expr.sin(x))
+    mark = pl.Sphere(radius=.1).always.move_to(floes[1])
+    s = scene(sea, floes, held, carts, mark)
+    s.wait(1)
+    columns = spots.table.columns
+    wire = s.to_wire()
+    assert s.to_wire() == wire and wire.count(b"afloat") == 2
+    assert spots.table.columns is columns and floes.node.by["place"] == "place"
+
+
+LOOK = Path(__file__).parents[2] / "shader/tests/look/look.slang"
+
+
+def placed(copies, row: int) -> np.ndarray:
+    """The 3 by 4 matrix by which a row's copy is drawn while its scene is written, where all of it is numbers at the start."""
+    from palladion.expr import Op
+    from palladion.mobject.pose import _world
+
+    M, b = _world(copies.node)
+    table = copies.rows.table
+    columns = {c.name: c for c in table.columns}
+
+    def leaf(e):
+        if e.op == Op.Column:
+            return float(table.columns[e.owner.column].values[row, e.owner.component])
+        if e.op == Op.Read and e.owner.node is copies.node:
+            j, k = e.owner.component % 4, e.owner.component // 4
+            return float(b[j] if k == 3 else M[j, k])
+        return 0.0 if e.op == Op.Time else None
+
+    def of(name: str) -> list:
+        c = columns[copies.node.by[name]]
+        return c.values[row].tolist() if c.formula is None else [_evaluate(v) for v in pl.expr.replace_leaves(c.formula, leaf)]
+
+    x, y, z, w = of("turn")
+    assert x * x + y * y + z * z + w * w == pytest.approx(1, abs=1e-6)
+    R = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                  [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                  [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+    return np.column_stack([M @ R * of("size")[0], M @ of("place") + b])
+
+
+def written(s, look) -> object:
+    """What `look()` finds after `riding.place`, as a scene is written."""
+    riding.place(s)
+    try:
+        return look()
+    finally:
+        riding.taken_away(s)
+
+
+@pytest.mark.parametrize("change", [
+    lambda c: c, lambda c: c.scale(1.7).rotate(.6).shift((3, -1, .2)), lambda c: c.rotate(.5, axis=pl.RIGHT).rotate(.4), lambda c: c.flip(pl.UP).shift((1, 2, 0)),
+    lambda c: c.stretch(-1, 0).scale(2), lambda c: pl.Group(c).scale(.5).rotate(1.0)])
+def test_a_row_afloat_lies_as_the_surface_does_whatever_the_whole_was_turned_by(change):
+    def water(x, y):
+        return .2 * x * x + .3 * pl.expr.sin(y)
+
+    c = pl.Copies(pl.Box(1.2, .8, .3), pl.Rows(place=np.array([[0., 0, 0], [2, 1, .3]]), size=np.array([1., 1.5]), turn=np.array([.3, 1.1])))
+    change(c)
+    still = placed(c, 1)
+    c.always.float_on(water)
+    s = scene(Sea(4), c)
+    got = written(s, lambda: placed(c, 1))
+    size = np.cbrt(abs(np.linalg.det(still[:, :3])))
+    x, y, h = *still[:2, 3], .5 * 1.2 * size
+    lean = [float(_evaluate(water(x + a, y + b) - water(x - a, y - b))) / (2 * h) for a, b in ((h, 0.0), (0.0, h))]
+    a, b = -math.atan(lean[0]), math.atan(lean[1])
+    turn = np.array([[1, 0, 0], [0, math.cos(b), -math.sin(b)], [0, math.sin(b), math.cos(b)]]) @ [[math.cos(a), 0, math.sin(a)], [0, 1, 0], [-math.sin(a), 0, math.cos(a)]]
+    assert got[:, :3] == pytest.approx(turn @ still[:, :3], abs=1e-6)
+    assert got[:, 3] == pytest.approx([x, y, _evaluate(water(x, y))] + turn @ [0, 0, still[2, 3]], abs=1e-6)
+
+
+def test_a_stretched_fleet_stands_where_the_water_is_and_two_share_a_table():
+    rows = pl.Rows(place=np.array([[0., 1, 0], [2, 3, 0]]), size=np.ones(2), turn=np.zeros(2))
+    one, two = (pl.Copies(pl.Box(1, 1, .2), rows) for _ in range(2))
+    one.stretch(2, 1, about_point=(0, 0, 0))
+    two.shift((5, 0, 0))
+    for c in (one, two):
+        c.always.float_on(lambda x, y: .1 * x)
+    s = scene(Sea(4), one, two)
+    M = written(s, lambda: [placed(c, 1)[:, 3] for c in (one, two)])
+    assert M[0] == pytest.approx([2, 6, .2]) and M[1] == pytest.approx([7, 3, .7])
+    assert [c.name for c in rows.table.columns] == ["place", "size", "turn"]
+
+
+def test_what_is_told_of_one_copy_is_where_it_is_drawn():
+    c = pl.Copies(pl.Box(4, 1, .2), pl.Rows(place=np.array([[0., 0, 1], [3, 0, 1]]), size=np.array([1., 2]))).scale(1.5)
+    c.always.float_on(lambda x, y: .02 * y**3 + .1 * x)
+    at = c[1].get_center()
+    s = scene(Sea(4), c, pl.Sphere(radius=.1).move_to(at))
+
+    def look():
+        from palladion.core import nodes as N
+        from palladion.expr import Op
+
+        drawn = placed(c, 1)
+        world = c.node.scale, c.node.translation
+        def leaf(e):
+            if e.op != Op.Read:
+                return None
+            k, node = e.owner.component, e.owner.node
+            if node is c.node:
+                return float(world[1][k % 4] if k >= 12 else world[0][k % 4] * (k // 4 == k % 4))
+            return pl.expr.replace_leaves([pl.expr.lift(node.value[k])], leaf)[0]
+
+        return drawn[:, 3], [_evaluate(v) for v in pl.expr.replace_leaves([pl.expr.lift(v) for v in at], leaf)]
+
+    drawn, told = written(s, look)
+    assert told == pytest.approx(drawn, abs=1e-9) and abs(told[1]) > .1
+
+
+def test_one_copy_goes_by_waves_said_after_it_was_asked_for():
+    def told(late: bool) -> list[str]:
+        sea = Sea(6, size=(80, 80))
+        c = pl.Copies(pl.Box(1, 1, .2), pl.Rows(place=np.array([[1., 1, 0], [2, 2, 0]]))).always.float_on(sea)
+        if not late:
+            sea.add_wave(2, at=(2, 2), when=1)
+        mark = pl.Sphere(radius=.1).always.move_to(c[1])
+        if late:
+            sea.add_wave(2, at=(2, 2), when=1)
+        s = scene(sea, c, mark)
+        mine = {a for a, _ in riding._told.values() if a.how is c.__dict__["_rides"]}
+        got = written(s, lambda: [repr(v) for ask in mine for v in ask.answered()])
+        s.to_wire()
+        return got
+
+    assert told(True) == told(False) != []
+
+
+@pytest.mark.parametrize("drawn", [True, False])
+def test_copies_bring_the_sea_they_ride_on_though_nothing_draws_its_leaning(drawn):
+    """A look of the author's reads no slopes, and a sea may be there to move things only."""
+    sea = Sea(6, size=(80, 80), material=pl.ShaderMaterial(LOOK, "Stone") if drawn else None)
+    c = pl.Copies(pl.Box(1, 1, .2), pl.Rows(place=np.array([[1., 1, 0], [2, 2, 0]]))).always.float_on(sea)
+    s = scene(sea, c) if drawn else pl.Scene()
+    if not drawn:
+        s.add(c)
+        s.wait(1)
+    wire = s.to_wire()
+    assert b"afloat" in wire and s.to_wire() == wire
+
+
+@pytest.mark.parametrize("ask, said", [
+    (lambda: pl.Copies(pl.Sphere(), pl.Rows(place=np.zeros((2, 3)))).float_on(Sea(), draught=1), "at once"),
+    (lambda: pl.Copies(lambda r: pl.PointSource(), pl.Rows(place=np.zeros((2, 3)))).float_on(Sea()), "points of light"),
+])
+def test_what_copies_cannot_do_afloat_is_said(ask, said):
+    with pytest.raises(TypeError, match=said):
+        ask()

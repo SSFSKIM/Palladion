@@ -150,12 +150,18 @@ TEST(SpaceLines, WhatIsNotDrawnYetIsSaidByName) {
 }
 
 TEST(SpaceLines, WhatIsTheirsIsOnNothingElse) {
-  Threads s;
-  s.base(s.mesh(0), P::MotionBlur, constant({.5}));
-  const std::string text = refusal(s);
-  EXPECT_TRUE(has(text, "PACKAGE_INVALID", "motion_blur")) << text;
+  const std::pair<P, const char*> theirs[] = {{P::MotionBlur, "motion_blur"}, {P::GlowColor, "glow_color"}, {P::GlowSize, "glow_size"}, {P::GlowStrength, "glow_strength"}};
+  for (const auto& [id, name] : theirs) {
+    Threads s;
+    s.base(s.mesh(0), id, constant(id == P::GlowColor ? std::vector<double>{1, 1, 1} : std::vector<double>{.5}));
+    const std::string text = refusal(s);
+    EXPECT_TRUE(has(text, "PACKAGE_INVALID", name)) << text;
+  }
   Threads own;
+  own.of().glow = S::LineGlow::Stated;
   own.base(own.threads, P::MotionBlur, constant({.5}));
+  own.base(own.threads, P::GlowColor, constant({1, .5, 0}));
+  own.base(own.threads, P::GlowSize, constant({.3}));
   own.base(own.threads, P::TrimEnd, constant({.5}));
   EXPECT_TRUE(build(own));
 }
@@ -238,7 +244,7 @@ TEST(SpaceLines, TheirBoxIsOfWhatIsThereOfThem) {
       s.pkg->composition->reads.push_back(std::move(r));
       s.base(readers.back(), P::Value, expr({s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)).id, s.b.constant(0).id}));
     }
-    const auto built = build(s);
+    const auto built = s.of().width != kNone ? build(s, [](ir::PackageBuild& pb) { add_shaders(pb, {{"Maker", {}}}); }) : build(s);
     EXPECT_TRUE(built);
     std::array<double, 2> out{};
     const auto e = built ? evaluator(*built) : std::nullopt;
@@ -250,6 +256,12 @@ TEST(SpaceLines, TheirBoxIsOfWhatIsThereOfThem) {
   };
   const auto near = [](std::array<double, 2> got, double low, double high) { return std::abs(got[0] - low) + std::abs(got[1] - high) < 1e-6; };
   EXPECT_TRUE(near(box([](Threads&) {}), 10, 13));
+  EXPECT_TRUE(near(box([](Threads& s) {
+                     const auto f = s.made_grid();
+                     s.formula(s.table, "weight", {s.b.field(nullptr, s.reads(f, 0), std::array{s.b.param(0), s.b.constant(0)})});
+                     s.of().width = 6;
+                   }),
+                   10, 13)) << "width is not a part of the box";
   EXPECT_TRUE(near(box([](Threads& s) { s.base(s.threads, P::TrimStart, constant({.5})), s.base(s.threads, P::TrimEnd, constant({.75})); }), 10.5, 12.75))
       << "of each line by itself";
   EXPECT_TRUE(near(box([](Threads& s) { s.of().line = kNone, s.base(s.threads, P::TrimEnd, constant({.5})); }), 10, 11.5));

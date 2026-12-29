@@ -13,7 +13,18 @@ static const uint kRoundOf = 1u << 14, kRounds = 64u;
 float brightness(float3 light, float3 shown) { return lightLuminance(light) + dot(shown, float3(0.2126, 0.7152, 0.0722)); }
 // A sum over a pixel's samples, whose quarters take turns.
 struct Quarters {
-    float4 of[4];          // light, and how many samples have met some; or what is shown as written
+    float4 of[4];          // what is shown as written
+};
+// The same of light, with how many samples have met some. Where a quarter of a pixel holds a line of light thinner than itself, as a wire
+// does that mirrors a lamp, what is seen is the look of each place, and their mean: the line is held to white before it is averaged with
+// the dark beside it. So the samples on such places are summed apart as well, by their luminance: those whose first surface has more than
+// kGlint of light that no chance is in, its own and what its lamps would bring with nothing in their way. By what a sample found it
+// can't be told: light that is met by chance looks the same. Nor where a sample has come by a see-through thing: whether it met or passed
+// that was chance too, and the look is of both together.
+static const float kGlint = 1.0;
+struct Lights {
+    float4 of[4];
+    float2 glints[4];      // the luminance of these samples, and how many there are
 };
 struct Patch {
     float off;             // by how many codes of 255 a pixel here may be off, the root of the mean square; 0: by none
@@ -40,8 +51,8 @@ struct More {              // samples for a place: all that it gets, or a piece 
 };
 struct Pieces { uint first, count; };  // of a place, in a row; no count: it is in no pieces
 // What a piece found of its 64 pixels: all the pieces' squares, then their light, then what is shown.
-Quarters* pieceLight(float* pieces) { return (Quarters*)(pieces + kPieces * 64u); }
-Quarters* pieceShown(float* pieces) { return pieceLight(pieces) + kPieces * 64u; }
+Lights* pieceLight(float2* pieces) { return (Lights*)(pieces + kPieces * 64u); }
+Quarters* pieceShown(float2* pieces) { return (Quarters*)(pieceLight(pieces) + kPieces * 64u); }
 struct Work {
     uint count;            // of More
     uint pieces;           // and of those that have a piece, how many were asked for

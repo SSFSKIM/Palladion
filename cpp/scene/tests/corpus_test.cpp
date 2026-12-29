@@ -26,6 +26,33 @@ namespace {
 
 using V = S::PathVerb;
 
+/// Varies::changes_of against the steps that vary, on every fixture: wherever a node's transform, paint or geometry varies
+/// from one frame to the next, one of the node's changes lies between the two. Not where the node's own time goes back
+/// between them (a loop): a step is then asked over all that lies between, the loop's end too, which no frame shows.
+void expect_changes_told(const std::string& name, const OpenedScene& o) {
+  using Kind = scene::detail::EvalStep::Kind;
+  const scene::detail::EvalImpl& e = *o.impl().e;
+  const scene::detail::Varies& v = *o.impl().varies;
+  std::vector<std::uint32_t> nodes(e.nodes.size()), steps;
+  for (std::uint32_t i = 0; i < nodes.size(); ++i) nodes[i] = i;
+  const auto changes = v.changes_of(nodes);
+  auto scratch = v.scratch();
+  for (std::int64_t f = 0; f < e.duration; ++f) {
+    const auto span = scene::detail::Span::between(e.grid.frame_start(f), e.grid.frame_start(f + 1));
+    v.steps(span, scratch, steps);
+    const auto from = e.domain_spans(span.t0, span.t0), to = e.domain_spans(span.t1, span.t1);
+    for (const std::uint32_t s : steps) {
+      const auto& step = e.order[s];
+      if (step.kind != Kind::Transform && step.kind != Kind::Paint && step.kind != Kind::Geometry) continue;
+      if (const std::uint32_t d = from.empty() ? 0 : e.domain_of[step.node]; d != 0 && to[d].first < from[d].first) continue;
+      const auto& its = changes[step.node];
+      EXPECT_TRUE(its.always || std::ranges::any_of(its.at, [&](const auto& c) { return c.first <= span.t1 && span.t0 < c.last; }))
+          << name << ": node " << step.node << ", kind of step " << int(step.kind) << ", frame " << f;
+    }
+  }
+}
+[[maybe_unused]] const bool told = (also_expected = expect_changes_told, true);
+
 TEST(SceneCorpus, FillAndStroke) {
   Package s;
   Spans span{s, {}};
@@ -860,6 +887,7 @@ TEST(SceneCorpus, PicturesOfNodes) {
     s.whole_picture(ink, s.soft_picture(dot, {0.05, 0}));
     const auto blur = s.soft_picture(ink, {0, 0});
     s.tween(blur, P::BlurSigma, span(2, 6), constant({0, 0}), constant({0.3, 0.3}));
+    s.tween(blur, P::BlurGrowth, span(4, 6), constant({1, 0, 0}), constant({0.5, 0.25, -0.5})), s.base(blur, P::BlurHorizon, constant({0.125, 0}));
     s.whole_picture(badge, blur);
     s.tween(blur, P::Scale, span(5, 3), constant({1, 1, 1}), constant({1.5, 1.25, 1}));  // while nothing else of it moves
     s.tween(blur, P::Angle, span(15, 3), constant({0}), constant({0.5}));
@@ -1058,6 +1086,9 @@ TEST(SceneCorpus, AGlyphThatChooses) {
   const auto dot = s.path(0, unit_square());
   styled(s, dot);
   s.base(dot, P::Translation, expr({read(s, glyph, C::PointsBox, 3).id, s.b.constant(1).id, s.b.constant(0).id}));
+  const auto stands = s.path(0, unit_square());  // where the chosen one is placed: by the glyph's transform alone
+  styled(s, stands);
+  s.base(stands, P::Translation, expr({read(s, glyph, C::World, 12).id, s.b.constant(-1).id, s.b.constant(0).id}));
   s.t().root = s.frames(24);
   auto built = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
   ASSERT_TRUE(built);
@@ -1299,6 +1330,63 @@ TEST(SceneCorpus, AClipAndWhatAPictureIsOfThatChangeTheirShape) {
       EXPECT_EQ(draws[1].stroke->join, join);
     }
     EXPECT_EQ(pictures, 1u);
+  }
+}
+
+TEST(SceneCorpus, APictureWithoutABlurLaidAtopIsItsDraws) {
+  // A line and its own shape in white over it, in a group of their own under a camera that zooms: the picture is the line's
+  // draw, as wide as the line and where it is, while both move, the line fades, and the white comes. A disc with a rim, whose
+  // two draws lie over one another, stays a picture where the white is faded and is its draws where it is whole.
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.base(view, P::StrokeScale, expr({s.b.op(eval::ExprOp::Abs, read(s, view, C::Property, 0, P::Scale)).id}));
+  const auto whitened = [&](std::uint32_t alone, std::uint32_t source) {
+    s.pkg->composition->nodes[alone]->isolate = true;
+    const auto over = s.whole_picture(alone, s.soft_picture(source, {0, 0}, true), 0.5);
+    s.base(over, P::FillColor, constant({1, 1, 1}));
+    s.base(over, P::StrokeOpacity, constant({0}));  // one draw, that has the mode itself
+    s.pkg->composition->nodes[over]->blend = S::BlendMode::Atop;
+    return over;
+  };
+  const auto one = s.group(view), line = s.path(one, eval::test::path_data({V::MoveTo, V::LineTo}, {-1, 0, 1, 0.5}));
+  styled(s, line, 0.05, 0);
+  const auto white = whitened(one, line);
+  const auto two = s.group(view), disc = s.path(two, eval::test::unit_square());
+  styled(s, disc, 0.05, 1);
+  const auto rim = whitened(two, disc);
+  s.tween(view, P::Scale, span(2, 6), constant({1, 1, 1}), constant({2.5, 2.5, 1}));
+  s.tween(one, P::Translation, span(4, 8), constant({0, 0, 0}), constant({-1.5, 0.75, 0}));
+  s.tween(line, P::Angle, span(6, 4), constant({0}), constant({1}));
+  s.tween(line, P::StrokeOpacity, span(9, 3), constant({1}), constant({0.25}));
+  s.tween(white, P::FillOpacity, span(10, 3), constant({0.5}), constant({0.75}));
+  s.tween(rim, P::FillOpacity, span(10, 3), constant({0.5}), constant({1}));
+  span.finish(16);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("a-picture-atop", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  for (std::int64_t f = 0; f < 16; ++f) {
+    SCOPED_TRACE(f);
+    const auto desc = w.describe(f, {1}, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const auto& draws = desc->overlay[0]->draws;
+    const bool whole = f >= 13;
+    ASSERT_EQ(draws.size(), whole ? 6u : 5u);
+    const Draw2 &under = *draws[0], &over = *draws[1];
+    ASSERT_TRUE(over.stroke && under.stroke);
+    EXPECT_EQ(over.geometry.hash, under.geometry.hash);
+    EXPECT_EQ(over.blend, S::BlendMode::Atop);
+    EXPECT_EQ(over.paint, PaintKind::Solid);
+    EXPECT_EQ(over.color[0], 1);
+    EXPECT_NEAR(over.width_in_view, under.width_in_view, 1e-8);
+    for (std::size_t k = 0; k < 6; ++k) EXPECT_NEAR(over.placement[k], under.placement[k], 1e-6);
+    EXPECT_EQ(draws[4]->paint, whole ? PaintKind::Solid : PaintKind::Picture);
+    if (whole) EXPECT_TRUE(draws[5]->stroke && draws[5]->blend == S::BlendMode::Atop);
   }
 }
 
@@ -2383,6 +2471,35 @@ TEST(SceneCorpus, MeshKernelLightsAndAPerspectiveCamera) {
   auto built = three_d(s, S::Projection::Perspective);
   ASSERT_TRUE(built);
   expect_same("3d-perspective", *built);
+}
+
+TEST(SceneCorpus, ColoursAtVerticesSurviveTheFrameCheck) {
+  // No shader or other feature that would already ask for the description's own oracle.
+  Package s;
+  s.camera();
+  s.mesh(0);
+  S::MeshDataT mesh;
+  mesh.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+  mesh.indices = {0, 1, 2};
+  mesh.colors = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+  flatbuffers::FlatBufferBuilder fb;
+  s.resources.back() = eval::test::finish(fb, S::MeshData::Pack(fb, &mesh));
+  Spans{s, {}}.finish(1);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  const auto e = eval::SceneEvaluator::create(*built->container, d);
+  ASSERT_TRUE(e) << messages(d);
+  ir::Diagnostics refused;
+  EXPECT_FALSE(e->snapshot(0, {1}, refused)) << "a snapshot would silently drop the vertex colours";
+  EXPECT_TRUE(refused.has_errors());
+  Worker worker(o);
+  const auto frame = worker.describe(0, {1}, d);
+  ASSERT_TRUE(frame && frame->scene3) << messages(d);
+  ASSERT_EQ(frame->scene3->draw_count, 1u);
+  EXPECT_TRUE(frame->scene3->draw(0).vertex_colors);
 }
 
 TEST(SceneCorpus, AnOrthographicCamera) {
