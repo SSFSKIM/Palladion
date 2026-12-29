@@ -171,10 +171,10 @@ processor's driver leaves out.
 | build, all targets | done, no errors |
 | CTests without a card | 331 of 332. `pld_overlay2d_check_script_test` failed once, a shell test beside 31 others; alone it passes, and nothing of this branch is in it |
 | Python | 32,629 passed, none failed |
-| GPU tests on Mesa's processor driver (strands, lines and their glow, forms, views, neighbours, materials, frames of the sky, seven of view3d's) | 304 of 308. The other four are strands' own, which that driver didn't end in ten minutes. SLOWCASES |
+| GPU tests on Mesa's processor driver (strands, lines and their glow, forms, views, neighbours, materials, frames of the sky, seven of view3d's) | 304 of 308. The other four are strands' own, which that driver did not end in ten minutes. The seven cases that make two bodies or a large one are left to cards since; the nine others of strands and their body end well there, on a busy machine too |
 | on cards (L4 and L40S): strands 11, their body 5, one strand's light 4, lines 44, glow 16, forms 1, views 27, neighbours 9 | all passed on both |
 | materials, on an L40S | MATERIALS |
-| older films before and after, 640 x 360, sharp and with a shutter of 180 degrees | FILMS |
+| older films, before and after the branch: 27 scenes, a frame of each at 640 x 360, sharp and with a shutter of 180 degrees, on the processor's driver | all 54 the same bytes; `package_test` holds that a film without strands makes none of their kernels |
 
 Not read: anything on a Mac, where strands are refused; `tools/gate`; and the times above are of `052ec106e4`, not of this head.
 
