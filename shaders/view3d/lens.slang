@@ -1203,7 +1203,12 @@ void csGoes(uint3 i : SV_DispatchThreadID) {
         const int3 q = int3(levelAt(2u) + int2(i.xy) * 4 + int2(k & 3u, k >> 2u & 3u), 0);
         const float a = r->discs.Load(q).z, w = k < 16u ? a : 1.0 - a;
         if (w <= 0.02) continue;
-        const float y = dot((k < 16u ? (g.pane != 0u ? r->pane.Load(q) : r->near.Load(q)) / max(a, 1e-3) : r->far.Load(q)).rgb, kLuminance);
+        float y = dot((k < 16u ? (g.pane != 0u ? r->pane.Load(q) : r->near.Load(q)) / max(a, 1e-3) : r->far.Load(q)).rgb, kLuminance);
+        if (lens()->drawn != 0u) {  // a colour that no light makes counts as the light that would show like it
+            const int3 low = q + below();
+            const float shown = saturate(dot((k < 16u ? (g.pane != 0u ? r->pane.Load(low) : r->near.Load(low)) / max(a, 1e-3) : r->far.Load(low)).rgb, kLuminance));
+            y += shown / max(1.0 - shown, 0.05);
+        }
         much += w; light += w * y; square += w * y * y;
     }
     to->much = much; to->light = light; to->square = square;
@@ -1744,6 +1749,20 @@ bool byItsOwn<let step : uint>(uint set, float2 px, float4 place, float about, i
     on = to;
     return true;
 }
+// Whether what the line meets is there where the line is as near as it, `on`. That may be in a cell which it went through before: a thing counts as met from a
+// little before it to a little behind it, so that no line goes through a slope between two cells. Where the other cell shows only what lies farther off, the line
+// went by the thing's side, or every thing would be wider by the way that the line goes meanwhile; and what stands there as near as that is what the place sees.
+bool isThere(In4 discs, float2 on, bool alone, uint set, inout Met m) {
+    const int2 cell = int2(clamp(on, 0.01, float2(lens()->size) - 0.01)) >> m.l;
+    if (all(cell == m.at)) return true;
+    const int3 q = int3(levelAt(m.l) + cell, 0);
+    const float4 d = discs.Load(q);
+    const float slack = kSlack * 1.4 * float(1u << m.l) + 0.3;
+    if (d.x > m.hit + slack) return d.y == d.x || d.y > m.hit - slack;  // nearer things cover it: what lies behind them may not be known
+    if (d.x < m.hit - slack) return false;
+    if (alone || refs()->sets.Load(q).x == set) { m.at = cell; m.near = true; m.hit = d.x; m.a = d.z; }
+    return m.a > kLeastShare;
+}
 // The first thing that a place sees, beyond what it has seen before: `gone`, which was of the set `whom`. `covers`: asked is only what stands before something. `any`:
 // what a way comes to is asked for by its own way though it goes by another. Seen::other: there was such a one.
 Seen first<let step : uint, let covers : bool>(Come* come, uint groups, bool several, float4 place, float2 px, float spread, float last, float shut, float gone, uint whom, bool any = false) {
@@ -1788,6 +1807,7 @@ Seen first<let step : uint, let covers : bool>(Come* come, uint groups, bool sev
                 // What has been counted, but not another thing that touches it and that the line comes to now: after a lid that covers some of a pixel its eye.
                 if (there && m.near && (set == whom || m.hit > c) && m.hit > gone - 2.0 * (kSlack * 1.4 * float(1u << m.l) + 0.3)) there = false;
                 if (there && bends(set) && m.near) there = bent<step, covers>(set, px, place.xy, place.z, 0u, sets, discs, m, on, kSlack * 1.4 * float(1u << m.l) + 0.3, gone, whom, shut);
+                if (there && !bends(set)) there = isThere(discs, on, !several, set, m);
                 if (there || !m.near || m.behind > 1e8) break;
                 m.near = false; m.hit = m.behind; m.a = 1.0;
             }

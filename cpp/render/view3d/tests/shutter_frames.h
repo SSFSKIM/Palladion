@@ -30,6 +30,7 @@ struct Shutter {
   bool close = false;     // a slow wall, and right behind it a fast cube
   bool edges = false;     // nothing but solid things that creep past panes: a dark pane over a bright ground, a bright one over a dark
   bool ground = false;    // nothing but a still wall that fills the picture, with small cubes on it
+  bool drawn_ground = false;  // they are display-referred
   bool wires = false;     // nothing but upright and level wires, .8 to 2.2 px thick at 1080 rows, that cross a still wall slantwise
   bool together = false;  // and the wall goes with them, but for 2 px: so near that they count as one motion, and too far to be read as one
   bool fence = false;     // nothing but rows of upright bars .7 to 2.3 px thick at 1080 rows and 4 to .36 px apart, and a wall behind, that all go by about as fast
@@ -212,12 +213,12 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     scene::Draw3 d;
     d.mesh = meshes.cube;
     d.model = {scene::Mat4{16, 0, 0, 0, 0, 10, 0, 0, 0, 0, .1f, 0, 0, 0, -2, 1}};
-    d.domain = schema::RadiometricDomain::DisplayReferred;
+    d.domain = s.drawn_ground ? schema::RadiometricDomain::DisplayReferred : schema::RadiometricDomain::SceneReferred;
     d.material = {{.08f, .1f, .16f, 1}, 0, .45f, {}};
     b.draw3(d);
     for (int y = -9; y <= 9; ++y)
       for (int x = -16; x <= 16; ++x)
-        put(meshes.cube, [=](float) { return P{.8f * float(x) + .3f * float(y % 3), .7f * float(y), 0, .18f, .2f * float(x + y)}; }, {.95f, .5f + .1f * float(x % 5), .5f - .05f * float(y), 1}, false);
+        put(meshes.cube, [=](float) { return P{.8f * float(x) + .3f * float(y % 3), .7f * float(y), 0, .18f, .2f * float(x + y)}; }, {.95f, .5f + .1f * float(x % 5), .5f - .05f * float(y), 1}, !s.drawn_ground);
     overlays();
     return b.finish();
   }

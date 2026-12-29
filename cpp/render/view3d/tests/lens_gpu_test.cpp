@@ -85,14 +85,16 @@ class LensGpu : public ::testing::Test {
     for (std::size_t i = 0; i < light.size(); ++i)
       for (int c = 0; c < 3; ++c) {
         const float v = float(out[4 * i + c]) / 255, y = v <= .04045f ? v / 12.92f : std::pow((v + .055f) / 1.055f, 2.4f);
-        light[i][c] = 8 * (y - 1 + std::sqrt((1 - y) * (1 - y) + y / 4));  // this look's light: y = x (1 + x / 16) / (1 + x)
+        light[i][c] = shown ? y : 8 * (y - 1 + std::sqrt((1 - y) * (1 - y) + y / 4));  // this look's light: y = x (1 + x / 16) / (1 + x)
       }
     return light;
   }
-  /// The mean of `frames` frames of eight pinholes each, all over the lens and the shutter.
-  Light exact(const Shutter& s, double diameter, double focus, U frames) {
+  /// The mean of `frames` frames of eight pinholes each, all over the lens and the shutter, each frame at eight moments of its own.
+  Light exact(Shutter s, double diameter, double focus, U frames) {
     Light sum(std::size_t(kWidth) * kHeight);
+    const float first = s.from - (s.to - s.from) / float(2 * s.steps), each = (s.to - s.from) / float(s.steps), all = s.to - s.from;
     for (U turn = 0; turn < frames; ++turn) {
+      s.from = first + each * (float(turn) + .5f) / float(frames), s.to = s.from + all;
       std::array<Eye, 8> eyes;
       for (U k = 0; k < 8; ++k) {
         const double i = (k * 5 % 8) * 4096. + turn, r = std::sqrt(std::fmod(.5 + i * .7548776662466927, 1.)), a = 2 * std::numbers::pi * std::fmod(.5 + i * .5698402909980532, 1.);
@@ -109,6 +111,7 @@ class LensGpu : public ::testing::Test {
     const auto frame = through(*shutter_frame(meshes, s, kWidth, kHeight), diameter, focus);
     return draw(scene::moving_steps(*frame) == 1 ? scene::middle_of_still(*frame) : scene::with_middle(*frame), 8, true);
   }
+  bool shown = false;  // the pictures' values are what is shown, not the light that makes it: of what is display-referred, whose means are of those
   gpu::Device* dev = nullptr;
   std::shared_ptr<const RegistrySnapshot> reg;
   std::shared_ptr<const Pipelines> pl;
@@ -140,10 +143,12 @@ Off off(const Light& a, const Light& b) {
 
 TEST_F(LensGpu, WhatIsOutOfFocusIsTheMeanOfAllOfTheLens) {
   // The eye is 9 before the room's middle: focused there, behind all of it, and before it.
+  // While the shutter is open a cube goes by a quarter of its width and turns by 7 degrees. What turns has the light on it that it has in the middle of the shutter:
+  // by 20 degrees a face that comes into sight is off by 29 where it is worst. And what goes over a tenth of the picture has a grain where it is out of focus as well (16).
   for (const double focus : {9., 14., 5.}) {
     SCOPED_TRACE(focus);
     for (const bool moves : {false, true}) {
-      const Shutter s{.way = moves ? 1.f : .001f};
+      const Shutter s{.way = moves ? .3f : .001f, .turn = .4f};
       const Off o = off(lensed(s, .3, focus), exact(s, .3, focus, 24));
       EXPECT_LT(o.rms, 2.5) << (moves ? "moves" : "holds still");
       EXPECT_LT(o.worst, 14) << (moves ? "moves" : "holds still");
@@ -158,11 +163,15 @@ TEST_F(LensGpu, WhatIsTransparentHasItsOwnDisc) {
 }
 TEST_F(LensGpu, KeepsAllLightOfWhatIsSmall) {
   // A ground with small cubes on it, which are not one pixel wide where they are sharp.
-  const Shutter s{.way = .001f, .ground = true};
-  const Light a = lensed(s, .4, 4), b = exact(s, .4, 4, 24);
-  double have = 0, want = 0;
-  for (std::size_t i = 0; i < a.size(); ++i) have += a[i][1], want += b[i][1];
-  EXPECT_NEAR(have / want, 1, .01);
+  for (const bool drawn : {false, true}) {
+    const Shutter s{.way = .001f, .ground = true, .drawn_ground = drawn};
+    shown = drawn;
+    const Light a = lensed(s, .4, 4), b = exact(s, .4, 4, 24);
+    double have = 0, want = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) have += a[i][1], want += b[i][1];
+    // Lit, their sides are darker than their fronts, and the middle of the lens doesn't see the sides that its rim does: a third of a pixel of their fifteen.
+    EXPECT_NEAR(have / want, 1, drawn ? .01 : .02) << (drawn ? "display-referred" : "light");
+  }
 }
 TEST_F(LensGpu, WhatIsInFocusIsAsWithoutALens) {
   // Discs under a hundredth of a pixel.
