@@ -15,6 +15,7 @@
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/tier0/pattern.h"
 #include "node_parts.h"
+#include "wide.h"
 #include "palladion/shaders/pld_coverage2d_shaders.h"
 
 namespace palladion::render::coverage2d {
@@ -38,7 +39,7 @@ static_assert(kMostLevels == 16);  // coverage2d_levels.slang's kMostBelow
 
 constexpr uint32_t kPipelines = 6;       // of plain steps
 constexpr uint32_t kPaintPipelines = 4;  // of the others: they write the ids or not as `base` says
-constexpr uint32_t kLevelPipelines = 7;  // more of the others'
+constexpr uint32_t kLevelPipelines = 10;  // more of the others'
 constexpr char kPrefillPass[] = "coverage2d.prefill";
 static_assert(sizeof(Y5) == 16 && regions::kOverlayTile == kTile);
 
@@ -137,7 +138,7 @@ Sizes sizes(const SizeContext& c, Fill&& fill) {
       s.error = "coverage2d: the step was not drawn at the node's size";
     else fill(*step, s);
     if (s.error.empty()) s.error = shaded_error(ctx, c.nodes);
-    if (s.error.empty() && step->lists.paints.places.size() > kMostPlaces) s.error = "coverage2d: more than " + std::to_string(kMostPlaces) + " pictures in a step";
+    if (s.error.empty() && step->lists.paints.place_count() > kMostPlaces) s.error = "coverage2d: more than " + std::to_string(kMostPlaces) + " pictures in a step";
     if (!s.error.empty()) return s;
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     uint64_t largest = one_overlay(ctx) ? regions::overlay_pixel_bytes(c.width, c.height) : pixel_bytes(*step);
@@ -153,14 +154,14 @@ Sizes sizes(const SizeContext& c, Fill&& fill) {
 uint64_t tiles_of(const TileLists& l) { return uint64_t(l.tiles_x) * ((l.height + kTile - 1) / kTile); }
 // Each tile is in one list of those that write its record, by whose counts the passes go on: empty if so.
 std::string lists_error(const TileLists& l) {
-  const uint64_t tiles = tiles_of(l), flat = uint64_t(l.empty.count) + l.flat.count, edged = uint64_t(l.edged.count) + l.few.count + l.many.count + l.drawn.count + l.lit.count + l.brush.count;
+  const uint64_t tiles = tiles_of(l), flat = uint64_t(l.empty.count) + l.flat.count, edged = uint64_t(l.edged.count) + l.few.count + l.many.count + l.drawn.count + l.lit.count + l.brush.count + l.creased.count;
   if (l.empty.first == 0 && flat + edged == tiles) return {};
   return "coverage2d: the lists hold " + std::to_string(flat) + " + " + std::to_string(edged) + " of " + std::to_string(tiles) + " tiles";
 }
 std::vector<Count> list_counts(const TileLists& l) {
-  const uint32_t edged = l.stored_tiles(), complex = l.complex.count + l.few_complex.count + l.many_complex.count + l.drawn_complex.count;
+  const uint32_t edged = l.stored_tiles(), complex = l.complex.count + l.few_complex.count + l.many_complex.count + l.drawn_complex.count + l.creased_complex.count;
   const ListWork &e = l.edged_work, &x = l.complex_work;
-  return {{kTiles, tiles_of(l) + edged + complex, 1},
+  std::vector<Count> counts{{kTiles, tiles_of(l) + edged + complex, 1},
           {kEdgedTiles, edged, std::min(edged, 1u)},
           {kEdgedEntries, e.entries, e.worst.entries},
           {kEdgedPayload, e.payload, e.worst.payload},
@@ -168,9 +169,87 @@ std::vector<Count> list_counts(const TileLists& l) {
           {kComplexTiles, complex, std::min(complex, 1u)},
           {kComplexEntries, x.batch_entries, x.worst.batch_entries},
           {kComplexMasks, x.payload, x.worst.payload},
-          {kComplexDepth, x.worst.batch_entries, x.worst.batch_entries, true},
+          {kComplexDepth, x.worst.entries, x.worst.entries, true},
           {kLevelEntries, l.level_entries, l.most_level_entries}};
+  gather_counts(counts, l.paints);
+  return counts;
 }
+
+// Where lists lie on the pass's axis: every tile's record first, then the lists of the tiles that are drawn, one behind the
+// other. A tile with complex pixels is in two of them. compose() dispatches them so, and the totals below are counted so.
+struct AxisList {
+  const char* name;
+  uint32_t pipeline;
+  const TileList& list;
+  bool complex, levels;
+  uint32_t deep = 1;  // groups a tile: one for each batch of its complex pixels, as many as any tile has
+  uint64_t at = 0;    // its first unit
+};
+struct ListAxis {
+  uint64_t records;  // units, one a tile
+  std::array<AxisList, 12> lists;
+  uint64_t end;
+};
+// `base`: the first unit of these lists, where another picture's lie before them. `ids`, `exact`: which kernels draw them, for those who dispatch.
+ListAxis list_axis(const TileLists& l, uint64_t base, bool ids = false, bool exact = false) {
+  const uint32_t levels = kPipelines + kPaintPipelines, deep = l.complex_work.worst.batches;
+  ListAxis a{tiles_of(l),
+             // First those of which one takes as long as many of the others, which then run beside it.
+             {{{"creased complex", levels + 9, l.creased_complex, true, true, deep},
+               {"creased", levels + 8, l.creased, false, true},
+               {"edged", l.plain ? 2 + ids : kPipelines + 2, l.edged, false, false},
+               {"few", exact ? levels + 3 : !ids && l.base ? levels + 7 : levels, l.few, false, true},
+               {"many", levels + 1, l.many, false, true},
+               {"drawn", levels + 3, l.drawn, false, true},
+               {"lit", levels + 5, l.lit, false, true},
+               {"brush", levels + 6, l.brush, false, true},
+               {"complex", l.plain ? 4 + ids : kPipelines + 3, l.complex, true, false, deep},
+               {"few complex", levels + 2, l.few_complex, true, true, deep},
+               {"many complex", levels + 2, l.many_complex, true, true, deep},
+               {"drawn complex", levels + 4, l.drawn_complex, true, true, deep}}},
+             base + tiles_of(l)};
+  for (AxisList& x : a.lists) x.at = a.end, a.end += x.list.count;
+  return a;
+}
+
+// The running totals of what differs from tile to tile (graph::Count::prefix), along the axis of one picture's lists behind
+// the other's. For a class that holds a bound: elsewhere nobody reads them.
+class ListTotals {
+ public:
+  explicit ListTotals(size_t edged = 0, size_t complex = 0) {
+    for (const size_t k : {0, 1, 2}) of_[k].reserve(edged);
+    for (const size_t k : {3, 4, 5, 7}) of_[k].reserve(complex);
+  }
+  // The first unit behind these lists.
+  uint64_t add(const TileLists& l, const CpuStep& step, uint64_t base) {
+    const ListAxis axis = list_axis(l, base);
+    for (const AxisList& x : axis.lists)
+      for (uint32_t k = 0; k < x.list.count; ++k) {
+        const uint32_t tile = l.tiles[x.list.first + 2 * k];
+        const TileWork w = x.complex ? complex_work(step, tile) : edged_work(step, tile);
+        const uint64_t unit = x.at + k, entries = x.complex ? w.batch_entries : w.entries;
+        const size_t first = x.complex ? 3 : 0;
+        put(first, unit, 1), put(first + 1, unit, entries), put(first + 2, unit, w.payload);
+        if (x.complex) put(7, unit, w.entries);
+        if (x.levels) put(6, unit, std::max<uint32_t>(step.counts()[tile].levels, kFewLevels) * entries);
+      }
+    return axis.end;
+  }
+  // A dispatch waits for the longest walk of a lane, over a tile's entries once: each batch of its complex pixels has a
+  // group of its own. An edged tile's work is that walk, so its depth reads the entries' totals.
+  void give(std::vector<Count>& counts) {
+    for (size_t k = 0; k < of_.size(); ++k) of(counts, kNames[k]).prefix = std::make_shared<const std::vector<Count::Upto>>(std::move(of_[k]));
+    of(counts, kEdgedDepth).prefix = of(counts, kEdgedEntries).prefix;
+  }
+
+ private:
+  static constexpr std::array kNames{kEdgedTiles, kEdgedEntries, kEdgedPayload, kComplexTiles, kComplexEntries, kComplexMasks, kLevelEntries, kComplexDepth};
+  static Count& of(std::vector<Count>& counts, std::string_view name) { return *std::ranges::find(counts, name, &Count::name); }
+  void put(size_t k, uint64_t unit, uint64_t work) {
+    if (work) of_[k].push_back({unit + 1, (of_[k].empty() ? 0 : of_[k].back().total) + work});
+  }
+  std::array<std::vector<Count::Upto>, kNames.size()> of_;
+};
 
 Sizes sizes_records(const SizeContext& c, const Options& o) {
   return sizes(c, [&](const StepData& step, Sizes& s) {
@@ -184,6 +263,11 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
     if (o.found) s.slots.push_back(tiles * kFoundWords * 4);
     if (const size_t layers = product_count(c), views = view_count(c.nodes); layers || views) s.slots.push_back(product_table_bytes(0, layers, views));
     s.counts = list_counts(l);
+    if (c.dispatch_bound_ps) {
+      ListTotals totals(s.counts[1].total, s.counts[5].total);  // the edged tiles and the complex
+      totals.add(l, *step.drawn, 0);
+      totals.give(s.counts);
+    }
   });
 }
 
@@ -212,7 +296,7 @@ uint64_t compose(gpu::PassEncoder& e, const RecordContext& c, const Options& o, 
   p.ends = l.ends;
   // The chunk's part of [at, at + all): tiles `first` on of a list. No place
   // is written twice, so nothing waits between the dispatches.
-  const uint32_t half = l.plain ? 0 : kPipelines, levels = kPipelines + kPaintPipelines;
+  const uint32_t half = l.plain ? 0 : kPipelines;
   const auto dispatch = [&](const char* name, uint32_t pipeline, uint32_t list, uint64_t at, uint64_t all, uint32_t each = 1, uint32_t deep = 1) {
     const uint64_t begin = std::max(c.chunk.begin, at), end = std::min(c.chunk.end, at + all);
     if (begin >= end) return;
@@ -223,21 +307,11 @@ uint64_t compose(gpu::PassEncoder& e, const RecordContext& c, const Options& o, 
     if (o.observe) o.observe({name, each, c.pass, c.chunk, p, p.columns, rows, deep});
     e.dispatch(c.pipelines[pipeline], &p, sizeof p, p.columns, rows, deep);
   };
-  const uint64_t flat = uint64_t(l.empty.count) + l.flat.count, records = flat + l.stored_tiles();
-  uint64_t at = base + records;
-  dispatch("records", half, l.flat.first, base, records, 64);
-  if (ids) dispatch("flat ids", half + 1, l.flat.first, base, flat);
-  const auto drawn_list = [&](const char* name, uint32_t pipeline, const TileList& list, uint32_t deep = 1) {
-    dispatch(name, pipeline, list.first, at, list.count, 1, deep);
-    at += list.count;
-  };
-  drawn_list("edged", l.plain ? 2 + ids : kPipelines + 2, l.edged);
-  drawn_list("few", levels, l.few), drawn_list("many", levels + 1, l.many), drawn_list("drawn", levels + 3, l.drawn);
-  drawn_list("lit", levels + 5, l.lit), drawn_list("brush", levels + 6, l.brush);
-  drawn_list("complex", l.plain ? 4 + ids : kPipelines + 3, l.complex, l.complex_work.worst.batches);
-  drawn_list("few complex", levels + 2, l.few_complex, l.complex_work.worst.batches), drawn_list("many complex", levels + 2, l.many_complex, l.complex_work.worst.batches),
-      drawn_list("drawn complex", levels + 4, l.drawn_complex, l.complex_work.worst.batches);
-  return at;
+  const ListAxis axis = list_axis(l, base, ids, o.exact);
+  dispatch("records", half, l.flat.first, base, axis.records, 64);
+  if (ids) dispatch("flat ids", half + 1, l.flat.first, base, uint64_t(l.empty.count) + l.flat.count);
+  for (const AxisList& x : axis.lists) dispatch(x.name, x.pipeline, x.list.first, x.at, x.list.count, 1, x.deep);
+  return axis.end;
 }
 
 void record_records(RecordContext& c, const Options& o) {
@@ -301,22 +375,26 @@ Sizes sizes_pictures(const SizeContext& c) {
     const FrameData& data = frame_data(ctx);
     const DrawnLayers& all = drawn_layers(ctx);
     size_t places = 0;
+    ListTotals totals;
+    uint64_t base = 0;
     for (size_t i = 0; i < all.pictures().size() && s.error.empty(); ++i) {
       const StepData& step = data.build_picture(i, ctx);
       s.error = step.error.empty() ? lists_error(step.lists) : step.error;
       if (!s.error.empty()) return s;
-      places += step.lists.paints.places.size();
+      places += step.lists.paints.place_count();
       const auto own = list_counts(step.lists);
       if (s.counts.empty()) s.counts = own;
       else
         for (size_t k = 0; k < own.size(); ++k) {
           Count& to = s.counts[k];
-          const bool most = own[k].name == kEdgedDepth || own[k].name == kComplexDepth;  // of one tile, and no sum
+          const bool most = own[k].per_dispatch;  // of one tile, and no sum
           to.total = most ? std::max(to.total, own[k].total) : to.total + own[k].total;
           to.worst = std::max(to.worst, own[k].worst);
         }
+      if (c.dispatch_bound_ps) base = totals.add(step.lists, *step.drawn, base);
     }
     if (s.error.empty()) s.error = shaded_error(ctx, c.nodes);
+    if (c.dispatch_bound_ps && !s.counts.empty()) totals.give(s.counts);
     if (places > kMostPlaces) s.error = "coverage2d: more than " + std::to_string(kMostPlaces) + " pictures in the layers";
     if (!s.error.empty()) return s;
     std::array<uint64_t, 4> bytes;
@@ -447,8 +525,114 @@ static const std::vector<ShaderPicture>& shaded(const regions::FrameContext& ctx
   return frame_data(ctx).shaders(step_of(nodes), ctx);
 }
 std::string parts::shaded_error(const regions::FrameContext& ctx, std::span<const Node* const> nodes) {
-  return shaded_reads(*nodes.front()) == shaded(ctx, nodes).size() ? "" : "coverage2d: the node reads other than what shaders of the package paint its draws with";
+  const size_t fields=nodes.front()->kind->id==kKind ? frame_data(ctx).field_names(step_of(nodes)).size() : 0;
+  return shaded_reads(*nodes.front()) == shaded(ctx, nodes).size()+fields ? "" : "coverage2d: the node reads other than what shaders of the package paint its draws with";
 }
+namespace {
+// An upper bound in visits that the gather is held to (wide_gather.h):
+// the rows of a tree that a probe can reach (WideField::most), each of
+// which can look through every other sheet and sample every sky way
+// once, and kWideLooks of them at 16 subangles. Simple planes split the
+// walk across lanes, but each lane visits the sheets.
+constexpr uint64_t kVisitLimit = 4'000'000;  // already beyond a single-site budget
+constexpr uint64_t kWalkBudget = kAppleTileHardDispatchNs * 1000;
+constexpr char kSites[] = "light_sites", kVisits[] = "light_visits", kCharge[] = "light_ps";
+
+struct Walk {
+  uint64_t sites = 0, visits = 0, worst = 0;
+
+  void add(const WideField& field) {
+    const auto& room = *field.room;
+    const auto sheets = uint32_t(room[0].x), sky = uint32_t(room[0].z) - uint32_t(room[0].y) - 1;
+    const auto omit = uint32_t(field.input[1].w);
+    uint64_t work = 64 + uint64_t(sheets) * 8;
+    for (uint32_t k = 0; k < sheets; ++k) {
+      if (field.input[omit + k].x != 0.f) continue;
+      const auto run = room[6 + 6 * k];
+      const uint64_t cells = field.most.at(k);
+      const uint64_t light = sky ? 4 + sky : 0;
+      work += cells * (4 + sheets + light) + (run.z == 2.f ? 0 : std::min<uint64_t>(cells, kWideLooks) * 15 * light);
+    }
+    // A negative tag reads both ends of a chord. Even a single such
+    // point can be in the longest batch, irrespective of the cut.
+    const uint64_t probes = field.sites();
+    const bool joins = omit > 13 + probes;
+    work = std::min(kVisitLimit, work * (joins ? 2 : 1));
+    worst = std::max(worst, work);
+    visits += probes * work;
+    sites += probes;
+  }
+  void append(std::vector<Count>& counts) const {
+    counts.push_back({kSites, sites, 1});
+    counts.push_back({kVisits, visits, worst});
+    // For fits, promise an upper bound for one dispatch. Sizing
+    // replaces it by the charge of one whole repetition.
+    counts.push_back({kCharge, sites ? kWalkBudget - 3'000'000 : 0, std::nullopt, true});
+  }
+};
+
+void gather_axis(PassTemplate& pass) {
+  pass.repeat = Axis::Tile;
+  pass.uses[1].accumulate = true;  // later ranges preserve the earlier ones
+  pass.cost->counts.push_back({kCharge, Cost::Fs::fs(1000)});
+}
+
+struct SiteRange {
+  uint64_t begin, end;
+  explicit SiteRange(const RecordContext& c) {
+    const auto n = std::ranges::find(c.sizes.counts, kSites, &Count::name)->total;
+    begin = n * c.repetition / c.count;
+    end = n * (c.repetition + 1) / c.count;
+  }
+  bool take(PlacesPush& push, uint64_t offset, uint32_t sites) const {
+    if (end <= offset || offset + sites <= begin) return false;
+    push.at[0] = std::max(offset, begin) - offset;
+    push.at[1] = std::min(offset + sites, end) - offset;
+    return true;
+  }
+};
+}  // namespace
+
+void parts::gather_counts(std::vector<Count>& counts, const PaintTable& table) {
+  Walk walk;
+  if (table.wide_words) for (const auto& job : table.wide) walk.add(*job.field);
+  walk.append(counts);
+}
+
+Sizes parts::size_gathers(const SizeContext& c, Sizes s) {
+  if (!s.error.empty()) return s;
+  auto charge = std::ranges::find(s.counts, kCharge, &Count::name);
+  if (charge == s.counts.end() || !charge->total) return s;
+  const auto& visits = *std::ranges::find(s.counts, kVisits, &Count::name);
+  const auto sites = std::ranges::find(s.counts, kSites, &Count::name)->total;
+  const uint64_t worst = *visits.worst;
+  // On the L4 14,616 probes against up to 1,397 cells took .31 ms.
+  // Allow 250 ps per visit in bulk, plus 10 ns per dependent visit
+  // through one probe (short batches cannot hide the walk's latency).
+  // Use a ceiling even on devices without a dispatch_ns default.
+  const uint64_t bound = c.dispatch_bound_ps ? std::min(c.dispatch_bound_ps, kWalkBudget) : kWalkBudget;
+  const uint64_t delay = 3'000'000 + worst * 10'000;
+  const uint64_t per = worst * 250;
+  if (bound < delay + per) {
+    s.error = "coverage2d: one light probe exceeds the dispatch budget (" + std::to_string(worst) +
+              " visits); reduce the room's sheets or sky directions";
+    return s;
+  }
+  // The striped plane uses eight lanes per site. The same cut fits all
+  // three kernels, including an inline walk among the picture places.
+  const uint64_t groups = c.dispatch_limit ? std::min<uint64_t>(65535, c.dispatch_limit) : 65535;
+  const uint64_t batch = std::min((bound - delay) / per, groups * (PICTURE_WORDS / 8));
+  const uint64_t batches = (sites + batch - 1) / batch;
+  if (batches > 65535) {
+    s.error = "coverage2d: too many light probe batches; reduce the room's sheets or sky directions";
+    return s;
+  }
+  s.tiles = uint32_t(batches);
+  charge->per_dispatch = false;
+  charge->total = delay - 3'000'000 + 250 * std::min(visits.total, worst * ((sites + batches - 1) / batches));
+  return s;
+}
+
 PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, uint32_t places, const NodeShape& shape) {
   const uint64_t scale = device_class == gpu::DeviceClass::AppleTile ? 20 : 1;
   PassTemplate p;
@@ -458,6 +642,7 @@ PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, 
   c.dispatches = kMostPlaces / 4;
   p.cost = c;
   p.uses = {{SlotRef::own(paints), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::own(places), gpu::Access::Write, gpu::kStageCompute}};
+  gather_axis(p);
   read_placed(p, shape);
   return p;
 }
@@ -497,7 +682,7 @@ void parts::record_places(RecordContext& c, const PaintTable& table, uint64_t at
 }
 void parts::record_places(RecordContext& c, std::span<const PlacesOf> all, gpu::Pipeline* pipeline, const loop::ResidentSet* residents) {
   std::vector<uint64_t> resident;
-  if (std::ranges::all_of(all, [](const PlacesOf& p) { return p.table->places.empty(); })) {  // every pass is opened
+  if (std::ranges::all_of(all, [](const PlacesOf& p) { return p.table->places.empty() && p.table->wide.empty(); })) {  // every pass is opened
     if (gpu::PassEncoder* e = c.open()) e->end();
     return;
   }
@@ -510,6 +695,8 @@ void parts::record_places(RecordContext& c, std::span<const PlacesOf> all, gpu::
   if (!e) return;
   // And behind them the frame's own, as FrameData counts them. What shaders make for the node comes first.
   for (size_t k = 2 + shaded_reads(*c.nodes.front()); k < c.uses.size(); ++k) resident.push_back(e->address(c.uses[k][0]));
+  const SiteRange range(c);
+  uint64_t offset = 0;
   for (const PlacesOf& of : all) {
     const PaintTable& table = *of.table;
     PlacesPush p;
@@ -528,11 +715,37 @@ void parts::record_places(RecordContext& c, std::span<const PlacesOf> all, gpu::
       if (p.count) e->dispatch(pipeline, &p, sizeof p, 1);
       p.first += p.count, p.count = 0;
     };
-    for (size_t i = 0; i < table.places.size(); ++i) {
+    for (size_t i = 0; !c.repetition && i < table.places.size(); ++i) {
       std::ranges::copy(table.addresses(i, own, resident, made), p.at.begin() + PLACE_ADDRESSES * p.count);
       if (++p.count == 4) send();
     }
     send();
+    if (table.wide.empty()) continue;
+    const auto names=c.nodes.front()->kind->id==kKind
+        ? frame_data(regions::FrameContext::from(c.frame)).field_names(step_of(c.nodes)) : std::span<const ir::Hash>{};
+    for (const auto& job : table.wide) {
+      PlacesPush field;
+      field.to = p.to + job.output * 4;
+      const auto at=std::ranges::find(names,job.field->name);
+      if (!table.wide_words) {
+        if (c.repetition) continue;
+        if (at == names.end()) throw std::logic_error("coverage2d: missing field product");
+        // The product can move between recordings. Install this recording's
+        // address, never a pointer held across frames.
+        const size_t paints=c.nodes.front()->inputs.at(2).size();
+        const size_t index=2+paints-names.size()+size_t(at-names.begin());
+        field.from=e->address(c.uses[index][0]);
+        field.count=UINT32_MAX;
+        e->dispatch(pipeline,&field,sizeof field,1);
+      } else {
+        const bool here = range.take(field, offset, job.sites);
+        offset += job.sites;
+        if (!here) continue;
+        field.from = own + job.room * 4;
+        field.first = uint32_t((job.input - job.room) / 4);
+        e->dispatch(pipeline, &field, sizeof field, uint32_t(field.at[1] - field.at[0] + PICTURE_WORDS - 1) / PICTURE_WORDS);
+      }
+    }
   }
   e->end();
 }
@@ -553,7 +766,7 @@ static void add_records(Implementation& i, const Options& o) {
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "coverage2d." + std::string(e)});
   for (const char* e : {"coverage_records", "coverage_flat_ids", "coverage_edged_ids", "coverage_complex_ids"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints, e, "coverage2d." + std::string(e) + ".paint"});
-  for (const char* e : {"coverage_few", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush"})
+  for (const char* e : {"coverage_few", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush", "coverage_few_flat", "coverage_creased", "coverage_creased_complex"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints, e, "coverage2d." + std::string(e)});
   i.exec.pipelines.push_back(places_kernel(i.exec.modules));
 }
@@ -569,17 +782,103 @@ Implementation parts::layers2d_records(const Options& o) {
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   add_records(i, plain);
   i.exec.plan = [plain](auto shapes, const PlanContext& pc) { return plan_pictures(shapes, pc, plain); };
-  i.exec.sizes = sizes_pictures;
+  i.exec.sizes = [](const SizeContext& c) { return size_gathers(c, sizes_pictures(c)); };
   i.exec.outputs = layers2d_outputs;
   i.exec.cpu = cpu_pictures;
   i.exec.record = [plain](RecordContext& c) { record_pictures(c, plain); };
   return i;
 }
 
+namespace {
+template<class Context>
+const WideField& receiver(const Context& c) {
+  const auto* inputs=frame_data(regions::FrameContext::from(c.frame)).fields();
+  if (!inputs) throw std::logic_error("coverage2d: missing light fields");
+  return *inputs->fields.at(c.nodes.front()->params[0].hash);
+}
+
+// Publication, eviction, pinning and waiting for a simultaneous producer
+// are the graph's ordinary shared-product operations.
+void register_field(Registry& r) {
+  std::string error;
+  Component words;
+  words.name="samples",words.kind=gpu::SlotKind::Bytes,words.record_bytes=16;
+  graph::Form form{kFieldForm,{words},""};
+  form.together=true;
+  if (!r.add_form(std::move(form),&error)) throw std::logic_error(error);
+  NodeKind k;
+  k.id=kField2d,k.stage=Stage::Data,k.reuse=Reuse::Shared;
+  ParamDecl key;
+  key.name="receiver",key.type=ParamType::Hash;
+  k.params={key};
+  k.output=fixed(ProductType{Domain::Data,Structure::Records,graph::Coverage::None,{}});
+  if (!r.add_kind(std::move(k),&error)) throw std::logic_error(error);
+  Implementation i;
+  i.kind=kField2d,i.id="coverage2d.gather",i.group=kGroup;
+  i.forms={kFieldForm,"",{}};
+  i.classes={gpu::DeviceClass::AppleTile,gpu::DeviceClass::VulkanCore};
+  i.exec.pipelines.push_back(places_kernel(i.exec.modules));
+  for(const char* kernel:{"gather_plane","gather_figure"})
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules.back(),kernel,"coverage2d."+std::string(kernel)});
+  i.exec.plan=[](auto,const PlanContext&) {
+    Fragment f;
+    f.cpu=true;
+    f.slots.push_back({"room",gpu::SlotKind::Bytes,gpu::Memory::Stream});
+    PassTemplate p;
+    p.name="coverage2d.gather";
+    p.uses={{SlotRef::own(0),gpu::Access::Read,gpu::kStageCompute},{SlotRef::output(Port::Main),gpu::Access::Write,gpu::kStageCompute}};
+    Cost cost;
+    cost.fixed=Cost::Fs::fs(3'000'000'000);
+    p.cost=cost;
+    gather_axis(p);
+    f.passes.push_back(std::move(p));
+    return f;
+  };
+  i.exec.outputs=[](const SizeContext& c) {return std::vector<std::vector<uint64_t>>{{4*receiver(c).words()}};};
+  i.exec.sizes=[](const SizeContext& c) {
+    Sizes s;
+    const auto& field=receiver(c);
+    s.slots.push_back(16*(field.room->size()+field.input.size()+2));
+    Walk walk;
+    walk.add(field);
+    walk.append(s.counts);
+    return size_gathers(c, std::move(s));
+  };
+  i.exec.cpu=[](const CpuContext& c) {
+    const auto& f=receiver(c);
+    auto* to=c.stream[0].data();
+    const size_t offset=f.room->size()*16;
+    std::memcpy(to,f.room->data(),offset);
+    std::memcpy(to+offset,f.header.data(),32);
+    std::memcpy(to+offset+32,f.input.data(),f.input.size()*16);
+    count_stream(c.stream[0].size());
+  };
+  i.exec.record=[](RecordContext& c) {
+    if(auto* e=c.open()) {
+      const auto& f=receiver(c);
+      PlacesPush p;
+      p.from=e->address(c.uses[0][0]),p.to=e->address(c.uses[1][0]),p.first=uint32_t(f.room->size());
+      const auto& header=f.room->front();
+      const bool simple=header.z==header.y+1 && f.input[9].w==0;
+      const int kernel=!simple ? 0 : f.header[6]!=4 ? 2 : 1;
+      const SiteRange range(c);
+      range.take(p, 0, f.sites());
+      const auto threads=uint32_t(p.at[1]-p.at[0])*(kernel==1 ? 8u : 1u);
+      e->dispatch(c.pipelines[kernel],&p,sizeof p,(threads+PICTURE_WORDS-1)/PICTURE_WORDS);
+      e->end();
+    }
+  };
+  if (!r.add_implementation(std::move(i),&error)) throw std::logic_error(error);
+  for(auto device:{gpu::DeviceClass::AppleTile,gpu::DeviceClass::VulkanCore})
+    if (!r.prefer(kField2d,device,{kGroup},&error)) throw std::logic_error(error);
+}
+}  // namespace
+
 void register_coverage2d(Registry& r, const Options& o) {
   if (!r.form(regions::kOverlayTiled)) throw std::logic_error("coverage2d: register the composite first, with its overlay forms");
   if (o.found && !o.module) throw std::logic_error("coverage2d: the counts found need the check build");
   ensure_layer_form(r), regions::add_shader_paint(r), regions::add_package_picture(r);
+  register_field(r);
   // First, so that it is the group's choice wherever it fits.
   std::string error;
   if (!r.add_implementation(stack_member(), &error)) throw std::logic_error(error);
@@ -595,7 +894,7 @@ void register_coverage2d(Registry& r, const Options& o) {
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{o.prefill, "prefill_ids", "coverage2d.prefill_ids"});
   }
   i.exec.plan = [o](auto shapes, const PlanContext& pc) { return plan_records(shapes, pc, o); };
-  i.exec.sizes = [o](const SizeContext& c) { return sizes_records(c, o); };
+  i.exec.sizes = [o](const SizeContext& c) { return size_gathers(c, sizes_records(c, o)); };
   i.exec.outputs = outputs_records;
   i.exec.cpu = cpu_records;
   i.exec.record = [o](RecordContext& c) { record_records(c, o); };

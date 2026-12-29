@@ -50,7 +50,7 @@ RasterCorner rasterCorner(uint vid) {
     o.at = nullptr;
     if (k < chunk.triangles) {
         const Mesh mesh = gScene.meshes[chunk.mesh];
-        o.at = (float*)(mesh.vertices + 6u * mesh.indices[chunk.indices + 3u * k + vid % 3u]);
+        o.at = (float*)(mesh.vertices + chunk.points + 6u * mesh.indices[chunk.indices + 3u * k + vid % 3u]);
     }
     return o;
 }

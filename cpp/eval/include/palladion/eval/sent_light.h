@@ -74,9 +74,9 @@ struct SentLightOptions {
   OpenSurfaceAnswers answers = {};
   const ir::Blobs* blobs = nullptr;  // where the points of a SampledMesh are; without them, or where one is missing, such a body is left out
   const OpensShaderSays* says = nullptr;  // without it what a shader draws sends light back as its stand-in does, without its colour
-  std::uint32_t most_places = 64;
+  std::uint32_t most_places = 1024;  // where the picture shows that more help
   std::uint32_t most_moments = 24;
-  std::uint32_t still = 16384, moving = 2048, rays = 16;  // the points of a scene that keeps still, those of each moment of another, and the rays of a point
+  std::uint32_t still = 65536, moving = 2048, rays = 16;  // the points of a scene that keeps still, those of each moment of another, and the rays of a point
   std::uint32_t check = 0;                               // rays of each of a few thousand other points, by which `times->against` is found
   /// Seconds that each part took, for who times a build.
   struct Times {
@@ -92,7 +92,7 @@ struct SentLightOptions {
   }* times = nullptr;
 };
 
-/// Whether a package asks for it: one with an automatic fill, or a sky or an environment that casts shadows; or with a surface that
+/// Whether a package asks for it: one with an automatic fill that isn't 0 throughout, or a sky or an environment that casts shadows; or with a surface that
 /// shines, or a body that is cut open and shines inside, where some lamp casts shadows too or no light is stated at all. Where every light stated throws no shadow, what shines is
 /// only seen: what is measured is kept off by things, and a little glow would darken the light from all round of the whole scene, and
 /// have it drawn for the price of that.

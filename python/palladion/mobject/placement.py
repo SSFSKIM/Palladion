@@ -36,7 +36,7 @@ from .frame import Placed, add, affine_vector, inverse, is_live, less, mul, take
 from .membership import (held, item_group, item_group_above, keeps_shape, looking, member_read, members_now, owner_of,
                          reachable, reading, scene_affine, scene_linear, steady, to_scene)
 from . import stepping as _stepping
-from .slots import note_edit, note_shift
+from .slots import edited_together, note_edit, note_shift
 from .stepping import CALL
 from .together import Followers, _reads_another, follows, standing
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
@@ -47,6 +47,8 @@ from .cuts import is_cutter
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
 _FLIPS = [0]  # calls of `flip` under way
+_ON_PAPER = {"width": 0, "height": 1, "depth": 2}
+_IN_SPACE = {"width": 0, "depth": 1, "height": 2}
 
 # Set while a placement follows something at each instant: under `always`, or where what it
 # places against varies (a `.live` view's box, a point that follows a value). There a handle
@@ -459,9 +461,25 @@ class Placement:
     def width(self, value) -> None:
         self.scale_to_fit_width(value)
 
+    _Z_UP = False
+
+    def _stands_in_space(self) -> bool:
+        """A drawing keeps its axes even on a plane in space. A group goes by what it draws now."""
+        h = self.__dict__.get("_real", self)
+        return self._Z_UP or any(m._stands_in_space() for m in members_now(h) if not is_cutter(m))
+
+    def _size_dim(self, name: str) -> int:
+        return (_IN_SPACE if self._stands_in_space() else _ON_PAPER)[name]
+
+    def _picture_height(self):
+        """How tall it is along y. A drawing can state its own height, as a VectorizedPoint does."""
+        return self.length_over_dim(1) if self._stands_in_space() else self.height
+
     @property
     def height(self):
-        return self.length_over_dim(1)
+        """Size along z in space, including a group with any such member. Along y for a drawing, even on a plane
+        in space. Manim always measures y: use `length_over_dim(1)` for that."""
+        return self.length_over_dim(self._size_dim("height"))
 
     @height.setter
     def height(self, value) -> None:
@@ -469,7 +487,9 @@ class Placement:
 
     @property
     def depth(self):
-        return self.length_over_dim(2)
+        """Size along y in space, including a group with any such member. Along z for a drawing, even on a plane
+        in space. Manim always measures z: use `length_over_dim(2)` for that."""
+        return self.length_over_dim(self._size_dim("depth"))
 
     @depth.setter
     def depth(self, value) -> None:
@@ -572,12 +592,13 @@ class Placement:
         for _, group in moved:
             group.offset(total)
         along = Followers(carriers, [c for item, _ in moved for c in item._carriers()], v=total) if own else None
-        for m in carriers:
-            if call is not None:  # journalled in the scene's coordinates, once per carrier
-                call.shift(m, total)
-            else:
-                v = m._shift_in(total) if along is None else along.shift(m, m._shift_in(total))
-                note_edit(m, partial(m._shift_own, v), v)
+        with edited_together(carriers):
+            for m in carriers:
+                if call is not None:  # journalled in the scene's coordinates, once per carrier
+                    call.shift(m, total)
+                else:
+                    v = m._shift_in(total) if along is None else along.shift(m, m._shift_in(total))
+                    note_edit(m, partial(m._shift_own, v), v)
         if along is not None and is_live(*total):
             follows(self, carriers)
         return self
@@ -648,21 +669,22 @@ class Placement:
         # Mapped before any moves: in a layout, where a part stands changes as the ones before it do.
         edits = None
         if call is None and not _handle.is_view(self):
-            along = Followers(carriers, L=np.identity(3) if L is None else L)
+            along = Followers(carriers, L=np.identity(3) if L is None else L, about=about)
             edits = []
             for m in carriers:
                 func_, L_, about_, v = along.edit(m, func, about)
                 edits.append(m._affine_in(func_, L_ if L is not None else None, about_, local_pivot=local_pivot) if v is None
                              else m._shift_in(v))
-        for k, m in enumerate(carriers):
-            if call is not None:  # journalled in the scene's coordinates, once per carrier
-                call.affine(m, func, L, about)
-            else:
-                edit = edits[k] if edits is not None else m._affine_in(func, L, about, local_pivot=local_pivot)
-                if isinstance(edit, tuple):
-                    note_edit(m, partial(m._affine_own, *edit), L=edit[1])
+        with edited_together(carriers):
+            for k, m in enumerate(carriers):
+                if call is not None:  # journalled in the scene's coordinates, once per carrier
+                    call.affine(m, func, L, about)
                 else:
-                    note_edit(m, partial(m._shift_own, edit), edit)
+                    edit = edits[k] if edits is not None else m._affine_in(func, L, about, local_pivot=local_pivot)
+                    if isinstance(edit, tuple):
+                        note_edit(m, partial(m._affine_own, *edit), L=edit[1])
+                    else:
+                        note_edit(m, partial(m._shift_own, edit), edit)
         if edits is not None and L is not None:
             turn_to.note(self, L)
         if edits is not None and is_live(*about, *(() if L is None else L.flat)):
@@ -704,16 +726,17 @@ class Placement:
         finally:
             call.turning.pop()
 
-    def float_on(self, water, *, draught=None, drifts: bool = True) -> Placement:
+    def float_on(self, water, *, draught=None, drifts: bool = True, wake: float = 1.0) -> Placement:
         """Has it go with the waves of `water`, a `P.Sea`: placed as it would lie on still water at z = 0, it rises, leans and is
         carried to and fro from there, a large thing by the long waves alone, a deep one slowly. Whatever else a script does
         with it, before or after, is done as on still water: `ship.animate.shift((40, 0, 0))` sails it over the waves.
         `draught` is how deep it lies, what of it is below 0 unless stated. `drifts=False` holds it at its place, as an anchor
-        does. `water` is also any function f(x, y) that gives how high it is there, or (dx, dy, dz): a cart on hilly ground,
+        does. As it goes through a `P.Sea` it leaves a wake, by its length, its breadth, its draught and its speed: `wake=2` twice
+        as high, `wake=0` none. `water` is also any function f(x, y) that gives how high it is there, or (dx, dy, dz): a cart on hilly ground,
         a leaf on a trembling skin."""
         from palladion.water.riding import ride
 
-        ride(self, water, draught, drifts)
+        ride(self, water, draught, drifts, wake)
         return self
 
     def turn_to(self, turn, *, about_point=None, about_edge=None) -> Placement:
@@ -889,16 +912,16 @@ class Placement:
         return self.rescale_to_fit(width, 0, stretch=True, **kwargs)
 
     def scale_to_fit_height(self, height, **kwargs) -> Placement:
-        return self.rescale_to_fit(height, 1, stretch=False, **kwargs)
+        return self.rescale_to_fit(height, self._size_dim("height"), stretch=False, **kwargs)
 
     def stretch_to_fit_height(self, height, **kwargs) -> Placement:
-        return self.rescale_to_fit(height, 1, stretch=True, **kwargs)
+        return self.rescale_to_fit(height, self._size_dim("height"), stretch=True, **kwargs)
 
     def scale_to_fit_depth(self, depth, **kwargs) -> Placement:
-        return self.rescale_to_fit(depth, 2, stretch=False, **kwargs)
+        return self.rescale_to_fit(depth, self._size_dim("depth"), stretch=False, **kwargs)
 
     def stretch_to_fit_depth(self, depth, **kwargs) -> Placement:
-        return self.rescale_to_fit(depth, 2, stretch=True, **kwargs)
+        return self.rescale_to_fit(depth, self._size_dim("depth"), stretch=True, **kwargs)
 
     def set_coord(self, value, dim: int, direction=C.ORIGIN) -> Placement:
         with _own_reads_against(value if dim != 2 else None):  # a number's box is planar: its depth reads nothing live
@@ -955,7 +978,7 @@ class Placement:
             raise Warning("Attempting to replace mobject with no points")
         if stretch:
             self.stretch_to_fit_width(mobject.width)
-            self.stretch_to_fit_height(mobject.height)
+            self.rescale_to_fit(mobject._picture_height(), 1, stretch=True)
         else:
             self.rescale_to_fit(mobject.length_over_dim(dim_to_match), dim_to_match, stretch=False)
         self.shift(self._worked_out(mobject.get_center() - self.get_center()))
@@ -1045,10 +1068,10 @@ class Placement:
         return self.match_dim_size(mobject, 0, **kwargs)
 
     def match_height(self, mobject, **kwargs) -> Placement:
-        return self.match_dim_size(mobject, 1, **kwargs)
+        return self.rescale_to_fit(mobject.height, self._size_dim("height"), **kwargs)
 
     def match_depth(self, mobject, **kwargs) -> Placement:
-        return self.match_dim_size(mobject, 2, **kwargs)
+        return self.rescale_to_fit(mobject.depth, self._size_dim("depth"), **kwargs)
 
     def match_coord(self, mobject, dim: int, direction=C.ORIGIN) -> Placement:
         return self.set_coord(mobject.get_coord(dim, direction), dim=dim, direction=direction)

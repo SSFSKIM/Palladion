@@ -639,7 +639,7 @@ def _bring_in(root) -> None:
         else:
             own = [e for e in _stated_exprs(n) if e is not n.shown_frame and e is not n.own_time]
         own += [x for c in n.clips() for v in (c.start, c.end, c.rate, *c.expr) for x in (v if isinstance(v, tuple) else (v,)) if is_expr(x)]
-        tables, formulas = worked_out(own, [n.table] if isinstance(n, (Copies, Lines)) else ())
+        tables, formulas = worked_out(own, [n.table] if isinstance(n, (Copies, Lines)) and n.table is not None else ())
         lamp = [n.lamp] if isinstance(n, FormLight) else []
         rows = [t for t in tables if not isinstance(t, SampledField)]  # a read of a field has its moment by it
         return [*(r.node for r in _read_targets([*own, *formulas])), *rows, *lamp]

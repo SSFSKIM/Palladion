@@ -28,14 +28,16 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping
 
 from . import faults
+from .adapters.base import COST
 from .codes import (
     ATTEMPT_CAP_EXCEEDED,
     ATTEMPT_IN_FLIGHT,
     GO_AHEAD_REQUIRED,
     UNKNOWN_PENDING_RECONCILE,
 )
+from .formats.capabilities import SERVICES
 from .formats.jsonio import canonical_bytes
-from .formats.status import ON_DELIVERY
+from .formats.status import ON_DELIVERY, same_asking
 
 RESERVED = "RESERVED"
 SUBMITTING = "SUBMITTING"
@@ -57,6 +59,11 @@ OPEN = (RESERVED, SUBMITTING, SUBMITTED, UNKNOWN, FETCHED, DELIVERED)
 # the fault is likelier in what they were made from, and the cap still has some for what comes in its place.
 REFUSED_PER_INPUT = 4
 
+# A job that was paid for at a service is one attempt's, however it is bound: read from the reply, found again, or named by a person. An index for each,
+# so that an older ledger gains that of a service that came later. (A library's piece is no such job: several attempts may fetch one.)
+_ONE_JOB = "".join(f"""
+CREATE UNIQUE INDEX IF NOT EXISTS attempts_job_{p} ON attempts (json_extract(provider_ids, '$.job'))
+  WHERE provider = '{p}' AND json_extract(provider_ids, '$.job') IS NOT NULL;""" for p in sorted({p for p, _ in SERVICES}))
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS attempts (
   id INTEGER PRIMARY KEY,
@@ -134,7 +141,7 @@ CREATE TABLE IF NOT EXISTS declared (
   project TEXT NOT NULL, scene TEXT NOT NULL, script TEXT NOT NULL, asset TEXT NOT NULL,
   said TEXT NOT NULL, by TEXT NOT NULL, PRIMARY KEY (project, scene, script, asset)
 );
-"""
+""" + _ONE_JOB
 
 _JSON_COLUMNS = ("identity", "call", "go_ahead", "provider_ids", "media", "speech", "approval", "rejection", "resolution", "extra")
 PENDING, DONE, BLOCKED, REPLACED = "pending", "done", "blocked", "replaced"
@@ -295,9 +302,25 @@ class Reservation:
     max_in_flight: int | None
     regenerate: bool = False
     max_processing_s: int | None = None
+    one_by_one: bool = False  # no call goes out while another of the account is on its way without its job's id
     takes: int = 1  # how many candidates there are to be to choose from
     extra: Mapping[str, Any] | None = None
     refused: frozenset[str] = frozenset()  # blobs that what is made from them can't use: they answer nothing, and another take is asked for
+
+
+def same_take(r: Reservation | Row, row: Row) -> bool:
+    """Of one asset: an exact submission, or a picture whose chain alone reworded its prompt. The latter
+    still counts towards the page the author asked for, even before a picture has been chosen."""
+    if row.submission_hash == r.submission_hash:
+        return True
+    if (r.kind != "image" or row.kind != "image" or row.tier != r.tier
+            or not same_asking(r.extra or {}, row.extra or {}) or r.extra["asked"]["version"] == row.extra["asked"]["version"]
+            or r.extra.get("approve") or row.extra.get("approve")):
+        return False
+
+    def picture(call):
+        return ({**call["spec"], "prompt": ""}, call["rendition"], [(i["role"], i["kind"], i["blob"]) for i in call["inputs"]])
+    return picture(r.call) == picture(row.call)
 
 
 class Ledger:
@@ -438,10 +461,12 @@ class Ledger:
             try:
                 self._set(db, attempt_id, to, release, fields)
             except sqlite3.IntegrityError as e:
-                if "attempts_history_item" not in str(e) and "provider_ids" not in str(e):
+                if not any(n in str(e) for n in ("attempts_history_item", "attempts_job_", "provider_ids")):
                     raise
-                raise ProviderIdBound(f"attempt {row.client_request_id}: {fields.get('provider_ids')} is already "
-                                      "bound to another attempt of this account") from None
+                ids = fields.get("provider_ids") or {}
+                whose = [o.client_request_id for o in self.find("provider = ? AND id != ?", (row.provider, attempt_id)) if "job" in ids and o.provider_ids.get("job") == ids["job"]]
+                raise ProviderIdBound(f"{row.provider}'s job {ids['job']} is that of attempt {whose[0]} already" if whose else
+                                      f"attempt {row.client_request_id}: {ids} is already bound to another attempt of this account") from None
             self._event(db, attempt_id, row.state, to, by, note)
             faults.point(f"{to}:before-commit")
         faults.point(f"{to}:after-commit")
@@ -616,6 +641,14 @@ class Ledger:
 
     # --- reservation (the linearization point) --------------------------------------
 
+    def answers(self, r: Reservation, state: str) -> list[Row]:
+        key = (r.project, r.scene, r.asset)
+        if r.kind != "image" or "asked" not in (r.extra or {}):
+            rows = self.find("project=? AND scene=? AND asset=? AND submission_hash=? AND state=?", (*key, r.submission_hash, state))
+        else:
+            rows = self.find("project=? AND scene=? AND asset=? AND tier=? AND state=?", (*key, r.tier, state))
+        return [row for row in rows if row.blob not in r.refused and same_take(r, row)]
+
     def reserve(self, r: Reservation, *, dry_run: bool = False) -> New | InFlight | Adopt | Candidate | Refused | Unfit | Busy | Would:
         """Apply C6-D9's reservation rules in one transaction; the first that applies decides."""
         ctx = self.read() if dry_run else self.tx()
@@ -638,18 +671,18 @@ class Ledger:
                 return Refused(ATTEMPT_IN_FLIGHT, f"{r.asset} ({r.tier}): attempt {inflight[0].client_request_id} for another submission is in flight")
             if not r.regenerate:  # rule 3
                 for state, outcome in ((LOCKED, Adopt), (DELIVERED, Candidate)):
-                    rows = [row for row in self.find(
-                        "project=? AND scene=? AND asset=? AND submission_hash=? AND state=?",
-                        (*key, r.submission_hash, state),
-                    ) if row.blob not in r.refused]
+                    rows = self.answers(r, state)
                     if rows and (state == LOCKED or len(rows) >= r.takes):
                         return outcome(rows[-1])
             spent = 0
             if r.refused:  # every other take that is paid for was reused above, so the count is of all there are
                 alike = self.find("project=? AND scene=? AND asset=? AND submission_hash=?", (*key, r.submission_hash))
-                spent = sum(row.blob in r.refused for row in alike) or 1  # a clone's ledger may not have the one that its lock names
-                if spent >= REFUSED_PER_INPUT:
-                    return Unfit(spent, None)
+                refused = [row for row in alike if row.blob in r.refused]
+                # A clone's first refusal may be of a take that isn't in its ledger. Its replacement remembers that one.
+                spent = max([1, len(refused), *(1 + (row.extra or {}).get("refused_before", 0) for row in refused)])
+                # A rigger can miss a leg once. After a second look, change the mesh, not its bones.
+                if spent >= (2 if r.kind == "skeleton" else REFUSED_PER_INPUT):
+                    return Unfit(spent, r.cap if r.floor >= r.cap else None)
             # Rule 4, as a high-water mark shared by every checkout of the ledger: the
             # greatest ordinal any attempt that counts carries (it reached SUBMITTING and
             # did not end FAILED on proof that nothing was created), or this checkout's
@@ -687,11 +720,14 @@ class Ledger:
                         busy += 1
                 if busy >= r.max_in_flight:
                     return Busy(busy)
+            if r.one_by_one and (sending := db.execute("SELECT COUNT(*) FROM attempts WHERE account=? AND state IN (?, ?)", (r.account, RESERVED, SUBMITTING)).fetchone()[0]):
+                return Busy(sending)
             if dry_run:
                 return Would(count + 1)
             at = now()
             client_id = new_client_id()
             call = dict(r.call, client_request_id=client_id)
+            extra = {**(r.extra or {}), "refused_before": spent} if spent else r.extra
             cur = db.execute(
                 """INSERT INTO attempts (client_request_id, project, scene, asset, tier, kind, provider, model,
                    account, account_label, period, request_hash, submission_hash, identity, call, ordinal, state, owner,
@@ -700,7 +736,7 @@ class Ledger:
                 (client_id, *key, r.tier, r.kind, r.provider, r.model, r.account, r.account_label, period_of(at),
                  r.request_hash, r.submission_hash, jdump(r.identity), jdump(call), count + 1, RESERVED,
                  self.owner.token, r.lock_dir, r.lock_base, jdump(go_ahead) if go_ahead else None,
-                 r.estimate[0], r.estimate[1], r.max_processing_s, at, at, jdump(r.extra) if r.extra else None),
+                 r.estimate[0], r.estimate[1], r.max_processing_s, at, at, jdump(extra) if extra else None),
             )
             self._event(db, cur.lastrowid, None, RESERVED)
             faults.point(f"{RESERVED}:before-commit")
@@ -772,7 +808,8 @@ class Ledger:
     # --- reporting ------------------------------------------------------------------
 
     def report(self) -> list[dict]:
-        """Per (provider, account, period): attempts by state, settled cost and open estimates per unit."""
+        """Per (provider, account, period): attempts by state, settled cost and open estimates per unit; and under ``listed``, where there is any,
+        the cost that was booked by the provider's list since the call never said what it took."""
         groups: dict[tuple[str, str, str], dict] = {}
         for row in self.find():
             g = groups.setdefault(
@@ -781,7 +818,8 @@ class Ledger:
             )
             g["states"][row.state] = g["states"].get(row.state, 0) + 1
             if row.cost_amount is not None and row.state != ABANDONED:
-                g["settled"][row.cost_unit] = str(Decimal(g["settled"].get(row.cost_unit, "0")) + Decimal(row.cost_amount))
+                kind = g.setdefault("listed", {}) if COST in row.provider_ids else g["settled"]
+                kind[row.cost_unit] = str(Decimal(kind.get(row.cost_unit, "0")) + Decimal(row.cost_amount))
             elif row.state in (SUBMITTING, SUBMITTED, UNKNOWN):
                 g["reserved"][row.estimate_unit] = str(Decimal(g["reserved"].get(row.estimate_unit, "0")) + Decimal(row.estimate_amount))
         return [groups[k] for k in sorted(groups)]

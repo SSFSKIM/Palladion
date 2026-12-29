@@ -35,6 +35,15 @@ TEST(ExprModules, EveryEntryTakesTheFiftySixByteBlockAndSixtyFourThreads) {
   }
 }
 
+TEST(ExprModules, APatchsEntriesTakeTheirBlockAndSixtyFourThreads) {
+  const auto m = shaders::patches();
+  EXPECT_TRUE(m->noContract);
+  for (const char* e : {"exprPlacePatches", "exprFixupPatches", "exprFlagsPatches"}) {
+    EXPECT_EQ(gpu::pushBytesOf(*m, e), sizeof(ExprPush)) << e;
+    EXPECT_EQ(gpu::groupThreadsOf(*m, e), 64u) << e;
+  }
+}
+
 std::optional<expr::Lowered> lowered(const SurfaceCase& c) {
   std::string e;
   auto l = expr::lower(c.graph, c.outputs, 2, e);

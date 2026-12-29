@@ -24,8 +24,10 @@ with a surface given as a formula, which the `master` presets draw with code of 
 - motion blur: the frames of the loop's own program at the steps and the angle that are drawn, from two views of a frame
   where an angle is asked for (no Mac's), other chunks for another shutter and the same for the same one however it was asked
   for, and the picture of no blur wherever nothing moves;
-- in a finished video of which nothing is said, the frames with 3D have the motion blur of 180 degrees (no Mac's) and those
-  of shapes alone have none, in one job for a film of both;
+- where frames took a picture for each step of the shutter, one line for each reason says which and what asks for them, of kept chunks too;
+- in a finished video of which nothing is said, the frames with 3D have the motion blur of 180 degrees and those of shapes
+  alone have none, in one job for a film of both; where such a frame is made of separate pictures and has no room, the video is
+  the sharp one whole and says why, and one whose blur was asked for is refused;
 - beside it the daemon of the present renderer (PALLADION_FRAME_PATH=present), from the same binaries and in the same
   directory: its own process, and neither takes a chunk of the other's (`--alone` leaves out this and the next, on a host
   where that renderer has no device);
@@ -102,6 +104,11 @@ s.camera.finish = None
 s.add(P.Mobject(core.Surface(positions=corners - (0, 0, 3), indices=faces, key="stepping"))
       .shift([X.where(X.time() >= 4.5, 1.0, -1.0), 0, 0]))
 s.timeline = P.Sequential(P.Wait(3.0), P.Wait(3.0))
+'''
+# Its box has no place for a moment between two frames: where the shutter opens it can be drawn, and not at the shutter's second step.
+DIPS = '''
+s.add(P.Mobject(core.Surface(positions=corners - (0, 0, 3), indices=faces, key="dips"))
+      .shift([X.sqrt(X.where(X.abs(X.time() - 30.1 / 60) < .05 / 60, -1.0, 1.0)), 0, 0]))
 '''
 CURVED = '''
 def ripple(u, v):
@@ -458,9 +465,9 @@ def main() -> int:
         # 90 frames of motion, then 60 that hold. One daemon plans them all, so the frame keys it remembers are asked for too.
         small, small_at = "320x180", (320, 180)
 
-        def blurred(*flags) -> tuple[dict, list[str], np.ndarray, str]:
+        def blurred(*flags, of=packages["both"]) -> tuple[dict, list[str], np.ndarray, str]:
             video = scratch / "blurred.mkv"
-            result, listing, said = b.master(packages["both"], video, "--sink", "readback", *flags, size=small)
+            result, listing, said = b.master(of, video, "--sink", "readback", *flags, size=small)
             return result["encode"], [c["key"] for c in listing["chunks"]], pixels(video, *small_at), said
 
         def programs(shutter: str) -> np.ndarray:
@@ -489,6 +496,21 @@ def main() -> int:
                             ("--shutter-steps 1", sharp_keys), ("--shutter-angle 90 --shutter-steps 1", sharp_keys)):
             encode, theirs, _, _ = blurred(*flags.split())
             hold(theirs == keys and encode["rendered"] == 0, f"{flags}: the chunks there are already")
+        # What draws a picture for every step says so once, with its reason, by the frames of the video; also of chunks kept.
+        hazy = SOLID + BOTH + 's.add(P.Haze(half_at=30, key="fog"))\n'
+        mist = scene("mist", hazy + RUN)
+        framed = scene("framed", hazy + "s.add(P.InWorld(P.Square(1, stroke_width=6)).shift(P.LEFT * 2))\n" + RUN)
+        for package, flags, reason in ((packages["both"], ("--shutter-steps", "4"), "as 4 whole pictures each, because `--shutter-steps 4` asks for them"),
+                                       (packages["both"], ("--shutter-angle", "90"), "" if by_views else "because a Mac has no quicker way yet"),
+                                       (mist, ("--shutter-angle", "90"), "" if by_views else "because a Mac"),
+                                       (framed, ("--shutter-angle", "90"), "as 8 whole pictures each, because a flat drawing with an outline, a gradient or an "
+                                        "effect stands in 3D with something in the air: the " if by_views else "because a Mac")):
+            for kept in (False, True):
+                encode, _, _, said = blurred(*flags, *([] if kept or package != packages["both"] else ["--no-cache"]), of=package)
+                told = [d["message"] for d in encode["diagnostics"] if d["code"] == "BLUR_IN_STEPS"]
+                fine = len(told) == bool(reason) and (not reason or (told[0].startswith("Motion blur drew 90 frames, 0-89 (0-1.5 s), as ") and reason in told[0]))
+                hold(fine and said.count("BLUR_IN_STEPS") == len(told) and all(("An earlier run drew them" in t) == kept for t in told),
+                     f"{package.parent.parent.name} {' '.join(flags)}{', kept' * kept}: {told or 'nothing to say of its blur'}")
         film, video = Bench(scratch, env, "master-1080p", small), scratch / "film.mkv"
 
         def finished(name: str, *flags) -> tuple[dict, list[str], np.ndarray]:
@@ -498,8 +520,45 @@ def main() -> int:
         _, _, still = finished("both", *SHARP)
         _, half, moving = finished("both", "--shutter-angle", "180")
         unsaid, keys, shown = finished("both")
-        hold(not unlike(shown, moving if by_views else still) and (not by_views or (keys == half and unsaid["rendered"] == 0)),
-             "nothing said of a shutter: a finished video with 3D has " + ("180 degrees" if by_views else "none"))
+        hold(np.array_equal(shown, moving) and unlike(shown, still) and keys == half and unsaid["rendered"] == 0 and
+             (unsaid["blur_steps"], unsaid["blur_refused"]) == (0 if by_views else 8, None),
+             f"nothing said of a shutter: a finished video with 3D has 180 degrees, of {unsaid['blur_steps'] or 'no'} separate pictures")
+        if not by_views:
+            def with_room(mb: int, *flags, sink: str = "readback") -> tuple[subprocess.CompletedProcess, Path]:
+                its = {**env, "PALLADION_RUNTIME_DIR": str(runtime / f"room{mb}"), "PALLADION_LOOP_FRAMES_MB": str(mb)}
+                if its not in its_own:
+                    its_own.append(its)
+                out = scratch / ("room.mp4" if sink == "hardware" else "room.mkv")
+                out.unlink(missing_ok=True)
+                return run("master", packages["both"], "--preset", "master-1080p", "--size", small, "--sink", sink, "--no-cache", "--json",
+                           "--out", out, *flags, env=its), out
+            # What a refused frame says that it needs is more than it takes: where its room is short, what other frames read too is
+            # made before it and by itself. So the blurred one's is asked of the attempt that `master` makes where there is enough.
+            each = [int(re.search(says, with_room(mb, *flags)[0].stderr)[1]) for says, mb, flags in (
+                (r"a frame needs (\d+) MB of the card, more than the 1 MB", 1, SHARP), (r"the heaviest takes (\d+) MB of the", 1024, ()))]
+            between = sum(each) // 2
+            hold(each[0] <= between < each[1], f"a blurred frame takes {each[1]} MB, more than the {each[0]} that a sharp one needs")
+            p, out = with_room(between)
+            hold(p.returncode == 0 and (e := json.loads(p.stdout)["encode"])["blur_steps"] == 0 and "a blurred frame needs" in e["blur_refused"]
+                 and "DRAWN_SHARP" in p.stderr and "tried before the first" in e["blur_refused"] and np.array_equal(pixels(out, *small_at), still),
+                 f"with {between} MB: the sharp video, and why: {p.stderr.strip()[-400:]}")
+            p, out = with_room(between, "--shutter-angle", "180")
+            hold(p.returncode == 1 and "could ever hold" in p.stderr and "--shutter-steps 1 draws it sharp" in p.stderr and not out.exists(),
+                 f"asked for by its angle: refused, with the ways out: {p.stderr.strip()[-300:]}")
+            dips = scene("dips", SOLID + DIPS + RUN)
+            for flags in ((), ("--shutter-angle", "180")):
+                p = run("master", dips, "--preset", "master-1080p", "--size", small, "--sink", "readback", "--no-cache", "--json", "--out", scratch / "dips.mkv", *flags)
+                why = json.loads(p.stdout)["encode"]["blur_refused"] if p.returncode == 0 else p.stderr
+                hold(bool(flags) == (p.returncode != 0) and (flags or "a moment of its blurred frames" in (why or "")),
+                     f"a frame that has no picture at one moment, {' '.join(flags) or 'nothing said'}: {(why or '')[-300:]}")
+            if encoder:
+                told, seen = [], []
+                for flags in ((), SHARP):
+                    p, out = with_room(between, *flags, sink="hardware")
+                    told.append(json.loads(p.stdout)["encode"]["blur_refused"] if p.returncode == 0 else p.stderr[-300:])
+                    seen.append([c["key"] for c in json.loads(Path(f"{out}.json").read_text())["chunks"]] if p.returncode == 0 else p.stderr)
+                hold("a blurred frame needs" in (told[0] or "") and told[1] is None and seen[0] == seen[1],
+                     f"the same of the hardware sink, whose film is planned while it is drawn: {told}")
         _, _, flat = finished("shapes", *SHARP)
         hold(np.array_equal(finished("shapes")[2], flat), "and one of shapes none")
         (scratch / "mixed.film.json").write_text(json.dumps({"format": "palladion.film/2", "rate": [60, 1], "music": [], "passages": [], "shots": [
@@ -514,6 +573,12 @@ def main() -> int:
         packages["inked"], lengths["inked"] = scene("inked", INKED + RUN, **{"look.slang": LOOK}), 60
         _, _, inked = finished("inked")
         hold(np.abs(inked[-1].astype(int) - inked[-1][0, 0]).max() > 50 and inked[0][0, 0, 1] > 60, "a shader draws a finished video's flat frames")
+        its, _, log = daemon("stills")
+        came = all(run("frame", packages["inked"], "--preset", "preview", "--frame", f, "--size", a.size, "--png", scratch / f"still{f}.png", env=its).returncode == 0
+                   for f in (10, 40))
+        brings = [int(n) for n in re.findall(r"the package brings (\d+) pipelines", log.read_text())]
+        run("daemon", "stop", env=its)
+        hold(came and len(brings) == 2 and brings[0] > 0 == brings[1], f"a still at another time asks for no pipelines but the first's: {brings}")
         n = 30
         w = (np.arange(n) + 1)[:, None, None, None] / (n + 1)
         for name, after in (("both", shown), ("inked", inked)):

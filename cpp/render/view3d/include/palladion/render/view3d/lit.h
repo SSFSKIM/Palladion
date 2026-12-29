@@ -5,13 +5,17 @@
 //
 //   inputs   the scene's surfaces given as a formula, as engine.view3d has them; engine.surfaces' product for the same view
 //            and step; the products that hold lamps' shares, in order, or none; and how much of the light from all round
-//            arrives (cpp/render/sky), or nothing, where nothing is in its way; and what rays have found of the part that is
+//            arrives (cpp/render/sky), or nothing, where nothing is in its way, and beside that, last, what the scene's surfaces
+//            send on (sent_grid.h) where it has that; and what rays have found of the part that is
 //            mirrored, or nothing. Then the first three of these four of the nearest transparent
 //            surfaces, or nothing: engine.surfaces.front's products, those that fade before those of glass, where the frame
 //            has them (FrameData::front); the products of lamps' shares made from the first, then from the second; and of
 //            the light from all round, one each
 //   params   engine.view3d's
 //   product  engine.view3d's, in the same forms, so whatever reads a stored view reads this one
+//
+// Beside the pictures of cards, engine.view3d's, it has one port more, the last: of the frame's cards that stand in light and are
+// read as pictures (CardPictures::sheets) the products of cpp/render/shadows' add_sheet_light, or nothing, and all light arrives.
 //
 // Transparent surfaces and cards lie over it as over engine.view3d's view, lit by the same functions. All the light arrives
 // at a card, and at a transparent surface that the last three ports say nothing of: one behind another of its class.
@@ -22,6 +26,7 @@
 #include <span>
 #include <vector>
 
+#include "palladion/graph/graph.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/description.h"
@@ -116,12 +121,31 @@ inline constexpr bool kManyDrawn = false;
 inline constexpr bool kManyDrawn = true;
 #endif
 
+/// Places that are told their light, whoever has them, and what they are told (cpp/render/shadows, engine.placed_light).
+inline constexpr char kLightPlacesForm[] = "light_places.v1", kPlacedLightForm[] = "placed_light.v1";
+/// The most that one list has: its readers count them in 24 bits and in whole groups of 64.
+inline constexpr std::uint32_t kMostAsked = (1u << 24) - 64;
+/// For how many a node that answers for a list has room: for as many as frames needed, and never for fewer than `expected`, so that one
+/// that says exactly how long its list is always holds all of it.
+std::uint64_t room_for_places(const graph::SizeContext&, std::uint64_t expected);
+/// What that light makes of matte paper at places of sheets (shaders/view3d/sheet_table.slang's paperRecord), 16 bytes a place: for a
+/// frame with a shutter, whose picture then asks no lamp for its cards. `shares`: the places' shares by share_nodes, or none: all of the
+/// light arrives. `light`: the step whose lamps shine. `expected` as add_placed_light's.
+inline constexpr char kSheetPaper[] = "engine.sheet_light.paper", kSheetPaperForm[] = "sheet_paper.v1";
+graph::NodeRef add_sheet_paper(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef places, std::span<const graph::NodeRef> shares, std::uint32_t light, std::uint32_t expected);
+void register_sheet_paper(graph::Registry&);
+/// The three forms, for whoever names one: they are there whatever the registry has to make them with.
+void ensure_place_forms(graph::Registry&);
+
 /// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.
 std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
-/// Whether a frame has a lamp of a size, a rectangle or a ball; and whether it has any lamp that engine.lit3d alone draws, shadows aside: one, or a sun
-/// of a stated width, whose highlight is as wide.
+/// Whether a frame has a lamp of a size, a rectangle or a ball; and whether it has any light that engine.lit3d alone draws, shadows aside: such a lamp,
+/// a sun of a stated width, whose highlight is as wide, or a sky with a horizon or a ground of its own. A film's two views are always lit by
+/// engine.lit3d, so whatever engine.view3d would light otherwise has to be named here, or a still differs from its film.
 bool has_panel(const scene::Scene3&);
 bool needs_lit(const scene::Scene3&);
+/// The same without the sky: what engine.view3d draws by whole_lamps.slang on a Mac that has no engine.lit3d.
+bool needs_whole(const scene::Scene3&);
 /// Those lamps by the nodes that make their shares, kNodeLamps at most each: a node's rays meet one scene, so its lamps have
 /// the same things in their way, but for what one stands in (scene::Lamp::stands_in). All of them in order where every
 /// lamp has everything in its way.
@@ -143,7 +167,7 @@ inline constexpr char kWideLit[] = "engine.lit3d.wide";
 
 /// The two again for a frame where a package's shader gives surfaces their material (cpp/render/materials): kinds of their own,
 /// so that no other frame's kernels have it in them. Each has one port more, `materials`, after engine.lit3d's: a product in
-/// kMaterialsForm made from the same surfaces, or nothing. Of the wide one the three ports before it are always empty.
+/// kMaterialsForm made from the same surfaces, or nothing. Of the wide one the ports of transparent surfaces are always empty.
 inline constexpr char kMaterialLit[] = "engine.lit3d.materials", kWideMaterialLit[] = "engine.lit3d.materials.wide";
 inline constexpr char kMaterialLitClean[] = "engine.lit3d.materials.clean";  // as kLitClean is of kLit
 /// What makes it, of kSurfaces' product and of kWideSurfaces': engine.view3d's port and parameters (a wide one's), the

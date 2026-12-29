@@ -9,9 +9,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from palladion_materializer.formats import dump_bytes
 
 PROJECT, SCENE = "demo", "riemann"
+
+with_reader = pytest.mark.skipif(sys.version_info < (3, 11), reason="a person is made with Python 3.11 or later, where the package ai-edge-litert is")
 
 
 def speech(rid="narr/intro", text="Here is x, squared.", model="unrecoverable/speech", cap=None):
@@ -66,7 +70,7 @@ class Env:
         self.remote = f"file://{self.remote_dir}" if remote == "dir" else remote
 
     def env(self, faults: str | None = None, mock_faults: str | None = None, remote: str | None = "default") -> dict:
-        e = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_")}
+        e = {k: v for k, v in os.environ.items() if not k.startswith(("PALLADION_", "HI3D_", "TRIPO_"))}  # no test has a key that buys
         e.update(PALLADION_HOME=str(self.home), PALLADION_MOCK_DIR=str(self.mock_dir), **self.extra_env)
         r = self.remote if remote == "default" else remote
         e["PALLADION_REMOTE"] = r or "none"

@@ -29,6 +29,7 @@
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/frame_program.h"
+#include "palladion/scene/moments.h"
 #include "around.h"
 #include "compare.h"
 #include "layers.h"
@@ -271,7 +272,7 @@ bool same_form(const eval::EvaluatedPaint::Form* a, const eval::EvaluatedPaint::
         }))) return false;
     return (x.picture || bits(x.marks->points, y.marks->points)) && bits(x.place, y.place) && bits(std::array{x.rise, x.alpha}, std::array{y.rise, y.alpha});
   };
-  return a->pieces == b->pieces && bits(a->marks->points, b->marks->points) && bits(std::array{a->melt, a->stroke_reach, a->stroke_share, a->torn}, std::array{b->melt, b->stroke_reach, b->stroke_share, b->torn}) &&
+  return a->wide_gain == b->wide_gain && a->wide == b->wide && bits(a->standing, b->standing) && a->pieces == b->pieces && bits(a->marks->points, b->marks->points) && bits(std::array{a->melt, a->stroke_reach, a->stroke_share, a->torn}, std::array{b->melt, b->stroke_reach, b->stroke_share, b->torn}) &&
          bits(std::array{a->shade[0], a->shade[1], a->shade[2], a->shade_sheen}, std::array{b->shade[0], b->shade[1], b->shade[2], b->shade_sheen}) && a->base_at_rest == b->base_at_rest &&
          !a->base == !b->base && (!a->base || same_paint(*a->base, *b->base)) &&
          bits(std::array{a->shadow_reach, a->shadow_softness, a->shadow_lift, a->shadow_spread}, std::array{b->shadow_reach, b->shadow_softness, b->shadow_lift, b->shadow_spread}) && std::ranges::equal(a->casters, b->casters, shades) &&
@@ -300,7 +301,7 @@ bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optiona
   static_assert(sizeof(eval::EvaluatedPaint::Stop) == 5 * sizeof(double));
   return a->kind == b->kind && bits(a->color, b->color) && bits(a->stops, b->stops) && a->spread == b->spread &&
          a->interpolation == b->interpolation && a->premultiplied == b->premultiplied && bits(a->place, b->place) &&
-         bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && a->shades == b->shades && bits(a->sigma, b->sigma) &&
+         bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && a->shades == b->shades && bits(a->sigma, b->sigma) && bits(a->growth.by, b->growth.by) && bits(a->growth.horizon, b->growth.horizon) &&
          std::bit_cast<std::uint64_t>(a->alpha) == std::bit_cast<std::uint64_t>(b->alpha) &&
          std::bit_cast<std::uint64_t>(a->brightness) == std::bit_cast<std::uint64_t>(b->brightness) && bits(a->box, b->box) && a->tinted == b->tinted &&
          a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size && a->wrap_u == b->wrap_u &&
@@ -486,6 +487,47 @@ class LayersKept final : public eval::LayerScenes {
   std::vector<std::uint32_t> run_;
 };
 
+/// The scene that a worker reads the lights alone from, kept from instant to instant as those of the layers are
+/// (OpenedScene::Impl::light_steps).
+class LightsKept {
+ public:
+  explicit LightsKept(const OpenedScene::Impl& o) : o_(o) {
+    o_.e->shell_of(o_.resident, own_);
+    own_.nodes.reserve(o_.light_owned.size());
+    for (const std::uint32_t i : o_.light_owned) own_.nodes.push_back(o_.resident.nodes[i]);
+    view_ = std::make_unique<Scene>(own_, std::span<const eval::EvaluatedNode>(o_.resident.nodes), std::span<const std::int32_t>(o_.light_place));
+  }
+  const Scene& at(std::int64_t t, detail::Varies::Scratch& scratch) {
+    if (stands_ && own_.time == t) return *view_;
+    if (stands_) o_.varies->part_steps(o_.light_steps, own_.time, t, scratch, run_);
+    else o_.varies->part_steps(o_.light_steps, run_);
+    stands_ = false;  // until all of them ran
+    o_.e->stand_at(own_, t);
+    std::ranges::fill(own_.has_read, 0);
+    own_.in_frame.clear();
+    for (const std::uint32_t step : run_) o_.e->run_step(*view_, step, t, {});
+    stands_ = true;
+    return *view_;
+  }
+  void release() { own_.views.reset(); }  // whole scenes, which the next frame makes anew
+
+ private:
+  const OpenedScene::Impl& o_;
+  EvaluatedScene own_;
+  std::unique_ptr<Scene> view_;
+  bool stands_ = false;
+  std::vector<std::uint32_t> run_;
+};
+
+/// Every light finite, every panel's sides at right angles (validate_snapshot's rules).
+bool sound_lights(const Scene3& s) {
+  const auto finite_all = [](const auto& values) { return std::ranges::all_of(values, [](const auto& v) { return ir::finite_light(v); }); };
+  return std::ranges::all_of(s.lamps, [&](const Lamp& l) {
+           return finite_all(l.value.values) && (l.kind != schema::LightKind::Rectangle || std::ranges::all_of(l.value.values, [](const LampValue& v) { return ir::square_panel(v.place); }));
+         }) &&
+         finite_all(s.sky.values) && finite_all(s.fill.values) && finite_all(s.sent.light.values) && (!s.picture || finite_all(s.picture->value.values));
+}
+
 }  // namespace
 
 struct Worker::State {
@@ -507,6 +549,7 @@ struct Worker::State {
   const OpenedScene::Impl& o;
   detail::Varies::Scratch scratch;
   LayersKept layers_kept{o, scratch};
+  std::optional<LightsKept> lights_kept;
   // The one scene (D6, M3d): its own nodes (OpenedScene::Impl::owned), reads and time, and its view
   // over the resident scene's nodes; what its advances changed; and per shutter step the records
   // kept (made at first need, by index).
@@ -803,7 +846,7 @@ struct Worker::State {
     if (!own) {
       owned_scene();
       rest.reset();
-      o.varies->opening_steps(opening_run);
+      o.varies->opening_steps(t, opening_run);
     } else {
       if (!opened) rest = own->time;  // else a frame that threw left it so
       o.varies->opening_steps(own->time, t, scratch, opening_run);
@@ -1137,6 +1180,43 @@ bool Worker::shading_varies(std::int64_t frame, const eval::Shutter& shutter) {
   return std::ranges::any_of(o.shading_steps, [&](std::uint32_t step) { return std::ranges::binary_search(changed, step); });
 }
 
+std::shared_ptr<const FrameDescription> Worker::lights(const FrameDescription& of, std::int64_t frame, const eval::Shutter& shutter) {
+  State& s = *s_;
+  const OpenedScene::Impl& o = s.o;
+  const eval::SceneEvaluator& ev = *o.evaluator;
+  if (!of.scene3 || !shutter.fault().empty() || !ev.grid().frame_in_range(frame)) return nullptr;
+  auto out = std::make_shared<FrameDescription>();
+  auto scene = std::make_shared<Scene3>();
+  scene->runs = of.scene3->runs;  // whether light falls on any
+  if (detail::shows_light(*of.scene3)) {
+    if (!s.lights_kept) s.lights_kept.emplace(o);
+    eval::LightSteps steps(*o.e, o.lights, s.all_light);
+    const auto add = [&](const Scene& at, const auto& to) {
+      to([&](std::uint32_t i) -> const eval::EvaluatedNode& { return at.node(i); },
+         [&](std::uint32_t i) -> const eval::Mat4& { return detail::world(detail::NodeRef{at.node(i), i}, detail::Reader::W9); });
+    };
+    add(s.lights_kept->at(ev.grid().frame_start(frame), s.scratch), [&](const auto& node, const auto&) { steps.open(node); });
+    const std::array<double, 3> origin{of.scene3->origin[0], of.scene3->origin[1], of.scene3->origin[2]};
+    for (const std::int64_t t : ev.step_times(frame, shutter))
+      add(s.lights_kept->at(t, s.scratch), [&](const auto& node, const auto& world) { steps.add(t, origin, node, world); });
+    s.lights_kept->release();
+    eval::FrameLight light = steps.done();
+    for (eval::FrameLight::Lamp& l : light.lamps) scene->lamps.push_back(detail::lamp_of(o, std::move(l)));
+    scene->sky = std::move(light.sky), scene->fill = std::move(light.fill), scene->sent = std::move(light.sent);
+    if (o.e->sky_picture >= 0 && !light.picture.dark()) scene->picture.emplace(SkyPicture{{}, true, {}, std::move(light.picture)});
+  }
+  if (!sound_lights(*scene)) return nullptr;  // the whole description says which
+  if (!s.bare && lit_around(o, *scene)) out->around = std::make_shared<Around>();
+  out->scene3 = std::move(scene);
+  if (ir::self_check() && light_steps(*of.scene3).value_or(3) <= 2)
+    if (const auto whole = s.oracle(frame, shutter, false)) {
+      const bool same = same_lights(of, *whole);
+      if (same != same_lights(of, *out) || (same && with_still_light(of, *whole)->digest != with_still_light(of, *out)->digest))
+        defect(frame, shutter.steps, "its lights, worked out alone, differ from the full evaluation's");
+    }
+  return out;
+}
+
 std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, const eval::Shutter& shutter,
                                                          ir::Diagnostics& diagnostics, bool layers, bool cards, std::span<const ir::Hash> drawn, Shade shade) {
   return State::describe_in(*s_, frame, shutter, diagnostics, layers, cards, drawn, shade);
@@ -1173,7 +1253,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     std::optional<eval::FrameLayers> stand;
     if (!o.e->layers.empty()) stand.emplace(*o.e, frame, shutter, false, &s.layers_kept);
     times = stand ? stand->times() : ev.step_times(frame, shutter);
-    const bool held = !s.plan_within(frame, times);
+    const bool held = !s.plan_within(frame, times) && !o.e->sent_goes_on(times.front(), times.back());
     const std::size_t m = held ? 1 : times.size();
     // Per step the records it keeps; the one scene is moved to each step's instant as the writer
     // reaches it (Stepper).
@@ -1291,19 +1371,18 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
         ok = ok && std::isfinite(a.amount) && std::ranges::all_of(a.color, [](float v) { return std::isfinite(v); }) && (!a.shader || a.shader->finite);
         for (const Pose& place : a.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
       }
+      const auto rows_ok = [](const auto& x) { return (!x.places || x.places->finite) && (!x.looks || x.looks->finite); };
+      for (const Scene3::Placed& p : d->scene3->runs)
+        if (p.run->copied)
+          for (const Draw3& x : p.run->draws) ok = ok && (!x.copied || rows_ok(*x.copied));
       for (const Lines& l : d->scene3->lines) {
-        ok = ok && std::isfinite(l.width) && std::ranges::all_of(l.color, [](float v) { return std::isfinite(v); });
+        ok = ok && rows_ok(l) && (!l.copied || rows_ok(*l.copied));
+        ok = ok && std::isfinite(l.width) && std::isfinite(l.glow_size) && std::isfinite(l.glow_strength);
+        ok = ok && std::ranges::all_of(l.color, [](float v) { return std::isfinite(v); }) && std::ranges::all_of(l.glow_color, [](float v) { return std::isfinite(v); });
         for (const Pose& place : l.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
         for (std::size_t k = 0; l.copied && k < l.copied->below.size(); ++k) ok = ok && finite(l.copied->below[k]);
       }
-      for (const Lamp& l : d->scene3->lamps)
-        for (const LampValue& v : l.value.values)
-          ok = ok && ir::finite_light(v) && (l.kind != schema::LightKind::Rectangle || ir::square_panel(v.place));
-      for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
-      for (const FillValue& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
-      for (const ir::SentValue& v : d->scene3->sent.light.values) ok = ok && ir::finite_light(v);
-      if (d->scene3->picture)
-        for (const PictureValue& v : d->scene3->picture->value.values) ok = ok && ir::finite_light(v);
+      ok = ok && sound_lights(*d->scene3);
       for (const Scene3::Placed& p : d->scene3->runs)
         for (std::size_t k = 0; p.run->formula && k < p.run->draws.size(); ++k)
           for (const FrameTexture& t : p.run->draws[k].kernel.textures) ok = ok && (!t.maker() || t.maker()->finite);

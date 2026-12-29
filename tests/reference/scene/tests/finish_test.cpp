@@ -227,6 +227,24 @@ TEST(ExactFinish, CornersGradeAndBend) {
     near(graded(film(), r.light), r.ordinary, 1.5e-6, "film"), near(graded(film(), r.light, kPq), r.pq, 1.5e-6, "film on PQ");
     near(graded(softer, r.light), r.soft, 1.5e-6, "less contrast"), near(graded(tints, r.light), r.tinted, 1.5e-6, "tints");
   }
+  struct Kept {
+    Vec light, none, third, pq;
+  };
+  Finish none = film(), third = film();
+  none.contrast_color = 0, third.contrast_color = 0.35;
+  for (const Kept& k : {Kept{{0.5, 0.5, 0.5}, {0.552090, 0.552090, 0.552090}, {0.552090, 0.552090, 0.552090}, {0.572418, 0.572418, 0.572418}},
+                        Kept{{0.8, 0.1, 0.05}, {0.807965, 0.099983, 0.049413}, {0.840680, 0.091209, 0.039995}, {0.886783, 0.109737, 0.054233}},
+                        Kept{{0.02, 0.1, 0.6}, {0.018608, 0.094159, 0.566359}, {0.014106, 0.090813, 0.612760}, {0.019249, 0.097405, 0.585881}},
+                        Kept{{0.9, 0.6, 0.045}, {0.942092, 0.653181, 0.118694}, {0.947658, 0.656024, 0.074143}, {1.068147, 0.711174, 0.050773}},
+                        Kept{{0.9, -0.1, 0.2}, {0.935955, -0.103995, 0.207990}, {0.958099, -0.108981, 0.206030}, {1.085228, -0.120581, 0.241162}},
+                        Kept{{6, 2, 0.5}, {6.020597, 1.999926, 0.492174}, {6.099232, 1.980349, 0.454554}, {6.039522, 2.417387, 1.059087}}}) {
+    near(graded(none, k.light), k.none, 1.5e-6, "colours stay"), near(graded(third, k.light), k.third, 1.5e-6, "a third of it"), near(graded(none, k.light, kPq), k.pq, 1.5e-6, "colours stay, on PQ");
+  }
+  for (int i = 0; i <= 4096; ++i) {  // a grey stays that grey, though its brightness is a sum that rounds
+    const double g = i / 4096.;
+    const Vec all = graded(film(), {g, g, g});
+    near(graded(none, {g, g, g}), all, 1e-12, "a grey"), near(graded(third, {g, g, g}), all, 1e-12, "a grey, a third of it");
+  }
   struct Bent {
     Vec light, ordinary, pq;
   };

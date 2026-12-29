@@ -24,8 +24,9 @@ std::vector<PictureFile> pictureFiles(const ir::Container&);
 // once: std::runtime_error, naming the picture and its line, where `blobs` has one not, or is null and there are some. Each is read by who
 // asks for it first, on its own thread; who asks meanwhile waits. The last read stay for a while, since a renderer comes back for one, for
 // what of it is clear and then for its copies, and since the parts of one sheet are mostly shown together: a file is read once for them. Where one is
-// asked for and the one before it was, the next few are read ahead.
-std::shared_ptr<const ir::PictureSource> openPictures(std::span<const ir::Container* const> packages, std::shared_ptr<const ir::Blobs> blobs, std::shared_ptr<const ir::PictureSource> others = nullptr);
+// asked for and the one before it was, the next few are read ahead. `most`: the bytes that stay, enough for some frames' pictures at 4K and the next ones.
+std::shared_ptr<const ir::PictureSource> openPictures(std::span<const ir::Container* const> packages, std::shared_ptr<const ir::Blobs> blobs, std::shared_ptr<const ir::PictureSource> others = nullptr,
+                                                      size_t most = size_t(512) << 20);
 
 // The store that a program finds without being told of one: $PALLADION_BLOB_ROOT, or $PALLADION_HOME/blobs with that directory's default.
 // For tools: who draws films has the daemon's, which holds a file to its name.

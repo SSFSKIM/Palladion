@@ -43,13 +43,15 @@ struct FramesAsk {
   std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
   bool beside = true;    // what is mirrored is shared with the frames beside each
   std::function<void(loop::EngineOptions&)> engine{};  // what else to set
+  bool plain = false;  // not `film`: blurred over as much, and each step a view of its own
 };
 struct FramesMade {
   std::string failure;            // "" where all came out
   double seconds = 0;             // from the job's start to its end
   std::vector<ir::Hash> bytes;    // of each frame
   std::uint32_t key_lights = 0;   // key views lit
-  std::uint64_t retries = 0, lost = 0;  // frames whose own pools were too small; lost with what they read of another's
+  std::uint64_t retries = 0;               // frames whose own pools were too small
+  std::vector<loop::AttemptId> lost;       // attempts lost with what they read of another's
   std::uint64_t room = 0;         // bytes of the frame pool that the largest of the frames took, all of its units
   std::uint64_t shared = 0;       // and of the queue's memory, which frames in flight share
   std::uint64_t least = ~0ull;    // of both together, what the frame took that took the least
@@ -72,14 +74,21 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
       loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r);
       register_exact(r, many);
     };
+  else if (also_registered)
+    parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r), also_registered(r); };
   const std::function<void(schema::PresetT&)> change = [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
-    s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? ask.angle : s.shutter_angle;
+    s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film || ask.plain ? ask.angle : s.shutter_angle;
     for (auto& line : preset.class_preferences) {
       if (!ask.mirror.empty() && (line->node == kSkyMirror || line->node == kMirrorRays)) line->implementations = {ask.mirror};
       if (ask.edges && view3d::cleans(line->node)) line->implementations = {view3d::edge_group(*ask.edges)};
       if (line->node == graph::kRecord && !ask.beside) line->implementations.clear();
       if (line->node == graph::kRecord && ask.beside && !ask.mirror.empty()) line->implementations = {ask.mirror};
+    }
+    if (parts.formulas && std::ranges::any_of(parts.formulas->surfaces(), [](const auto& f) { return f.error.empty() && !f.tape_error.empty(); })) {  // as the daemon has it
+      s.expr_evaluator = schema::ExprEvaluator::Kernel;
+      for (auto& line : preset.class_preferences)
+        if (line->implementations == std::vector{std::string(graph::expr_group(schema::ExprEvaluator::Tape))}) line->implementations = {std::string(graph::expr_group(s.expr_evaluator))};
     }
     if (!many) return choose(preset, ask.group);
     for (auto& line : preset.class_preferences)
@@ -165,7 +174,8 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   lent.request_stop(), lent.join();
   engine.read([&](const loop::Core& c) {
-    for (const auto& [id, a] : c.attemptRecords()) out.lost += a.cause == loop::Cause::LostSource;
+    for (const auto& [id, a] : c.attemptRecords())
+      if (a.cause == loop::Cause::LostSource) out.lost.push_back(id);
     out.retries = loop::counters(c).retries;
   });
   if (engine.failure(1) != loop::Failure::None) out.failure = engine.failureText(1);

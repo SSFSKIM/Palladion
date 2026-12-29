@@ -3,11 +3,14 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <functional>
+#include <iterator>
 #include <stdexcept>
 
 #include "palladion/render/coverage2d/grid.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "node_parts.h"
+#include "resident_pictures.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/tier0/strips.h"
 
@@ -134,6 +137,45 @@ DrawnCards::DrawnCards(std::vector<DrawnCard> cards, std::vector<Input> laid) : 
     for (const auto& row : c.rows) put(row.content->hash), put(row.place);  // the names hold the map and what of it a strip has
   }
   for (size_t m = 0; m < named.size(); ++m) makers_[m].hash = ir::blake3({named[m].data(), named[m].size()});
+}
+
+std::vector<bool> PicturesSeen::again(const std::vector<std::shared_ptr<const PictureWords>>& now) {
+  std::vector<bool> out;
+  std::unordered_set<ir::Hash, NameHash> next;
+  std::lock_guard lock(mutex_);
+  for (const auto& p : now) out.push_back(p->drawing || last_.contains(p->name)), next.insert(p->name);
+  last_ = std::move(next);
+  return out;
+}
+
+void DrawnCards::each_table(auto&& visit) {
+  for (uint32_t card = 0; Input& in : laid_) {
+    ++card;
+    visit(card, in.upload.paints);
+    for (bin::Upload& row : in.rows) visit(card, row.paints);
+  }
+}
+void DrawnCards::keep_pictures(std::span<const std::shared_ptr<DrawnCards>> of_frame, loop::ResidentStore& store, PicturesSeen& seen, uint64_t room) {
+  std::vector<std::shared_ptr<const PictureWords>> all;
+  std::vector<uint32_t> by;
+  for (uint32_t before = 0; const auto& cards : of_frame) {
+    cards->each_table([&](uint32_t card, PaintTable& t) {
+      for (const auto& s : t.sources) all.push_back(s.of), by.push_back(before + card);
+    });
+    before += uint32_t(cards->laid().size());
+  }
+  const auto again = seen.again(all);
+  std::vector<PaintsWith> stand;
+  for (size_t i = 0; i < all.size(); ++i)
+    if (again[i]) stand.push_back({all[i], 0, by[i]});
+  // The large ones first: they are what a frame's stream is spared.
+  std::ranges::stable_sort(stand, std::greater{}, [](const PaintsWith& p) { return lies_alone(*p.words) ? p.words->words : 0; });
+  const auto kept = coverage2d::keep_pictures(store, stand, room);
+  if (!kept.set) return;
+  for (const auto& cards : of_frame) {
+    cards->residents_ = kept.set;
+    cards->each_table([&](uint32_t, PaintTable& t) { t.reside(kept.places); });
+  }
 }
 
 void register_cards2d(graph::Registry& r, const Options& options) {

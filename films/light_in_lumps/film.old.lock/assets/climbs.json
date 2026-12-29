@@ -1,0 +1,51 @@
+{
+  "approval": {"at": "2026-12-26T05:34:24Z", "blob": "sha256:b329e076871fb24c0481e0fd329ef3afd4051b19188f5900f13da8afbc2913b6", "by": "policy:speech-auto"},
+  "blob": "sha256:b329e076871fb24c0481e0fd329ef3afd4051b19188f5900f13da8afbc2913b6",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 3866629200, "sample_rate": 24000, "samples": 131518},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-e6786d28c9e6e6eeaad3f83ab6406b6d",
+    "cost": {"amount": "37", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:34:23Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:00b194cc0d20d3e2684ac35b928cd618c35e9dc6a35a4f0197ac7c8c31a49b60",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "RHmv96EFOccYyBfCMLk8", "request-id": "flKUjKkGH9cnQ90mD7GM"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "But the faster the light, the more ways there are. So the glow climbs, and never comes down.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:00b194cc0d20d3e2684ac35b928cd618c35e9dc6a35a4f0197ac7c8c31a49b60",
+  "size": 263080,
+  "speech": {
+    "alignment_blob": "sha256:96286f332aff8a9f0acea3b9f25a710cdf9857357fd6207774137f505d802569",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 122774400, "w": "But"},
+      {"c0": 4, "c1": 7, "t0": 139003200, "t1": 188395200, "w": "the"},
+      {"c0": 8, "c1": 14, "t0": 220852800, "t1": 483336000, "w": "faster"},
+      {"c0": 15, "c1": 18, "t0": 515793600, "t1": 565185600, "w": "the"},
+      {"c0": 19, "c1": 25, "t0": 606110400, "t1": 786744000, "w": "light,"},
+      {"c0": 26, "c1": 29, "t0": 917280000, "t1": 982900800, "w": "the"},
+      {"c0": 30, "c1": 34, "t0": 1023825600, "t1": 1146600000, "w": "more"},
+      {"c0": 35, "c1": 39, "t0": 1179763200, "t1": 1384387200, "w": "ways"},
+      {"c0": 40, "c1": 45, "t0": 1417550400, "t1": 1531857600, "w": "there"},
+      {"c0": 46, "c1": 50, "t0": 1572782400, "t1": 1785873600, "w": "are."},
+      {"c0": 51, "c1": 53, "t0": 2015193600, "t1": 2105510400, "w": "So"},
+      {"c0": 54, "c1": 57, "t0": 2146435200, "t1": 2195121600, "w": "the"},
+      {"c0": 58, "c1": 62, "t0": 2236752000, "t1": 2408212800, "w": "glow"},
+      {"c0": 63, "c1": 70, "t0": 2457604800, "t1": 2785003200, "w": "climbs,"},
+      {"c0": 71, "c1": 74, "t0": 2834395200, "t1": 2932473600, "w": "and"},
+      {"c0": 75, "c1": 80, "t0": 2981865600, "t1": 3113107200, "w": "never"},
+      {"c0": 81, "c1": 86, "t0": 3145564800, "t1": 3309264000, "w": "comes"},
+      {"c0": 87, "c1": 92, "t0": 3342427200, "t1": 3612672000, "w": "down."}
+    ]
+  },
+  "tier": "final"
+}

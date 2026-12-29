@@ -464,11 +464,11 @@ TEST(Image, TilesPastItsEdgesAreToldByAllThatItsLastPixelsAreOf) {
 
 TEST(Image, CopiesAreMadeOnceAndTheOldestGoFirst) {
   Images images;
-  ImageStore store(size_t(3) << 20);
+  ImageStore store(size_t(1) << 19);
   const auto a = images.add(512, 512, noise(1, true)), b = images.add(512, 512, noise(2, true)), c = images.add(16, 16, noise(3, true));
   EXPECT_EQ(shoot(images, a, turned(0, .3, .3, 0, 0), 20, 20, store).placed[0].copies[0]->width, 256u);
   const auto made = store.made();
-  EXPECT_EQ(made, 3u);  // the image, a half and a quarter
+  EXPECT_EQ(made, 2u);  // a half and a quarter
   shoot(images, a, turned(12, .3, .3, 2, 0), 20, 20, store);
   EXPECT_EQ(store.made(), made);
   // Of a draw past the frame no copy is made.
@@ -480,9 +480,24 @@ TEST(Image, CopiesAreMadeOnceAndTheOldestGoFirst) {
   EXPECT_EQ(paint_image(d, {1, 0, 0, 1, 0, 0}, 20, 20, images.resources(), store, none).kind(), PAINT_SOLID);
   EXPECT_EQ(store.made(), made);
   shoot(images, b, turned(0, .3, .3, 0, 0), 20, 20, store);
-  EXPECT_LE(store.bytes(), size_t(3) << 20);
+  EXPECT_LE(store.bytes(), size_t(1) << 19);
   shoot(images, a, turned(0, .3, .3, 0, 0), 20, 20, store);
   EXPECT_EQ(store.made(), 3 * made);
+}
+
+// What a frame asks of an image that it shows doesn't go with its copies: it is known without the image's pixels being read again.
+TEST(Image, WhereAnImageIsSeenIsKnownWithoutItsCopies) {
+  Images images;
+  const auto a = images.add(512, 512, noise(1, false)), b = images.add(512, 512, noise(2, false));
+  std::map<ir::Hash, int> read;
+  const CpuResources resources = [&](const ir::Hash& h) { return ++read[h], images.resources()(h); };
+  ImageStore store(size_t(3) << 19);
+  for (int k = 0; k < 4; ++k)
+    for (const auto& h : {a, b}) store.copy({h}, 0, resources);  // of which one at a time finds room
+  const auto before = read;
+  EXPECT_GT(before.at(a), 2);
+  for (const auto& h : {a, b}) EXPECT_EQ(store.extent({h}, resources).copies, 10u);
+  EXPECT_EQ(read, before);
 }
 
 TEST(Image, AFileThatIsNoneIsSaid) {

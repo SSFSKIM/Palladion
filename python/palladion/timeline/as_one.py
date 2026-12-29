@@ -24,7 +24,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Group, Tracker
+from palladion.core import Group, Shader, Tracker
 from palladion.core import nodes as N
 from palladion.expr import Expr
 from palladion.ir import schema_fb as fb
@@ -87,7 +87,7 @@ def nothing(node) -> float:
 
 
 def _draws(tops) -> list:
-    return [n for top in tops for n in _subtree(top) if isinstance(n, N.DRAWS)]
+    return [n for top in tops for n in _subtree(top) if isinstance(n, N.DRAWS) and not any(a.group_part == fb.Part.Source for a in _above(n))]
 
 
 @dataclass(eq=False)
@@ -190,12 +190,24 @@ class One(Shape):
             on_way = self.amid is not None and self.drawer == "source"
             if (seen := S.drawing(n, item)) != nothing(n) or on_way:
                 self._turn(n, nothing(n), nothing(n) if self.lands or on_way else S.own(n) if seen is None else seen, own=not new)
+        self._uncut(host)
         if self.lands:
             self._land()
         self._by_choice()
         S._at_once(self)
         S._casting(self)
         S.all.append(self)
+
+    def _uncut(self, host) -> None:
+        """What cuts all that is in the host, the edge of a page, is there only while the host's own drawing shows: once that draws nothing it would cut off all that is under way."""
+        turned = {id(t.node) for t in self.turns}
+        for n in host.children:
+            if n.group_part not in (fb.Part.Clip, fb.Part.Mask) or vars(n).get("_shown_by") is not None:
+                continue
+            leaf = next((x for x in _subtree(n) if id(x) in turned), None)
+            if leaf is not None:
+                n._shown_by = leaf
+                n.visible = n.base("visible") * X.where(X.eq(leaf.read("choice"), nothing(leaf)), 0.0, 1.0)
 
     def _before(self) -> One | None:
         """The change that the source is on its way in, or stays in, as this one begins."""
@@ -250,6 +262,9 @@ class One(Shape):
             copy = top.copy()
             for a, b in zip(_subtree(top), _subtree(copy), strict=True):
                 self.copies[id(a)] = b
+                if isinstance(a, N.ImagePaint) and a.footage is not None and b.footage is not a.footage:
+                    # The landing is present under the host even before the change; its movie is not.
+                    b.footage._movie_origin = id(a.footage), self.clock.interval
                 if isinstance(a, N.DRAWS):
                     if (seen := S.drawing(a, self.item)) == nothing(a):
                         b.choice = nothing(a)
@@ -266,6 +281,9 @@ class One(Shape):
             outer.add(inner)
             inner.add(copy)
             self.wraps.append((outer, inner))
+        from .as_one_picture import light_on_copies
+
+        light_on_copies(self.copies, (n for t in self.tops[1] for n in _subtree(t)))
         self.room.add(self.landed)
         if not shown:
             raise self._refusal(1, f"it draws nothing. {_FADE}")
@@ -276,6 +294,8 @@ class One(Shape):
     # -- in numbers --------------------------------------------------------------------------------------
     def number(self, node, prop: str) -> tuple:
         """What a property is as the change begins."""
+        if prop == "visible" and (leaf := vars(node).get("_shown_by")) is not None:  # what cuts a page (`_uncut`)
+            return (0.0 if self.shapes.drawing(leaf, self.item) == nothing(leaf) else 1.0,)
         got = self._numbers.get((id(node), prop), ())
         if not got:
             if (id(node), prop) in self._numbers:
@@ -297,13 +317,18 @@ class One(Shape):
         if node.clips(prop):
             return None
         base = node.base(prop)
-        return self._values(base if isinstance(base, tuple) else (base,))
+        return self._values(base if isinstance(base, tuple) else (base,), node if isinstance(node, N.WholePicture) and node.casts else None)
 
-    def _values(self, exprs) -> tuple | None:
+    def _values(self, exprs, cast=None) -> tuple | None:
         """Numbers for what is computed from properties whose numbers are known."""
         def leaf(e):
             r = e.owner
-            if e.op != X.Op.Read or r.channel != "property" or r.captured:
+            if e.op != X.Op.Read or r.captured:
+                return None
+            # A shadow's angle and length keep the offset in the room's axes (effects.tie).
+            if cast is not None and r.channel == "world" and r.node is cast.parent and r.frame is None and r.component in (0, 1, 4, 5):
+                return self._around(cast)[(0, 1, 4, 5).index(r.component)]
+            if r.channel != "property":
                 return None
             its = self.number(r.node, r.node.property_names()[r.property])
             return its[r.component] if its else None
@@ -353,18 +378,21 @@ class One(Shape):
         if node.type_name == "Unpaired" or seen != own and seen is not None:
             raise CantLay("an earlier change of shape, part by part, left it with an outline that only the build has",
                           "Give that one as_one=True too, or write it `ReplacementTransform(x, y)` and go on from y")
-        if vars(node).get("lit") is not None:
-            raise CantLay(f"its {node.type_name} has light on it", f"Take that off, `a.set_light(None)`, or {_FADE[0].lower()}{_FADE[1:]}")
-        for part in ("fill", "stroke"):
-            use = getattr(node, f"{part}_paint", None)
-            if use is not None and not isinstance(use.node, N._Gradient) and not (isinstance(use.node, N.ImagePaint) and use.node.pixels is not None):
-                raise CantLay(f"its {node.type_name} is painted by a film or a shader", _FADE)
-        if self.amid is not None and any(n is self.amid.made for n in _above(node)):
-            return Line(node.verbs, points_of(node.terms, self._values), node.widths)
-        line = line_of(node)
         if hasattr(type(node), "trim_start") and (self.number(node, "trim_start")[0], self.number(node, "trim_end")[0]) != (0.0, 1.0):
             raise CantLay(f"its {node.type_name} is drawn in part only", "Start the change when it is drawn whole")
-        return line
+        if isinstance(node, N.Glyph):
+            from palladion.morph.as_one.picture import glyph
+
+            return glyph(node, self._letters, self.number)
+        for part in ("fill", "stroke"):
+            use = getattr(node, f"{part}_paint", None)
+            if use is not None and isinstance(use.node, Shader):
+                raise CantLay(f"its {node.type_name} is painted by a shader, which cannot be drawn inside a picture", _FADE)
+        if self.amid is not None and any(n is self.amid.made for n in _above(node)):
+            if (like := vars(node).get("_like")) is not None:  # a picture of a part, on a net that reaches beyond it
+                return Line(like[0], points_of(like[1], self._values))
+            return Line(node.verbs, points_of(node.terms, self._values), node.widths)
+        return line_of(node)
 
     def _later(self, node, prop: str) -> bool:
         """Whether something changes a property once this has begun."""
@@ -443,7 +471,11 @@ class One(Shape):
         amid = self.amid if k == 0 else None
         if amid is not None:
             tops = (amid.made,)
-        self._refuse_casts(k)
+        from .as_one_picture import needs_picture, pictures, refuse_cast_outside
+
+        sheet = needs_picture(tops, self.room)
+        if not sheet:
+            self._refuse_casts(k)
         host = self.tops[0 if self.drawer == "source" else 1][0]
         arounds, rel = [self._around(t) for t in tops], [(0.0, 0.0)]
         for t in tops[1:]:
@@ -471,6 +503,19 @@ class One(Shape):
         strokes = [self._strokes(t) * (float(self.number(t, "stroke_scale")[0]) if holds else 1.0) for t in tops]
         its = [(t, (*m[:4], *at), w) for t, m, at, w in zip(tops, arounds, rel, strokes, strict=True)]
         drawn = Drawn(its, number, self._line, self._live, self._values).seen()
+
+        def make_picture():
+            refuse_cast_outside(self, tops)
+            return pictures(self, [its], number)[0]
+
+        def of_pieces(some):
+            it = drawn.tops[0]
+            return pictures(self, [[(p.node, p.parent_map, p.within)] for p in some], number, None if amid is None else (it.map, it.thick))
+
+        drawn.make_picture = make_picture
+        if sheet:
+            drawn.picture = make_picture()
+            drawn.of_pieces, drawn.needs = of_pieces, lambda p: needs_picture((p.node,), self.room)
         drawn.after = self._painted(drawn, lambda to: Drawn(its, lambda node, prop: to.get((id(node), prop)) or number(node, prop), self._line))
         return SimpleNamespace(drawn=drawn, arounds=arounds, rel=rel, shown=shown, strokes=strokes)
 
@@ -566,7 +611,7 @@ class One(Shape):
 
         if self.built:
             return
-        self.built, self._numbers = True, {}
+        self.built, self._numbers, self._letters = True, {}, {}
         c, k = self.shapes.compiler, 0
         if self.amid is not None:
             self.amid.build()
@@ -585,10 +630,10 @@ class One(Shape):
             raise self._refusal(k if e.of is None else e.of, e) from None
 
     def _build(self, first, second) -> None:
-        from palladion.morph.as_one.stage import Curve, stage
+        from palladion.morph.as_one.stage import between
 
         S = self.shapes
-        curve = Curve(first.drawn, second.drawn, self._marks(first, second))
+        curve = between(first.drawn, second.drawn, self._marks(first, second), self._same(first, second), [_names(h) for h in (self.by.mobject, self.by.target_mobject)])
         if curve.weak is not None:
             self._warn(*curve.weak)
         holds = 0 if self.drawer == "source" else 1
@@ -596,7 +641,7 @@ class One(Shape):
         host = self.tops[holds][0]
         self._straight(host)
         if not S._brief(self):
-            made = stage(first.drawn, second.drawn, curve, self.at(self.moving), at=curve.middles[holds])
+            made = curve.stage(self.at(self.moving), at=curve.middles[holds])
             self.into.add(made)
             self.made, r = made, self.last(0)
             for n in _draws([made]):
@@ -632,6 +677,8 @@ class One(Shape):
         """Gives what the object lands as the numbers the target has as the change begins."""
         for top in self.tops[1] if self.lands else ():
             for a in _subtree(top):
+                if isinstance(a, (N.Form, N.FormPaint, N.FormLight, N.FormLamp)):
+                    continue  # a landing still reads its lamps
                 for prop in a.property_names().values():
                     base = a.base(prop)
                     if prop != "choice" and (prop, a) != ("translation", top) and (a.clips(prop) or any(
@@ -686,6 +733,14 @@ class One(Shape):
             out.append(tuple(pair))
         return out
 
+    def _same(self, first, second) -> list:
+        """What `same=` names, as the nodes that draw it: a pair of sets of their ids."""
+        out = []
+        for one in self.by.same:
+            if not any(isinstance(what, tuple) for what in one):
+                out.append(tuple({id(n) for m in what._carriers() for n in _subtree(m.node)} for what in one))
+        return out
+
     def _warn(self, why: str, at) -> None:
         """Says where the two are weak as a pair, once a line."""
         import warnings
@@ -700,6 +755,20 @@ class One(Shape):
                       if why == "far" else
                       f"{what} are drawn differently inside their outlines{at}: what goes across there fades from its one place to the other. Play it over a drawing "
                       "between the two, or, where both have the same parts, leave out as_one=", WeakPairWarning, *self.item.site[:2])
+
+
+def _names(h) -> dict:
+    """What an author called the parts of a drawing, by the ids of their nodes. A word and a number (`path12`, `brown-3`) is a program's, and says nothing."""
+    import re
+
+    from palladion.mobject.names import element
+
+    out: dict = {}
+    for m in h.get_family():
+        e = element(m)
+        if e is not None and m.node is not None and (its := tuple(x for x in (e.id, e.label) if x and not re.fullmatch(r"[A-Za-z]*[-_ ]?\d[\d-]*", x))):
+            out[id(m.node)] = its
+    return out
 
 
 def _lay_out(outer, m: np.ndarray, inner=None):

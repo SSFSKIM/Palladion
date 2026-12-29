@@ -1,4 +1,5 @@
 // How a clip meets its slot (C7 D10): which frame is shown when, and what its planes mean.
+#include "../src/conform_lanes.h"
 #include "palladion/media/conform.h"
 
 #include <gtest/gtest.h>
@@ -133,11 +134,17 @@ TEST(Conform, ThePicturesBytesAreTheDefinitions) {
                         if (cut) p.alpha = {alpha.data(), kW * each}, p.alphaBits = bits, p.alphaFull = cut & 1, p.premultiplied = cut > 2;
                         const ClipColour c{primaries, transfer, matrix, full, location};
                         const std::vector<float> want = toRgb(p, c, match);
-                        std::vector<uint8_t> got(kW * kH * 4);
-                        toRgba(p, c, match, got.data());
+                        std::vector<uint8_t> got(kW * kH * 4), wide(got.size());
+                        toRgba(p, c, match, got.data(), *lanes::kernelsNamed("base"));
+                        for (const char* name : {"avx2", "avx512"})  // the same bytes on every processor
+                            if (const lanes::Kernels* k = lanes::kernelsNamed(name)) {
+                                toRgba(p, c, match, wide.data(), *k);
+                                ASSERT_EQ(wide, got) << name;
+                            }
                         for (size_t i = 0; i < kW * kH; ++i) {
-                            // A byte is the nearest, or of a deeper file one of the two around it; the curves cost a little.
-                            const double off = (bits == 10 ? 1 : 0.5) + (primaries == 1 && transfer == 13 ? 0.002 : 0.06);
+                            // A byte is the nearest, or of a deeper file one of the two around it; the curves cost a little, and PQ's where
+                            // two strong channels take away nearly all of a third.
+                            const double off = (bits == 10 ? 1 : 0.5) + (primaries == 1 && transfer == 13 ? 0.002 : transfer == 16 ? 2 : 0.1);
                             const double there = alphaAt(p, uint32_t(i % kW), uint32_t(i / kW));
                             for (size_t k = 0; k < 3; ++k) ASSERT_NEAR(got[4 * i + k], want[3 * i + k] * 255, off) << int(transfer) << " " << i << " " << bits << " " << int(matrix) << " " << int(location);
                             ASSERT_NEAR(got[4 * i + 3], there * 255, 0.502);

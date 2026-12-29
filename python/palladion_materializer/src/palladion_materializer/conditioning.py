@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 from typing import Any, Callable, Mapping, Protocol
 
+from . import signs
 from .adapters.base import Input
 from .blobstore.local import BlobStore
 from .formats import capabilities as caps
@@ -36,9 +37,6 @@ class FrameSource(Protocol):
 
     def frame_row(self, descriptor: Mapping[str, Any], size: tuple[int, int]) -> Mapping[str, Any]: ...
     def render_png(self, descriptor: Mapping[str, Any], size: tuple[int, int]) -> bytes: ...
-
-
-_WORD = {"film": "video", "picture": "image", "solid": "mesh", "speech": "speech"}
 
 
 def inputs_of(request: Mapping[str, Any]) -> list[dict]:
@@ -144,7 +142,7 @@ class Conditioner:
         given = made.gives(entry["kind"], entry["media"])
         if want is not None and given != want:  # the id's request is rejected
             raise ConditioningUnavailable(f"conditioning asset {asset} is locked as {entry['kind']}, not "
-                                          f"{_WORD[want]}", waiting_on=asset)
+                                          f"{caps.WORD[want]}", waiting_on=asset)
         return entry
 
     def _bound_blob(self, asset: str, lock: LockDirectory, kind: str) -> str:
@@ -168,7 +166,8 @@ class Conditioner:
         return _fit(load_rgb(self._local(key)), size, exact)
 
     def freeze(
-        self, request: Mapping[str, Any], model_caps: caps.ModelCapabilities, lock: LockDirectory, *, persist: bool = True
+        self, request: Mapping[str, Any], model_caps: caps.ModelCapabilities, lock: LockDirectory, *, persist: bool = True,
+        collect: list[dict] | None = None,
     ) -> list[dict]:
         """Pins of the current conditioning: ``{"role", "kind", "key", "blob"[, "width", "height"]}``.
 
@@ -180,17 +179,6 @@ class Conditioner:
         for item in inputs_of(request):
             role, kind = item["role"], item["source"]["kind"]
             record = {}  # a render pin's record of its frame (C6-D7): the descriptor as given, the index
-            if model_caps.as_is and kind != "render":  # the file as it is, from one reading of the entry it comes from
-                pin = {"role": role, "kind": kind, "key": item["source"].get("blob"), "blob": item["source"].get("blob")}
-                if kind == "asset":
-                    entry = self._bound(item["source"], lock, item.get("want") or caps.role_takes(role))
-                    pin.update(key=entry["blob"], blob=entry["blob"])
-                    if files.is_list(entry["media"]):
-                        pin["container"] = files.CONTAINER
-                elif persist:
-                    self._local(pin["blob"])
-                pins.append(pin)
-                continue
             if kind == "render":
                 row = self.frame_row(item, size)
                 key = row["render_key"]
@@ -198,12 +186,26 @@ class Conditioner:
                 if row.get("index") is not None:
                     record["index"] = row["index"]
             else:
-                key = self.current_key(item, None, lock)
-            if role == "reference_video":  # sent as is: it must be here to be sent (a fresh host hydrates it)
-                if persist:
-                    self._local(key)
-                pins.append({"role": role, "kind": kind, "key": key, "blob": key})
-                continue
+                # Freeze provenance from the same reading of the lock as the key, before a resize or
+                # a service can discard it. Neither the frozen pixels nor the purchase identity changes.
+                if kind == "asset":
+                    entry = self._bound(item["source"], lock, item.get("want") or caps.role_takes(role))
+                    key, media = entry["blob"], entry["media"]
+                else:
+                    key, media = item["source"]["blob"], {}
+                    if persist:
+                        self._local(key)
+                if collect is not None and request["kind"] != "video":
+                    marks = media.get("signs", [])
+                    if not marks and request["kind"] != made.KIND:
+                        marks = signs.file(self.store.get(files.main_file(key, media, self.store)))
+                    collect[:] = signs.merge(collect, marks)
+                if model_caps.as_is or role == "reference_video":
+                    pin = {"role": role, "kind": kind, "key": key, "blob": key}
+                    if files.is_list(media):
+                        pin["container"] = files.CONTAINER
+                    pins.append(pin)
+                    continue
             exact = role in caps.FRAME_ROLES
             blob = None
             if exact and self.ledger is not None:  # frames of a key at a size, frozen before

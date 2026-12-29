@@ -70,11 +70,30 @@ class _Start(_Over):
             elif c.values is not None:
                 got = c.values[:, component]
             elif c.formula is None:
-                raise NotImplementedError("samples")
+                got = self.sampled(table, c, component)
             else:
                 got = _Start([every, number], self.columns).value(c.formula[component], None)
             self.columns[at] = np.broadcast_to(np.asarray(got, float), (table.rows,))
         return self.columns[at]
+
+    def sampled(self, table, c, component):
+        """One component for all rows of a dense sample block, at this line. A carried point curves by its speeds."""
+        from palladion.core.timing import FLICKS_PER_SECOND
+
+        if len(table.samples) != 1 or (s := table.samples[0]).rows is not None or c.kind == "turn":
+            raise NotImplementedError("sparse samples or turns")
+        second = table.step / FLICKS_PER_SECOND
+        t = np.clip(float(self.value(table.read("value"), None)) / second, 0, s.count - 1)
+        i, j = int(t), min(int(t) + 1, s.count - 1)
+        a, b = s.values[c.name].reshape(s.count, table.rows, c.width)[[i, j], :, component].astype(float)
+        if c.kind == "whole":
+            return a
+        u = t - i
+        point = a + u * (b - a)
+        if c.rate is not None:
+            v, w = s.values[c.rate].reshape(s.count, table.rows, c.width)[[i, j], :, component]
+            point += u * (1 - u) * ((1 - u) * (v * second - (b - a)) - u * (w * second - (b - a)))
+        return point
 
 
 def starts(exprs, params=(), columns: dict | None = None) -> list | None:

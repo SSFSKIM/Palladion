@@ -49,6 +49,7 @@ struct FrontArrives : IArriving {
         if (!far) return there;
         return every[lamp].flags >> kLampWithinFrom == sThing + 1u ? 1.0 : lerp(float2(1.0), there, alike) * (1.0 - takes);
     }
+    float3 thrown(Lit* lit) { return 0.0; }
     bool own(out float3 normal) {
         normal = at.normal;
 #ifdef VIEW_LAYERS
@@ -97,7 +98,17 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
         Surface before;
         if (back && (d.meta.y & kCasts) != 0u && nearSideOf(arriving.front->surfaces[arriving.side], whose, sPixel, sDraw, before)) {
             arriving.at = before, arriving.found = false, arriving.far = true;
-            arriving.takes = d.base.a, arriving.every = (Lamp*)(lit->camera + 1);
+            arriving.takes = d.base.a;
+#ifdef VIEW_IMAGES
+            const Chunk chunk = chunkAt(before.triangle - 1u);
+            if (hasImages(chunk.looks)) {  // the near wall's own paint is in the light's way, and not this one's
+                const Placed place = placeOf(gScene.runs, chunk.places, chunk.place, gScene.step);
+                uint own;
+                const Corners t = cornersIn(before.triangle - 1u, chunk, place, own);
+                arriving.takes = saturate(sUnpainted * paintStops(lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step), place, gScene.draws, t, float2(sPixel) + 0.5, float2(gScene.step.size.xy)));
+            }
+#endif
+            arriving.every = (Lamp*)(lit->camera + 1);
             arriving.apart = abs(dot(surfacePoint(lit->camera, sPixel, arriving.at) - world, arriving.at.flat));
             arriving.alike = saturate(5.0 * dot(arriving.at.normal, n) - 4.0);
         }
@@ -111,3 +122,15 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
 #endif
 }
 #define sceneRadiance litRadiance
+// A clear solid shows, at its pixel's nearest surface, what the rays through it have found (clear.slang); nothing of it that lies behind
+// that is drawn. Where no rays are followed it is a thin film.
+bool clearSolid(uint flags) { return (flags & (kFlagTranslucent | kFlagDisplay | kFlagGlass)) == kFlagGlass; }
+float4 clearLight(Look d, float3 world, float3 nIn, bool front) {
+    Lit* lit = litOf(gScene.shaded);
+    if ((lit->kinds & kClearLit) == 0u) return float4(litRadiance<kLightsDynamic>(d, world, nIn, front), .25 * d.base.a);
+    FrontLit* all = frontOf(lit);
+    const TrianglesOf whose = { gScene.shaded };
+    Surface at;
+    if (!frontSurface(all->surfaces[2], lit->camera, whose, sPixel, sDraw, sSamples, world, at)) return 0.0;
+    return float4(mirrorIn(all->clear, sPixel, at).rgb, d.base.a);
+}

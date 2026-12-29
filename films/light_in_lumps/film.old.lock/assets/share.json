@@ -1,0 +1,45 @@
+{
+  "approval": {"at": "2026-12-26T05:34:21Z", "blob": "sha256:9c4ceff82cf92d274eed434c5c3c00aa2941a8efdb4a41fa61b9c8b1a1ad4620", "by": "policy:speech-auto"},
+  "blob": "sha256:9c4ceff82cf92d274eed434c5c3c00aa2941a8efdb4a41fa61b9c8b1a1ad4620",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2621451000, "sample_rate": 24000, "samples": 89165},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-e78a98f70d331db711dea5086cb454ec",
+    "cost": {"amount": "25", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:34:21Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:0339645c4358cd1ed2730749435f9bb4ecdd1c4b72f1d46da4d7e50bab82d37b",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "ZzzXWgnxqYns1Lkm09xx", "request-id": "9FhomSVdmXCIrtEINjoK"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Heat, it says, is shared out equally. Every way gets the same.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:0339645c4358cd1ed2730749435f9bb4ecdd1c4b72f1d46da4d7e50bab82d37b",
+  "size": 178374,
+  "speech": {
+    "alignment_blob": "sha256:d361dee2fa1757fbe8cc8c390c0f75de398d3d268aaaa22f177894f1b821dc7c",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 5, "t0": 0, "t1": 204624000, "w": "Heat,"},
+      {"c0": 6, "c1": 8, "t0": 254016000, "t1": 311169600, "w": "it"},
+      {"c0": 9, "c1": 14, "t0": 352094400, "t1": 532728000, "w": "says,"},
+      {"c0": 15, "c1": 17, "t0": 573652800, "t1": 647035200, "w": "is"},
+      {"c0": 18, "c1": 24, "t0": 680198400, "t1": 884822400, "w": "shared"},
+      {"c0": 25, "c1": 28, "t0": 917280000, "t1": 1023825600, "w": "out"},
+      {"c0": 29, "c1": 37, "t0": 1064750400, "t1": 1359691200, "w": "equally."},
+      {"c0": 38, "c1": 43, "t0": 1523390400, "t1": 1704024000, "w": "Every"},
+      {"c0": 44, "c1": 47, "t0": 1744948800, "t1": 1876190400, "w": "way"},
+      {"c0": 48, "c1": 52, "t0": 1924876800, "t1": 2056118400, "w": "gets"},
+      {"c0": 53, "c1": 56, "t0": 2089281600, "t1": 2146435200, "w": "the"},
+      {"c0": 57, "c1": 62, "t0": 2178892800, "t1": 2425147200, "w": "same."}
+    ]
+  },
+  "tier": "final"
+}

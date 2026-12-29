@@ -20,6 +20,11 @@ severity = "error"
 summary = "The light a thing of the 3D scene gives of its own cannot be had as stated: a strength below 0, a strength of what has no light, a light on what is unlit, on a flat drawing or on nothing, or an animation of a light that goes by the row of a copy."
 fix = "Give emission= a colour or an image and emission_strength= a number from 0; a flat drawing is as bright as its colour, and what is unlit shows its color=."
 
+[SURFACE_CLEAR_INVALID]
+severity = "error"
+summary = "A clear solid cannot be drawn as stated: an index or a depth outside its bounds, a formula without a depth, or a colour by value, lines, images, colours at the vertices or a shader's material on it."
+fix = "Write clear=\"glass\", or P.Clear(ior=1.5, tint=\"#d8f0e4\", after=2): an index from 1 to 4, one colour for the whole body, and the length after which light has it."
+
 [SURFACE_LINES_INVALID]
 severity = "error"
 summary = "The lines on a surface cannot be drawn as stated: the surface is a mesh, no line is asked for, a colour or an opacity is outside 0 to 1, or the width is not above 0."
@@ -105,15 +110,29 @@ severity = "error"
 summary = "What is to be cut open holds something that cannot be cut yet: a drawing, a card, a label, a density, copies, or a surface with more than four cutters; or a body whose shape only the GPU knows and that is too fine to be worked out for its cut face. The message names it."
 fix = "Take it out of the group that is cut, or name it in `leave=`; cut with four shapes at most; give the surface fewer samples."
 
+[MARK_INVALID]
+severity = "error"
+summary = "Something painted onto surfaces was given what it cannot have: no source or no size, a side that is none, an edge or an angle out of its range, things that there are not, or a way of blending other than lying over and multiplying. The message names the mark and what is wrong."
+fix = "Give what the message asks for: `P.Mark(what, on=, at=, width=)`; \"Paint a mark onto a thing\" in the guide says what each word takes."
+
 [CUT_NOT_CLOSED]
 severity = "warning"
 summary = "What is cut open gets no face there: a surface said to be closed bounds no volume or faces inwards, or the parts that bound one body together go separate ways."
 fix = "Take closed=True away, or turn the surface's faces round, counter-clockwise as seen from outside. Move, show and cut the parts of one body as a whole."
+[ROWS_ON_INVALID]
+severity = "error"
+summary = "Rows are to lie on a thing in a way that it does not give: it has no such line, no surface, no u and v, fewer places than were asked for, or a word is given what it does not take. The message says which."
+fix = "Use Rows.along for a line or rim, Rows.on for a surface, Rows.inside for a volume. Each says what its words take and what a row has."
 
 [DENSITY_INVALID]
 severity = "error"
 summary = "Light or mist in the air was given what it cannot have: a halo without a core, a cone that covers, a height that is below 0 or no number, or a field of another kind of it. Or a renderer was asked for it that draws none."
 fix = "Give what the message asks for; and draw a film that has a glow, a haze or a cloud with the frame loop, which is the default."
+
+[BEND_UNSUPPORTED]
+severity = "error"
+summary = "Something that bends holds what cannot bend yet: a line drawn in space, an image by a second set of coordinates, or a function that reads a grid of numbers at the place it is told."
+fix = "Give a line in space a thickness, name what is to go along in one piece as stiff=, and read what was measured as curves of numbers, X.sampled(X.SampledTable(low, high, numbers), x)."
 
 [LINES_INVALID]
 severity = "error"

@@ -25,6 +25,7 @@ from collections.abc import Callable
 from palladion import expr as X
 from palladion.expr import Expr, Graph, Op
 
+from . import lighting
 from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
@@ -109,6 +110,7 @@ def of_frame(core, at) -> Reached | None:
     shown, spare = reached.shown()
     if spare * 4 < shown:
         return None
+    reached.light()
     if core._view_group is not None:  # the camera's group: whether it moves is read from its clips
         reached.need(core._view_group, ALL)
     if core.background_of is not None:
@@ -212,6 +214,19 @@ class Reached:
         if blends:
             self._mixing(blends)
         return shown, spare
+
+    def light(self) -> None:
+        """Needs, where the scene's surfaces send light on, all that this light is measured from, at every instant. It is measured
+        from the whole film: how things move in it says at which moments and how finely. A frame whose package leaves a movement out,
+        for it is over by then or comes later, would be lit by another measuring, a little otherwise than in the film."""
+        core = self.core
+        order = lighting.preorder(core.root)
+        if self._eye is None and core.default_camera is None or not any(
+                lighting.sends_on(room, core.fill_light, core.light, core.film_light, core.clean, core.default_lights) for _, room in lighting.rooms(order)):
+            return
+        for n, _ in order:
+            if isinstance(n, (N.Surface, N.Light, N.Camera, N.Cutter)):
+                self._need_seen(None, n, ALL)
 
     def _mixing(self, off: list) -> None:
         """Needs, of what blends and is `off`, one for each group that isolates for it alone: a group does so only where
@@ -410,6 +425,8 @@ class Reached:
                 self.need(n.parent, at)
         self._read(n, [x for v in n.written(n._props).values() for x in _exprs(v)], t, t)
         self._read(n, N.outline_exprs(n), t, t)
+        if isinstance(bend := getattr(n, "bend", None), tuple):
+            self._read(n, _exprs(bend), t, t)
         if isinstance(n, (N.Text, N.Equation, Shader)):  # a glyph node takes its ink from the text it is in
             for c in (*n.children, *((*n.makers(), *n.lamps) if isinstance(n, Shader) else ())):
                 self._need_seen(n, c, t)
@@ -417,9 +434,12 @@ class Reached:
             self.need(n.children[0], t, inside=True)  # its colours
         if isinstance(n, Table):  # which is written whole, a column that nothing reads too
             self._read(n, n.expressions(), t, t)
-            for c in n.makers() if isinstance(n, SampledField) else ():
-                self._need_seen(n, c, t)
-        elif isinstance(n, (Copies, Lines)):  # and worked out at the time of what copies by it, or is a line through it
+            if isinstance(n, SampledField):
+                for c in n.makers():
+                    self._need_seen(n, c, t)
+                for x in n.follows:  # the build finds how they go over the film
+                    self.need(x, ALL)
+        elif isinstance(n, (Copies, Lines)) and n.table is not None:  # worked out at the time of what copies by it, or is a line through it
             self._read(n, n.table.expressions(), t, t)
         if isinstance(n, Rig):
             self._read(n, _exprs(n.expressions()), t, t)
@@ -428,9 +448,9 @@ class Reached:
         if isinstance(n, N.Camera) and n.upright is not None:  # the build finds it by where the camera comes from and goes
             for x in n.upright.nodes()[:-1]:
                 self.need(x, ALL)
-        if n.NAMES:  # what paints it; of a picture, all that its source draws
+        if n.NAMES or isinstance(n, N.WideLight):  # what paints it; of a picture, all that its source draws, and of a room's light all that it is of
             for c in n.named():
-                self._need_seen(n, c, t, inside=isinstance(n, N.SoftPicture))
+                self._need_seen(n, c, t, inside=isinstance(n, (N.SoftPicture, N.WideLight)))
         if isinstance(n, N._Path2D):
             self._lights(n, t)
         tracks = self._track(n)
@@ -490,6 +510,20 @@ class Reached:
                 self.need(n, t - 1)
             if e.on is not None:  # a ground is one whether it is shown or not
                 self.need(e.on, ALL)
+        if isinstance(n, N.SurfaceMark) and n.sticks and not n.goes_along:  # where its things stood as it was laid
+            t = self._moment(n.laid_at or T.SCENE_START)
+            told = {id(of.on) for of in n.laid_on}
+            if not told or not told.issuperset(id(m) for top in n.on or (self.core.root,) for m in self._under(top) if isinstance(m, N.Surface)):
+                for m in n.on or self._under(self.core.root):
+                    self._need_seen(n, m, t, inside=n.on is not None)
+            for taken in n.taken:  # and what moved both, from its start to its end
+                if taken.way is None:
+                    start, end = self._moment(taken.start), self._moment(taken.end)
+                    for t in {start, end, end if end == ALL else max(end - 1, 0)}:
+                        self._need_seen(n, taken.by or n, t)
+        if isinstance(n, N.SurfaceMark):  # what it states it states at every frame, or what it lies on would show there
+            self._ever(n, N.SurfaceMark.base_color, N.SurfaceMark.metalness, N.SurfaceMark.roughness, N.SurfaceMark.emission,
+                       N.SurfaceMark.coat, N.SurfaceMark.coat_roughness)
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
         if isinstance(n, N.Surface):

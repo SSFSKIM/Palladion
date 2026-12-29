@@ -317,7 +317,7 @@ double largest_side(const std::array<double, 16>& m) {
   return most;
 }
 
-bool rows_come_or_go(const Lines& l) {
+static bool membership_changes(const Lines* line, const Copied* copied) {
   // Of each value of a work's plan, whether it may be another at another step, and whether a row may have it at one and not at another.
   struct Changes { std::vector<char> values, rows; };
   const auto of = [](const eval::RowWork& w) {
@@ -336,6 +336,12 @@ bool rows_come_or_go(const Lines& l) {
           if (!(t->rows_key(m) == t->rows_key(first))) to.rows[i] = to.values[i] = true;
           if (v.of == Of::Stored && t->sampled(v.column) && (m.k != first.k || m.share != first.share)) to.values[i] = true;
         }
+        if (v.fields && w.textures)
+          for (const auto& f : v.fields->reads)
+            for (std::uint32_t t = 0; t < f.textures; ++t) {
+              const auto at = v.fields->first + f.first + t;
+              if (texture_hash((*w.textures)[k * w.ask->plan.textures + at]) != texture_hash((*w.textures)[at])) to.values[i] = true;
+            }
         for (std::size_t n = from; n < from + v.leaves.size(); ++n)
           if (w.leaves[k * all + n] != w.leaves[n]) to.values[i] = true;
       }
@@ -347,16 +353,20 @@ bool rows_come_or_go(const Lines& l) {
     return to;
   };
   const auto any = [](const std::vector<char>& in, std::uint32_t value) { return value != eval::kNone && in[value]; };
-  if (l.places && l.places->steps > 1) {
+  if (line && line->places && line->places->steps > 1) {
+    const auto& l = *line;
     const Changes its = of(*l.places);
     const auto& wanted = l.places->ask->plan.wanted;
     if (any(its.rows, wanted[l.values[Lines::Place]]) || (l.values[Lines::Shown] != Lines::kNone && any(its.values, wanted[l.values[Lines::Shown]]))) return true;
   }
-  if (!l.copied || !l.copied->places || l.copied->places->steps < 2 || !l.copied->places->ask->placing) return false;
-  const Changes its = of(*l.copied->places);
-  const eval::Placing& p = *l.copied->places->ask->placing;
+  if (!copied || !copied->places || copied->places->steps < 2 || !copied->places->ask->placing) return false;
+  // As for a draw, a row present or absent only between the two quarters is not seen
+  // changing membership. A size formula grows continuously here, even out of zero.
+  const Changes its = of(*copied->places);
+  const eval::Placing& p = *copied->places->ask->placing;
   return any(its.values, p.shown) || any(its.values, p.which) || any(its.values, p.itself) || any(its.rows, p.place) || any(its.rows, p.turn) || any(its.rows, p.size);
 }
+bool rows_come_or_go(const Lines& l) { return membership_changes(&l, l.copied.get()); }
 bool comes_or_goes(const Scene3& s) {
   const auto one = [](const auto& places, const auto& turn) {
     double least = INFINITY, most = 0;
@@ -369,7 +379,10 @@ bool comes_or_goes(const Scene3& s) {
     return most > 0 && least <= kNoSide * most;
   };
   return std::ranges::any_of(s.runs, [&](const Scene3::Placed& placed) {
-           return placed.run->steps > 1 && std::ranges::any_of(placed.run->draws, [&](const Draw3& d) { return one(d.model, [](const Pose& p) -> const auto& { return p.turn; }); });
+           return placed.run->steps > 1 && std::ranges::any_of(placed.run->draws, [&](const Draw3& d) {
+             return one(d.model, [](const Pose& p) -> const auto& { return p.turn; }) ||
+                    (d.copied && (one(d.copied->below, [](const Mat4& m) -> const auto& { return m; }) || membership_changes(nullptr, d.copied.get())));
+           });
          }) || std::ranges::any_of(s.cards, [&](const Card& c) { return one(c.plane, [](const Mat4& m) -> const auto& { return m; }); }) ||
          std::ranges::any_of(s.lines, rows_come_or_go);
 }
@@ -536,20 +549,29 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
       for (const Draw3& d : from.draws) {
         Draw3& to = run.draws.emplace_back(d);
         if (d.model.size() == 2) to.model.insert(to.model.begin() + 1, Between(d.model[0], d.model[1]).pose(8));
-        if (d.shape && d.shape->at.size() == 2) {
+        const auto between = [](Kernel& k) {
+          const std::size_t n = k.leaf_count;
+          if (k.params.size() != 2 * n) return;
+          std::vector<float> mean(n);
+          for (std::size_t j = 0; j < n; ++j) mean[j] = mix(k.params[j], k.params[n + j], .5);
+          k.params.insert(k.params.begin() + std::ptrdiff_t(n), mean.begin(), mean.end());
+        };
+        if (d.shape && shape_steps(*d.shape) == 2) {
           auto shape = std::make_shared<Shape>(*d.shape);
-          shape->at.insert(shape->at.begin() + 1, shape->middle);
+          if (shape->at.size() == 2) shape->at.insert(shape->at.begin() + 1, shape->middle);
+          between(shape->bend);
           to.shape = std::move(shape);
         }
-        const std::size_t n = d.kernel.leaf_count;
-        if (d.kind == Draw3::Kind::Kernel && d.kernel.params.size() == 2 * n) {
-          std::vector<float> mean(n);
-          for (std::size_t k = 0; k < n; ++k) mean[k] = mix(d.kernel.params[k], d.kernel.params[n + k], .5);
-          to.kernel.params.insert(to.kernel.params.begin() + std::ptrdiff_t(n), mean.begin(), mean.end());
-        }
+        if (d.kind == Draw3::Kind::Kernel) between(to.kernel);
+        for (DrawMark& m : to.marks)
+          if (m.into.size() == 2) {
+            CutterPlace mean;
+            for (std::size_t n = 0; n < mean.size(); ++n) mean[n] = (m.into[0][n] + m.into[1][n]) / 2;
+            m.into.insert(m.into.begin() + 1, mean);
+          }
       }
       run.leaves = from.leaves, run.meshes = from.meshes;
-      run.opaque = from.opaque, run.steps = 3, run.reach = from.reach;
+      run.opaque = from.opaque, run.steps = run.places = 3, run.reach = from.reach;
       run.shaded = from.shaded, run.layers = from.layers;
       run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.sampled = from.sampled, run.coloured = from.coloured, run.images = from.images, run.cut = from.cut;
       run.hash = named(from.hash);
@@ -667,7 +689,17 @@ std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription&
       return v;
     });
   });
-  hold(scene->sent.light, std::max(from.sent.light.values.size(), scene->sent.light.values.size()), [&] { return mean(from.sent.light, as_said); });
+  hold(scene->sent.light, std::max(from.sent.light.values.size(), scene->sent.light.values.size()), [&] {
+    ir::SentValue is{std::vector<ir::SentValue::Place>(from.sent.places.size())};
+    for (std::size_t p = 0; p < is.at.size(); ++p)
+      for (std::size_t c = 0; c < 3; ++c)
+        for (std::size_t x = 0; x < ir::SentValue::kNumbers; ++x) {
+          double sum = 0;
+          for (std::size_t k = 0; k < *all; ++k) sum += from.sent.light.at(k).at[p][c][x];
+          is.at[p][c][x] = float(sum / double(*all));
+        }
+    return is;
+  });
   if (from.picture && (from.picture->value.values.size() > 1 || scene->picture->value.values.size() > 1)) {
     const auto there = [](const PictureValue& v) { return v.turn != std::array<float, 9>{}; };
     const Within<PictureValue>& value = from.picture->value;

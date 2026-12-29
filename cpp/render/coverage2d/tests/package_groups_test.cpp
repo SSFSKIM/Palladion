@@ -75,6 +75,56 @@ void expect(const Pixels& p, double x, const Color& want, const char* what) {
   for (std::size_t c = 0; c < 4; ++c) EXPECT_NEAR(got[c], want[c], 0.004) << what << ", channel " << c;
 }
 
+// The screen is a blur of the very thing it lights. The film shows that same blur too.
+TEST(WideLight, ThePictureOfTheScreenIsNotThePictureItShowsInTheFilm) {
+  Art s;
+  const auto face = s.square(0, {1, 1, 1});
+  const auto z = s.b.constant(0).id, one = s.b.constant(1).id;
+  const auto paint = s.form_paint(s.form({z, z, z, one}, {S::FormPieceT{}}), {1, .5, .25});
+  s.paint_with(face, true, paint);
+  const auto screen = s.whole_picture(0, s.soft_picture(face, {.1, .1}));
+  S::FormPieceT piece;
+  piece.shape = S::FormShape::Plane, piece.to = 1;
+  const auto sheet = s.form({z,z,one,one, one,z,z,z, z,one,z,z, z,z,z,one, one,z,z,z}, {piece});
+  S::WideLightT w;
+  w.values = std::make_unique<S::ExprRefT>();
+  w.values->outputs = {s.b.constant(4).id, (s.b.time() + 1).id};
+  S::WidePictureT p;
+  p.nodes = {screen}, p.strength = 1;
+  auto& g = *w.gives.emplace_back(std::make_unique<S::WideGiverT>());
+  g.stands = sheet, g.kind.Set(std::move(p));
+  S::NodeKindUnion k;
+  k.Set(std::move(w));
+  s.node(paint).kind.AsFormPaint()->wide = s.add(std::move(k), 0, "WideLight");
+  s.t().root = s.frames(5);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  const auto opened = scene::OpenedScene::open(built->file, d);
+  ASSERT_TRUE(opened) << messages(d);
+  scene::Worker worker(opened);
+  const auto a = worker.describe(0, {1}, d), b = worker.describe(4, {1}, d), c = scene::Worker(opened).describe(4, {1}, d);
+  ASSERT_TRUE(a && b && c) << messages(d);
+  EXPECT_NE(a->digest, b->digest);
+  EXPECT_EQ(b->digest, c->digest);
+  const auto& draws = b->overlay.at(0)->draws;
+  ASSERT_EQ(draws.size(), 2u);
+  ASSERT_TRUE(draws[0]->form && draws[1]->picture);
+  ASSERT_TRUE(draws[0]->form->wide);
+  const auto& direct = *draws[0]->form->wide->room->sheets.at(0).picture;
+  EXPECT_TRUE(direct.direct);
+  ASSERT_EQ(direct.draws.size(), 1u);
+  const auto& inner = *direct.draws.front().picture->soft->content;
+  EXPECT_TRUE(inner.direct);
+  ASSERT_FALSE(inner.draws.empty());
+  ASSERT_TRUE(inner.draws[0].form);
+  EXPECT_FALSE(inner.draws[0].form->wide);
+  EXPECT_FALSE(draws[1]->picture->soft->content->direct);
+  EXPECT_NE(inner.hash, draws[1]->picture->soft->content->hash);
+  EXPECT_NE(draws[0]->form->hash, a->overlay.at(0)->draws[0]->form->hash);
+  EXPECT_NE(draws[1]->picture->soft->hash, a->overlay.at(0)->draws[1]->picture->soft->hash);
+}
+
 TEST(PackageGroups, FadeClipMaskAndBlendAsOne) {
   Art s;
   // Red under blue, faded together: no red shows through.
@@ -138,6 +188,55 @@ TEST(PackageGroups, WhatLiesAtopAShapeAddsNoEdge) {
     edges += c[1] > 0.1 && c[1] < 0.9;
   }
   EXPECT_EQ(edges, 1);
+}
+
+// A thing's own shape in white over it, laid Atop as a picture without a blur of it, as P.Glow(white=...) does: what covers a
+// part of a pixel is as white as what covers all of one, at the edge of a line, of a square, and of several beside one another
+// whose boxes meet.
+TEST(PackageGroups, APictureOfAThingLaidAtopItAddsNoEdge) {
+  using V = S::PathVerb;
+  Art s;
+  const auto whitened = [&](std::uint32_t alone, double white, std::uint32_t source) {
+    s.node(alone).isolate = true;
+    const auto over = s.whole_picture(alone, s.soft_picture(source, {0, 0}, true), white);
+    s.base(over, P::FillColor, constant({1, 1, 1}));
+    s.base(over, P::StrokeOpacity, constant({0}));  // one draw, that has the mode itself
+    s.node(over).blend = S::BlendMode::Atop;
+  };
+  const auto line = [&](std::uint32_t parent, std::vector<double> points, double width) {
+    std::vector<V> verbs(points.size() / 2, V::LineTo);
+    verbs[0] = V::MoveTo;
+    const auto n = s.path(parent, eval::test::path_data(verbs, points));
+    s.base(n, P::FillOpacity, constant({0}));
+    s.base(n, P::StrokeOpacity, constant({1}));
+    s.base(n, P::StrokeColor, constant({1, 0, 0}));
+    s.base(n, P::StrokeWidth, constant({width}));
+    return n;
+  };
+  const auto first = s.group_at(0, -5);
+  whitened(first, .6, line(first, {-1, -2, 1, 2.3}, .05));
+  const auto second = s.group_at(0, -2);
+  s.base(second, P::Angle, constant({.3}));
+  whitened(second, .6, s.square(second, {1, 0, 0}, 0, 1, .7));
+  const auto third = s.group_at(0, 2), several = s.group(third);
+  for (const double x : {-.8, 0., .8}) line(several, {x - .5, -2, x + .5, 2}, .1);
+  whitened(third, .6, several);
+  const auto fourth = s.group_at(0, 5), crossed = s.group(fourth);
+  for (const double x : {-.5, .5}) line(crossed, {x, -2, -x, 2}, .1);
+  whitened(fourth, 1, crossed);
+  const auto frames = drawn(s);
+  ASSERT_EQ(frames.size(), 1u);
+  std::array<int, 4> edges{}, inside{};
+  for (double y = -3.9; y < 3.9; y += 1 / 22.5)
+    for (double x = -7; x < 7; x += 1 / 22.5) {
+      const Color c = frames[0].at(x, y);
+      const std::size_t of = x < -3.6 ? 0 : x < -.2 ? 1 : x < 4 ? 2 : 3;
+      EXPECT_NEAR(c[0], c[3], .004) << x << ", " << y;
+      ASSERT_NEAR(c[1], c[3] * (of == 3 ? 1 : .6), .004) << x << ", " << y;
+      edges[of] += c[3] > .1 && c[3] < .9, inside[of] += c[3] > .99;
+    }
+  for (std::size_t k = 0; k < 4; ++k) EXPECT_GT(edges[k], 40) << k;
+  for (std::size_t k = 1; k < 4; ++k) EXPECT_GT(inside[k], 40) << k;
 }
 
 // A lamp goes from one place to another in ten frames: one border, that moves, as sharp all the way.

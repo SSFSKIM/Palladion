@@ -2,6 +2,7 @@
 
 #include "aac.h"
 #include "loudness.h"
+#include "make_way.h"
 #include "mapped.h"
 #include "mp4.h"
 
@@ -13,7 +14,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
+#include <map>
+#include <numbers>
 #include <random>
 #include <span>
 #include <string_view>
@@ -28,7 +32,11 @@ namespace {
 
 constexpr int64_t kFlicksPerSample = kFlicksPerSecond / kMixRate;  // 14700, exact
 
-int64_t sampleOf(int64_t flicks) { return (flicks + kFlicksPerSample / 2) / kFlicksPerSample; }
+// The sample nearest to a moment, the later of two; of what lies before the start, too.
+int64_t sampleOf(int64_t flicks) {
+    const int64_t at = flicks + kFlicksPerSample / 2, whole = at / kFlicksPerSample;
+    return whole - (at < whole * kFlicksPerSample);
+}
 
 bool fail(std::string* error, std::string why) {
     if (error) *error = std::move(why);
@@ -219,10 +227,24 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
     const int64_t total = sampleOf(length);
     struct Part {  // of a file, where it plays
         int64_t start = 0, from = 0, count = 0, in = 0, out = 0;
+        int64_t risen = 0;  // samples of `in` before the first
+        const std::vector<float>* way = nullptr;  // MakingWay::decibels
+        int64_t round = 0, over = 0;  // of a file that goes round: from the start of one to the next, and what two have in common
         double gain = 1;
         using Levels = std::vector<std::pair<int64_t, double>>;
-        Levels levels, passage;
-        double level(int64_t k) const { return at(levels, k) * at(passage, k); }
+        Levels levels, passage, decibels;
+        double level(int64_t k) const {
+            const double db = decibels.empty() ? 0 : at(decibels, k);
+            return db > kSilenceDb ? at(levels, k) * at(passage, k) * std::pow(10, (db + makesWay(start + k)) / 20) : 0;
+        }
+        double makesWay(int64_t sample) const {
+            if (!way) return 0;
+            constexpr int64_t kTenth = kMixRate / 10;
+            const size_t h = size_t(sample / kTenth);
+            if (h + 1 >= way->size()) return way->back();
+            const double was = (*way)[h], next = (*way)[h + 1];
+            return was == next ? was : was + (next - was) * double(sample % kTenth) / double(kTenth);
+        }
         static double at(const Levels& levels, int64_t k) {
             const auto after = std::ranges::upper_bound(levels, k, {}, &std::pair<int64_t, double>::first);
             if (after == levels.begin()) return levels.empty() ? 1 : after->second;
@@ -235,38 +257,66 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
         const Stem& s = stems[i];
         const int64_t held = int64_t(pcm[of[i]].frames);
         Part p{.start = sampleOf(s.start), .from = std::min(sampleOf(s.from), held), .in = sampleOf(s.fadeIn), .out = sampleOf(s.fadeOut),
-               .gain = std::pow(10, s.gainDb / 20)};
+               .risen = -sampleOf(-s.risen), .gain = std::pow(10, s.gainDb / 20)};
+        // Every moment of it by itself to the nearest sample, so that what ends where another begins meets it there.
+        const auto inIt = [&](int64_t at) { return sampleOf(s.start + at) - p.start; };
         p.count = held - p.from;
-        if (s.duration > 0) p.count = std::min(p.count, sampleOf(s.duration));
-        for (const Stem::Level& l : s.levels) p.levels.emplace_back(sampleOf(l.at), l.level);
-        for (const Stem::Level& l : s.passage) p.passage.emplace_back(sampleOf(l.at), l.level);
+        if (s.loops && held > 0) {
+            p.over = sampleOf(s.overlap), p.round = held - p.over;
+            if (p.over > held / 2)
+                return fail(error, (s.name.empty() ? s.file : s.name) + ": its rounds overlap by more than half of its file's " +
+                                       std::to_string(double(held) / kMixRate) + " s");
+            p.from = sampleOf(s.from), p.count = inIt(s.duration);
+        } else if (s.duration > 0) {
+            p.count = std::min(p.count, inIt(s.duration));
+        }
+        for (const Stem::Level& l : s.levels) p.levels.emplace_back(inIt(l.at), l.level);
+        for (const Stem::Level& l : s.passage) p.passage.emplace_back(inIt(l.at), l.level);
+        for (const Stem::Level& l : s.decibels) p.decibels.emplace_back(inIt(l.at), l.level);
         out->played.push_back(double(p.count) / kMixRate);
         parts.push_back(std::move(p));
     }
     out->samples.resize(size_t(total) * channels);  // filled below, by the threads that go on with it
-    const auto add = [&](bool effects) {
+    // Adds the stems that `takes` says to the mix, or puts them alone in it.
+    const auto add = [&](bool alone, const auto& takes) {
         stretches(size_t(total), [&](size_t first, size_t end) {
             float* const to = out->samples.data();
-            if (!effects) std::fill(to + first * channels, to + end * channels, 0.0f);
+            if (alone) std::fill(to + first * channels, to + end * channels, 0.0f);
             for (size_t i = 0; i < parts.size(); ++i) {
-                if (stems[i].effect != effects) continue;
+                if (!std::invoke(takes, stems[i])) continue;
                 const Part& p = parts[i];
                 const Pcm& from = pcm[of[i]];
                 const int64_t begin = std::max<int64_t>(0, int64_t(first) - p.start), stop = std::min(p.count, int64_t(end) - p.start);
                 const auto play = [&](int64_t a, int64_t b, const auto& gain) {
-                    for (int64_t k = std::max(a, begin); k < std::min(b, stop); ++k)
-                        for (uint32_t c = 0; c < channels; ++c)
-                            to[size_t(p.start + k) * channels + c] += from(size_t(p.from + k), from.channels == 1 ? 0 : c) * float(gain(k));
+                    a = std::max(a, begin), b = std::min(b, stop);
+                    if (!p.round) {
+                        for (int64_t k = a; k < b; ++k)
+                            for (uint32_t c = 0; c < channels; ++c)
+                                to[size_t(p.start + k) * channels + c] += from(size_t(p.from + k), from.channels == 1 ? 0 : c) * float(gain(k));
+                        return;
+                    }
+                    for (int64_t k = a; k < b; ++k) {
+                        const int64_t place = p.from + k, at = place % p.round;  // the first round comes from nothing before it
+                        const bool two = at < p.over && place >= p.round;
+                        const double turn = two ? (double(at) + 0.5) / double(p.over) * (std::numbers::pi / 2) : 0;
+                        const float g = float(gain(k)), rises = two ? float(std::sin(turn)) : 1, falls = float(std::cos(turn));
+                        for (uint32_t c = 0; c < channels; ++c) {
+                            const uint32_t of = from.channels == 1 ? 0 : c;
+                            float v = from(size_t(at), of) * rises;
+                            if (two) v += from(size_t(at + p.round), of) * falls;
+                            to[size_t(p.start + k) * channels + c] += v * g;
+                        }
+                    }
                 };
-                const int64_t faded = std::min(p.in, p.count), fading = std::max(faded, p.count - p.out);
+                const int64_t faded = std::clamp<int64_t>(p.in - p.risen, 0, p.count), fading = std::max(faded, p.count - p.out);
                 const auto fade = [&](int64_t k) {
                     double g = p.gain;
-                    if (k < p.in) g *= (double(k) + 0.5) / double(p.in);
+                    if (k + p.risen < p.in) g *= (double(k + p.risen) + 0.5) / double(p.in);
                     if (p.count - k <= p.out) g *= (double(p.count - k) - 0.5) / double(p.out);
                     return g * p.level(k);
                 };
                 play(0, faded, fade);
-                if (p.levels.empty() && p.passage.empty()) play(faded, fading, [g = float(p.gain)](int64_t) { return g; });
+                if (p.levels.empty() && p.passage.empty() && p.decibels.empty() && !p.way) play(faded, fading, [g = float(p.gain)](int64_t) { return g; });
                 else play(faded, fading, fade);
                 play(fading, p.count, fade);
             }
@@ -275,7 +325,33 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
     const double ceiling = std::pow(10, o.truePeakDb / 20);
     const auto linear = [](double db) { return std::pow(10, db / 20); };
     const bool effects = std::ranges::any_of(stems, &Stem::effect);
-    add(false);
+    std::map<double, MakingWay> ways;  // by how far under; each group is measured by itself, as it is without this
+    if (std::ranges::any_of(stems, &Stem::leads))
+        for (const Stem& s : stems)
+            if (s.under >= 0 && !s.leads) ways.try_emplace(s.under);
+    if (!ways.empty()) {
+        add(true, &Stem::leads);
+        const std::vector<double> front = energies(out->samples, channels);
+        for (auto& [under, way] : ways) {
+            add(true, [under = under](const Stem& s) { return s.under == under && !s.leads; });
+            way = makeWay(front, energies(out->samples, channels), under);
+        }
+        for (size_t i = 0; i < stems.size(); ++i) {
+            const auto way = stems[i].leads ? ways.end() : ways.find(stems[i].under);
+            if (way == ways.end() || way->second.decibels.empty()) continue;
+            parts[i].way = &way->second.decibels;
+            const double from = double(parts[i].start) / kMixRate, to = from + double(parts[i].count) / kMixRate;
+            for (const MakingWay::Passage& p : way->second.passages)
+                if (const double a = std::max(from, double(p.first) / 10), b = std::min(to, double(p.end) / 10); a < b) {
+                    // Straight between the tenths: it is furthest down at one of them, or where the stem begins or ends.
+                    const int64_t last = std::llround(b * kMixRate);
+                    double by = parts[i].makesWay(last);
+                    for (int64_t k = std::llround(a * kMixRate); k < last; k = (k / (kMixRate / 10) + 1) * (kMixRate / 10)) by = std::min(by, parts[i].makesWay(k));
+                    if (by < 0) out->lowered.push_back({i, a, b, p.front, p.behind, -by});
+                }
+        }
+    }
+    add(true, [](const Stem& s) { return !s.effect; });
     std::vector<double> energy = energies(out->samples, channels);
     const double loudness = out->loudnessIn = out->loudness = integrated(energy);
     std::vector<Cut> cuts;
@@ -299,7 +375,7 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
         }
         out->gainDb = gainDb;
     }
-    if (effects) add(true);
+    if (effects) add(false, &Stem::effect);
     if (effects || loudness < -1e8) {
         // The effects at the gain of the rest, or what is too short or too faint to have a loudness at none: still no peak
         // over the ceiling.

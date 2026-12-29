@@ -3554,6 +3554,32 @@ TEST(TraceLoop, ASceneIsSizedForItselfAlone) {
   for (const ShotRig::Made& x : job(w, 8, "light")) EXPECT_EQ(x.charge, light);
 }
 
+// A small picture of a scene, as the one its light is measured in, after a large one: the sizes that its first frame would
+// find too small are known from the large one's, and it is drawn once. Of another scene it is drawn again.
+TEST(TraceLoop, ASmallerPictureIsSizedByTheLargerOne) {
+  ShotRig w;
+  const auto draws = [&](JobId id, std::uint32_t side, std::uint32_t used, const char* scene) {
+    w.r.gpu->decide = [&w, id, used](const std::vector<SubmittedSegment>&) {
+      Decision d;
+      d.used = used;
+      std::lock_guard l(w.m);
+      if (!w.asked.empty()) d.held = std::uint32_t(std::min(w.asked.back().nodes.value_or(1024), w.asked.back().store.value_or(1024)));
+      return d;
+    };
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(w.r, id, Class::Edit, side, 1, 1, sink);
+    const auto source = std::make_shared<ShotSource>(w.r, *j.preset, 4, 1, named(scene), kMoving);
+    source->sizedAs = named(scene);
+    j.source = source;
+    w.r.engine->add(std::move(j));
+    w.delivered(id, *sink, 1);
+    return w.of(id).size();
+  };
+  EXPECT_EQ(draws(1, 128, 400'000, "lit"), 2u);
+  EXPECT_EQ(draws(2, 64, 180'000, "lit"), 1u);
+  EXPECT_EQ(draws(3, 64, 180'000, "another"), 2u);
+}
+
 // A film: a heavy shot, a passage to a light one, the light one, and the heavy one again, whose frames of another place are
 // sized as the first ones were. Only the first frame of the heavy shot and of the light one is drawn twice, and none of the
 // passage, which starts from the size of the heavy shot before it. The light frames take the
@@ -3622,6 +3648,7 @@ TEST(TraceLoop, AJobThatAskedForTooMuchTeachesNothing) {
   w.add(1, Class::Master, 4, 1, 1, kMoving, kStill);
   ASSERT_TRUE(w.r.engine->wait(1, 30s));
   EXPECT_EQ(w.r.engine->failure(1), Failure::Impossible) << w.r.engine->failureText(1);
+  EXPECT_NE(w.r.engine->failureText(1).find("standin.abuf"), std::string::npos) << w.r.engine->failureText(1);
   ASSERT_TRUE(w.r.engine->settle(10s));
   w.asked.clear();
   const auto sink = w.add(2, Class::Master, 4, 1, 1, named("again"), named("again"));
@@ -4377,6 +4404,57 @@ TEST(TraceLoop, AJobNeverEndsForItsSpareRoom) {
     const auto [f, w] = run(enough, EngineOptions{}.capacityMargin);
     EXPECT_EQ(f, Failure::None) << w->r.engine->failureText(1);
     EXPECT_GT(w->asked.front().store, w->asked.back().store) << "no room to spare was refused";
+  }
+}
+
+// Another program holds so much of the device that no frame fits what is left: the job waits, says for what, and is drawn once
+// that program gives it back, which nothing tells but the system's own figure. One who stays ends it, after the time the job
+// waits, by that name. What the loop itself holds too much of the device for is final at once.
+TEST(TraceLoop, AJobWaitsForWhatOtherProgramsHold) {
+  constexpr std::uint64_t kCard = 256 * kMiB;
+  const auto with = [&](std::chrono::nanoseconds most, bool products) {
+    auto w = std::make_unique<ShotRig>(false, gpu::DeviceOptions{}, [&](EngineOptions& o) {
+      o.publishAll = products;
+      o.core.othersForNs = std::uint64_t(most.count());
+      o.core.othersGapNs = 20'000'000;
+    });
+    w->teach();
+    return w;
+  };
+  constexpr std::uint64_t kLeft = 1 << 16;  // no frame fits it
+  const auto leaves = [&](ShotRig& w, std::uint64_t card) { w.r.w.td->memoryBudget(kLeft, card), w.r.w.td->capMemory(kLeft); };
+  for (const bool products : {false, true}) {  // what is refused first
+    SCOPED_TRACE(products ? "products" : "a frame");
+    const auto w = with(60s, products);
+    leaves(*w, kCard);
+    const auto sink = w->add(1, Class::Master, 4, 2, 1, kMoving, kStill);
+    EXPECT_FALSE(w->r.engine->wait(1, 300ms)) << w->r.engine->failureText(1);
+    std::optional<Core::OthersWait> waits;
+    ASSERT_TRUE(within(20s, [&] { return (waits = w->r.engine->othersWait(1)) && waits->asks > 2; }));
+    EXPECT_EQ(waits->room.card, kCard);
+    EXPECT_GT(waits->room.others, kCard / 2);
+    EXPECT_GT(waits->refused, 0u);
+    w->r.w.td->memoryBudget(kCard, kCard);
+    w->r.w.td->capMemory(~0ull);
+    ASSERT_TRUE(w->r.engine->wait(1, 20s));
+    EXPECT_EQ(w->r.engine->failure(1), Failure::None) << w->r.engine->failureText(1);
+    EXPECT_FALSE(w->r.engine->othersWait(1));
+  }
+  {
+    const auto w = with(100ms, false);
+    leaves(*w, kCard);
+    const auto sink = w->add(1, Class::Master, 4, 2, 1, kMoving, kStill);
+    ASSERT_TRUE(w->r.engine->wait(1, 20s));
+    EXPECT_EQ(w->r.engine->failure(1), Failure::OthersHold) << w->r.engine->failureText(1);
+    EXPECT_NE(w->r.engine->failureText(1).find("other programs held"), std::string::npos) << w->r.engine->failureText(1);
+    EXPECT_FALSE(w->r.engine->faulted(1));
+  }
+  {
+    const auto w = with(60s, false);
+    leaves(*w, 2 * kLeft);
+    const auto sink = w->add(1, Class::Master, 4, 2, 1, kMoving, kStill);
+    ASSERT_TRUE(w->r.engine->wait(1, 20s));
+    EXPECT_EQ(w->r.engine->failure(1), Failure::Impossible) << w->r.engine->failureText(1);
   }
 }
 
@@ -5532,8 +5610,30 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
   }
 }
 
-// A frame may be drawn again once for each of its stages, eight times (Config::retryLimit). One that shows another frame has
-// that one's stages too, so twice as often, and one that never fits ends by name then.
+// The other scene leaves a warm scheduler but no sizes for this one. What a stage
+// asks can grow again once its input fits. It must not fail at the ninth request.
+TEST(TraceLoop, ANewSceneCanGrowPastEightRetries) {
+  ShotRig w;
+  w.sizedAs = named("opening");
+  w.teach();
+  w.r.engine->requestEnded();
+  std::atomic<std::uint32_t> draws{0};
+  w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+    Decision d;
+    const std::uint32_t n = draws++;
+    // Nine increases, a request for the same size, then another increase. The
+    // repetition gets the allowance for a stalled round, not the cost of all ten.
+    d.overflow = n < 11;
+    d.scale = 64 * (n + 1 - (n >= 9));
+    return d;
+  };
+  w.sizedAs = named("next");
+  const auto sink = w.add(1, Class::Master, 4, 1, 1, kMoving, kMoving);
+  w.delivered(1, *sink, 1);
+  EXPECT_EQ(draws, 12u);
+}
+
+// Without a new demand, each picture still has a bounded number of tries.
 TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
   struct Showing : JobSource {
     std::shared_ptr<ShotSource> of;
@@ -5545,7 +5645,7 @@ TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
     }
   };
   struct Case { std::size_t pictures; std::uint32_t short_of, draws; Failure end; };
-  for (const auto [pictures, short_of, drawn, end] : {Case{1, 11, 9, Failure::RetryLimit}, Case{2, 11, 12, Failure::None}, Case{2, UINT32_MAX, 17, Failure::RetryLimit}}) {
+  for (const auto [pictures, short_of, drawn, end] : {Case{1, 9, 10, Failure::None}, Case{1, 11, 10, Failure::RetryLimit}, Case{2, 11, 12, Failure::None}, Case{2, UINT32_MAX, 18, Failure::RetryLimit}}) {
     SCOPED_TRACE(testing::Message() << pictures << " frames, too small " << short_of << " times");
     std::atomic<std::uint32_t> draws{0};
     ShotRig w;
@@ -5553,7 +5653,7 @@ TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
       Decision d;
       const std::uint32_t n = draws++;
       d.overflow = n < short_of;
-      d.scale = 64 * (n + 1);
+      d.scale = 64;  // a retry that keeps asking for what it was already given
       return d;
     };
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
@@ -5565,6 +5665,7 @@ TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
     w.r.engine->add(std::move(j));
     ASSERT_TRUE(w.r.engine->wait(1, 30s));
     EXPECT_EQ(w.r.engine->failure(1), end) << w.r.engine->failureText(1);
+    if (end == Failure::RetryLimit) EXPECT_NE(w.r.engine->failureText(1).find("standin.abuf"), std::string::npos);
     EXPECT_EQ(draws, drawn);
   }
 }

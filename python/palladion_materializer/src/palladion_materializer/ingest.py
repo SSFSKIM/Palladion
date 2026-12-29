@@ -10,15 +10,18 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+import tempfile
 from fractions import Fraction
 from pathlib import Path
 
-from .formats.speech import FLICKS_PER_SECOND
+from .formats.speech import FLICKS_PER_SECOND, samples_to_flicks
 
 # What S4 measured Wan 3.0 output to be when the stream carries no colour tags. Its chroma sits at the centre of its four
 # pixels: read so, all twelve ends of six clips are nearer to the frames they were given, by 0.04 to 1.2 dB (C7, 2026-12-22).
 UNTAGGED_COLOUR = {"matrix": "bt601", "range": "limited", "transfer": "srgb", "primaries": "bt709",
                    "chroma_location": "center"}
+# What editing programs write, in HD or larger: they and their players read it as BT.709 where the file doesn't say.
+_EDITED = ("prores", "dnxhd", "cfhd", "v210", "v410")
 _MATRIX = {"gbr": "rgb", "bt470bg": "bt601", "smpte170m": "bt601", "bt709": "bt709", "bt2020nc": "bt2020"}
 _RANGE = {"tv": "limited", "pc": "full"}
 
@@ -40,6 +43,8 @@ def probe_video(path: str | Path, *, decode: bool = True) -> dict:
     colour = dict(UNTAGGED_COLOUR)
     if tagged:  # else ffprobe says "left" of an H.264 file that states nothing
         colour["chroma_location"] = video.get("chroma_location", "left").replace("unspecified", "left")
+    if video["codec_name"] in _EDITED and video["height"] >= 720:
+        colour |= {"matrix": "bt709", "chroma_location": video.get("chroma_location", "left").replace("unspecified", "left")}
     # Each tag for itself: a file may state its transfer and leave its matrix out.
     for name, tag, names in (("matrix", "color_space", _MATRIX), ("range", "color_range", _RANGE),
                              ("transfer", "color_transfer", {}), ("primaries", "color_primaries", {})):
@@ -74,6 +79,29 @@ def probe_video(path: str | Path, *, decode: bool = True) -> dict:
         },
         **({} if decode else {"shown": shown}),
     }
+
+
+def probe_sound(path: str | Path) -> dict:
+    """What a sound file is and how long it plays, counted by decoding it: what a compressed file says of its length is near, not exact."""
+    said = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_format", "-show_streams", "-of", "json", f"file:{path}"],
+                          capture_output=True)
+    info = json.loads(said.stdout or b"{}")
+    if said.returncode or not info.get("streams"):
+        raise ValueError("it holds no sound")
+    s = info["streams"][0]
+    rate, channels, size = int(s["sample_rate"]), int(s["channels"]), 0
+    with tempfile.TemporaryFile() as said:  # not a pipe, which a damaged file's many complaints would fill
+        with subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", "-i", f"file:{path}", "-map", "0:a:0", "-f", "s16le", "-"],
+                              stdout=subprocess.PIPE, stderr=said) as p:
+            while got := p.stdout.read(1 << 20):
+                size += len(got)
+        said.seek(0)
+        wrong = said.read(500).decode("utf-8", "replace").strip()
+    if p.returncode or not size:
+        raise ValueError(f"it can't be decoded: {wrong or 'no sample in it'}")
+    samples = size // (2 * channels)
+    return {"container": info["format"]["format_name"].split(",")[0], "codec": s["codec_name"], "sample_rate": rate, "channels": channels,
+            "samples": samples, "duration_flicks": samples_to_flicks(samples, rate)}
 
 
 def in_rgb(pix_fmt: str) -> bool:
@@ -117,6 +145,8 @@ def irregularities(times: list[Fraction], rate: Fraction, video: dict) -> list[s
 def probe_image(data: bytes) -> dict:
     from PIL import Image
 
+    from . import signs
+
     with Image.open(io.BytesIO(data)) as im:
         media = {"container": (im.format or "unknown").lower(), "width": im.width, "height": im.height}
         if "A" in im.getbands():
@@ -124,4 +154,6 @@ def probe_image(data: bytes) -> dict:
             lo, hi = alpha.getextrema()
             # S4: transparent PNGs from the image models use 254 for opaque.
             media["alpha"] = {"mode": "straight", "snap_at": 254 if hi == 254 else 255}
+    if marks := signs.picture(data):
+        media["signs"] = marks
     return media

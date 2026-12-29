@@ -127,7 +127,7 @@ class LineHandle(SurfaceHandle):
 
     def _draw(self, table: Table, *, color, default, closed: bool = False, stroke_width=None, opacity=None, emission=None,
               emission_strength=1, unlit=None, blend=None, motion_blur=None, smears: bool | None = None, cap_style=None, casts_shadows=None,
-              key: str | None = None, **of_a_tube) -> None:
+              key: str | None = None, glow=None, **of_a_tube) -> None:
         """Makes this a line through the rows of `table`."""
         from .emission import give, smear
 
@@ -161,6 +161,7 @@ class LineHandle(SurfaceHandle):
             self.motion_blur = motion_blur
         if cap_style is not None:
             self.set_cap_style(cap_style)
+        self._first_effects(None, glow)
 
     def _of_a_surface(self, name: str) -> None:
         if self._is_line():

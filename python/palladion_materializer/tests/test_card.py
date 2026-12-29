@@ -249,6 +249,26 @@ def test_a_machine_that_cant_be_reached_loses_nothing(card):
     assert outcomes(card.materialize(m, lock))["a/picture"]["outcome"] == "candidate" and len(card.ran()) == 1
 
 
+def test_a_model_that_the_machine_lacks_is_told_before_anything_is_sent(card, monkeypatch):
+    from palladion_materializer import card as there
+
+    m, lock = card.checkout("a", manifest(picture(attempt_cap={"draft": 1})))
+    card.folder.mkdir()
+    (card.folder / "lacks flux-2-klein-4b").touch()
+    got = card.materialize(m, lock)
+    said = outcomes(got)["a/picture"]
+    assert got.returncode == 1 and said["outcome"] == "refused" and "card setup flux-2-klein-4b" in said["message"], said
+    assert not card.rows() and not card.ran()
+    (card.folder / "lacks flux-2-klein-4b").unlink()
+    assert outcomes(card.materialize(m, lock))["a/picture"]["outcome"] == "candidate"  # the one that its cap allows
+    card.approve(lock, "a/picture", card.rows()[0]["blob"])
+    (card.folder / "lacks flux-2-klein-4b").touch()
+    assert outcomes(card.materialize(m, lock))["a/picture"]["outcome"] == "locked"  # what stands is asked for nowhere
+    monkeypatch.delenv("PALLADION_CARD_MODELS", raising=False)
+    monkeypatch.syspath_prepend(str(Path(there.__file__).parent))
+    assert Jobs(str(card.folder)).has("marigold-v2-albedo")["lacks"].endswith("card setup marigold-v2-albedo")  # the real ones say which
+
+
 def test_without_a_machine_a_scene_builds_and_nothing_is_asked(tmp_path):
     env = Env(tmp_path)
     m, lock = env.checkout("a", manifest(picture()))
@@ -284,9 +304,12 @@ def test_a_card_that_is_told_wrong_is_refused(tmp_path, card, why):
     (lambda r: r[1]["spec"].update(fov=200), "120"),
     (lambda r: r[1]["spec"].update(prompt="a kettle"), "prompt"),
     (lambda r: r[2]["spec"].update(body="plant"), "person"),
+    (lambda r: r[3]["spec"].update(prompt="flat light"), "prompt"),
+    (lambda r: r[0]["spec"].pop("prompt"), "prompt"),
 ])
 def test_what_a_model_does_not_take_is_refused_before_anything_is_sent(edit, why):
-    r = [picture(), solid("a/mesh", "pixal3d", "view_front", "a/picture"), solid("a/bones", "skintokens", "mesh", "a/mesh")]
+    r = [picture(), solid("a/mesh", "pixal3d", "view_front", "a/picture"), solid("a/bones", "skintokens", "mesh", "a/mesh"),
+         solid("a/unlit", "marigold-v2-albedo", "base", "a/picture")]
     validate_manifest(manifest(*r))
     edit(r)
     with pytest.raises(MaterializerError, match=why):

@@ -11,13 +11,14 @@ from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fi
 from palladion.rig.drawings import along, changes_at, largest
 from palladion.rig.reads import now
 
+from .evaluation import iter_values
 from .test_drawn import runs, sheet, shown
 from .test_figure import girl, place, values, watched
 from .test_gaze import Seen, subject
 from .test_head import face
 
 FPS = 24
-REST = 1.25  # what comes after an act: time for all of it to have come, a head that sets out after the eyes last
+REST = 2.75  # what comes after an act: time for all of it to have come, a head that goes on coming round to what it looks at last
 
 
 class Case:
@@ -180,8 +181,8 @@ def test_an_act_on_words_is_over_at_the_last_and_all_that_has_begun_comes(by, pl
         s.play(voice, a, b, P.Sequential(P.Act(it, {first: {"gaze": {"at": clock, "head": 1}}, second: {"mouth": "oh"}}), after.animate(run_time=.5).shift(P.UP)))
         s.wait(REST)
         (to := tmp_path / str(later)).mkdir()
-        rows = values(s, to, pld_ir)
-        eye, lids, next_ = (np.array([place(r, k) for r in rows]) for k in (seen.eye, "open", "after"))
+        rows = iter_values(s, to, pld_ir)
+        eye, lids, next_ = np.array([[place(r, k) for k in (seen.eye, "open", "after")] for r in rows]).transpose(1, 0, 2)
         return eye[:, 0] - eye[0, 0], lids[:, 0], int(np.flatnonzero(next_[:, 1])[0])
 
     (far, open_, _), (near, lids, after) = film(2.0), film(.1)

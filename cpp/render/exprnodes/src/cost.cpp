@@ -8,7 +8,7 @@ namespace palladion::render::exprnodes {
 
 std::uint64_t main_groups(const StreamsLayout& l) { return (std::uint64_t(l.count) + expr::abi::kGroupSize - 1) / expr::abi::kGroupSize; }
 std::uint64_t extent(Pass p, const StreamsLayout& l, std::uint32_t side) {
-  return p == Pass::Evaluate ? main_groups(l) * l.steps : side ? 0 : (main_groups(l) + l.seam_words) * l.steps;
+  return p == Pass::Evaluate || p == Pass::Place ? main_groups(l) * l.steps : side ? 0 : (main_groups(l) + l.seam_words) * l.steps;
 }
 std::uint64_t fold_extent(const StreamsLayout& l, std::uint32_t side) { return l.folds && !side ? main_groups(l) * l.steps : 0; }
 
@@ -51,6 +51,9 @@ Coefficients coefficients(Evaluator ev) {
   c.group_fs[int(Pass::Evaluate)] = Fs::fs(24'000'000);
   c.group_fs[int(Pass::Fixup)] = Fs::fs(16'000'000);
   c.group_fs[int(Pass::Flags)] = Fs::fs(8'000'000);
+  // Unmeasured: a point is asked about once or twice for each level it slides by, each some hundred operations.
+  c.dispatch_fs[int(Pass::Place)] = Fs::fs(25'000'000'000);
+  c.group_fs[int(Pass::Place)] = Fs::fs(200'000'000);
   c.operation_fs = Fs::fs(ev == Evaluator::Tape ? 320'000 : 10'000);
   c.scan_fs = Fs::fs(2'000'000);
   c.latency_fs = Fs::fs(ev == Evaluator::Tape ? 850'000'000 : 8'000'000);
@@ -60,7 +63,7 @@ Coefficients coefficients(Evaluator ev) {
 Coefficients finest_fixture(std::uint64_t bound_ns) {
   Coefficients c;
   // Just over half the bound, in picoseconds as it was set, held in femtoseconds exactly.
-  for (int p = 0; p < 3; ++p) c.group_fs[p] = graph::Cost::Fs::fs((bound_ns * 1000 / 2 + 1) * 1000);
+  for (int p = 0; p < 4; ++p) c.group_fs[p] = graph::Cost::Fs::fs((bound_ns * 1000 / 2 + 1) * 1000);
   return c;
 }
 
@@ -74,7 +77,7 @@ graph::Cost cost_of(Pass p, const Coefficients& c, std::uint32_t dispatches) {
   return k;
 }
 
-graph::CutAxis axis_of(Pass p) { return {p == Pass::Evaluate ? kGroups : p == Pass::Fixup ? kGroupsSeam : kGroupsFolds, 1, std::nullopt}; }
+graph::CutAxis axis_of(Pass p) { return {p == Pass::Evaluate || p == Pass::Place ? kGroups : p == Pass::Fixup ? kGroupsSeam : kGroupsFolds, 1, std::nullopt}; }
 
 std::vector<graph::Count> counts_of(std::span<const Work> surfaces) {
   constexpr std::uint64_t group = expr::abi::kGroupSize;

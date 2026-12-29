@@ -60,6 +60,7 @@ struct Where {
   std::optional<graph::SlotRef> overlays;  // Kinds' and File's OverlayRefs, one a moment, with their tiles' records among the uses
   std::optional<graph::SlotRef> cards;     // Kinds' and File's words of the cards that are read as pictures (moment_step.h's Tiles)
   std::optional<graph::SlotRef> kept;      // where File leaves the kinds with those, `kinds` being another node's
+  std::optional<graph::SlotRef> air;       // File's words of the air over the picture's tiles (air_over.h)
 };
 struct Run {
   U tiles = 0, layers = 1, view = 0, moments = 0;

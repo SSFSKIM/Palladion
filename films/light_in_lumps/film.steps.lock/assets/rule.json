@@ -1,0 +1,46 @@
+{
+  "approval": {"at": "2026-12-26T15:20:34Z", "blob": "sha256:58024ae0b98144e68ded70a258bd4920a4ac44b23fd9646ead9a0ae7c122cfdb", "by": "policy:speech-auto"},
+  "blob": "sha256:58024ae0b98144e68ded70a258bd4920a4ac44b23fd9646ead9a0ae7c122cfdb",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 3276806400, "sample_rate": 24000, "samples": 111456},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-3aa6a9727ff1cc79fe857cbe5a71f7b0",
+    "cost": {"amount": "25", "unit": "credits"},
+    "delivered_at": "2026-12-26T15:20:34Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:ec4a9627b001e8a99fea9579e0cdc0fcf3eafd8672acafe511820e1474e73af6",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "rRuX6IA8s4mNEQEMabMT", "request-id": "aGVJ2A6BmH6txfxSGnbS"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "The faster the light shakes, the bigger the step: E equals h f.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:ec4a9627b001e8a99fea9579e0cdc0fcf3eafd8672acafe511820e1474e73af6",
+  "size": 222956,
+  "speech": {
+    "alignment_blob": "sha256:caeb7cd9fa838f9a4897c398fadc9911434d32a05e04da2eb3c3f081e4d8d86c",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 115012800, "w": "The"},
+      {"c0": 4, "c1": 10, "t0": 147470400, "t1": 417715200, "w": "faster"},
+      {"c0": 11, "c1": 14, "t0": 450878400, "t1": 499564800, "w": "the"},
+      {"c0": 15, "c1": 20, "t0": 540489600, "t1": 680198400, "w": "light"},
+      {"c0": 21, "c1": 28, "t0": 712656000, "t1": 982900800, "w": "shakes,"},
+      {"c0": 29, "c1": 32, "t0": 1064750400, "t1": 1138838400, "w": "the"},
+      {"c0": 33, "c1": 39, "t0": 1171296000, "t1": 1327233600, "w": "bigger"},
+      {"c0": 40, "c1": 43, "t0": 1359691200, "t1": 1409083200, "w": "the"},
+      {"c0": 44, "c1": 49, "t0": 1433779200, "t1": 1679328000, "w": "step:"},
+      {"c0": 50, "c1": 51, "t0": 2113272000, "t1": 2260742400, "w": "E"},
+      {"c0": 52, "c1": 58, "t0": 2318601600, "t1": 2588846400, "w": "equals"},
+      {"c0": 59, "c1": 60, "t0": 2637532800, "t1": 2834395200, "w": "h"},
+      {"c0": 61, "c1": 63, "t0": 2859091200, "t1": 3031257600, "w": "f."}
+    ]
+  },
+  "tier": "final"
+}

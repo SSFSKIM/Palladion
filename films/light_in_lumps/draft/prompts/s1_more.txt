@@ -1,0 +1,53 @@
+## g_plunge | g_kneel | keepg
+Edit this picture. Only the girl changes: she has just plunged both arms into the water up to above the elbows, still on her knees at the same place, bending over the pail. The pail stands exactly where it stands now. A crown of water jumps up round her arms, drops catch the orange light, some water slops over the rim. Her shoulders are pulled up to her ears, eyes shut tight, mouth open in a gasp.
+
+## g_pl2 | g_plunge g_kneel | keepg
+Edit the first picture, the next drawing of the animation a sixth of a second later: the pail stands exactly where it stands in the second picture. The crown of water has collapsed: only rings and a few last drops above the water, thin runs down the pail's side. Her arms are in the water above the elbows, shoulders still up, eyes shut, teeth together.
+
+## g_rel1 | g_kneel g_plunge | keepg
+Edit the first picture. Only the girl changes: she kneels at the same place, both arms resting in the pail's water up to above the elbows, water calm with one soft ring. The relief has come: her shoulders have dropped low and loose, her head hangs forward and to the side, eyes closed softly, mouth a little open, letting out a long breath. The whole small body has gone soft.
+
+## g_rel2 | g_kneel g_rel1 | keepg
+Edit the first picture. Only the girl changes: she kneels at the same place, both arms resting in the pail's water up to above the elbows exactly as in the second picture, shoulders low and loose. Now her head has come up again a little, tipped to her shoulder, eyes closed, a small blissful smile.
+
+## g_up | g_kneel g_rel2 | keepg
+Edit the first picture. Only the girl changes: she kneels at the same place, both arms resting in the pail's water up to above the elbows exactly as in the second picture, shoulders low and loose. She looks up to the left at her father's face with a sheepish, crooked grin.
+
+## g_w1b | g_w1 g_w2 | mid
+Draw the in-between about 35 percent of the way from the first drawing to the second: the passing position of a hurried walk, the rear foot swinging forward past the standing leg.
+
+## g_w1c | g_w1 g_w2 | mid
+Draw the in-between about 70 percent of the way from the first drawing to the second: the front foot about to be set down, body leaning forward, arms beginning to reach.
+
+## g_w2b | g_w2 g_kneel | mid
+Draw the in-between half way from the first drawing to the second: she is dropping, knees bending and nearly on the floor, dress billowing up, arms reaching over the pail.
+
+## s_reb | s_hit s_up | mid
+Draw the in-between about 25 percent of the way from the first drawing to the second: the hammer has bounced off the glowing bar and is being lifted, its head about a hand and a half above the bar, still in front of him; his eyes stay on the bar.
+
+## s_rag | s_lay s_w1 | mid
+Draw the in-between half way from the first drawing to the second: he has straightened up, his right hand comes up with the grey rag pulled from his apron strings, his left arm is just leaving the anvil and bending up. The tongs and the hammer lie on the anvil.
+
+## s_w2 | s_w1 | keep
+Edit this picture, the next drawing of the animation. Only his arms and hands change a little: the rag has been drawn further along the forearm, now half way between elbow and wrist. Behind it, from the elbow to the rag, the skin is clean and light, sharply bordered against the soot still on the rest. Everything else as it is.
+
+## s_w3 | s_w1 | keep
+Edit this picture, a later drawing of the animation. The rag has been drawn all the way: his right hand with the rag is now at the wrist of the other arm. The whole inner forearm from elbow to wrist is one clean broad stripe of ordinary light healthy skin, with black soot left along both its edges. Everything else as it is.
+
+## s_w4 | s_w3 s_w1 | keep
+Edit the first picture, a later drawing. He has taken the rag away, his right hand holding it hangs down at his apron; he turns his bare left forearm in the light of the bar in front of his chest and looks at it with his head tipped to one side, content, eyebrows raised, as if to say: nothing there. The inner forearm is one clean broad stripe of ordinary light healthy skin with soot left along its edges.
+
+## s_w5 | s_w4 s_see | mid
+Draw the in-between half way from the first drawing to the second.
+
+## s_sd | s_see s_down | mid
+Draw the in-between half way from the first drawing to the second. His right hand has let the rag fall behind the anvil; no rag.
+
+## s_dl | s_down s_laugh | mid
+Draw the in-between half way from the first drawing to the second: the laugh is just breaking out, mouth opening, eyes closing, shoulders rising.
+
+## s_laugh2 | s_laugh | keep
+Edit this picture, the next drawing of a silent laugh that shakes him: the shoulders have dropped by a hand's width, the head has come forward and down by a little and tips to the right, belly pulled in, mouth still open in laughter, eyes still squeezed shut. Hands stay where they are.
+
+## s_smile | s_down | keep
+Edit this picture, a later drawing: he stands at rest in the same place, a little more upright, both hands resting on the anvil's two ends, and looks down to the right at the zinc pail with a warm broad smile, eyes narrowed by it, shaking his head.

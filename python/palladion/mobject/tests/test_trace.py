@@ -92,6 +92,24 @@ def test_a_pixel_is_found_wherever_the_picture_goes(head) -> None:
         P.SVGMobject(Path(__file__).parent / "data" / "walker.svg").at_pixel(0, 0)
 
 
+def test_its_family_with_points_are_its_shapes_and_each_goes_on_a_figure_by_itself(head) -> None:
+    traced = P.trace(head, height=6).shift(P.RIGHT).scale(.5)
+    drawn = traced.family_members_with_points()
+    assert drawn == list(traced) and traced["areas"].family_members_with_points() == list(traced["areas"])
+    layer = P.Layer(square := P.Square(), P.Layer(dot := P.Dot()))
+    assert P.VGroup(layer).family_members_with_points() == [square, dot]
+    mouth, eyes = traced["red-1"], traced.select(".black")
+    man = P.Rig(joints={"low": (0, -1), "high": (0, 1)}, chains={"body": "low high"}).add(P.Square(2), on="body")
+    was = [m.get_center() for m in (mouth, *eyes)]
+    man.add(mouth, on="body").add(eyes, on="high")
+    assert np.allclose([m.get_center() for m in (mouth, *eyes)], was) and not {id(mouth), *map(id, eyes)} & {id(m) for m in traced}
+    man["low"].set_angle(P.PI / 2)
+    assert np.linalg.norm(mouth.get_center() - was[0]) > .5
+    face = man.add(traced, on="high") and traced["cream-1"]  # what is his already stays in its place in that, whoever names it
+    man.add(P.VGroup(face), on="body")
+    assert any(m is face for m in traced)
+
+
 def test_its_parts_are_found_by_colour_and_by_place(head) -> None:
     traced = P.trace(head, height=6)
     assert isinstance(traced, P.SVGMobject) and [m.node.key for m in traced["areas"]][0] == "cream-1"
