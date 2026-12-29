@@ -532,13 +532,16 @@ def main() -> int:
                 out.unlink(missing_ok=True)
                 return run("master", packages["both"], "--preset", "master-1080p", "--size", small, "--sink", sink, "--no-cache", "--json",
                            "--out", out, *flags, env=its), out
-            needs = re.compile(r"a frame needs (\d+) MB of the card, more than the 1 MB")
-            each = [int(needs.search(with_room(1, *flags)[0].stderr)[1]) for flags in (SHARP, ("--shutter-angle", "180"))]
+            # What a refused frame says that it needs is more than it takes: where its room is short, what other frames read too is
+            # made before it and by itself. So the blurred one's is asked of the attempt that `master` makes where there is enough.
+            each = [int(re.search(says, with_room(mb, *flags)[0].stderr)[1]) for says, mb, flags in (
+                (r"a frame needs (\d+) MB of the card, more than the 1 MB", 1, SHARP), (r"the heaviest takes (\d+) MB of the", 1024, ()))]
             between = sum(each) // 2
+            hold(each[0] <= between < each[1], f"a blurred frame takes {each[1]} MB, more than the {each[0]} that a sharp one needs")
             p, out = with_room(between)
             hold(p.returncode == 0 and (e := json.loads(p.stdout)["encode"])["blur_steps"] == 0 and "a blurred frame needs" in e["blur_refused"]
                  and "DRAWN_SHARP" in p.stderr and "tried before the first" in e["blur_refused"] and np.array_equal(pixels(out, *small_at), still),
-                 f"a frame of it needs {each[1]} MB, a sharp one {each[0]}, and there are {between}: the sharp video, and why: {p.stderr.strip()[-400:]}")
+                 f"with {between} MB: the sharp video, and why: {p.stderr.strip()[-400:]}")
             p, out = with_room(between, "--shutter-angle", "180")
             hold(p.returncode == 1 and "could ever hold" in p.stderr and "--shutter-steps 1 draws it sharp" in p.stderr and not out.exists(),
                  f"asked for by its angle: refused, with the ways out: {p.stderr.strip()[-300:]}")
