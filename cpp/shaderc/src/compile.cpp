@@ -832,7 +832,7 @@ class Job {
 
   static std::vector<std::uint32_t> words_of(const std::string& bytes) {
     std::vector<std::uint32_t> words(bytes.size() / 4);
-    std::memcpy(words.data(), bytes.data(), words.size() * 4);
+    if (!words.empty()) std::memcpy(words.data(), bytes.data(), words.size() * 4);
     return words;
   }
 

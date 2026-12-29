@@ -1,12 +1,13 @@
 // Included once per build of the kernels (misses_lanes.cpp), inside a namespace and under that build's target attribute.
 typedef float F __attribute__((ext_vector_type(kTiles)));
 typedef double D __attribute__((ext_vector_type(kTiles)));
+typedef double Kept __attribute__((ext_vector_type(kTiles), aligned(64)));  // D as Row and Block hold it: they lie at 64 bytes, not at a D's 128
 typedef long I __attribute__((ext_vector_type(kTiles)));  // what comparing D gives
 #define PLD_IN static inline __attribute__((always_inline))
 PLD_IN F load(const float* p) { return *reinterpret_cast<const F*>(p); }
 PLD_IN void store(float* p, F v) { *reinterpret_cast<F*>(p) = v; }
-PLD_IN D load(const double* p) { return *reinterpret_cast<const D*>(p); }
-PLD_IN void store(double* p, D v) { *reinterpret_cast<D*>(p) = v; }
+PLD_IN D load(const double* p) { return *reinterpret_cast<const Kept*>(p); }
+PLD_IN void store(double* p, D v) { *reinterpret_cast<Kept*>(p) = v; }
 PLD_IN F least(F a, F b) { return __builtin_elementwise_min(a, b); }
 PLD_IN F most(F a, F b) { return __builtin_elementwise_max(a, b); }
 PLD_IN D least(D a, D b) { return __builtin_elementwise_min(a, b); }
