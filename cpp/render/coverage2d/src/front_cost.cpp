@@ -48,10 +48,10 @@ Work work(Kernel k, const bin::Upload& u) {
     case BinDraws: return {2 * (b.path_tiles + tiles) / 5 + 4 * u.draws.size()};
     case BinPrep: return {10 * u.draws.size()};
     case BinCurves: return {b.verbs + b.chords / 4};
-    case BinCount: return {3 * uint64_t(b.chords) / 5 + 2 * met / 5 + 1'000 * (b.max_incidences + b.max_row_visits)};
+    case BinCount: return {7 * uint64_t(b.chords) / 5 + 2 * met / 5 + 1'000 * (b.max_incidences + b.max_row_visits)};
     case BinRows: return {b.path_tiles / 2 + 500 * b.max_width};
     case BinScan: return {6 * tiles};
-    case BinPlace: return {3 * uint64_t(b.chords) / 5 + 2 * met / 5 + b.path_tiles / 3 + 3'000 * (b.max_incidences + b.max_row_visits)};
+    case BinPlace: return {11 * uint64_t(b.chords) / 5 + 2 * met / 5 + b.path_tiles / 3 + 3'000 * (b.max_incidences + b.max_row_visits)};
     // A tile of solids alone finds each in turn among the rest, 64 tiles a group.
     case Records: return {10 * tiles + b.rank_pairs / 10, 130 * deep * std::min(deep, b.path_tiles - std::min<uint64_t>(edged, b.path_tiles))};
     case FlatIds: return {60 * tiles + 8 * b.path_tiles};
@@ -105,7 +105,9 @@ const char* too_long(const bin::Upload& u) {
 // cards, lying in the frame, on a plane and on a floor, and over what makes one kernel slow alone (lines of up to 15,000
 // points inside 40 pixels, up to 500 shapes over one another in a tile). The figures lie above all of those by a fifth or
 // more, and far above most: what a tile holds is known only by bounds. A kernel's second figure is for one tile, which no
-// parts make shorter: a frame of a few deep tiles takes as long as the deepest.
+// parts make shorter: a frame of a few deep tiles takes as long as the deepest. BinCount and BinPlace lie at twice their
+// median or more, by a run of 2026-12-30 with the chords of strokes' sides among theirs: 256 moving curves, their hidden
+// parts left out, took them up to 1.34 and 1.84 ns a chord, all told.
 Cost price(Kernel k, gpu::DeviceClass device_class, std::optional<U> parts) {
   const bool apple = device_class == gpu::DeviceClass::AppleTile;
   const auto cost = [&](uint64_t fixed_ns, uint64_t unit_ps, std::vector<std::pair<const char*, uint64_t>> counts) {
