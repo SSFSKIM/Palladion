@@ -493,9 +493,12 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
 }
 
 void SceneWorkers::let_go(std::size_t extra) {
-  std::vector<Describer> gone;  // outside the lock
-  std::lock_guard lock(mutex_);
-  for (; extra && idle_.size() > 1; --extra) gone.push_back(std::move(idle_.back())), idle_.pop_back();
+  for (; extra; --extra) {
+    std::optional<Describer> gone;  // outside the lock
+    std::lock_guard lock(mutex_);
+    if (idle_.size() < 2) return;
+    gone.emplace(std::move(idle_.back())), idle_.pop_back();
+  }
 }
 std::size_t SceneWorkers::resting() const {
   std::lock_guard lock(mutex_);
@@ -579,7 +582,7 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
     : workers_(std::move(workers)),
       maker_(std::move(registry), std::move(preset), std::move(store), std::move(roots), bounds, std::move(kept),
              std::move(plans), std::move(flat), whose, std::move(in_steps)),
-      beside_(std::max(beside, 1u)) {
+      apart_(maker_.apart()), beside_(std::max(beside, 1u)) {
   if (!workers_) throw std::invalid_argument("package source requires an opened scene");
   maker_.tell_of(workers_->scene);
   if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
@@ -615,13 +618,14 @@ namespace {
 struct ThreadBeside {
   static inline std::atomic<std::uint32_t> out{0}, most{loop::usableCpus()};
   static inline std::atomic<std::chrono::microseconds> from{std::chrono::milliseconds(2)};
-  struct Back {
-    void operator()(const ThreadBeside* one) const { --out, delete one; }
-  };
-  static std::unique_ptr<const ThreadBeside, Back> take() {
-    if (out++ >= most) return --out, nullptr;
-    return std::unique_ptr<const ThreadBeside, Back>(new ThreadBeside);
+  ThreadBeside() : has(out++ < most) {
+    if (!has) --out;
   }
+  ThreadBeside(ThreadBeside&& of) noexcept : has(std::exchange(of.has, false)) {}
+  ~ThreadBeside() {
+    if (has) --out;
+  }
+  bool has;
 };
 }  // namespace
 void PackageSource::set_threads_beside(std::uint32_t most, std::chrono::microseconds from) { ThreadBeside::most = most, ThreadBeside::from = from; }
@@ -651,8 +655,8 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     const auto beside = frames_beside(*workers_->scene, frame);
     for (const std::int64_t at : std::span(beside).subspan(after)) {
       if (at == graph::kNoFrame) continue;
-      auto one = ThreadBeside::take();
-      if (!one) return;
+      ThreadBeside one;
+      if (!one.has) return;
       try {
         others.push_back(std::async(std::launch::async, [this, at, one = std::move(one)] { kept(at); }));
       } catch (const std::system_error&) {  // the system has no thread for it
@@ -720,7 +724,8 @@ std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame, co
     result->name = name;
     return result;
   }
-  auto result = maker_.make(
+  const FrameMaker& maker = runs_.size() == 1 && frame != runs_[0].first ? apart_ : maker_;
+  auto result = maker.make(
       name,
       [&](ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) {
         auto d = workers_->describe(frame, maker_.blur(), diagnostics, drawn);
@@ -903,6 +908,14 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
     pictures_ = std::make_shared<coverage2d::PictureHistory>(), seen_ = std::make_shared<coverage2d::PicturesSeen>();
     refused_ = std::move(kept.refused);
   }
+}
+
+FrameMaker FrameMaker::apart() const {
+  FrameMaker out(*this);
+  out.sizes_ = std::make_shared<Sizes>();  // each view has such a history too
+  if (pictures_) out.pictures_ = std::make_shared<coverage2d::PictureHistory>();
+  if (seen_) out.seen_ = std::make_shared<coverage2d::PicturesSeen>();
+  return out;
 }
 
 void FrameMaker::tell_of(const std::shared_ptr<const scene::OpenedScene>& scene) const {

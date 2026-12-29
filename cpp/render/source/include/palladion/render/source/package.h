@@ -305,6 +305,8 @@ class FrameMaker final {
     return out;
   }
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
+  // Another by the same settings and stores, whose frames don't count among this one's as those before (PictureHistory).
+  FrameMaker apart() const;
 
  private:
   const std::shared_ptr<const graph::RegistrySnapshot> registry_;
@@ -382,7 +384,7 @@ class PackageSource final : public loop::JobSource {
   std::shared_ptr<const loop::Described> kept(std::int64_t frame, const std::function<void()>& reads = {});
 
   const std::shared_ptr<SceneWorkers> workers_;
-  const FrameMaker maker_;
+  const FrameMaker maker_, apart_;  // apart_: of a single picture, those beside it, which may be made before it
   const std::uint32_t beside_;  // how many scenes' frames are drawn as one: two of a film in a passage
   std::vector<scene::OpenedScene::Run> runs_;
   std::mutex m_;

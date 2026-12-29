@@ -11,6 +11,7 @@
 #include <set>
 #include <gtest/gtest.h>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -1058,7 +1059,7 @@ TEST_F(PackageTest, ABrightnessInsideALayerInTheWorldIsItsDraws) {
   }
 }
 
-// A metal ball that moves in the sun, and before it a card of squares, whose picture is kept.
+// A metal ball that moves in the sun, and with `carded` a card of squares before it, whose picture is kept.
 std::shared_ptr<const scene::OpenedScene> lit_ball(bool carded) {
   using eval::test::constant;
   using P = schema::PropertyId;
@@ -1081,6 +1082,15 @@ std::shared_ptr<const scene::OpenedScene> lit_ball(bool carded) {
       p.base(square, P::Translation, constant({.1 * k, .05 * k, 0}));
     }
     p.tween(card, P::Translation, whole, constant({0, 0, 1}), constant({3, 0, 1}));
+    // and on the screen a blurred picture that is another in each frame
+    const auto shown = p.group(), blurred = p.group();
+    p.pkg->composition->nodes[blurred]->part = schema::Part::Source;
+    p.whole_picture(shown, p.soft_picture(blurred, {0.1, 0.1}));
+    for (int k = 0; k < 2; ++k) {
+      const auto square = p.path(blurred, eval::test::unit_square());
+      p.base(square, P::FillOpacity, constant({1}));
+      if (k) p.tween(square, P::Translation, whole, constant({0, 0, 0}), constant({3, 0, 0}));
+    }
   }
   const auto package = eval::test::build(p);
   ir::Diagnostics diag;
@@ -1106,14 +1116,17 @@ TEST_F(PackageTest, OnePictureIsTheSameWhicheverOfThoseBesideItIsReadyFirst) {
     const auto device = gpu::trace::TraceDevice::running(cls, options);
     loop::Engine engine(*device, {});
     Parts parts;
-    parts.rays = true, parts.overlay = "coverage2d";
+    parts.rays = true, parts.overlay = "coverage2d", parts.soft = true;
     const auto registry = make_registry(cls, parts);
     const auto preset = make_preset("preview", *registry, *device);
+    const auto asking = std::this_thread::get_id();
+    std::atomic<int> elsewhere{0};  // frames described on other threads
+    const SceneWorkers::Ahead looks = [&](std::int64_t) { return elsewhere += std::this_thread::get_id() != asking, nullptr; };
     const auto plans = std::make_shared<graph::PlanMemo>();
     const auto described = [&](std::int64_t frame) {  // with nothing kept but the plans, as a picture of a scene that was just opened
       auto stores = OverlayStores::make();
       stores.plans = plans;
-      const auto workers = std::make_shared<SceneWorkers>(scene);
+      const auto workers = std::make_shared<SceneWorkers>(scene, Brought{}, std::string{}, looks);
       PackageSource source(workers, {frame}, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
                            ViewBounds::Whole, Positions::Frames, {}, stores, {}, {}, Kept::All);
       const auto out = source.describe(0, 0);
@@ -1134,7 +1147,9 @@ TEST_F(PackageTest, OnePictureIsTheSameWhicheverOfThoseBesideItIsReadyFirst) {
     int read = 0;  // frames that read the card from its kept picture
     for (std::int64_t f = 0; f < 10; ++f) {
       PackageSource::set_threads_beside(0);
+      const int before = elsewhere;
       const auto serial = described(f);
+      EXPECT_EQ(elsewhere, before);
       ASSERT_EQ(serial->refusal, "");
       ASSERT_TRUE(graph::has_record(*serial->graph) && !serial->neighbours.empty()) << "the case is one that reads those beside it";
       read += std::ranges::any_of(serial->graph->nodes(), [](const graph::Node& n) { return n.kind->id == "engine.layer2d"; });
@@ -1146,6 +1161,7 @@ TEST_F(PackageTest, OnePictureIsTheSameWhicheverOfThoseBesideItIsReadyFirst) {
       }
     }
     EXPECT_EQ(read, carded ? 10 : 0);
+    EXPECT_GT(elsewhere, 0);
   }
 }
 
