@@ -405,6 +405,25 @@ TEST_F(LinesGlow, DoesNotLeapWhenSomethingMoves) {
   }
 }
 
+/// A line that goes by over what is all but black hides its own light as evenly as over nothing: not by when a trace of light is behind it.
+TEST_F(LinesGlow, IsHiddenEvenlyOverAllButBlack) {
+  for (const bool light : {false, true}) {
+    const auto shot = [&](double trace) {
+      Shot s = black();
+      Strand l = glowing({seen_at(kWide, 30, 60, 9), seen_at(kWide, 290, 90, 9)}, 9, 16, 1.5);
+      l.light = light, l.to = {seen_at(kWide, 30, 78, 9), seen_at(kWide, 290, 108, 9)};
+      const D3 a = seen_at(kWide, 60, 170, 11), b = seen_at(kWide, 160, 170, 11), d = seen_at(kWide, 60, 10, 11), goes = seen_at(kWide, 150, 170, 11) - a;
+      s.strands = {l}, s.steps = 8, s.panels = {{.at = a, .u = b - a, .v = d - a, .colour = {trace, trace, trace}, .goes = goes, .lit = true}};
+      return s;
+    };
+    const Picture none = picture(shot(0), light ? "black-light" : "black", How::Views), some = picture(shot(3e-4), light ? "trace-light" : "trace", How::Views);
+    ASSERT_FALSE(HasFatalFailure());
+    const double off = apart(shot(0), none, some);
+    std::printf("over a trace of light, %s: off by %.3f\n", light ? "light" : "shown", off);
+    EXPECT_LT(off, .02);
+  }
+}
+
 /// Counted in units of space it is as wide as that is there.
 TEST_F(LinesGlow, OfSpaceIsAsWideAsThatIs) {
   const double each = 180 / 2. / std::tan(kFov / 2) / 9;  // px of a unit, 9 away
