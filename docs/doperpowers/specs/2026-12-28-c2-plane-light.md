@@ -76,17 +76,21 @@ What it opens beside shadows: any picture that is blurred by several widths, a g
 
 ## What it costs
 
-Measured on an L4 with nothing beside it: a film of 300 frames by the frame loop, from the package to the finished video, sharp, warm, the median of three. The camera travels; a floor from above and a wall fill the frame, and two figures stand in it. Milliseconds a frame:
+Measured on an L4 with nothing beside it: films of 300 frames by the frame loop, from the package to the finished video, sharp, warm. The camera travels; a floor from above and a wall fill the frame, and the figures stand in it. Milliseconds a frame, the median of six runs in three processes, before shadows were made fast and after, by turns on the same card:
 
-| | 1080p | 4K |
-|---|---:|---:|
-| nothing is lit | 1.2 | 3.3 |
-| floor and wall lit by a near lamp | 1.6 | 4.9 |
-| and one figure's shadow on both | 2.2 | 6.8 |
-| and both figures' | 2.3 | 7.1 |
-| and both figures' drawings change in every frame | 5.4 | 11.1 |
+| | 1080p before | after | 4K before | after |
+|---|---:|---:|---:|---:|
+| nothing is lit | 1.24 | 1.25 | 3.66 | 3.66 |
+| floor and wall lit by a near lamp | 1.57 | 1.62 | 5.29 | 5.28 |
+| and one figure's shadow on both | 2.04 | 1.70 | 7.15 | 5.58 |
+| and both figures' | 2.15 | 1.79 | 7.54 | 5.94 |
+| and both figures' drawings change in every frame | 9.06 | 3.12 | 16.7 | 8.04 |
+| four figures round a lamp, themselves lit, and all change in every frame | 13.5 | 4.37 | 27.8 | 9.78 |
+| light through a window over a painted room, and one who walks in it | 2.56 | 2.61 | 6.15 | 5.57 |
 
-The last is what rows of blurred pictures cost to make: six for each figure, the first at most 1024 cells along its longer side and each half as fine as the one before, about 1.6 ms for a figure at 1080p, processor and card together. A figure that walks, a lamp that moves and a camera that travels make none. By the same film with the first picture of each figure alone (3.8 ms), the first two pictures take about 1.4 ms and the ten others 1.9, though those have only a third as many cells. So the larger half is not the blur but that each picture is drawn anew: worked out from the two, about .15 ms for each picture drawn, .9 for a figure, and .7 for a figure's blurs. **The later gain is there:** each softer picture made from the one before, whose blur has what it needs, would take about half of the time; and a shadow that is as soft everywhere as the third picture never reads the first two, which a frame could know from where the lamp is.
+So a shadow on floor and wall costs a tenth of a millisecond at 1080p and .3 at 4K, where it cost .5 and 1.9; and a figure whose drawing changes about .7 at 1080p and 1 at 4K, where it cost 3.5 and 4.6. What is left of 4K is mostly the light of the ground itself, 1.6 ms.
+
+The pictures by the two, still by still (five scenes and a window's light, three moments each, both sizes): no channel of any pixel is off by more than one of 255, and in the most crowded frame one pixel in 2700 is off at all; under the window's soft light one in 200.
 
 A layered film without light costs what it did: 1.21 ms before and after at 1080p and 3.45 at 4K, by turns on the same card, each engine in a process of its own. (A process of either engine is by chance one that takes .8 ms more for every frame, before this change as after.)
 
