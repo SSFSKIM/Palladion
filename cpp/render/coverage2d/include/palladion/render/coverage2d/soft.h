@@ -58,6 +58,7 @@ struct CellsJob {
   // mean about its middle of every third of them: `along`, then `across`, are in its cells from the one after that middle. Its blur
   // being three of its cells wide, sums over every third are the integral's to a millionth.
   std::shared_ptr<const CellsJob> sharper;
+  ir::Hash sharper_name{};  // its name, where that is known already
   uint32_t halved = 0;
   std::array<int32_t, 2> shift{};  // where the first cell begins in that one's
   static constexpr uint32_t kMostHalved = 3, kMostPairs = 32;  // of cells, on both sides of the middle

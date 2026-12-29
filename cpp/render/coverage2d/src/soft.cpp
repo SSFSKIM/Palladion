@@ -138,7 +138,7 @@ double variance_of(std::span<const Tap> taps, bool y) {
   return sum / 65536;
 }
 // Every third cell about a middle that lies between two, whose variance is exactly this; empty: more than CellsJob::kMostPairs.
-std::vector<Tap> thirds(double variance, bool down) {
+std::vector<Tap> find_thirds(double variance, bool down) {
   const auto at = [](size_t n) { return 1.5 + 3 * double(n); };
   const size_t N = size_t(std::max(1., std::ceil((double(ir::kSoftTaps) / ir::kSoftCells * std::sqrt(variance) - 1.5) / 3) + 1));
   if (N > CellsJob::kMostPairs) return {};
@@ -163,6 +163,15 @@ std::vector<Tap> thirds(double variance, bool down) {
     for (const int i : {1 + 3 * int(n), -2 - 3 * int(n)}) out.push_back(down ? Tap{0, i, w} : Tap{i, 0, w});
   }
   return out;
+}
+// The same few in every frame of a film, for each shape that is lit: finding them is most of what placing a softer picture costs.
+std::vector<Tap> thirds(double variance, bool down) {
+  thread_local std::array<std::unordered_map<uint64_t, std::vector<Tap>>, 2> both;
+  auto& known = both[down];
+  const uint64_t key = std::bit_cast<uint64_t>(variance);
+  if (const auto it = known.find(key); it != known.end()) return it->second;
+  if (known.size() > 4096) known.clear();
+  return known[key] = find_thirds(variance, down);
 }
 
 int reach_of(std::span<const Tap> taps, bool y) {
@@ -361,7 +370,7 @@ ir::Hash CellsJob::name() const {
   add(along), add(across);
   if (points) add(points->along), add(points->across), e.u32(points->sharp);
   if (keep_linear) e.u8(1);
-  if (sharper) e.hash(sharper->name()).u32(halved).u32(uint32_t(shift[0])).u32(uint32_t(shift[1]));
+  if (sharper) e.hash(sharper_name == ir::Hash{} ? sharper->name() : sharper_name).u32(halved).u32(uint32_t(shift[0])).u32(uint32_t(shift[1]));
   if (drawn) e.raw(drawn->to.data(), sizeof drawn->to).u32(drawn->width).u32(drawn->height).u32(uint32_t(drawn->from[0])).u32(uint32_t(drawn->from[1])).u32(drawn->halvings);
   return e.done();
 }
@@ -1344,7 +1353,7 @@ std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const
         out.around[k] = std::ceil(std::ldexp(s.around[k] + reach_of(taps[k], k == 1), -halved)) + 1;
         around[k] = std::max(around[k], out.around[k] + kEmptyAround);
       }
-      job.sharper = s.job, job.halved = uint32_t(halved), job.along = std::move(taps[0]), job.across = std::move(taps[1]);
+      job.sharper = s.job, job.sharper_name = s.name, job.halved = uint32_t(halved), job.along = std::move(taps[0]), job.across = std::move(taps[1]);
       u = own[0], v = own[1], out.cell = own, out.spread = spread;
       return;
     }

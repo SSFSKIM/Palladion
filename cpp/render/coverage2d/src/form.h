@@ -17,8 +17,9 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
 // wanted as well.
 struct PlacedCoverage {
   PlacedPicture picture;  // without its cells, until it is `keep`ed
-  void keep(const CpuResources& resources, SoftStore& store) { picture.kept = store.later(CellsJob(*job), resources); }
+  void keep(const CpuResources& resources, SoftStore& store) { picture.kept = store.later(CellsJob(*job), resources), name = picture.kept->name; }
   std::shared_ptr<const CellsJob> job;
+  ir::Hash name{};  // of it, once `keep`ed
   scene::Affine2d to{};
   bool more = false;  // the drawing spans more than one cell
   double sigma = 0;  // effective width of the blur before `into`, including the least width of a cell
