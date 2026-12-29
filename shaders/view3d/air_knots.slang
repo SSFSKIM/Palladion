@@ -25,13 +25,21 @@ uint airPlace(uint word, uint2 pixel, uint part) {
 // cover at which it was sent, times its luminance; what is left of what lies behind; how near that is, one over the distance along the view, 0 for the background.
 // And the light that the air shows as it is, and one less that of what lies over all as light over a picture; and in how much of that part light of both kinds lies
 // before scene light, or shown light that takes more of one colour than of another (airMixes), and by which look scene light is developed then (developed.slang).
+// `swell`: the mean of its scene light's square over the square of its mean: 1 for light that stays, and for a lamp that goes by one over its part of the time. What
+// isn't linear in light asks for it, as what glows is; it lies in the last bits of how near that is, of which 1/65536 is left.
+static const uint AIR_SWELL = 0x7fu;
+float airSwell(uint bits) { return exp2(float(bits & AIR_SWELL) / 16.0); }
 struct AirKnot {
     float3 sent; float left;
     float weight, open, near;
     float3 plain, hides;
     float mixed; uint look;
-    __init() { sent = float3(0), left = 1.0, weight = 0.0, open = 0.0, near = 0.0, plain = float3(0), hides = float3(1), mixed = 0.0, look = 0u; }
-    uint4 first() { return uint4(packHalf2(sent.r, sent.g), packHalf2(sent.b, left), packHalf2(weight, open), asuint(near)); }
+    float swell;
+    __init() { sent = float3(0), left = 1.0, weight = 0.0, open = 0.0, near = 0.0, plain = float3(0), hides = float3(1), mixed = 0.0, look = 0u, swell = 1.0; }
+    uint4 first() {
+        const uint swells = uint(clamp(log2(max(swell, 1.0)) * 16.0 + 0.5, 0.0, float(AIR_SWELL)));
+        return uint4(packHalf2(sent.r, sent.g), packHalf2(sent.b, left), packHalf2(weight, open), (asuint(near) & ~AIR_SWELL) | swells);
+    }
     uint4 second() { return uint4(packHalf2(plain.r, plain.g), packHalf2(plain.b, hides.r), packHalf2(hides.g, hides.b), uint(saturate(mixed) * 8191.0 + 0.5) << 3u | (look & 0xffff0007u)); }
 };
 
@@ -41,9 +49,9 @@ struct AirHere {
     float4 near, red, green, blue, left, weight, open;
     bool wide;
     uint look;
-    float4 plain[3], hides[3], mixed;
+    float4 plain[3], hides[3], mixed, swell;
     __init() {
-        near = red = green = blue = weight = open = mixed = float4(0), left = float4(1), wide = false, look = 0u;
+        near = red = green = blue = weight = open = mixed = float4(0), left = swell = float4(1), wide = false, look = 0u;
         [ForceUnroll] for (uint c = 0; c < 3u; ++c) plain[c] = float4(0), hides[c] = float4(1);
     }
     __init(uint4* knots, uint word, uint2 pixel, float at) {
@@ -55,7 +63,7 @@ struct AirHere {
             const uint j = fars == 1u ? 0u : i;
             const uint4 a = k[j * records];
             const float2 x = unpackHalf2(a.x), y = unpackHalf2(a.y), z = unpackHalf2(a.z);
-            red[i] = x.x, green[i] = x.y, blue[i] = y.x, left[i] = y.y, weight[i] = z.x, open[i] = z.y, near[i] = asfloat(a.w);
+            red[i] = x.x, green[i] = x.y, blue[i] = y.x, left[i] = y.y, weight[i] = z.x, open[i] = z.y, near[i] = asfloat(a.w & ~AIR_SWELL), swell[i] = airSwell(a.w);
             if (!wide) continue;
             const uint4 b = k[j * records + 1u];
             const float2 u = unpackHalf2(b.x), v = unpackHalf2(b.y), w = unpackHalf2(b.z);
@@ -68,7 +76,7 @@ struct AirHere {
         const float4 share = float4(on.x, (1.0 - on.x) * on.y, (1.0 - on.y) * on.z, 1.0 - on.z);
         AirKnot o;
         o.sent = float3(dot(share, red), dot(share, green), dot(share, blue)), o.left = dot(share, left);
-        o.weight = dot(share, weight), o.open = dot(share, open), o.near = n;
+        o.weight = dot(share, weight), o.open = dot(share, open), o.near = n, o.swell = dot(share, swell);
         o.look = 0u, o.mixed = 0.0;
         if (wide) {
             o.look = look, o.mixed = dot(share, mixed);

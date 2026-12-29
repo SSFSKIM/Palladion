@@ -78,6 +78,7 @@ struct Light {
     bool plain;  // the two are one
     float3 allBare, seenBare;  // before the look, in sRGB's primaries
     float ink, seenInk;        // which part of each is shown as it was drawn, without a look
+    float swell;               // of the light that the air sends itself: AirKnot's, over the shutter
 }
 float most(float3 v) { return max(max(v.x, v.y), v.z); }
 // Of a pixel's places the most that a channel of them can show (most of O), and can be lit (most of S), by their shares.
@@ -97,29 +98,36 @@ float3 bareOf(Places p, float4 q) {
     return sum;
 }
 #ifdef AIRED
-// What the air at a pixel of the frame makes of a place's light in the whole shutter. `own`: 1 with the light that it sends itself, or 0.
-void throughAir(inout Parts p, uint2 pixel, uint word, float near, float own) {
+// What the air at a pixel of the frame makes of a place's light in the whole shutter. `own`: 1 with the light that it sends itself, or 0; and how many times its
+// mean over the shutter that is. Gives that light's mean, and the root of the mean of its square.
+float2 throughAir(inout Parts p, uint2 pixel, uint word, float near, float2 own) {
     p.s.w = p.ow.w * lightLuminance(p.s.xyz);
-    if (word == 0u) return;
+    if (word == 0u) return float2(0.0);
     Parts sum = { float4(0), float4(0) };
     const uint parts = airParts(word);
+    float2 its = float2(0.0);
     [loop] for (uint k = 0; k < parts; ++k) {
         AirHere air = AirHere(gLight.airKnots, word, pixel, (float(k) + 0.5) / float(parts));
         air.look = 0u;  // light that glows does so behind what is shown as it is
-        Parts its = p;
-        airOverSum(air.at(near), air.wide, own, its.ow, its.s);
-        gather(sum, its, 1.0 / float(parts));
+        Parts there = p;
+        AirKnot knot = air.at(near);
+        const float y = lightLuminance(knot.sent * knot.hides);
+        its += float2(y, y * y * knot.swell) / float(parts);
+        knot.sent *= own.y, knot.open *= own.y;
+        airOverSum(knot, air.wide, own.x, there.ow, there.s);
+        gather(sum, there, 1.0 / float(parts));
     }
     p = sum;
+    return float2(its.x, sqrt(its.y));
 }
 uint airWordAt(uint2 pixel) { return gLight.airWords[pixel.y / 16u * (((gLight.extent & 0xffffu) + 15u) / 16u) + pixel.x / 16u]; }
 #endif
 View solidView() { const View v = { gLight.samples, gLight.stored, 1u, gLight.ow, gLight.s, gLight.edge }; return v; }
-// `least`: what is under it need not be known. `lines`: laid over it, if there are any. `air`: with the light that the air sends itself, 1, or 0.
-Light composed(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines, float air) {
+// `least`: what is under it need not be known. `lines`: laid over it, if there are any. `air`: throughAir's `own`.
+Light composed(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines, float2 air) {
     const uint width = gLight.extent & 0xffffu;
     const OverlayRec ov = unpackOverlay(inFrame && (gLight.flags & HAS_OVERLAY) != 0u ? overlayRecord(gLight.overlay, gLight.overlayTiles, xy, width) : uint4(0u));
-    Light to = { float3(0.0), float3(0.0), true, float3(0.0), float3(0.0), 0.0, 0.0 };
+    Light to = { float3(0.0), float3(0.0), true, float3(0.0), float3(0.0), 0.0, 0.0, 1.0 };
     if (ov.a == 1.0) {
         to.all = srgbDecode(ov.o) * gLight.exposure;
         to.allBare = to.all;
@@ -141,11 +149,13 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines, f
         const uint word = airWordAt(pixel);
         uint4* its = gLight.samples + 4u * (gLight.edge.Load(int3(at, 0)) - 1u);
         const float near = places.apart ? 0.0 : abs(gLight.s.Load(int3(at, 0)).w);
+        float2 comes = float2(0.0);  // the places see one light come and go
         for (uint j = 0; j < (places.apart ? 4u : 1u); ++j) {
             Parts p = places.at[j];
-            throughAir(p, pixel, word, places.apart ? unpackHalf2(its[j].w).y : near, air);
+            comes += (places.apart ? shares[j] : 1.0) * throughAir(p, pixel, word, places.apart ? unpackHalf2(its[j].w).y : near, air);
             places.at[j] = p;
         }
+        if (comes.x > 1e-12) to.swell = max(comes.y * comes.y / (comes.x * comes.x), 1.0);
 #endif
     }
     if (lines.any)
@@ -172,7 +182,7 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines, f
     return to;
 }
 
-Light lightAt(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines, float air) {
+Light lightAt(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines, float2 air) {
     Light to = composed(at, xy, inFrame, least, lines, air);
     // The overlay's own lamps, by how much of the pixel they cover.
     if (!inFrame || (gLight.flags & ABOVE) == 0u || to.plain || !(most(to.all) > (1.0 / 128.0) * gLight.exposure)) return to;
@@ -182,7 +192,7 @@ Light lightAt(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines, fl
     to.all = max(to.all, lamp), to.allBare = max(to.allBare, lamp);
     return to;
 }
-Light lightAt(uint2 at, uint2 xy, bool inFrame, float least) { return lightAt(at, xy, inFrame, least, (LinedHere)0, 0.0); }
+Light lightAt(uint2 at, uint2 xy, bool inFrame, float least) { return lightAt(at, xy, inFrame, least, (LinedHere)0, float2(0.0)); }
 
 // Paper is no lamp: what is drawn, or shown without a look, glows from white on, and only lit things from a lower level. Else the
 // light of a white page would lie as a haze over the black words on it.
@@ -485,12 +495,25 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
                 const float sent = cardsBefore(gLight.cards, uint2(xy), 0.5, float2(xy), 1.0 / awayOf(lines), ofLight, ofAll).w;
                 [ForceUnroll] for (uint which = 0; which < kLined; ++which) lines.of[which].sent = sent;
             }
-            const Light lined = lightAt(uint2(on), uint2(xy), true, leastOf<VEIL>(), lines, 1.0);
-            const float4 whole = min(glowOf(lined.all, levelOf(lined.ink), 1.0 - lined.ink), 200.0);
+            // What glows is the light of each instant, of which the look keeps the less, the stronger it is: by the mean of the shutter a lamp would glow more as it goes
+            // by than while it stands. So the air's light is taken as two, each for a part of the time, that have its mean and its swell.
+            float4 whole = float4(0.0), wholeVeil = float4(0.0);
+            float swell = 1.0;
+            [loop] for (uint turn = 0u; turn < 3u; ++turn) {  // first by the mean, which will do where nothing comes and goes
+                const float apart = sqrt(swell - 1.0), strong = 1.0 / max(swell, 2.0);
+                const float times = turn == 0u ? 1.0 : turn == 1u ? max(1.0 + apart, swell) : max(1.0 - apart, 0.0), share = turn == 0u ? 1.0 : turn == 1u ? strong : 1.0 - strong;
+                const Light lined = lightAt(uint2(on), uint2(xy), true, leastOf<VEIL>(), lines, float2(1.0, times));
+                if (turn == 0u && lined.swell > 1.005) {
+                    swell = lined.swell;
+                    continue;
+                }
+                whole += share * min(glowOf(lined.all, levelOf(lined.ink), 1.0 - lined.ink), 200.0);
+                if (VEIL) wholeVeil += share * glareOf(lined.all, lined.allBare);
+                if (turn == 0u) break;
+            }
             still.add(at, max(whole - glow, 0.0), float2(0.0), float2(0.0), float3(0.0));
             glow = min(glow, whole);
             if (VEIL) {
-                const float4 wholeVeil = glareOf(lined.all, lined.allBare);
                 stillVeil.add(at, max(wholeVeil - veil, 0.0), float2(0.0), float2(0.0), float3(0.0));
                 veil = min(veil, wholeVeil);
             }
