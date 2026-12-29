@@ -209,6 +209,7 @@ Two things take most of it, and they are different ones: scenes of polished thin
 5. Lamps in closed form as the base: with `c5/surface-layers` they agree with the weighed ones within .3 to 1.2 codes in the mean over places.
 6. Fewer, larger sums a frame: a sum costs the processor some 100 ms on an L40S.
 7. The lit front of a thing that passes fast is 2 codes dark (turning_metal 17).
+8. A thin dark thing before something much brighter than white is up to 45 codes too bright in single pixels (C9, `reading_room` 1560 at 480x270 on the 55th's tree: 1.77 codes RMS over the picture, 768 pixels off by more than 12): window bars before the moon, a lamp's stem over the lit table, the brass rail. Drawn at 1080p and averaged in light those pixels go from 13.9 to 4.4 RMS. A quarter of a pixel is averaged before the look is taken of it, and only samples on places that are marked as brighter than white (`kGlints`) are held to white first. Find first why these aren't marked. By the code there are two ways to miss it: what is seen through something see-through never is (the moon, if a pane is before it), and light that comes by other things doesn't count (the table). Not checked yet.
 
 ## Step two: the study's form on the same kernels
 
