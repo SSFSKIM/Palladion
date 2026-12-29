@@ -284,7 +284,7 @@ class Sea(SurfaceHandle):
 
         there = reachable([*scene._handles, *scene._timeline_handles()])
         ids = {id(h) for h in there}
-        found = {k: (how.hull, how.wake) for k, how in riding.goers(self, there).items()}
+        found = {k: (how.hull, how.wake) for k, how in riding.goers(self, there, scene).items()}
         found |= {id(thing): (hull, much) for thing, much, hull in self._story.felt if id(thing) in ids}
         largest = sorted(found.items(), key=lambda f: -f[1][1] * math.prod(f[1][0].half) * (f[1][0].high - f[1][0].low))[:wakes.MOST]
         if len(found) > wakes.MOST and not self._story.__dict__.get("many"):
@@ -543,7 +543,7 @@ class Sea(SurfaceHandle):
                 streaks=mixed([float(np.clip((s.speed - 9) / 11, 0, 1)) * min(s.foam, 1.0) for s in states]), shaped=self._shape_by is not None,
                 cells=(1.0 / nu, 1.0 / nv), **_inks(given), **lay, **(gone.told() if gone is not None else story.once("no wakes", wakes.none)),
                 **splash.told(parts, story))
-            self._look, *splashed = [looks("Water"), *(looks("Splash", k) for k in range(len(parts)))]
+            self._look, *splashed = [looks("Worked" if parts else "Stirred" if gone is not None else "Water"), *(looks("Splash", k) for k in range(len(parts)))]
             worn = [look.node for look in (self._look, *splashed)]
         else:
             worn = [self.node.shader] * (1 + len(parts))
