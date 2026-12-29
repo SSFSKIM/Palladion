@@ -39,8 +39,8 @@ C++ code holding a built package opens it once and asks any worker thread for an
 - [x] (2026-12-25) A curve that moves is cut once for eight frames (`D25`): for the fifty-first.
 - [x] (2026-12-26) A formula's arithmetic in binary32, the same to the bit on the processor and in a kernel (`D26`): for the fifty-second. The first step of moving curves by a kernel.
 - [ ] Curves of one formula evaluated and outlined by a kernel ("Next: moving curves by a kernel", below). First its arithmetic, by itself.
-  - [ ] Strokes' smooth sides cut by the front passes (`D27`): #1104, in the fifty-fifth's branch (`c674def2c6`). Open there: the kernels' bytes on a Mac, and the prices of three passes ("On Metal", in `D27`).
-- [ ] (2026-12-29) A still frame whose shaders' numbers change is found once (`D28`): #1150, in the fifty-fifth's branch (`f5649a5958`). There, at `c57196f986`, the CPU suites, the Python suites and the materials suite on an L4 pass. No Mac has run it.
+  - [x] (2026-12-29) Strokes' smooth sides cut by the front passes (`D27`): #1104, fifty-fifth landing (`e72493de2f`). On the M2 Pro the kernels gave the CPU executor's bytes in 362 frames.
+- [x] (2026-12-29) A still frame whose shaders' numbers change is found once (`D28`): #1150, fifty-fifth landing.
 - Paused on the owner's word (2026-12-28). Not begun: the kernel that evaluates a formula's curves ("Next", below), a film's frame whose paint changes, and scenes whose groups move (both under "Candidate").
 
 ## Decisions
@@ -387,8 +387,9 @@ Outlining was 8.3 of the 10.3 ms that laying out 256 moving curves cost a thread
 - **The number of steps is found on the host,** in the outline's own space, and holds at any map the outline is kept for. So the kernels take no root for it, and the bounds know it exactly.
 - **What has no smooth side stays with the stroker:** joins, caps, cusps, bends about as tight as half the width, and strokes whose width varies.
 - **The oracle has its own copy of the formula** (`tests/stroke_lists.h`), so that one mistake in the shared text shows.
-- **On Metal** the front passes draw too (the 54th), so the kernels' bytes are compared there with the CPU executor's before this lands: `pld_coverage2d_bin_gpu_test` (`Front.Fixtures`) and `pld-n5-compose` (`*EveryPixel*`, `*TheFrontPasses*`, `*ListsDrawnInParts*`, `*WhatCannotBeSeen*`, `*ChunksOfAnyLength*`), a step of the fifty-fifth's Mac round.
-- **The prices on a Mac are older than the sides.** `front_cost.cpp` has `BinCurves`, `BinCount` and `BinPlace` a fifth or more above the least times of 2026-12-26, when every chord was a line's or a curve's own. A side's chord is more arithmetic, and nobody has timed it there. `pld-n5-compose-times` over 256, 64 and 16 moving curves, `illustration`, 64 labels, `orbits` and a knot of 15,000 points tells: a figure under twice the median of at least nine laps is raised to that, and none is lowered. Until then the front passes' own limit stays at 25 ms a dispatch.
+- **On Metal** the front passes draw too (the 54th). Their bytes are the CPU executor's on the M2 Pro (the fifty-fifth's round, 362 frames): `pld_coverage2d_bin_gpu_test` (`Front.Fixtures`) and `pld-n5-compose` (`*EveryPixel*`, `*TheFrontPasses*`, `*ListsDrawnInParts*`, `*WhatCannotBeSeen*`, `*ChunksOfAnyLength*`), under Metal's API checks. Under its shader checks Metal refuses two of the pipelines, so the first of the battery's two passes fails there and says nothing of the bytes.
+- **Two prices on a Mac were too low for sides.** Timed on the M2 Pro (2026-12-30, 25 laps, 1080p and 4K: 16, 64 and 256 moving curves, 1,024 shapes, 64 labels), `BinCurves` is priced at 4.5 times its median and more, `BinCount` and `BinPlace` at 2.6 and more while everything is drawn. With what is hidden left out, 256 curves had them at 1.5 and 1.2 times: a chord costs more there, up to 1.34 and 1.84 ns. #1282, a draft for a landing after the pause, raises their figures by 0.8 and 1.6 ns a chord, so that every frame measured lies at 2.05 times or more. The longest of them took 0.54 ms, so nothing was near a limit. The knot of 15,000 points was refused by the front passes on another kernel's price (39 ms for `FineAny`) and tells nothing of these three.
+  - `FineOne`, not of `N1`, is under twice its median too: 1.10 to 1.86 times in nine of the twenty (256 curves at 4K: 23.7 ms in six dispatches priced 43.9). That is for `N5`'s refit of the table; the front passes' own limit stays at 25 ms a dispatch until then.
 
 One thread of a Linux build host, 1080p, ms a frame:
 
