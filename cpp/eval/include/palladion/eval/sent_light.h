@@ -92,7 +92,7 @@ struct SentLightOptions {
   }* times = nullptr;
 };
 
-/// Whether a package asks for it: one with an automatic fill, or a sky or an environment that casts shadows; or with a surface that
+/// Whether a package asks for it: one with an automatic fill that isn't 0 throughout, or a sky or an environment that casts shadows; or with a surface that
 /// shines, or a body that is cut open and shines inside, where some lamp casts shadows too or no light is stated at all. Where every light stated throws no shadow, what shines is
 /// only seen: what is measured is kept off by things, and a little glow would darken the light from all round of the whole scene, and
 /// have it drawn for the price of that.
