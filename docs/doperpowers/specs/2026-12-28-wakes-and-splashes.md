@@ -29,7 +29,8 @@ For a lattice of waves `k` with the speed `w(k)` of the sea's own, a body whose 
 
 - **Exact between marks.** The way is cut into pieces in which the body goes evenly; over each piece the integral has a closed form, so a piece may be half a
   second long and hold a hundred of a small wave's lengths. 100 pieces over 512 x 512 waves are 26 million short sums in a frame: a millisecond of an L4.
-- **What stands still makes none.** At rest nothing is lifted, so the hollow under a hull that lies there never shows.
+- **What stands still makes none.** At rest nothing is lifted, so the hollow under a hull that lies there never shows. What drifts and
+  is never moved otherwise goes with the water, so nothing goes past it: it isn't summed at all, and such a sea keeps its plain program and makes no tiles (`riding.goers`).
 - **No state.** Where the body was so long ago is `X.ago(place, seconds)`: any frame alone, whatever moves the body: a key, a formula, `float_on`, a bake.
 - **How long it lasts:** short waves are stilled sooner, `T(k)`; so the tile is as long as the wake can be seen, and holds two sizes where the body is small
   against its way (as the sea's own tiles do).
@@ -108,8 +109,10 @@ mesh's both read it by their place, and the band of `wakes.slang` takes over in 
 *In the package.* `LiquidSolver.sea: LiquidSea {level, depth, high, wide, waves (six numbers each), lots (how many waves each), of (Trackers: the box's middle x, y; how far the sea has gone as a whole x, y;
 then of each lot its amount and its seconds), top (the SampledField that it gives: over each cell how high the water stands, how much foam covers it, how young that is)}`. Its run gives three things: the dark body, that field, the clear one.
 
-*Speed.* The run's solver stays on the card between the slices in which a bake is worked out, and its states are kept by what they cost. The shader of a sea that nothing splashes in is no longer than before: the program for
-the sheet (`Water`) and that for the skin of a part (`Splash`) are two.
+*Speed.* The run's solver stays on the card between the slices in which a bake is worked out, and its states are kept by what they cost. A sea's sheet has three programs over the same functions, chosen as the
+film is built: `Water` for one that nothing goes through, `Stirred` with the waves of things, `Worked` with parts that are worked out as well; the skin of a part has one more, `Splash`.
+What is in a sea is a constant of its program and no number that it asks: a card keeps registers for all that
+a program could do. One program for all, and tiles for a boat that only drifts, had made `open_sea`'s first answers 2.5 times as dear (8.9 to 22 ms at 1080p, an L40S), and its tables 5 ms.
 
 *More than eight things* in one sea: the eight largest make waves, and the script is told so.
 
