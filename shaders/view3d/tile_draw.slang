@@ -54,8 +54,10 @@ export float tileCentreDepth(float4 clip, float2 slope, int2 p) {
 export float tileSampleDepth(float centre, float2 slope, uint s) { return sampleDepthAt(centre, slope, s); }
 export float tilePlaneRoom(float depth, float2 slope) { return planeRoom(depth, slope); }
 
-// A layer's key and its colour in two words, and the samples that see it.
+// A layer's key and its colour in two words, and the samples that see it. Its entry is written by hand (tile_draw.metal), and nothing there
+// gives this module's statics their first values, as Slang does in an entry of its own: what is read of them is set here.
 export uint4 tileLayer(float4 pos, float4 clip, float3 world, float3 nrm, float value, uint draw, uint triangle, uint faces, bool front) {
+    forgetMarks();
     if (culled(faces, front)) return uint4(0u);
     VSOut i;
     i.pos = pos; i.clip = clip; i.world = world; i.nrm = nrm; i.value = value;
