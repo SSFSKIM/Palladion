@@ -13,6 +13,7 @@
 #include <numeric>
 #include <optional>
 #include <set>
+#include <unistd.h>  // measurement only: getpid, on macOS too
 #if defined(__linux__)
 #include <sched.h>
 #include <unistd.h>
