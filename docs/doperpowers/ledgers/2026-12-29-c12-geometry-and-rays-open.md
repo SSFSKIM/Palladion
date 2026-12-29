@@ -45,18 +45,19 @@ A copy that stands far away is drawn from a list with fewer triangles, for raste
 
 ## Memory by the order of the passes
 
-`c12/n4-memory-order` (6cef8b45ca, for the fifty-sixth) chooses, among passes that may go next, the one that lets most memory go. L4, 1080p, a film's shutter, before and after, on the fifty-fifth's state d88adff3c8:
+`c12/n4-memory-order` (6cef8b45ca, for the fifty-sixth) places a pass that opens a large buffer of its frame's own (from 64 MiB on, and only where several do) next to the pass that reads it. Before, all such writes went ahead of every reader that waits for a judgement, so large buffers lay side by side. L4, 1080p, a film's shutter, before and after, on the fifty-fifth's state d88adff3c8:
 
 | Film | Largest unit: buffers within a frame + images, MiB | GPU, ms a frame | Bytes |
 |---|---:|---:|---|
 | `buildings_and_cities` | 544 + 478 → 274 + 522 | 54.5, 54.6 → 54.2, 54.4 | equal, 40 frames |
 | `language_and_letters` | 234 + 411, the same | 50.9 → 50.9 | equal, 8 frames |
 
-An earlier version, on a film that kept more streams alive at once, went from 2,783 + 561 MB to 1,509 + 979. So it is worth much where several large streams overlap and nothing elsewhere. **The frame pool's peak in `buildings_and_cities` stayed at about 2,842 MB:** another unit or two frames at once set it, so a card gets no room back there yet. The walk of 122 films under both fills, sharp and at eight steps, found no difference in 244 runs (pool job 19013).
+On the fifty-fourth, a film with five streams of 429 MiB alive at once went from 2,783 + 561 MB to 1,509 + 979 with an earlier version; the fifty-fifth no longer makes five there, so that case wasn't measured again. So it is worth much where several large streams overlap and nothing elsewhere. **The frame pool's peak in `buildings_and_cities` stayed at about 2,842 MB:** another unit or two frames at once set it, so a card gets no room back there yet. The walk of 122 films under both fills, sharp and at eight steps, found no difference in 244 runs (pool job 19013).
 
 *Open:*
 - What sets the pool's peak, now that the largest unit no longer does.
-- A frame drawn again for want of room keeps what the first try held.
+- `wide-1-astronomy` and `wide-2-history` weren't in the walk, since their generated pictures were missing.
+- A frame drawn again for want of room keeps what the first try held. Slots kept so can't be shared: with five streams that is up to four of them. Making the cheap ones again instead would give the room back, for the time of making them.
 - The sea's stream of points lives beside the mirrors' own: two slots by nature of the pass.
 - `PALLADION_GPU_QUEUE_MEMORY=1`, off by default: seven cases of `pld_loop_trace_test` state sizes that are smaller with it. They are to be restated if it becomes the default.
 
