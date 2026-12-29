@@ -59,8 +59,11 @@ In `life_and_the_body` and `history` most of a frame is `many_lamps`, `lamp_shar
 
 `c12/n4-samples-between`, for the fifty-sixth: a surface that reads a given field goes through its samples by a curve, with slopes that are stored once a moment. The exact renderer's own writing of the rule agrees with it to rounding, slopes too (exact-3d), and C9 accepted its pictures against the exact ones: `field_paints` 20 at .23 codes RMS at 1080p, `relief` 100 at .24. Slopes for a map of 1000 x 1000 that changes every frame cost 1.9 ms on twelve threads.
 
+On an L4 at 1,200 MHz, a 1080p picture of a field of 512 x 288 samples (job 16074, on 46b240a1ed): read straight .276 ms, by the curve as it was before .746, by this one .326. The paint that films use went from .795 to .407. It lands with `c3/field-folds`, which holds it.
+
 *Open:*
 - **`mends`' blue ring shows teeth along its crest** (C9). The curve isn't the cause: the ring as a plain formula has them as well. It has 32 faces each way, under four across the crest, and its light follows the formula more finely than its faces do. With 128 faces the error over the ring falls from 9.1 codes RMS to 3.2, and a dark dotted line on the crest and a too dark inner wall are left, neither traced. It is the test of triangles by the picture as the default, and then for surfaces that read a field, which have a fixed grid of 129 x 129 today.
+- **A field seen from far away costs more:** at 2.13 samples a pixel 2.61 ms in place of 1.72, with nine reads in both. The cause isn't traced; each read brings four numbers now. The smooth passage between one and two samples a pixel has to stay.
 - **How far normals carried at the corners lie from the curve's own** on `mends` and `relief`: the largest angle, promised to C9. exact-3d has both packages and their exact pictures.
 
 ## Not known
