@@ -4,7 +4,6 @@ import multiprocessing
 import os
 import sys
 import zlib
-from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -85,6 +84,8 @@ def shots(file, state, eyes, w, h, only=None, hidden=(), times=2, levels=1):
     if workers < 3 or "fork" not in multiprocessing.get_all_start_methods():
         return [_job(i) for i in range(n)]
     if sys.platform == "darwin":  # Apple's arithmetic ends a copy of a process that has used it in threads, and a pool waits for that one's piece without end
+        from concurrent.futures import ThreadPoolExecutor  # here: with it comes `queue`, a name that an author's own module may have
+
         with ThreadPoolExecutor(workers) as pool:
             return list(pool.map(_job, range(n)))
     with multiprocessing.get_context("fork").Pool(workers) as pool:
