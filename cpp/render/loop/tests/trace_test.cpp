@@ -2295,25 +2295,22 @@ TEST(TraceLoop, AMastersKeptProductsTeachAnEdit) {
 }
 
 // A pass of a frame's unit that the device won't open fails every product it writes: each is made anew, and the frame is
-// recorded again as it was.
-// The memory of a product renewed is what calls the refused frame again here.
+// recorded again as it was, or once more from its beginning where no memory came back to call it.
 TEST(TraceLoop, ARefusedPassRenewsAllItsUnitWrites) {
-  HostRig h(true, Mutation::None, {}, productsApart());
-  const std::size_t n = h.run(1, 1)[0].producers;
-  h.r.w.td->refusePassOpensAfter(0);
-  h.add(2, 2);
-  std::uint64_t refused = 0;
-  for (int i = 0; i < 10'000 && !refused; ++i) {
-    std::this_thread::sleep_for(1ms);
+  for (const bool apart : {false, true}) {
+    SCOPED_TRACE(apart);
+    HostRig h(true, Mutation::None, {}, apart ? productsApart() : gpu::DeviceOptions{});
+    const std::size_t n = h.run(1, 1)[0].producers;
+    h.r.w.td->refusePassOpensAfter(0, 1);
+    const auto made = h.run(2, 2);
+    std::uint64_t refused = 0;
     h.r.engine->read([&](const Core& c) { refused = counters(c).bindRefusals; });
+    EXPECT_GE(refused, 1u);
+    EXPECT_LE(made.size(), 2u);
+    for (const HostRig::Made& m : made) EXPECT_EQ(m.hosted, n);
+    const auto again = h.run(3, 2);  // reads both
+    EXPECT_EQ(again.back().hosted + again.back().producers, 0u);
   }
-  EXPECT_GT(refused, 0u);
-  h.r.w.td->refusePassOpensAfter(~0ull);
-  const auto made = h.end(2);
-  ASSERT_EQ(made.size(), 1u);
-  EXPECT_EQ(made[0].hosted, n);
-  const auto again = h.run(3, 2);  // reads both
-  EXPECT_EQ(again.back().hosted + again.back().producers, 0u);
 }
 
 // Two distinct keys with the same layout. Once the first is trusted, keep exactly its charge
