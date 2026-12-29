@@ -605,8 +605,8 @@ Still to do: times of this; see-through fragments, which have no neighbours to b
 | `examples/plate` | 0.22 | 0.18 |
 | `container_port` of `perf/c11`, in 4 steps | 0.46 | 0.14 |
 | `after_rain` of `perf/c11` (its rest lies along thin edges) | 5.81 | 1.00 |
-| a sea, `water` of the same file, sharp / in 4 steps | 1.90 / 1.89 | WATER |
-| `examples/open_sea` | 0.91 | SEA |
+| a sea, `water` of the same file, sharp / in 4 steps | 1.90 / 1.89 | 0.43 / 0.41 |
+| `examples/open_sea` | 0.91 | 0.40 |
 
 **What the first pictures found.** A sea lay flat and grey, on main as well: Metal's `tanh` overflows, and `tanh(50)`, which a wave in deep water asks for, was no number. The engine's own formulas hold its argument for that reason; an author's text for Metal now does too (`metal_text`, `cpp/shaderc/src/compile.cpp`). So a package with such a shader has to be built again to be drawn right on a Mac.
 
@@ -614,7 +614,9 @@ Still to do: times of this; see-through fragments, which have no neighbours to b
 - *Prices are guesses*: ten times an L4's where nothing was measured (`dear`, `kGatherPs`, `kFitPs`, `kMergePs`). No pass was timed there. No dispatch was refused or overran in the runs above, all at 720p; a heavier frame may be cut finer than it needs, or be refused.
 - *Whether a dear shader's edges are asked again hangs on the bound of a dispatch* (`layout`, `asks`), as on Vulkan. A Mac's bound is lower, so a shader of some 4,000 ps a point in a frame of 2160p with eight shaders loses its second look at edges there. To mend it, the repeated pass is cut finer and the choice hangs on the shader alone.
 - *Light sent on by what glows inside a cut body* differs more there between two ways of saying the same body (32 at most, 0.59 on the mean; an L4 15 and 0.28). Against a body carved of the same stuff it is exact, so it isn't the wearing. Why is not known; the test has a bound of its own for a Mac.
+- *At a waterline*, right under what floats, the water is some codes lighter or darker than an L4's, without mirrors too. Not looked into.
 - *Mirrors* of what stands beside a thing, which metal and water lack most.
+- *The suites as a whole* have not run there: ten tests of `pld_materials_gpu_test` passed with the API's checks on, and a landing's run on the mini does the rest. Of `mixes`, "mist by a shader" is no longer expected to be refused on Metal, and has not been mixed there yet.
 
 ### What an edit costs (2026-12-28, `c12/n6-quick-compile`)
 
