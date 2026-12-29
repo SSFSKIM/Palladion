@@ -214,6 +214,7 @@ TEST(Rays, AMisuseIsRefusedByName) {
              const std::vector<StructurePlace> of(1025, {1, 0, w.b.structure});
              e->compactedSizes(of, 5, 0);
          }},
+        {"how few hold it is known once that has run", {}, [](PassEncoder* e, Work& w) { e->compact({1, 0, w.b.structure}, {0, 0, w.b.structure - 1}); }},
         {"which feeds no build", {}, [](PassEncoder* e, Work& w) {
              TriangleData tri[1] = {w.from()};
              tri[0].vertices = BuildSource::slot(6);
@@ -278,6 +279,30 @@ TEST(Rays, AMisuseIsRefusedByName) {
         EXPECT_EQ(r->state(), RecordingState::Refused) << c.says;
         EXPECT_NE(r->refusal().find(c.says), std::string::npos) << "want '" << c.says << "': " << r->refusal();
         EXPECT_EQ(f.d().errorCount(), 1u) << c.says << ": counted once";
+    }
+}
+
+// Metal builds anew what it is asked to refit, which takes the room of a build, also where a compacted copy is refitted.
+TEST(Rays, ARefitIntoACompactedCopysRoomIsVulkansAlone) {
+    for (const DeviceClass c : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+        Fixture f(c);
+        Work w(f.d());
+        const uint32_t s = w.g.structure(w.b.structure);
+        w.bottomPass(s);
+        w.g.build({{s, RW, kStageStructure}, {w.g.scratch(w.b.build), W, kStageStructure}}, kPassBuildPinned);
+        const PassGraph graph = w.g.build();
+        auto r = w.record(f.d().admit(f.d().frameBudget(), f.d().need(graph)).frame);
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        each(*r, graph, [&](PassEncoder* e, uint32_t p) {
+            if (!p) return w.bottom(e);
+            const TriangleData tri[1] = {w.from()};
+            const StructurePlace small{0, 0, w.b.structure - 1};
+            const BottomBuild one[1] = {{&kBottom, tri, small, small, 1, 0}};
+            e->buildBottom(one);
+        });
+        const bool metal = c == DeviceClass::AppleTile;
+        EXPECT_EQ(f.submit(r), !metal) << r->refusal();
+        EXPECT_EQ(r->refusal().find("bytes and takes") != std::string::npos, metal) << r->refusal();
     }
 }
 
