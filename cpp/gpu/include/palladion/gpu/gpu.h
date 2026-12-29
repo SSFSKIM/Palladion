@@ -1837,7 +1837,10 @@ public:
     // kCompactedSizesPerList in one list.
     virtual void compactedSizes(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) = 0;
     // A copy of `from` that takes `into.bytes`, at least its compacted size; `from` may go once this pass has run. A
-    // bottom-level structure built with StructureDesc::refit can still be refitted from its copy.
+    // bottom-level structure built with StructureDesc::refit can still be refitted from its copy. The size is that of
+    // `from` itself, measured after it was built: another build of the same triangles may take more, and into less room
+    // than it takes the copy writes on past the end (seen on Metal). So one into fewer bytes than `from` has is refused
+    // where the graph writes `from`'s slot before: nobody can have read the size yet.
     virtual void compact(const StructurePlace& from, const StructurePlace& into) = 0;
     // Native passes: the backend's own encoder (Metal: an id<MTL4RenderCommandEncoder> or id<MTL4ComputeCommandEncoder>
     // opened for the pass, the dependency already encoded; Vulkan: the VkCommandBuffer). Null on the trace device. It

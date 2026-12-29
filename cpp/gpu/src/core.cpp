@@ -6364,6 +6364,14 @@ void PassImpl::compact(const StructurePlace& from, const StructurePlace& into) {
     StructureView a, b;
     std::string why = structureAt(from, false, "the source", a);
     if (why.empty()) why = structureAt(into, true, "the copy", b);
+    if (why.empty() && into.bytes < from.bytes) {
+        const RecordingImpl& r = *list->rec;
+        const uint32_t slot = r.graph->uses[r.graph->passes[pass].firstUse + from.use].slot;
+        const std::vector<uint32_t>& writes = r.derived->slots[slot].writes;
+        if (!writes.empty() && writes.front() < pass)
+            why = "the copy has " + std::to_string(into.bytes) + " bytes for a structure of " + std::to_string(from.bytes) + " in slot " +
+                  r.slotName(slot) + ", which this graph writes: how few hold it is known once that has run (compactedSizes)";
+    }
     if (!why.empty()) return refuseBuild("compact", why);
     if (!list->nat) return;
     (void)takeRefusal();

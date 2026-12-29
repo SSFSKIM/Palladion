@@ -114,159 +114,74 @@ Need rays() {
 
 // ---- A mesh ---------------------------------------------------------------------------------------------------------
 //
-// Kept to the frame, it is built into its product and that is all. Published, its compacted size is worth having, and
-// that is known only once it is built: so the first time it is published as built, and measured. The frame reads that one,
-// and whoever stores it is told that made again it would be smaller. What a mesh's structure takes is learned by its node,
-// and any later production of it is compacted at once. A ray meets the same in both.
+// Built into its product at the size the device states for it, and never copied. A device can copy a structure into less
+// room (gpu::PassEncoder::compact), but how little holds it is known only once that very build has run, and is no bound on
+// the next build of the same triangles: on an M2 Pro one mesh in sixty of four films took 256 to 1,024 bytes more or less
+// from one build to the next, and the copy wrote on past its room. So a smaller one is to be made of a structure that is
+// stored, at the size measured on that one, by a later submission.
 
 namespace mesh {
 
-enum Pass : std::uint32_t { Build, Compact, Measure, Room };
-enum Slot : std::uint32_t { Scratch, Whole, Size, Said };
+// What is built, and what the device says of it.
+struct Way {
+  gpu::StructureDesc desc;
+  gpu::StructureSizes z;
+  std::uint64_t bytes = 0;  // the product's
+};
 
-gpu::StructureDesc description(std::span<const FrameData::Mesh> meshes, const Node& n, bool compact) {
-  gpu::StructureDesc d;
-  d.triangles.reserve(meshes.size());
-  for (const FrameData::Mesh& m : meshes) {
+Way way(const gpu::Device* device, const FrameData& data, const Node& n) {
+  Way w;
+  for (const FrameData::Mesh& m : data.meshes(n.params[0].hash)) {
     gpu::TriangleDesc t;
     t.vertices = std::uint32_t(m.index_offset / 24);
     t.triangles = m.index_count / 3;
     t.stride = 24;
     t.opaque = n.params[1].u != 0;
-    d.triangles.push_back(t);
+    w.desc.triangles.push_back(t);
   }
-  d.compact = compact;
-  return d;
-}
-
-// `published`: and of one mesh that stays, whose structure is found compact. Several, and a fleeting one, are as built.
-Fragment plan(bool published) {
-  Fragment f;
-  f.slots = {scratch()};
-  const auto out = SlotRef::output();
-  if (!published) {
-    f.abreast = true;
-    f.passes = {pass("mesh_rays.build", kBuild, {use(SlotRef::own(Scratch), Write), use(out, Write)}, gpu::kPassBuildPinned)};
-    return f;
-  }
-  f.slots.push_back({"whole", gpu::SlotKind::Structure});
-  f.slots.push_back({"size", gpu::SlotKind::Bytes, gpu::Memory::Readback});
-  f.slots.push_back({"room", gpu::SlotKind::Bytes, gpu::Memory::Readback});
-  f.passes = {pass("mesh_rays.build", kBuild, {use(SlotRef::own(Scratch), Write), use(out, Write), use(SlotRef::own(Whole), Write)},
-                   gpu::kPassBuildPinned),
-              pass("mesh_rays.compact", kBuild, {use(SlotRef::own(Whole), Read), use(out, ReadWrite)}),
-              pass("mesh_rays.measure", kBuild,
-                   {use(SlotRef::own(Whole), Read), use(out, Read), use(SlotRef::own(Size), Write, gpu::kStageCopy)}),
-              pass("mesh_rays.room", gpu::PassKind::Fill, {use(SlotRef::own(Said), Write, gpu::kStageCopy)})};
-  f.judged = {{"mesh_rays.compacted", {Size, Said}}};
-  f.capacities = {"compacted"};
-  f.node_capacities = true;
-  return f;
-}
-
-// What a production does. `room`, for its judge, in units of 256 bytes: what the product holds, with kFirst where a
-// compacted one's size is yet to be found; kSettled where the product is as it will stay.
-struct Way {
-  gpu::StructureDesc desc;
-  gpu::StructureSizes z;
-  bool compact = false;
-  std::uint64_t bytes = 0;  // the product's
-  std::uint32_t room = 0;
-};
-constexpr std::uint32_t kSettled = ~0u, kFirst = 1u << 31;  // 512 GB
-
-Way way(const gpu::Device* device, const FrameData& data, const Node& node, const Fragment& f,
-        std::span<const std::optional<std::uint64_t>> learned, std::uint64_t laid = 0) {
-  const bool published = !f.capacities.empty();
-  Way w;
-  w.desc = description(data.meshes(node.params[0].hash), node, published);
   w.z = measured(device, w.desc);
-  const std::uint64_t whole = up(w.z.structure, 256);
-  w.bytes = whole, w.room = kSettled;
-  if (!published || whole <= kCompactFrom) return w;
-  if (laid ? laid < whole : !learned.empty() && learned[0] && up(*learned[0], 256) < whole) {
-    w.compact = true;
-    w.bytes = laid ? laid : up(*learned[0], 256);
-    w.room = std::uint32_t(w.bytes / 256);
-  } else if (learned.empty() || !learned[0]) {
-    w.room = kFirst | std::uint32_t(whole / 256);
-  }
+  w.bytes = up(w.z.structure, 256);
   return w;
 }
 
+Fragment plan() {
+  Fragment f;
+  f.abreast = true;
+  f.slots = {scratch()};
+  f.passes = {pass("mesh_rays.build", kBuild, {use(SlotRef::own(0), Write), use(SlotRef::output(), Write)}, gpu::kPassBuildPinned)};
+  return f;
+}
+
 Sizes sizes(const SizeContext& c) {
-  return sized([&](Sizes& s) {
-    const Way w = way(c.device, data_of(c.frame), *c.nodes[0], c.fragment, c.learned);
-    s.slots = {w.z.build, w.compact ? up(w.z.structure, 256) : 256, 8, 4};
-    s.slots.resize(c.fragment.slots.size());
-    if (!c.fragment.capacities.empty()) s.counts = {{"room", w.room, {}}};
-  });
+  return sized([&](Sizes& s) { s.slots = {way(c.device, data_of(c.frame), *c.nodes[0]).z.build}; });
 }
 
 std::vector<std::vector<std::uint64_t>> outputs(const SizeContext& c) {
-  return laid_out([&] { return way(c.device, data_of(c.frame), *c.nodes[0], c.fragment, c.learned).bytes; });
+  return laid_out([&] { return way(c.device, data_of(c.frame), *c.nodes[0]).bytes; });
 }
 
 void record(RecordContext& c) {
   const FrameData& data = data_of(c.frame);
   const Node& node = *c.nodes[0];
-  const bool published = c.sizes.slots.size() > 1;
-  const std::uint64_t laid = c.sizes.output_bytes[0][0];
-  const std::span<const FrameData::Mesh> meshes = data.meshes(node.params[0].hash);
-  const gpu::StructureDesc desc = description(meshes, node, published);
-  const std::uint64_t whole = up(c.device.structureSizes(desc).structure, 256);
-  const bool compact = published && c.sizes.slots[Whole] >= whole;
-  if (c.template_index == Room) {
-    c.list.fill(c.pass, 0, 4, std::uint32_t(c.sizes.counts[0].total));
-    return;
-  }
+  const Way w = way(&c.device, data, node);
   gpu::PassEncoder* e = c.open();
   if (!e) return;
-  const auto at = [&](std::uint32_t t) { return c.uses[t].at(0); };
-  switch (c.template_index) {
-    case Build: {
-      gpu::BottomBuild b;
-      std::vector<gpu::TriangleData> triangles;
-      triangles.reserve(meshes.size());
-      bool ok = true;
-      for (const FrameData::Mesh& m : meshes) {
-        const gpu::Pin pin = data.residents->pin(c, m.place);
-        gpu::TriangleData& t = triangles.emplace_back();
-        t.vertices = gpu::BuildSource::pinned(pin);
-        t.indices = gpu::BuildSource::pinned(pin, m.index_offset + 4ull * m.first);
-        ok = ok && pin.ok();
-      }
-      b.desc = &desc;
-      b.triangles = triangles;
-      b.into = {compact ? at(2) : at(1), 0, compact ? whole : laid};
-      b.scratch = at(0);
-      if (ok) e->buildBottom({&b, 1});
-      break;
-    }
-    case Compact:
-      if (compact) e->compact({at(0), 0, whole}, {at(1), 0, laid});
-      break;
-    case Measure: {
-      const gpu::StructurePlace built{compact ? at(0) : at(1), 0, compact ? whole : laid};
-      e->compactedSizes({&built, 1}, at(2), 0);
-      break;
-    }
-    default: break;
+  gpu::BottomBuild b;
+  std::vector<gpu::TriangleData> triangles;
+  bool ok = true;
+  for (const FrameData::Mesh& m : data.meshes(node.params[0].hash)) {
+    const gpu::Pin pin = data.residents->pin(c, m.place);
+    gpu::TriangleData& t = triangles.emplace_back();
+    t.vertices = gpu::BuildSource::pinned(pin);
+    t.indices = gpu::BuildSource::pinned(pin, m.index_offset + 4ull * m.first);
+    ok = ok && pin.ok();
   }
+  b.desc = &w.desc;
+  b.triangles = triangles;
+  b.into = {c.uses[1].at(0), 0, w.bytes};
+  b.scratch = c.uses[0].at(0);
+  if (ok) e->buildBottom({&b, 1});
   e->end();
-}
-
-Judgement judge(std::uint32_t, std::span<const std::span<const std::byte>> words) {
-  std::uint64_t size = 0;
-  std::uint32_t room = 0;
-  std::memcpy(&size, words[0].data(), 8);
-  std::memcpy(&room, words[1].data(), 4);
-  Judgement j;
-  // Built again as it was measured it takes what it took: a copy into less would have gone past its end.
-  if (room != kSettled && (room & kFirst) && up(size, 256) < std::uint64_t(room ^ kFirst) * 256) j.smaller(0, size);
-  else if (room != kSettled && !(room & kFirst) && size > std::uint64_t(room) * 256) j.exceeded("a mesh's compacted structure, bytes", std::uint64_t(room) * 256, size);
-  else j.needed(0, size);
-  return j;
 }
 
 }  // namespace mesh
@@ -845,9 +760,8 @@ void register_rays(Registry& r) {
     Implementation i;
     i.kind = kMeshRays, i.id = "mesh_rays";
     i.forms = {kPartForm, "", {}};
-    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) { return mesh::plan(false); };
-    i.exec.plan_published = [](std::span<const NodeShape> s, const PlanContext&) { return mesh::plan(s[0].param("count")->u == 1); };
-    i.exec.sizes = mesh::sizes, i.exec.outputs = mesh::outputs, i.exec.record = mesh::record, i.exec.judge = mesh::judge;
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) { return mesh::plan(); };
+    i.exec.sizes = mesh::sizes, i.exec.outputs = mesh::outputs, i.exec.record = mesh::record;
     add(r, std::move(i));
   }
   for (const bool refitted : {true, false}) {

@@ -229,6 +229,8 @@ struct World {
   std::shared_ptr<const schema::PresetSettingsT> settings;
   std::function<void(InstanceContext&)> change;  // of a frame's context
   std::function<void(Registry&)> also;           // registers more, before open
+  /// On a traced device: writes what a segment left for its judges to read. None: nothing is judged.
+  std::function<void(const Instance&, const Unit&, U segment, gpu::Recording&)> says;
   std::string asker = kCast;                     // the kind that asks the scene
   std::shared_ptr<const rows::Package> tables;   // of the frames' copies
   std::shared_ptr<const ir::Blobs> blobs;        // of the frames' meshes whose points are data over time
@@ -407,8 +409,8 @@ struct World {
       recorded += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
       rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent& event) {
         if (trace) {  // nothing was computed for a judge to read
-          for (const auto& j : unit.judged) judged += j.segment == event.segment();
-          return;
+          if (!says) return;
+          says(inst, unit, event.segment(), *raw);
         }
         SegmentOutcome& o = outcomes[n][event.segment()];
         if (!unit.judged.empty()) o.verdict = judge(inst, n, event.segment(), *raw);
@@ -472,7 +474,6 @@ struct World {
   }
 
  public:
-  U judged = 0;
 };
 
 }  // namespace palladion::render::rays::test

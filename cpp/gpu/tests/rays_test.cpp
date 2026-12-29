@@ -214,6 +214,7 @@ TEST(Rays, AMisuseIsRefusedByName) {
              const std::vector<StructurePlace> of(1025, {1, 0, w.b.structure});
              e->compactedSizes(of, 5, 0);
          }},
+        {"how few hold it is known once that has run", {}, [](PassEncoder* e, Work& w) { e->compact({1, 0, w.b.structure}, {0, 0, w.b.structure - 1}); }},
         {"which feeds no build", {}, [](PassEncoder* e, Work& w) {
              TriangleData tri[1] = {w.from()};
              tri[0].vertices = BuildSource::slot(6);
