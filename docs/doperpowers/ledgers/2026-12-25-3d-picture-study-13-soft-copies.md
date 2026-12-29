@@ -248,6 +248,7 @@ An independent review of the whole head returned ten findings, all mended; one m
 **Next, after the pause, in this order**
 
 1. *Merge it with the 55th*, together with `c12/one-view-54`, as one piece of work. The 55th's trial (`c1/55-trial` a0e78876c3) meets the two branches in 52 files, 37 of them one view's; most of it comes from C5's `c5/copies-on-row` (75d7e161db), where two views draw a moving copy between two moments and blur it by its own motion.
+   Take one view as it stands at 36e5eda06f or later, not at the 5c4e3dd28b that this head has: until then a film with a bloom can show sparks with halos beside edges under lamps, since a cleaned pixel's gap below 0 made a glow below 0 (mended in e82ef821ba). It meets this head in one place of `finish_light.slang`, where both sides stay. The copies' glow needs no guard of its own: it is part of `lined`, which goes through the mend's `given()`. Run `pld_view3d_glow_gpu_test` and the copies' `CopiesThatGlow` after it.
 2. *Measure against that first.* The times above are against eight steps, which the 55th no longer takes for many moving copies. Two views still keep only what is nearest, so many see-through copies one over another are where this head should stay ahead; for opaque cards it is open. If two views are as fast and as near there, `engine.crowd.cards` can go, and most of what the merge meets with it.
 3. *One run on a Mac* (below), then the offer.
 4. The raster of cards of a few pixels, if 400,000 of them are wanted.
