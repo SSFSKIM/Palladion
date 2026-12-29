@@ -178,15 +178,19 @@ uint paintsOf(uint* list, uint left, uint tile, uint q, bool mine) {
     }
     [loop] for (uint n = q; n < 32u * countbits(images); n += 256u) {  // along each image's two axes
         const uint j = nthSetBit(images, n >> 5), at = placeIn(sPaint[j]), axis = 1u - ((n >> 4) & 1u), i = n & 15u;
-        uint4* place = g.places + rowOf(list[j]).at();
-        const ImageAxis a = ImageLine(place, axis).at(int((axis == 0u ? corner.x : corner.y) + i) << 8);
+        const ImageLine line = ImageLine(g.places + rowOf(list[j]).at(), axis);
+        const uint begin = axis == 0u ? corner.x : corner.y;
+        const ImageAxis a = line.at(int(begin + i) << 8);
         holdWhole(at + IMAGE_ACROSS * (1u - axis) + 2u * i, asuint(a.weights));
-        uint cell = uint(a.cell);
-        if (axis != 0u) {
-            const uint4 rows = sRows[j];
-            cell = i < (rows.z & 255u) ? cell - rows.x : ((rows.z >> 8) & 255u) + (cell - rows.y);
+        if ((i & 1u) != 0u) continue;
+        // One lane writes both: Metal stores one component by reading all and writing them back, and lanes that do so together undo each other.
+        const uint4 rows = sRows[j];
+        uint2 cells;
+        [unroll] for (uint c = 0u; c < 2u; ++c) {
+            const uint cell = c == 0u ? uint(a.cell) : uint(line.at(int(begin + i + c) << 8).cell);
+            cells[c] = axis == 0u ? cell : i + c < (rows.z & 255u) ? cell - rows.x : ((rows.z >> 8) & 255u) + (cell - rows.y);
         }
-        sPool[at + IMAGE_FIRSTS + 8u * (1u - axis) + (i >> 1)][i & 1u] = cell;
+        sPool[at + IMAGE_FIRSTS + 8u * (1u - axis) + (i >> 1)] = cells;
     }
     if (q < count && ((images >> q) & 1u) != 0u) {
         let row = rowOf(list[q]);
