@@ -348,6 +348,7 @@ Implementation clear_implementation(const ClearQuality& quality, const ExactKern
   const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{x.modules[1], passes ? exact.plain_images : shaders::clear_images()}, {x.modules[2], passes ? exact.dull_images : shaders::clear_dull_images()}};
   view3d::images_step::with_images(x, pairs);
   x.plan = [=](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, between, soft, passes); };
+  if (passes) x.plan_reads = "passes " + std::to_string(passes);  // the exact ones' name has their product with the faces
   x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rooms(c).rest * view3d::kMirrorBytes, 0}}; };
   x.sizes = sizes, x.judge = judge;
   x.record = [=](RecordContext& c) { record(c, between, soft, passes); };

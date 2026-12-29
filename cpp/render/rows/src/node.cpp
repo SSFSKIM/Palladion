@@ -413,6 +413,7 @@ std::size_t add_rows(Registry& r, std::shared_ptr<const Package> package) {
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, expr::kKernelEntry, m->id});
   }
   i.exec.plan = [im](std::span<const NodeShape> s, const PlanContext&) { return plan(im, s[0]); };
+  i.exec.plan_reads = "levels " + std::to_string(im.levels);
   i.exec.sizes = [im](const SizeContext& c) { return sizes(c, im); };
   i.exec.outputs = [](const SizeContext& c) {
     // What `sizes` refuses is laid out at one record, so that its refusal is the one it names.

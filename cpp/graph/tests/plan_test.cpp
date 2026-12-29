@@ -7,6 +7,7 @@
 #include <set>
 #include <type_traits>
 
+#include "palladion/ir/self_check.h"
 #include "support.h"
 
 namespace palladion::graph {
@@ -1987,6 +1988,88 @@ TEST(OrderKey, OtherOrdersMeetAtTheShape) {
   const Planned fresh = plan_of(g3, pr, w.r);
   ASSERT_TRUE(fresh.plan) << fresh.error;
   EXPECT_EQ(*fresh.plan, *a.plan);
+}
+
+// One plan met in more orders than the memo has room for: they are forgotten, and it isn't.
+TEST(OrderKey, OrdersOfOnePlanDoNotPileUp) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const auto reg = w.snapshot();
+  std::vector<Graph> orders;
+  for (std::uint32_t k = 0; k < 8; ++k) orders.push_back(built(test_graph(*reg, 40, k)));
+  const std::size_t nodes = canonical(orders[0]).shape.nodes.size();
+  PlanMemo memo(3 * nodes);
+  const ShapedPlan first = memo.get(orders[0], pr, *reg);
+  ASSERT_TRUE(first.plan) << first.error;
+  EXPECT_EQ(memo.get(orders[0], pr, *reg).plan, first.plan);
+  EXPECT_EQ(memo.order_hits(), 1u);
+  for (const Graph& g : orders) EXPECT_EQ(memo.get(g, pr, *reg).plan, first.plan);
+  const std::uint64_t hits = memo.order_hits();
+  EXPECT_EQ(memo.get(orders[1], pr, *reg).plan, first.plan);
+  EXPECT_EQ(memo.order_hits(), hits) << "held still";
+  EXPECT_EQ(memo.misses(), 1u);
+}
+
+/// Registers a kind whose fragment follows from `level`, which no shape, module or id says; `says`: its implementation does.
+void add_leveled(Registry& r, int level, bool says) {
+  NodeKind k;
+  k.id = "t.leveled";
+  k.stage = Stage::Frame;
+  k.inputs = {port("picture", display())};
+  k.output = as_port(0);
+  std::string e;
+  ASSERT_TRUE(r.add_kind(std::move(k), &e)) << e;
+  Implementation i = impl("t.leveled", "t.leveled", "", {"t.rgba16", "", {}}, [level](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    f.passes.push_back(pass("level " + std::to_string(level), gpu::PassKind::Compute,
+                            {use(SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute), use(SlotRef::output(), gpu::Access::Write, gpu::kStageCompute)}));
+    return f;
+  });
+  if (says) i.exec.plan_reads = "level " + std::to_string(level);
+  add(r, std::move(i));
+  line(r, "t.leveled", {"t.leveled"});
+}
+Graph leveled(const RegistrySnapshot& r) {
+  GraphBuilder b(r);
+  const NodeRef n = b.add("t.leveled", {}, {{Input::of(b.add("t.fill", den1()))}});
+  b.picture(n);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(n)}}));
+  return built(b.build());
+}
+
+// A memo that a daemon keeps outlives the registry of one scene. What a fragment callback reads of the scene is in the
+// registry's hash because the implementation says it; where one doesn't, a program that checks itself finds it.
+TEST(PlanMemo, TellsApartRegistriesByWhatTheirFragmentsRead) {
+  World a, b;
+  add_leveled(a.r, 1, true), add_leveled(b.r, 2, true);
+  PlanMemo memo;
+  const MemoAndCold pa = memo_and_cold(memo, a, leveled(*a.snapshot())), pb = memo_and_cold(memo, b, leveled(*b.snapshot()));
+  ASSERT_TRUE(pa.memo.plan && pb.memo.plan && pa.cold.plan && pb.cold.plan) << pa.memo.error << pb.memo.error;
+  EXPECT_FALSE(*pa.memo.plan == *pb.memo.plan);
+  EXPECT_TRUE(*pa.memo.plan == *pa.cold.plan);
+  EXPECT_TRUE(*pb.memo.plan == *pb.cold.plan);
+
+  World c, d;
+  add_leveled(c.r, 1, false), add_leveled(d.r, 2, false);
+  const auto of_c = c.r.freeze(), of_d = d.r.freeze();
+  const ResolvedPreset pr = c.preset();
+  const bool was = ir::self_check();
+  ir::set_self_check(true);
+  EXPECT_TRUE(memo.get(leveled(*of_c), pr, *of_c).plan);
+  EXPECT_THROW((void)memo.get(leveled(*of_d), pr, *of_d), std::logic_error);
+  // Each registry's first ask is compared, by the built graph's order and by the shape alone, and a second ask of one is not.
+  const auto same = c.r.freeze();
+  const std::uint64_t before = memo.compared();
+  EXPECT_TRUE(memo.get(leveled(*same), pr, *same).plan);
+  EXPECT_TRUE(memo.get(leveled(*same), pr, *same).plan);
+  EXPECT_EQ(memo.compared(), before + 1);
+  EXPECT_TRUE(memo.get(canonical(leveled(*of_c)).shape, pr, *of_c).plan);
+  EXPECT_EQ(memo.compared(), before + 2);
+  EXPECT_THROW((void)memo.get(leveled(*of_d), pr, *of_d), std::logic_error) << "again: one that differs has not been compared";
+  // One made where another lay is another.
+  for (int k = 0; k < 8; ++k) EXPECT_TRUE(memo.get(leveled(*of_c), pr, *c.r.freeze()).plan);
+  EXPECT_EQ(memo.compared(), before + 10);
+  ir::set_self_check(was);
 }
 
 TEST(OrderKey, AShapeParameterChangesIt) {

@@ -141,6 +141,7 @@ class Item {
     if (e.pointwise) text(e.pointwise->function).text(e.pointwise->rounding);
     u8(e.regional);  // a plan's runs follow it (L8)
     if (e.plan_published) text("plan published");
+    if (!e.plan_reads.empty()) text("plan reads").text(e.plan_reads);  // only when declared, so no other item moves
     return *this;
   }
   std::vector<std::uint8_t> b;

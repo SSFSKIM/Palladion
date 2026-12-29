@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "palladion/graph/instance.h"
+#include "palladion/ir/self_check.h"
 #include "palladion/scene/encoder.h"
 
 namespace palladion::graph {
@@ -836,7 +837,7 @@ ir::Hash hash_of(const std::string& s) { return ir::blake3({reinterpret_cast<con
 
 // Plan::print, or with a hash in the place of each node's fragments.
 std::string written(const Plan& plan, bool hashed) {
-  const auto& [context, nodes, products, chains, runs, roots, picture] = plan;
+  [[maybe_unused]] const auto& [context, nodes, products, chains, runs, roots, picture, from] = plan;  // `from` is over what the rest follows from
   std::string o = std::string("plan ") + gpu::className(context.device_class) + " samples " +
                   std::to_string(context.samples) + " steps " + std::to_string(context.shutter_steps) + " tuning";
   for (const auto& [k, v] : context.tuning) o += " " + k + "=" + std::to_string(v);
@@ -1575,7 +1576,24 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
   if (P.context.tuning_value("band_bytes") != 0) runs(P, s, kinds, impls, readers, reg);
   P.roots = s.roots;
   P.picture = s.picture;
+  P.from = scene::Encoder("palladion.graph.plan.from.v1").hash(s.hash).hash(preset.key).hash(tuning_hash(preset)).done();
   return {plan, {}, std::nullopt};
+}
+
+void PlanMemo::compare(const Plan& held, const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
+  if (!ir::self_check()) return;
+  {
+    std::lock_guard<std::mutex> l(m_);
+    const auto by = by_.find(&held);
+    const std::weak_ptr<const RegistrySnapshot> now = registry.weak_from_this();
+    if (by == by_.end() || !(by->second.owner_before(now) || now.owner_before(by->second))) return;  // one that is gone is no other's
+  }
+  const Lowered again = lower(shape, preset, registry);
+  if (!again.plan || !(*again.plan == held))
+    throw std::logic_error("the plan's memo: two registries of one content hash lower a graph differently (Executable::plan_reads)");
+  std::lock_guard<std::mutex> l(m_);
+  ++compared_;
+  if (const auto by = by_.find(&held); by != by_.end()) by->second = registry.weak_from_this();
 }
 
 void PlanMemo::asked(const Plan* plan) {
@@ -1585,50 +1603,61 @@ void PlanMemo::let_go() {
   while (most_ && nodes_ > most_ && plans_.size() > 1) {
     const auto it = std::ranges::min_element(plans_, {}, [&](const auto& p) { return asked_.at(p.second.get()); });
     const Plan* gone = it->second.get();
-    nodes_ -= gone->nodes.size(), asked_.erase(gone);
-    std::erase_if(ordered_, [&](const auto& o) { return o.second.plan.get() == gone; });
+    nodes_ -= gone->nodes.size(), asked_.erase(gone), by_.erase(gone);
+    std::erase_if(ordered_, [&](const auto& o) {
+      if (o.second.plan.get() != gone) return false;
+      built_ -= o.second.canonical->shape.nodes.size();
+      return true;
+    });
     plans_.erase(it);
   }
 }
 
 Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
   const PlanKey key = plan_key(shape, preset, registry);
-  std::shared_ptr<const Plan> near;
+  std::shared_ptr<const Plan> near, held;
   {
     std::lock_guard<std::mutex> l(m_);
     if (auto it = plans_.find(key); it != plans_.end()) {
       ++hits_, asked(it->second.get());
-      return {it->second, {}, std::nullopt};
+      held = it->second;
     }
     PlanKey as = last_.first;
     if (as.shape = key.shape; as == key) near = last_.second;
   }
+  if (held) return compare(*held, shape, preset, registry), Lowered{held, {}, std::nullopt};
   Lowered out = lower(shape, preset, registry, near.get());
   std::lock_guard<std::mutex> l(m_);
   ++misses_;
   if (!out.plan) return out;
   last_ = {key, out.plan};
   const auto [it, fresh] = plans_.emplace(key, out.plan);
-  if (fresh) nodes_ += out.plan->nodes.size();
+  if (fresh) nodes_ += out.plan->nodes.size(), by_[out.plan.get()] = registry.weak_from_this();
+  out.plan = it->second;  // another thread's, where that was first
   asked(it->second.get()), let_go();
   return out;
 }
 
 ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
   const PlanKey key{graph.order_key(), preset.key, tuning_hash(preset), registry.content_hash()};
+  std::optional<ShapedPlan> found;
   {
     std::lock_guard<std::mutex> l(m_);
     if (auto it = ordered_.find(key); it != ordered_.end()) {
       ++order_hits_, asked(it->second.plan.get());
-      return it->second;
+      found = it->second;
     }
   }
+  if (found) return compare(*found->plan, found->canonical->shape, preset, registry), std::move(*found);
   auto c = std::make_shared<const Canonical>(canonical(graph));
   Lowered l = get(c->shape, preset, registry);
   ShapedPlan out{std::move(c), std::move(l.plan), std::move(l.error), l.refusal};
   if (out.plan) {
     std::lock_guard<std::mutex> lock(m_);
-    if (!most_ || asked_.contains(out.plan.get())) ordered_.emplace(key, out);  // not of one that others have pushed out meanwhile
+    if (!most_ || asked_.contains(out.plan.get())) {  // not of one that others have pushed out meanwhile
+      if (most_ && built_ > most_) ordered_.clear(), built_ = 0;
+      if (ordered_.emplace(key, out).second) built_ += out.canonical->shape.nodes.size();
+    }
   }
   return out;
 }
