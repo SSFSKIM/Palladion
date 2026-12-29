@@ -27,15 +27,15 @@ Two things decide whether that is true for an author. **The rules they must know
 - [x] (2026-12-24) M5 on `c12/n6-repeat`: shaders of several passes, and the mark for textures that differ between threads. As built: Milestones, M5.
 - [x] (2026-12-24) M6 on `c12/n6-loop`: a saved shader is compiled before it is asked for. As built: Milestones, M6.
 - [x] (2026-12-24) M7 on `c12/n6-material` (#974), over the 50th's line with the copies, schema 58: a surface's material is drawn, on Vulkan. As built: Milestones, M7. On an L4 and on lavapipe a material that repeats what the engine draws gives its picture within 1 of 255 steps. On an L4 the suites of materials, copies, lit surfaces and the shutter pass on that line (6, 4, 3 and 23 tests), and on schema 57 those of surfaces, images and packages (1, 14 and 9). Without a GPU all 235 tests of CTest pass. The Python suite has six failures of the line's own: `test_bake_entropy` twice, `test_bake_faithful`, `test_idiom_table` (mended on the line since), `test_preview`'s list of loaded modules (`palladion.paint.grain` and `.edge`), and `test_supported_bytes[foundation_seams]`, whose sky says since the copies that it casts no shadow. Reviewed before the last merges; three findings, all fixed.
-- [ ] Left of M7: the run on Metal once `c5/lit-metal` is in, and copies of a surface that wears a shader, refused by name today.
+- [x] (2026-12-30) M18 on `c12/n6-metal`: a Mac draws the shaders that surfaces, bodies and copies wear, and those in space. As built, and what is left: Milestones, M18.
 - [x] (2026-12-24) M8 on `c12/n6-field` (#981), schema 59, for the 51st: numbers on a grid. The record with its checks and hashes, a shader's reading (`Field1` to `Field3`), the leaf in formulas (`ExprOp.Field`) with bounds of its value and slopes over a box, for the evaluators of one place and of many, and its Python (`column.at(place..., component=, moment=)`). Below, "M8". All CPU suites pass; on an L4 a shader reads the definition's numbers within a rounding, in every form a field has, a grid folded over a texture's side among them. Reviewed in two halves, all eleven findings taken: the two that mattered were a grid of one plane whose long side the shader did not fold, and an alpha below 0, which is refused now.
 - [x] (2026-12-25) M9 on `c12/n6-tones` (#1000), schema 61, for the 51st: painted surfaces, `P.PaintedMaterial`, the opacity's record. Reviewed once, three findings, all taken. On an L4 the suites of materials, lit surfaces, surfaces and packages pass; ten scenes looked at, below. **Cost** on an L4 at 1080p with painted surfaces over the whole picture: `engine.materials.lit` 2.9 ms where one lamp is named, 2.4 where none is, from 4.1 and 3.7: a point whose shares are alike all round is taken as it is, and neither tables nor lists stand in the kernel's slowest memory. Without the fit of the lamps' shares it was 1.3 ms less before that, so what is left lies in the edges.
-- [ ] Left of M9: Metal; a frame that is blurred asks once, at the shutter's middle, with the shares averaged over the shutter, so a fast shadow's drawn edge becomes a smear (3d-light). The page for the exact renderer stands: `docs/doperpowers/specs/2026-12-25-materials-exactly.md`. For the 52nd, agreed with 3d-light and C5-3d-content: light asked at a mark's own place (`ILitAtPlace`), which splits the materials' node in two with the light's own between them.
+- [ ] Left of M9: a frame that is blurred asks once, at the shutter's middle, with the shares averaged over the shutter, so a fast shadow's drawn edge becomes a smear (3d-light). The page for the exact renderer stands: `docs/doperpowers/specs/2026-12-25-materials-exactly.md`. For the 52nd, agreed with 3d-light and C5-3d-content: light asked at a mark's own place (`ILitAtPlace`), which splits the materials' node in two with the light's own between them.
 - [x] (2026-12-25) M10 on `c12/n6-space`, schema 62 until the 52nd gives its number, over `c12/n6-tones` and C12-densities' `c12/bodies`: what a shader draws in space, `P.ShaderVolume`, on Vulkan. As built: Milestones, M10.
 - [x] (2026-12-26) M11 on `c12/n6-one-walk`: one walk through a body for a blurred frame, clouds and gases alike.
 - [x] (2026-12-26) M14 on `c12/n6-matter`, schema 70 until its landing gives the number: what a body is made of, `P.ShaderMatter`, and in the engine a surface carved out of it, on Vulkan. Reviewed once, seven findings, all taken. Metal comes with the materials' own. As built: Milestones, M14.
 - [x] (2026-12-26) M15 on `c12/n6-formula-fields`, schema 71 until its landing gives the number: a function of the script's as a field of `Params`, and the engine's own `Matter` made of three of them. As built: Milestones, M15.
-- [ ] Left of M10: `through` by colour behind it (one share by brightness today; a planet's air reddens itself and not yet the moon behind it); the lens; the light it throws and takes (`casts_shadows`, the lamps asked at a place); mirrors; Metal; `P.ShaderSolid`.
+- [ ] Left of M10: `through` by colour behind it (one share by brightness today; a planet's air reddens itself and not yet the moon behind it); the lens; the light it throws and takes (`casts_shadows`, the lamps asked at a place); mirrors; `P.ShaderSolid`.
 - [x] (2026-12-25) From a film's author, on `c12/n6-tables`. Compile and trial of an effect that loops over `float4 rows[N]`, both targets, on a busy 16-core machine: 24 rows 0.18 s, 240 rows 0.18 s (41 s before, so out of its time), 1000 rows 0.34 s (out of its time before). The trial meets what a value is while it is animated. A `Tex2D` takes an array of floats, exact: a constant column of a `SampledField` with two axes, so no change of the schema's records.
 - [x] (2026-12-26) On `c12/n6-shader-colours`, over 3d-light's measured light: what surfaces send on has the colours, the metal and the light that their shaders give. Below, "Shaders and measured light".
 - [ ] Left of the tables: a timed row on an NVIDIA GPU and a run on Metal.
@@ -276,7 +276,7 @@ The number and the form are agreed with palladion-architecture-design, whose the
 - *Emitted light is given in cd/m2* and pre-exposed in the wrapper, by the view's exposure.
 - *Beside a material*, `color_by`, a palette, images, metalness, roughness and a normal map are refused in Python, as is `set_color`: two owners of one look.
 
-**Metal:** `engine.materials` is Vulkan's, as `engine.surfaces` is. There the frame maker refuses such a frame by name. (Not at the build: a package is built on either host, and Linux draws it.) It takes the same nodes once `c5/lit-metal` joins.
+**Metal:** the same nodes, since M18.
 
 **Refused by name at first:** on a see-through or fading surface (only in the frames where it lets light through; an entrance by `FadeIn` needs the fragment form next, a materials node for `engine.surfaces.front`'s classes), on a copy, on display-referred content, on a mesh without what `reads` asks for, and for `kReadsColor` and `kReadsValue`, which no surface brings yet.
 
@@ -596,6 +596,25 @@ Still to do: times of this; see-through fragments, which have no neighbours to b
 | 5. Edges asked again (M13) | nothing: the same kernels | the presets' groups (`Often`) hold there too | times on an M2 Pro |
 
 **What a Mac doesn't have, and why:** the kinds of a shutter's two views (`engine.materials.wide` and its kin), since a blurred frame is drawn step by step there and a shader is asked in each; flat copies' tiles (`engine.materials.tiles`), which no graph makes yet; all the light by paths. A Mac that traces no rays has no lit view, so it keeps the plain look and the warning.
+
+**As built (2026-12-30).** All four stages are the same nodes, so one run on an M2 Pro showed them together. The same packages drawn there and on an L4, 1280 x 720, how far apart of 255, a pixel's worst channel, on the mean. The mirrors of what stands beside a thing (`mirror.slang`) are Vulkan's alone, for the engine's own materials too, so the second column has them off on the L4 (`--light quick`):
+
+| Picture | As it is | Without mirrors |
+|---|---|---|
+| `looks` of `tests/landing/scenes/first.py`: marble, marks with a light each, a sawn log, copies half of gold, a volume; sharp / in 4 steps | 3.31 / 3.30 | 0.13 / 0.13 |
+| `examples/plate` | 0.22 | 0.18 |
+| `container_port` of `perf/c11`, in 4 steps | 0.46 | 0.14 |
+| `after_rain` of `perf/c11` (its rest lies along thin edges) | 5.81 | 1.00 |
+| a sea, `water` of the same file, sharp / in 4 steps | 1.90 / 1.89 | WATER |
+| `examples/open_sea` | 0.91 | SEA |
+
+**What the first pictures found.** A sea lay flat and grey, on main as well: Metal's `tanh` overflows, and `tanh(50)`, which a wave in deep water asks for, was no number. The engine's own formulas hold its argument for that reason; an author's text for Metal now does too (`metal_text`, `cpp/shaderc/src/compile.cpp`). So a package with such a shader has to be built again to be drawn right on a Mac.
+
+**Left on a Mac:**
+- *Prices are guesses*: ten times an L4's where nothing was measured (`dear`, `kGatherPs`, `kFitPs`, `kMergePs`). No pass was timed there. No dispatch was refused or overran in the runs above, all at 720p; a heavier frame may be cut finer than it needs, or be refused.
+- *Whether a dear shader's edges are asked again hangs on the bound of a dispatch* (`layout`, `asks`), as on Vulkan. A Mac's bound is lower, so a shader of some 4,000 ps a point in a frame of 2160p with eight shaders loses its second look at edges there. To mend it, the repeated pass is cut finer and the choice hangs on the shader alone.
+- *Light sent on by what glows inside a cut body* differs more there between two ways of saying the same body (32 at most, 0.59 on the mean; an L4 15 and 0.28). Against a body carved of the same stuff it is exact, so it isn't the wearing. Why is not known; the test has a bound of its own for a Mac.
+- *Mirrors* of what stands beside a thing, which metal and water lack most.
 
 ### What an edit costs (2026-12-28, `c12/n6-quick-compile`)
 

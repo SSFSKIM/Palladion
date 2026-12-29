@@ -683,7 +683,7 @@ One unit is a metre here. The sea lies at z = 0 and reaches to the horizon, what
 - **Your own**: `spectrum=lambda kx, ky: ...` says how much of the height's variance each wave number has; `shape_by=lambda x, y: ...` is a formula under all the waves, a height or `(dx, dy, dz)`; `material=P.PaintedMaterial(["#14284f", "#285a92", "#7fb0c4", "#fbf6e6"])` paints it, dark where one looks into the water and lighter where it mirrors the sky, with the last colour for foam. A `ShaderMaterial` of your own gets the waves as the surface's shape.
 - **Light**: half of what one sees of water is the sky. A scene that says nothing about light has a clear one with a few clouds; say your own, `P.Scene(sky=P.ClearSky(elevation=3*P.DEGREES, from_camera=180*P.DEGREES))` for a sunrise with its path of light on the water. Its `haze=`, 1 on a fair day, softens the sky's edge; `P.Haze(half_at=4000, floor=0, height=60)` lies on the water and leaves the sky above it clear.
 - **A splash seen from near** is worked out as a liquid: `scene.add(ball, P.Liquid(sea, touches=ball))` makes a box of the sea about where the ball meets the water into one that breaks, throws a crown and drops, foams and pours off what comes up; at its rim it is the sea. It goes along with what moves, a boat's bow too. `size=(4, 4, 2)` says how large the box is, along x, along y and down, `finest=.02` its cells, `around=(x, y)` where it lies if not about the thing. What is loose floats and is thrown about in it: `P.Loose(crate)` with `P.Liquid(sea, touches=crate, size=...)`. It is baked as cloth is, up to four in one sea. The sea's sheet is open where it lies, so it is added or removed at once and doesn't fade. From afar leave it out: the rings and the white patch are there without it.
-- Waves of the sea itself that break over are not there. It is drawn on Linux so far.
+- Waves of the sea itself that break over are not there. On a Mac it mirrors the sky and not what floats on it or stands beside it.
 
 ### Thousands of one thing
 
@@ -2339,7 +2339,7 @@ scene.play(marble.animate.set(grain=.3))
 - **`at.base` is the surface's own `color=`**, so one material goes on many things, each in its colour: `P.Sphere(color=P.RED, material=clay)`, and `ball.animate.set_color(...)` moves it.
 - It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. It cannot move the surface.
 - **What it throws on its neighbours is its own**: in a scene whose light is measured (a sky with shadows, the fill that a scene with a lamp gets), the shader is asked over its surface as the package is built, so a red wall drawn by one reddens the floor beside it, a pattern does so where it is, and `.emitting(light)` lights what stands near. Only where it has no answer, as over a clip's pictures, a `color=` beside it counts, or the mean of its colours.
-- It is drawn on Linux so far.
+- On a Mac a metal or polished one mirrors the sky and the lamps, and not the things beside it.
 
 ### What a thing is made of inside
 
@@ -2506,7 +2506,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 - **What has a formula needs no steps**: return `Along(light, through)`, the light of the whole way and the share of what lies behind that comes through. Mist of one thickness is `exp(-thick * (ray.far - ray.near))`. Always between `ray.near` and `ray.far`: the engine asks for parts of the ray to learn how far away your light is, so that a solid stands behind some of it and motion blur moves it as it should. What the ray meets at a distance `s`, a curtain or a ring, counts where `s >= ray.near && s < ray.far`. If your code looks at neither, the run says so: all of it is then drawn before every solid, and since nothing tells how far away its light is, a blurred frame draws it up to eight times where the camera moves in its box or near it. A camera that only turns, or a box far away, needs one.
 - **`noise(seed, place, width, octaves)`** makes clouds, 0 to 1. Give it how wide a step or a pixel is there (`m.width`), in the same units, and what is too fine to see fades out in place of shimmering. It serves surfaces as well.
 - **`size=` is the box it lies in**, before it is scaled; make it as small as the thing. Without one it is everywhere, for a formula that says how far mist reaches. `detail=.5` draws what is soft at half the size, at a third of the cost.
-- Its light is the scene's, in cd/m2; `unlit=True` shows its colours as they are written. It throws no shadow and no light on other things yet: put a lamp into a flame. It is drawn on Linux so far.
+- Its light is the scene's, in cd/m2; `unlit=True` shows its colours as they are written. It throws no shadow and no light on other things yet: put a lamp into a flame.
 
 ## What there is
 
