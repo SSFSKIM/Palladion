@@ -45,7 +45,8 @@ struct Find {
     BumpCounter* pool;  // of the points, in blocks of kBlockWords
     uint* points;
     Atomic<uint>* counts;  // of each material's runs; after them the records of `rest` that the view's would need, past `room`, with
-                           // what else is reported; and after kTold words how many points each material's list has
+                           // what else is reported; and after kTold words how many points each material's list has, and
+                           // more that bends.slang counts, and last how many points each has in all
     Slab* slabs;
     MaterialRun* runs;
     uint2 origin, end;  // px: a multiple of eight, and where the picture or the chunk ends
@@ -135,6 +136,8 @@ static const uint kAcross = 32768u;  // groups in a row
 static const bool kThrough = false;
 #endif
 
+// How many points a material has in all, which hangs on the picture alone; how many runs they make hangs on which group came to a list first.
+void tellPoints(uint mine, uint n) { g.counts[(6u + kStrengths) * g.tables[0] + kTold + mine].add(n); }
 // `mine`: whose the runs are that `c` is of.
 void addRun(Code c, uint mine, MaterialRun r) {
     const uint run = g.counts[mine].add(1u);
@@ -203,7 +206,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
         const Code c = codeOf(one);
         if ((c.reads & kPainted) == 0u) {
             const MaterialRun r = { materialPlace(p, 0u), kRunPoints | kWholeTile | kFills };
-            if (i == 0u) addRun(c, one, r);
+            if (i == 0u) addRun(c, one, r), tellPoints(one, kRunPoints);
             return;
         }
 #ifdef VIEW_PAINTED
@@ -211,6 +214,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             // No masks, scans or list traffic on a whole tile. One 64-point run occupies an exact number of blocks.
             const uint words = kPaintedHead + arrivingWords(c.reads);
             if (i == 0u) {
+                tellPoints(one, kRunPoints);
                 const uint block = bumpTakeGuarded(g.pool, words);
                 if (!bumpRefused(block)) {
                     const MaterialRun r = { block * kBlockWords, kRunPoints | kFills };
@@ -260,6 +264,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             total += countbits(low) + countbits(high);
         }
         if (i == 0u) {
+            tellPoints(mine, total + (whole ? kRunPoints : 0u));
 #if !defined(VIEW_THROUGH) && !defined(VIEW_TILES)
             if (whole) {
                 const MaterialRun r = { materialPlace(p, 0u), kRunPoints | kWholeTile };

@@ -28,7 +28,7 @@ struct Bends {
     MaterialRun* runs;
     uint2 origin;           // px: a multiple of eight in x, y; from bit 16 on the picture's size
     uint asking;            // kLooksTwice and the rest, of all of the frame's shaders
-    uint counts;            // how many shaders those are; from bit 16 on how many words lie between the counts of their runs and those of their points
+    uint codes;             // how many shaders those are
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
@@ -145,8 +145,8 @@ bool onLine(uint2 t) {
     return false;
 }
 
-uint* bentCounts() { return (uint*)g.view + (g.view->againListed + (g.counts & 0xffffu)); }
-uint* howCounts(uint code) { return bentCounts() + (3u * (g.counts & 0xffffu) + kStrengths * code); }  // between them the points with two places, and the runs
+uint* bentCounts() { return (uint*)g.view + (g.view->againListed + g.codes); }
+uint* howCounts(uint code) { return bentCounts() + (3u * g.codes + kStrengths * code); }  // between them the points with two places, and the runs
 // A point that bends.
 struct Bent {
     uint word, code, how;  // where the point is, whose, and strengthOf
@@ -164,7 +164,7 @@ Bent bentOf(uint of, int2 p, float strength) {
 // `k`: which of the pixel's surfaces. `all`: its answers part, or a line may pass between the places asked first.
 void list(Bent b, uint place, uint of, int2 p, uint k, Surface s, bool all, float4 here) {
     if (place >= g.view->againRoom) return;  // the frame is drawn again
-    uint* entry = g.points + (g.view->again + kAgainWords * (g.view->againFirst((g.counts & 0xffffu) + b.code, 0u, false) + place));
+    uint* entry = g.points + (g.view->again + kAgainWords * (g.view->againFirst(g.codes + b.code, 0u, false) + place));
     entry[0] = (of & kByLook) != 0u ? materialPlace(p, k) : b.word, entry[2] = seenWord(here);
     entry[1] = ((of & kParts) != 0u ? kSurelyParts : 0u) | withOdd(withStrength(againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), all), b.how), ((p.x ^ p.y) & 1) != 0);
 }
@@ -184,11 +184,10 @@ static const float kEnough = 5.17;
 // How many places in all are given to the material `code`: those of its first answers, and what can be had for a part of a millisecond, `origin.y`:
 // so a cheap one keeps all of its edges, and a dear one that is small in the picture.
 float placesGiven(uint code) {
-    const uint codes = g.counts & 0xffffu;
-    const uint runs = ((uint*)g.view)[g.view->listed - (g.counts >> 16) - codes + code];
+    const float points = float(howCounts(g.codes)[code]);  // find_materials.slang's tellPoints
     // Where a second place is asked, that takes the other half. And half serves marks lit at a place of their own, of which none is off by 8 codes then
     // (.4 rms), and previews.
-    return float(kRunPoints * runs) * ((g.asking & kThrifty) != 0u ? 0.125 : (g.asking & (kLooksTwice | kFewPlaces)) != 0u ? 0.5 : 1.0) + float(g.origin.y);
+    return points * ((g.asking & kThrifty) != 0u ? 0.125 : (g.asking & (kLooksTwice | kFewPlaces)) != 0u ? 0.5 : 1.0) + float(g.origin.y);
 }
 // From how strong a bend on they have 16 of them each: kEnough where there are enough for that.
 float strongest(uint code) {
@@ -213,7 +212,7 @@ static const uint kPickAcross = 1024u;  // materials.cpp's
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csPick(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
-    const uint code = g.origin.x, codes = g.counts & 0xffffu, room = g.view->againRoom;
+    const uint code = g.origin.x, codes = g.codes, room = g.view->againRoom;
     uint* counts = (uint*)g.view + g.view->againListed;
     const uint at = 64u * (group.x + kPickAcross * group.y) + i, all = min(counts[codes + code], room);
     if (at - i >= all) return;
@@ -246,7 +245,7 @@ void csPick(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     g.runs[twice.runs + next] = one;
     Slab* slab = g.slabs + (twice.slabs + (next >> twice.shift));
     slab->runs.add(1u);
-    if ((next & 63u) == 0u) slab->y.add(1u);
+    if ((next & (min(64u, 1u << twice.shift) - 1u)) == 0u) slab->y.add(1u);  // a row of the slab's `x` groups
 }
 
 // Whether nothing bends in the group at `corner`: one shader's answers fill it and all about it, and are the same (evenWord).

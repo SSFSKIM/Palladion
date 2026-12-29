@@ -347,7 +347,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "        const float pldApart = answersApart(ofSeenWord(gPldSeen[pldPoint]), pldOther);\n"
          "        if (pldApart > 8.0 / 255.0) {\n"
          "            pldPush.asked[askedPlace(kAskedAt, pldPush.size, pldTo)] = pldAt + 1u | kParts;\n"
-         "            pldPush.asked[partedPlace(pldPush.size, pldTo)] = 1u;\n"
+         "            ((Atomic<uint>*)(pldPush.asked + partedPlace(pldPush.size, pldTo)))->or(1u);\n"  // points of one tile may lie in several runs
          "            pldPush.asked[askedPlace(kAskedSecond, pldPush.size, pldTo)] = seenWord(pldOther);\n"
          "        }\n"
          "        if (pldEven) gPldOff.max(uint(255.0 * answersApart(ofSeenWord(gPldSeen[0]), pldOther) + 0.5));\n"

@@ -142,7 +142,7 @@ constexpr Bytes places_bytes(Bytes places) { return sizeof(shadows::LightPlacesH
 // bends.slang's.
 struct BendPush {
   Bytes shaded, points, view, looks, rest, others, asked, twice, slabs, runs;
-  U origin[2], asking, counts;  // whose lists are counted, and from bit 16 on kTold
+  U origin[2], asking, codes;
   Bytes k, s, more;
 };
 static_assert(sizeof(BendPush) == view3d::shaders::push::bends::g::size && sizeof(BendPush) <= gpu::kPushBytes);
@@ -158,9 +158,9 @@ constexpr Bytes kEdgesPs = 500'000'000;  // what a film's places aside may take 
 constexpr U kTables = 8;  // the words of Tables before its codes
 // After the counts of runs, one for each code. After all of these how many points the list of each code has,
 // and then how many of each are asked again at four places or more, how many it was that bend, how many are asked at two, how many runs there are of
-// both, and how many of those that bend by how strongly (kStrengths).
+// both, how many of those that bend by how strongly (kStrengths), and how many points each code has in all.
 enum Told : U { RestNeeded, RunRoom, RestRoom, PlacesNeeded, PlacesRoom, FurtherNeeded, FurtherRoom, ListRoom, AgainRoom, kTold };
-constexpr U kEachCode = 6 + kStrengths;  // words
+constexpr U kEachCode = 7 + kStrengths;  // words
 // Of a blurred frame's painted surfaces what each lamp's share goes through meanwhile: arriving.slang's ShareChanges, a table that the
 // passes write which gather their light; and further records for the points at which it matters, after all the points.
 constexpr U kFurtherStride = 28;  // words
@@ -345,8 +345,7 @@ U least_shift(Bytes runs, std::size_t codes) {
   return shift;
 }
 
-// `pixels`: of the view.
-Layout layout(const FrameData& d, Bytes pixels, U places, Bytes blocks, Bytes runs, Bytes rest, Bytes further, Bytes list_room, Bytes again, bool lit, Bytes bound_ps, gpu::DeviceClass cls) {
+Layout layout(const FrameData& d, U places, Bytes blocks, Bytes runs, Bytes rest, Bytes further, Bytes list_room, Bytes again, bool lit, Bytes bound_ps, gpu::DeviceClass cls) {
   Layout l;
   const U codes = U(d.codes().size());
   l.run_room = U(runs), l.point_room = U(blocks), l.rest_room = U(rest), l.further_room = U(further), l.list_room = U(list_room);
@@ -360,12 +359,11 @@ Layout layout(const FrameData& d, Bytes pixels, U places, Bytes blocks, Bytes ru
   }
   l.again_room = U(again), l.again_run_room = U((again + kAgainRun - 1) / kAgainRun + 1);  // the last run of those with two places, and that of the others
   for (U k = 0; k < codes && again; ++k) {
-    U shift = least_shift(l.again_run_room, codes);
+    // As few slabs as the bound on a dispatch allows, and as many as it takes: how the work is cut never decides what is asked.
+    U shift = 0;
     const Bytes run_ps = kAgainPlaces * kAgainRun * point_ps(d, k, cls);
     while ((Bytes(1) << shift) < l.again_run_room && (!bound_ps || (run_ps << (shift + 1)) <= bound_ps)) ++shift;
-    // By its price where every pixel is listed, and not by the room that earlier frames made it have: or a picture hung on them.
-    const bool asks = !(l.codes[k].reads & kAskedOnce) && (!bound_ps || (run_ps << least_shift(pixels / kAgainRun + 1, codes)) <= bound_ps);
-    l.twice.push_back({shift, l.again_slab_count, k * l.again_run_room, asks ? U((l.again_run_room + (Bytes(1) << shift) - 1) >> shift) : 0});
+    l.twice.push_back({shift, l.again_slab_count, k * l.again_run_room, !(l.codes[k].reads & kAskedOnce) ? U((l.again_run_room + (Bytes(1) << shift) - 1) >> shift) : 0});
     l.again_slab_count += l.twice.back().count;
   }
   const Bytes draws = d.view().source->scene3->draw_count, looks = d.looks().size();
@@ -402,7 +400,7 @@ Layout layout_of(const Context& c, const Sizes& s, gpu::DeviceClass cls) {
   // As `sizes` had it: the counts carry the rooms, so that an attempt's CPU work and its recording see one layout.
   const auto total = [&](std::string_view name) { return std::ranges::find(s.counts, name, &Count::name)->total; };
   const FrameData& d = data_of(c.frame);
-  return layout(d, Bytes(c.width) * c.height, U(total("copies")), total("blocks"), total("runs"), total("rest"), total("further"), total("lists"), total("again"), lit(*c.nodes.front()), total("bound"), cls);
+  return layout(d, U(total("copies")), total("blocks"), total("runs"), total("rest"), total("further"), total("lists"), total("again"), lit(*c.nodes.front()), total("bound"), cls);
 }
 
 U widest(const FrameData& d, bool through) {
@@ -494,7 +492,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
     return s;
   }
   const U copies = tiled(node) ? U(std::min<Bytes>(rest, std::max<Bytes>(c.learned[2].value_or(32768), 1))) : places_of(d, c.frame, listed);
-  const Layout l = layout(d, pixels, copies, blocks, runs, rest, further, list_room, again, lit, c.dispatch_bound_ps, cls);
+  const Layout l = layout(d, copies, blocks, runs, rest, further, list_room, again, lit, c.dispatch_bound_ps, cls);
   if ((l.points - l.looks) / sizeof(U) > UINT32_MAX) s.error = "the materials of a frame's copies take more than is numbered";
   if (!s.error.empty()) return s;
   s.slots.assign(kSlots, 0);
@@ -831,6 +829,8 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
   put(kHead + (l.codes.size() + ListRoom) * sizeof(U), l.list_room < most_listed(Bytes(c.width) * c.height, l.codes.size()) ? l.list_room : UINT32_MAX);
   put(kHead + (l.codes.size() + AgainRoom) * sizeof(U), l.again_room);
   for (U s = 0; s <= l.slab_count + l.again_slab_count; ++s) put(l.slabs + s * sizeof(Slab), Slab{});
+  for (const auto& t : l.twice)  // a slab of fewer than 64 runs is one short row
+    for (U s = 0; s < t.count; ++s) put(l.slabs + (l.slab_count + 1 + t.slabs + s) * sizeof(Slab), Slab{.x = std::min(64u, 1u << t.shift)});
   View v = view_of(d, camera);
   v.heads = l.heads_at - U(kTables + 4 * l.codes.size()), v.copies = l.copy_first(), v.through = through(*c.nodes.front());
   v.lists = U((l.lists - l.points) / sizeof(U)), v.room = l.list_room, v.listed = U((kHead - l.view) / sizeof(U) + l.codes.size() + kTold);
@@ -869,8 +869,9 @@ struct Impl {
 /// as many places: its hardest edges alone.
 U asking_of(const Impl& im, U told, Bytes each_ps) {
   if ((im.asking & kLooksAll) == 0) {
-    if (each_ps > kDearestPs) return kBounded | kThrifty;
-    if (told & eval::kStatesPlace) return kFewPlaces | kBounded;
+    const U few = (told & eval::kStatesPlace) != 0 ? kFewPlaces : im.asking & kFewPlaces;
+    if (each_ps > kDearestPs) return kBounded | kThrifty | few;
+    if (told & eval::kStatesPlace) return kBounded | few;
     if (each_ps > kDearPs) return im.asking & ~kLooksTwice;
   }
   return im.asking & (told & eval::kDrawsByPlace ? ~0u : ~(kLooksTwice | kLooksAll));
@@ -1112,13 +1113,12 @@ void record(RecordContext& c, const Impl& im) {
   } else if (at == Bend) {
     const auto of_slot = [&](const SlotRef& slot) { return c.uses[std::size_t(std::ranges::find(c.tmpl.uses, slot, &UseTemplate::slot) - c.tmpl.uses.begin())][0]; };
     const auto seen = [&](U component) { return of_slot(SlotRef::input(Seen, 0, component)); };
-    const U counts = U(l.codes.size()) | kTold << 16;
     const BendPush push{e->address(of_slot(SlotRef::own(Addresses))) + (lit(node) ? lit_step::head_words(node) * sizeof(Bytes) : 0), work + l.points, reported() + l.view, work + l.looks, e->address(seen(view3d::SurfacesRest)),
-                        e->address(c.uses[1][view3d::MaterialsRest]), e->address(of_slot(SlotRef::own(Asked))), work + l.twice_at, 0, 0, {c.width << 16, U(c.chunk.begin) | c.height << 16}, im.asking, counts,
+                        e->address(c.uses[1][view3d::MaterialsRest]), e->address(of_slot(SlotRef::own(Asked))), work + l.twice_at, 0, 0, {c.width << 16, U(c.chunk.begin) | c.height << 16}, im.asking, U(l.codes.size()),
                         e->handle(seen(view3d::SurfacesK)), e->handle(seen(view3d::SurfacesS)), e->handle(seen(view3d::SurfacesMore))};
     e->dispatch(c.pipelines[CsBends], &push, sizeof push, (c.width + 7) / 8, U(c.chunk.end - c.chunk.begin + 7) / 8);
   } else if (at == Pick) {
-    BendPush push{0, work + l.points, reported() + l.view, 0, 0, 0, 0, work + l.twice_at, e->address(c.uses[1][0]), work + l.again_runs, {0, 0}, im.asking, U(l.codes.size()) | kTold << 16, 0, 0, 0};
+    BendPush push{0, work + l.points, reported() + l.view, 0, 0, 0, 0, work + l.twice_at, e->address(c.uses[1][0]), work + l.again_runs, {0, 0}, im.asking, U(l.codes.size()), 0, 0, 0};
     for (U& code = push.origin[0]; code < l.codes.size(); ++code) {
       push.asking = asking_of(im, told(row_of(d, code)), point_ps(d, code, gpu::DeviceClass::VulkanCore));
       push.origin[1] = U(std::min<Bytes>(kEdgesPs / (l.codes.size() * point_ps(d, code, im.cls)), 1u << 30));

@@ -46,6 +46,16 @@ struct Same : ISurfaceMaterial {
     static const uint reads = 0u;
     static Material eval(Params p, MaterialPoint at) { return metalRough(p.base, p.metal, p.rough); }
 };
+// Finer than any pixel, and dear by what its loop may take.
+struct Gravel : ISurfaceMaterial {
+    struct Params { float none; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) {
+        float2 q = at.own.xy;
+        for (uint k = 0u; k < 512u && float(k) < p.none; ++k) q += 0.001 * sin(q.yx);
+        return metalRough(frac(sin(dot(floor(q * 90.0), float2(12.9898, 78.233))) * 43758.5453) < 0.5 ? 0.1 : 0.7, 0.0, 0.8);
+    }
+};
 struct Ruled : ISurfaceMaterial {
     struct Params { Formula1<float3> rule; float rough; };
     static const uint reads = 0u;
@@ -1271,7 +1281,9 @@ TEST_F(Materials, AGrainFinerThanThePixelsIsAskedForLessInAFilm) {
   std::printf("[grain] asked once %.1f, in a film %.1f, in a still %.1f\n", rough(once), rough(film), rough(still));
   EXPECT_LT(rough(film), 0.95 * rough(once));
   EXPECT_LT(rough(still), 0.8 * rough(film));
-  EXPECT_EQ(grain("Grain", materials::Often::Film, 24'000'000), film);  // drawn in parts
+  // Drawn in parts, however small: a bound that one point's places pass takes nothing from the picture.
+  EXPECT_EQ(grain("Grain", materials::Often::Film, 3'000'000), film);
+  EXPECT_EQ(grain("Grain", materials::Often::Every, 3'000'000), still);
 }
 
 TEST_F(Materials, APictureLiesUpright) {
@@ -2439,23 +2451,25 @@ TEST_F(Materials, ManyLayersOverAPixelAreEachFound) {
   EXPECT_EQ(worn, parts);
 }
 
+// Squares of `side` by a grid of `step`, one of so many of them; without a step the whole wall.
+std::vector<std::uint8_t> squares(double side, double step, int one_of, int which) {
+  schema::MeshDataT m;
+  const int across = step ? int(14 / step) : 1, down = step ? int(8 / step) : 1;
+  for (int k = 0; k < across * down; ++k) {
+    if (k % one_of != which) continue;
+    const float x = float((k % across + 0.5) * (step ? step : 14) - 7), y = float((k / across + 0.5) * (step ? step : 8) - 4), a = float(side / 2), b = step ? a : 4;
+    const U at = U(m.positions.size() / 3);
+    m.positions.insert(m.positions.end(), {x - a, y - b, 0, x + a, y - b, 0, x + a, y + b, 0, x - a, y + b, 0});
+    for (const U i : {0u, 1u, 2u, 0u, 2u, 3u}) m.indices.push_back(at + i);
+  }
+  flatbuffers::FlatBufferBuilder b;
+  b.ForceDefaults(true);
+  return eval::test::finish(b, schema::MeshData::Pack(b, &m));
+}
+
 TEST_F(Materials, OneMaterialMayLieAlongFarMoreEdgesThanTheOthers) {
   // A plane under so many small panes that no eight by eight pixels show it alone, and the panes of sixteen shaders: the plane's
   // shader lists more points than its share of the lists holds. With a painted pane too, whose view is found by a kernel of its own.
-  const auto squares = [](double side, double step, int one_of, int which) {
-    schema::MeshDataT m;
-    const int across = step ? int(14 / step) : 1, down = step ? int(8 / step) : 1;
-    for (int k = 0; k < across * down; ++k) {
-      if (k % one_of != which) continue;
-      const float x = float((k % across + 0.5) * (step ? step : 14) - 7), y = float((k / across + 0.5) * (step ? step : 8) - 4), a = float(side / 2), b = step ? a : 4;
-      const U at = U(m.positions.size() / 3);
-      m.positions.insert(m.positions.end(), {x - a, y - b, 0, x + a, y - b, 0, x + a, y + b, 0, x - a, y + b, 0});
-      for (const U i : {0u, 1u, 2u, 0u, 2u, 3u}) m.indices.push_back(at + i);
-    }
-    flatbuffers::FlatBufferBuilder b;
-    b.ForceDefaults(true);
-    return eval::test::finish(b, schema::MeshData::Pack(b, &m));
-  };
   for (const bool painted : {false, true}) {
     const auto dressed = [&](bool worn) {
       return Ask{.more = [&, worn](eval::test::Package& s, U, U) {
@@ -2494,6 +2508,33 @@ TEST_F(Materials, OneMaterialMayLieAlongFarMoreEdgesThanTheOthers) {
     ASSERT_NO_FATAL_FAILURE(draw(ask, parts));
     EXPECT_EQ(worn, parts);
   }
+}
+
+TEST_F(Materials, WhatAFilmGivesAGrainHangsOnThePictureAlone) {
+  // The wall behind small panes, of a grain that has fewer places than it could use, lists more points than its share of the lists holds: in how
+  // many runs they lie hangs on which group of pixels came first.
+  Ask ask{.more = [](eval::test::Package& s, U, U) {
+    for (const auto& n : s.pkg->composition->nodes)
+      if (auto* light = n->kind.AsLight()) light->casts_shadows = false;
+    for (int k = 0; k < 17; ++k) {
+      const U n = s.mesh(0);
+      s.resources.back() = k ? squares(0.17, 0.35, 16, k - 1) : squares(14, 0, 1, 0);
+      Surface& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
+      of.double_sided = true;
+      s.base(n, P::Translation, constant({0, 0, k ? 0.65 : 0.6}));
+      const std::string type = k ? "Same" + std::to_string(k) : "Gravel";
+      of.shader = s.shader(At::SurfaceMaterial, type, !k ? std::string(kLook) : kLook + "struct " + type + " : ISurfaceMaterial { typealias Params = Same.Params; static const uint reads = 0u; static Material eval(Params p, MaterialPoint at) { return Same.eval(p, at); } };\n");
+      if (!k) s.shader_value(of.shader, "none", {0});
+      else s.shader_value(of.shader, "base", {0.2, 0.4, 0.3}), s.shader_value(of.shader, "metal", {0}), s.shader_value(of.shader, "rough", {0.6});
+    }
+  }, .often = materials::Often::Film};
+  Pictures first, second, parts;
+  ASSERT_NO_FATAL_FAILURE(draw(ask, first));
+  ASSERT_NO_FATAL_FAILURE(draw(ask, second));
+  EXPECT_EQ(first, second);
+  ask.dispatch_ns = 300'000;
+  ASSERT_NO_FATAL_FAILURE(draw(ask, parts));
+  EXPECT_EQ(first, parts);
 }
 
 // Things in space. Mist lets through what its thickness leaves, by a formula or by a march; `cut` is the height above which it is,
