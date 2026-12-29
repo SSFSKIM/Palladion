@@ -173,7 +173,7 @@ processor's driver leaves out.
 | Python | 32,629 passed, none failed |
 | GPU tests on Mesa's processor driver (strands, lines and their glow, forms, views, neighbours, materials, frames of the sky, seven of view3d's) | 304 of 308. The other four are strands' own, which that driver did not end in ten minutes. The seven cases that make two bodies or a large one are left to cards since; the nine others of strands and their body end well there, on a busy machine too |
 | on cards (L4 and L40S): strands 11, their body 5, one strand's light 4, lines 44, glow 16, forms 1, views 27, neighbours 9 | all passed on both |
-| materials, on an L40S | MATERIALS |
+| materials, on an L40S | all 69 passed, in two runs: in the first other jobs had filled the card's memory, which refused 18 of them; they passed when it was free. Beside another machine's build the suite needs `PALLADION_SHADERC` |
 | older films, before and after the branch: 27 scenes, a frame of each at 640 x 360, sharp and with a shutter of 180 degrees, on the processor's driver | all 54 the same bytes; `package_test` holds that a film without strands makes none of their kernels |
 
 Not read: anything on a Mac, where strands are refused; `tools/gate`; and the times above are of `052ec106e4`, not of this head.
