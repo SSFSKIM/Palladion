@@ -190,7 +190,7 @@ The bay is no faster yet, and leaves, bay and smoke are far from the study's 2.9
 
 ## The first head, for the 56th (2026-12-29)
 
-Branch `c12/soft-copies`, on `c12/one-view-54` (c663ad622d), both on `c1/55-next` (e7b7a616a6). What the two sections above say of the engine's copies is of the 26th; this is what stands now.
+Branch `c12/soft-copies` (170ebfc0f5), on `c12/one-view-54` (5c4e3dd28b), both on `c1/55-next` (e7b7a616a6). What the two sections above say of the engine's copies is of the 26th; this is what stands now.
 
 **What a film gets.** Thousands of flat copies in motion are drawn once a frame and laid over one view in the middle of the shutter, in place of eight times with everything else. That is so for see-through ones (leaves, snow, sparks, smoke) with a colour or a picture, a glow or a lamp's light on them, and for opaque ones from 64 rows on (confetti) whose longest side is under 48 px at 1080p. An author does nothing for it.
 
@@ -232,7 +232,16 @@ That refusal isn't this head's: the build under it (c517ec1372) gives the same o
 - Lit cards and see-through leaves in one frame are up to 1.45 times as far off as eight steps where they cross at their edges.
 - A leaf that leaps to another place is kept where it was until its slice closes. A shadow on a copy is that of the shutter's middle. One light a copy, from its middle, so lit cards longer than 48 px at 1080p stay with the view. The sky and the light from all round reach copies unhindered, and they mirror no surroundings. More than eight casting lamps don't shade them. Large soft puffs lose the coarse layer where copies of both kinds of light are in the frame. In the glow all coarse copies count as before a pane.
 
-**Checked.** @@CHECKED@@ An independent review of the whole head returned ten findings, all mended; one more came out of its test: a frame with leaves and a drawing with a line round it was refused, since one view has its cards from their paths; it now keeps its two views. **Nobody ran it on a Mac.** The copies are registered for Vulkan alone, but `finish_light.slang` and `placed.slang` changed, which Metal compiles too.
+**Checked.** On 43e2c8de3d, from which the head differs in three tests and a comment: ctest 333 of 333, Python 32,498 passed (209 skipped, 97 known failures). On L4 cards:
+
+- the copies' own suites `pld_view3d_shutter_crowd_gpu_test` 45 of 45 and `pld_view3d_crowd_gpu_test` 12 of 12;
+- what they touch: glow 9 and copies 4 tests, glass 3, lines 44, materials 69, shadows 37 and their frames 2, copies' frames 1, finish 15, all green;
+- `pld_source_forms_gpu_test`, which makes every pipeline of a daemon's registries under the validation, after a mend of the test itself: it laid one view's registry over two views';
+- `pld_view3d_shutter_gpu_test` 91 of 92. The one, bars before a pane from one view, is one view's own limit; it fails alike without the copies and has a bar of its own in 5c4e3dd28b.
+
+Not run: `pld_view3d_cards_gpu_test`, which has to be alone on a card, and the suites of what the head doesn't touch (sky, mirrors, clear solids, air, 2D, the daemon's). The times are of an older build (85ac9b20dc), before the merge with the 55th.
+
+An independent review of the whole head returned ten findings, all mended; one more came out of its test: a frame with leaves and a drawing with a line round it was refused, since one view has its cards from their paths; it now keeps its two views. **Nobody ran it on a Mac.** The copies are registered for Vulkan alone, but `finish_light.slang` and `placed.slang` changed, which Metal compiles too.
 
 **To run it again,** the folder [beside this page](2026-12-25-3d-picture-study-13-soft-copies/) has the pool's jobs: `suites.sh` and `gpu.sh` for the suites; `build.sh timing`, `scenes.sh` (of `cards_scene.py`) and `rows.sh` for the times. The head of each says what it takes.
 
