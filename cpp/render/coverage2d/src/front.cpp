@@ -960,7 +960,7 @@ void record(RecordContext& c, const Options& o) {
     for (const Drawing& d : all) places.push_back({&d.upload.paints, d.at[Draws] + d.upload.places_at(), d.at[Places]});
     const auto& ctx = regions::FrameContext::from(c.frame);
     const loop::ResidentSet* lie = nullptr;  // (what another picture that the frame draws is painted by is the frame's too)
-    if (!all[0].layer && !soft) lie = frame_data(ctx).residents().get();
+    if (!all[0].layer) lie = frame_data(ctx).residents().get();
     else if (c.nodes.front()->kind->id == kLayerKind) lie = layers(ctx).residents().get();
     else if (c.nodes.front()->kind->id == kCardsKind) lie = cards_of(c.frame, *c.nodes.front()).residents().get();
     return record_places(c, places, c.pipelines[PicturePlaces], lie);

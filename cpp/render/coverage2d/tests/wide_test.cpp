@@ -609,6 +609,33 @@ TEST(WideReview, AHandMadeRoomHasAnIdentity) {
   EXPECT_NE(make(.5),make(.6));
 }
 
+// A body that moves is another room at each step of an open shutter, and frames are laid out a dozen at once: what lights its parts is
+// asked for from all those rooms by turns, and more than once for each part.
+TEST(WideReview, ManyRoomsInUseTogetherAreEachSolvedOnce) {
+  SoftStore store;
+  constexpr int kRooms = 96, kParts = 6;
+  std::vector<scene::FormUse> parts;
+  for (int k = 0; k < kRooms; ++k) {
+    auto room = std::make_shared<scene::WideRoom>();
+    room->skies.push_back({{0, 1, 0, .005 * (k + 1), 0, 0}});
+    room->hash = ir::blake3({reinterpret_cast<const uint8_t*>(&k), sizeof k});
+    auto shape = std::make_shared<scene::Form>();
+    shape->pieces.push_back({.shape = scene::FormPiece::Shape::Plane, .from = {0, 0, 1, 0}, .to = {0, 0, 0, 1}});
+    auto& f = parts.emplace_back();
+    f.form = std::move(shape), f.wide = std::make_shared<const scene::WideUse>(scene::WideUse{room, {1, 0, 0, 1, 0, 0}, {0, 0, 0, 1}});
+  }
+  std::vector<std::shared_ptr<const WideField>> first;
+  for (int asked = 0; asked < 3; ++asked)
+    for (int part = 0; part < kParts; ++part)
+      for (int k = 0; k < kRooms; ++k) {
+        const auto field = wide_field(parts[size_t(k)], {.01, 0, 0, .01, 0, 0}, {10. * part, 0, 10. * part + 8, 8}, {}, store);
+        ASSERT_TRUE(field);
+        if (!asked) first.push_back(field);
+        else EXPECT_EQ(field, first[size_t(part * kRooms + k)]);
+      }
+  EXPECT_EQ(rooms_solved(store), uint64_t(kRooms));
+}
+
 TEST(WideReview, AFlatParentDoesNotCollapseItsRoom) {
   LitRoom s;
   s.base(0,P::Scale,constant({1,1,0}));

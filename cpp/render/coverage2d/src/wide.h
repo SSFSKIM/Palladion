@@ -23,4 +23,5 @@ struct WideField {
 };
 std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene::Affine2d& back, const std::array<double,4>& box,
                 const CpuResources& resources, SoftStore& store);
+uint64_t rooms_solved(SoftStore& store);  // so far, for tests: a room is solved once for all that it lights
 }  // namespace palladion::render::coverage2d

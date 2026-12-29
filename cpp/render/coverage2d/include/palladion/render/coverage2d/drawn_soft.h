@@ -49,13 +49,17 @@ class DrawnSoft {
   static constexpr uint64_t kMostSoftSlot = 1 << 28;   // the bytes of a buffer of its lists: a picture of 2^24 cells, a hard light's that fills a frame at 4K
   // Those of `pictures`, each named once, that the passes can draw; null: none. `soft`: for what their contents read.
   // `most`: the bytes of a buffer that the device binds at once.
-  static std::shared_ptr<const DrawnSoft> make(const std::vector<std::shared_ptr<const PictureWords>>& pictures, const CpuResources& resources,
+  static std::shared_ptr<DrawnSoft> make(const std::vector<std::shared_ptr<const PictureWords>>& pictures, const CpuResources& resources,
                                                SoftStore& soft, bin::PathStore* paths, uint64_t most = UINT64_MAX);
   const std::vector<Picture>& pictures() const { return pictures_; }
   const std::vector<Maker>& makers() const { return makers_; }
   const Maker* find(const ir::Hash& hash) const;
   // Where each picture lies, a maker being the range from `ranges` on.
   void places(uint32_t ranges, ResidentPlaces& to) const;
+  // What paints their contents is read where `resident` has it, the makers' own as `places` said them, and goes with the frame no more.
+  void reside(const ResidentPlaces& resident) {
+    for (Picture& p : pictures_) p.upload.paints.reside(resident);
+  }
 
  private:
   struct Wanted;

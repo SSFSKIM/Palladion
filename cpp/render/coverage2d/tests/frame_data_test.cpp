@@ -1,3 +1,4 @@
+#include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/frame_data.h"
 
 #include <gtest/gtest.h>
@@ -12,6 +13,7 @@
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/scene/pictures.h"
+#include "paint_scenes.h"
 
 namespace palladion::render::coverage2d {
 namespace {
@@ -272,6 +274,67 @@ TEST(CoverageFrameData, KeepsThePicturesThatStand) {
   EXPECT_GT(own[1], 0u);
   EXPECT_EQ(own[1], own[2]);
   EXPECT_EQ(own[3], 0u);
+}
+
+// A body that moves shows pictures that no frame before had, one for each part and step of an open shutter. The processor takes seconds for
+// each of a lit one, so those too are the card's to draw; what then stands is kept.
+TEST(CoverageFrameData, WhatNoFrameBeforeShowedIsDrawnOnTheCard) {
+  const auto glows = [&](int turn) {
+    std::vector<std::vector<Draw2>> steps(8);
+    for (int s = 0; s < 8; ++s)
+      for (int i = 0; i < 6; ++i) {
+        Draw2 content = triangle(float(i), 1), d;
+        content.color = {1, 1, 1, .2f + .01f * float(8 * turn + s)};
+        d.geometry = GeometryRef::whole(), d.transform = {1, 0, 0, 1, 0, 0};
+        d.color = {.2f, .3f, .4f, 1}, d.opacity = 1, d.entity = uint32_t(i + 1);
+        paint_with(d, make_soft_picture(make_picture_content({content}), {3., 3.}, schema::Interpolation::Encoded, true), {.5, 0, 0, .5, 0, 0}, Vec4{.2f, .3f, .4f, 1}, 1, false);
+        steps[size_t(s)].push_back(std::move(d));
+      }
+    return frame(std::move(steps));
+  };
+  HostStore store;
+  PictureHistory history;
+  const KeepPictures keep{store, history, 128, 96, {}};
+  for (const auto [turn, stands] : {std::pair{0, false}, {1, false}, {1, true}}) {
+    const auto data = FrameData::open(glows(turn), nullptr, nullptr, nullptr, nullptr, &keep, nullptr, nullptr, true);
+    data->settle(LightSteps::Gpu, &keep);
+    size_t drawn = 0;
+    if (data->soft())
+      for (const auto& p : data->soft()->pictures()) drawn += p.made.size();
+    EXPECT_EQ(drawn, stands ? 0u : 48u) << turn;
+    EXPECT_EQ(data->residents() != nullptr, stands) << turn;
+  }
+}
+
+// The parts of a body that moves are other pictures in every step, painted by the one image that they all are drawn from.
+TEST(CoverageFrameData, TheImageBehindWhatChangesIsKeptOnce) {
+  HostStore store;
+  PictureHistory history;
+  const KeepPictures keep{store, history, 128, 96, testing::scene_images};
+  for (int turn = 0; turn < 2; ++turn) {
+    std::vector<std::vector<Draw2>> steps(4);
+    for (size_t s = 0; s < steps.size(); ++s)
+      for (int i = 0; i < 5; ++i) {
+        Draw2 content = triangle(float(i) + .1f * float(4 * size_t(turn) + s), 1), d;
+        PictureUse image;
+        image.image = testing::scene_image(7), image.place = {.1, 0, 0, .1, -25, -20};
+        content.paint = PaintKind::Picture, content.picture = std::make_shared<PictureUse>(image);
+        d.geometry = GeometryRef::whole(), d.transform = {1, 0, 0, 1, 0, 0};
+        d.color = {1, 1, 1, 1}, d.opacity = 1, d.entity = uint32_t(i + 1);
+        paint_with(d, make_soft_picture(make_picture_content({content}), {3., 3.}, schema::Interpolation::Encoded, false), {.5, 0, 0, .5, 0, 0}, std::nullopt, 1, false);
+        steps[s].push_back(std::move(d));
+      }
+    const auto data = FrameData::open(frame(std::move(steps)), nullptr, nullptr, nullptr, nullptr, &keep, nullptr, nullptr, true);
+    data->settle(LightSteps::Gpu, &keep);
+    ASSERT_TRUE(data->soft() && data->residents());
+    EXPECT_EQ(data->residents()->size(), 1u);
+    ASSERT_EQ(data->soft()->pictures().size(), 20u);
+    for (const auto& p : data->soft()->pictures()) {
+      ASSERT_FALSE(p.upload.paints.sources.empty());
+      for (const auto& of : p.upload.paints.sources) EXPECT_TRUE(of.resident) << of.of->words;
+      EXPECT_LT(p.upload.paints.own_words, 1000u);
+    }
+  }
 }
 
 }  // namespace

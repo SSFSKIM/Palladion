@@ -81,7 +81,7 @@ struct DrawnSoft::Wanted {
   }
 };
 
-std::shared_ptr<const DrawnSoft> DrawnSoft::make(const std::vector<std::shared_ptr<const PictureWords>>& all, const CpuResources& resources,
+std::shared_ptr<DrawnSoft> DrawnSoft::make(const std::vector<std::shared_ptr<const PictureWords>>& all, const CpuResources& resources,
                                                  SoftStore& soft, bin::PathStore* paths, uint64_t most) {
   Wanted wanted{resources, soft, {}, {}, {}};
   std::unordered_set<ir::Hash, NameHash> names;
