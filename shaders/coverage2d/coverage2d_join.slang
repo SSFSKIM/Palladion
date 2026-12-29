@@ -387,11 +387,18 @@ void joinedTile<let FLAT : bool>(uint3 group, uint q) {
         const uint4 own = program[2u * j + 1u];
         const Row row = rowOf(own.x);
         uint4* place = g.places + row.at();
-        const ImageAxis a = ImageLine(place, axis).at(int((axis == 0u ? corner.x : corner.y) + i) << 8);
+        const ImageLine line = ImageLine(place, axis);
+        const uint begin = axis == 0u ? corner.x : corner.y;
+        const ImageAxis a = line.at(int(begin + i) << 8);
         holdWhole(at + IMAGE_ACROSS * (1u - axis) + 2u * i, asuint(a.weights));
-        uint cell = uint(a.cell);
-        if (axis != 0u) cell = i < (own.w & 255u) ? cell - own.y : ((own.w >> 8) & 255u) + (cell - own.z);
-        sPool[at + IMAGE_FIRSTS + 8u * (1u - axis) + (i >> 1)][i & 1u] = cell;
+        if ((i & 1u) == 0u) {  // one lane writes both of a pair, as in coverage2d_lean.slang's paintsOf: Metal reads and writes back the whole of it
+            uint2 cells;
+            [unroll] for (uint c = 0u; c < 2u; ++c) {
+                const uint cell = c == 0u ? uint(a.cell) : uint(line.at(int(begin + i + c) << 8).cell);
+                cells[c] = axis == 0u ? cell : i + c < (own.w & 255u) ? cell - own.y : ((own.w >> 8) & 255u) + (cell - own.z);
+            }
+            sPool[at + IMAGE_FIRSTS + 8u * (1u - axis) + (i >> 1)] = cells;
+        }
         if ((n & 31u) == 0u) holdWhole(at + IMAGE_TINT, row.color), holdWhole(at + IMAGE_MORE, place[0]);
     }
     GroupMemoryBarrierWithGroupSync();
