@@ -1,0 +1,33 @@
+stream whole 0 0 640 360 86456
+stream cell-0-0 0 0 384 128 10997
+stream cell-0-1 0 128 384 232 23950
+stream plain 0 128 384 232 20627
+stream cell-0-2 384 0 256 224 13821
+stream cell-0-3 384 224 256 136 10765
+stream cell-1-0 0 0 640 128 12731
+stream cell-1-1 0 128 640 128 15737
+stream cell-1-2 0 256 640 104 11888
+picture 1 1 1 1 1
+picture 0 1 1 0 1
+picture 0 1 0 1 0
+picture 0 1 0 1 0
+picture 0 0 1 0 0
+picture 0 0 1 1 1
+picture 0 0 1 1 0
+picture 0 1 1 1 1
+picture 0 1 1 0 0
+picture 0 0 0 0 0
+picture 0 0 1 0 0
+picture 0 0 1 0 1
+picture 0 0 1 1 0
+picture 0 0 1 0 1
+picture 1 1 1 1
+picture 0 1 0 1
+picture 0 1 0 0
+picture 0 1 0 0
+picture 0 0 1 0
+picture 0 0 1 0
+picture 0 0 1 0
+picture 0 1 1 1
+picture 0 0 1 0
+picture 0 0 0 1

@@ -71,44 +71,46 @@ std::vector<View> accessUnits(View b) {
     return out;
 }
 
-const Video& video() {
-    static const Video v = [] {
-        Video out;
-        const std::string path = std::string(PLD_HEVC_CELLS_DATA) + "/cells-360p";
-        std::ifstream text(path + ".txt"), data(path + ".hevc", std::ios::binary);
-        std::string line, word;
-        size_t part = 0;
-        while (std::getline(text, line)) {
-            std::istringstream in(line);
+Video load(const std::string& suffix) {
+    Video out;
+    const std::string path = std::string(PLD_HEVC_CELLS_DATA) + "/cells-360p" + suffix;
+    std::ifstream text(path + ".txt"), data(path + ".hevc", std::ios::binary);
+    std::string line, word;
+    size_t part = 0;
+    while (std::getline(text, line)) {
+        std::istringstream in(line);
+        in >> word;
+        if (word == "stream") {
+            size_t bytes = 0;
             in >> word;
-            if (word == "stream") {
-                size_t bytes = 0;
-                in >> word;
-                Stream& s = word == "whole" ? out.whole : word == "plain" ? out.plain : out.parts[size_t(word[5] - '0')].cells.emplace_back();
-                in >> s.at.left >> s.at.top >> s.at.width >> s.at.height >> bytes;
-                s.bytes.resize(bytes);
-                data.read(reinterpret_cast<char*>(s.bytes.data()), std::streamsize(bytes));
-            } else {
-                Video::Picture& p = out.pictures.emplace_back();
-                in >> p.key;
-                part += p.key && out.pictures.size() > 1;
-                p.part = part;
-                for (bool c; in >> c;) p.coded.push_back(c);
-            }
+            Stream& s = word == "whole" ? out.whole : word == "plain" ? out.plain : out.parts[size_t(word[5] - '0')].cells.emplace_back();
+            in >> s.at.left >> s.at.top >> s.at.width >> s.at.height >> bytes;
+            s.bytes.resize(bytes);
+            data.read(reinterpret_cast<char*>(s.bytes.data()), std::streamsize(bytes));
+        } else {
+            Video::Picture& p = out.pictures.emplace_back();
+            in >> p.key;
+            part += p.key && out.pictures.size() > 1;
+            p.part = part;
+            for (bool c; in >> c;) p.coded.push_back(c);
         }
-        EXPECT_TRUE(data) << path;
-        EXPECT_EQ(out.pictures.at(kSecond).part, 1u);
-        for (Stream* s : {&out.whole, &out.plain}) s->pictures = accessUnits(s->bytes);
-        for (Video::Part& p : out.parts)
-            for (Stream& s : p.cells) s.pictures = accessUnits(s.bytes);
-        return out;
-    }();
+    }
+    EXPECT_TRUE(data) << path;
+    EXPECT_EQ(out.pictures.at(kSecond).part, 1u);
+    for (Stream* s : {&out.whole, &out.plain}) s->pictures = accessUnits(s->bytes);
+    for (Video::Part& p : out.parts)
+        for (Stream& s : p.cells) s.pictures = accessUnits(s.bytes);
+    return out;
+}
+
+const Video& video() {
+    static const Video v = load("");
     return v;
 }
 
-std::unique_ptr<HevcCells> writer(bool across = false) {
+std::unique_ptr<HevcCells> writer() {
     std::string why;
-    auto w = HevcCells::create(video().whole.sets(), kCuts, across, &why);
+    auto w = HevcCells::create(video().whole.sets(), kCuts, &why);
     EXPECT_TRUE(w) << why;
     return w;
 }
@@ -118,8 +120,7 @@ struct Joined {
     std::vector<Bytes> pictures;
     std::vector<std::vector<size_t>> last;  // for each picture, each cell's own picture that it shows; whole pictures: unused
 };
-Joined join(HevcCells& w, std::vector<bool> inCells, const Stream* second = nullptr) {
-    const Video& v = video();
+Joined join(HevcCells& w, std::vector<bool> inCells, const Stream* second = nullptr, const Video& v = video()) {
     Joined out;
     std::vector<size_t> next;
     for (size_t n = 0; n < v.pictures.size(); ++n) {
@@ -147,11 +148,11 @@ Bytes flat(const std::vector<Bytes>& pictures) {
 
 }  // namespace
 
-TEST(HevcCells, EveryCellShowsItsOwnSessionsLastPicture) {
-    const Video& v = video();
-    const auto w = writer();
-    ASSERT_TRUE(w);
-    const Joined j = join(*w, {true, true});
+static void checkReferences(const Video& v) {
+    std::string why;
+    const auto w = HevcCells::create(v.whole.sets(), kCuts, &why);
+    ASSERT_TRUE(w) << why;
+    const Joined j = join(*w, {true, true}, nullptr, v);
     const Bytes stream = flat(j.pictures);
     for (size_t part = 0; part < 2; ++part)
         for (size_t i = 0; i < v.parts[part].cells.size(); ++i) {
@@ -166,6 +167,9 @@ TEST(HevcCells, EveryCellShowsItsOwnSessionsLastPicture) {
     EXPECT_LT(j.pictures[9].size(), 80u);
 }
 
+TEST(HevcCells, EveryCellShowsItsOwnSessionsLastPicture8) { checkReferences(video()); }
+TEST(HevcCells, EveryCellShowsItsOwnSessionsLastPicture10) { checkReferences(load("-10")); }
+
 // What the test above would show of a session whose motion crosses its cell's edge.
 TEST(HevcCells, ACellThatIsNotConstrainedDecodesToOtherPixels) {
     const auto w = writer();
@@ -175,44 +179,6 @@ TEST(HevcCells, ACellThatIsNotConstrainedDecodesToOtherPixels) {
     size_t wrong = 0;
     for (size_t n = 0; n < kSecond; ++n) wrong += got[n] != want[j.last[n][1]];
     EXPECT_GT(wrong, 0u);
-}
-
-// Where the decoder filters across the cells' edges, a key frame changes there and nowhere else, up to five pixels from an
-// edge. What moves takes such pixels along, and they stay near what they were (here at a quantizer of 32, over fast motion). A part of whole pictures is what it was.
-TEST(HevcCells, TheEdgesAreFilteredWhereTheStreamAsksForIt) {
-    const Video& v = video();
-    const int width = int(v.whole.at.width), height = int(v.whole.at.height);
-    const auto pictures = [&](bool across, std::vector<bool> parts) {
-        const auto w = writer(across);
-        return decodedGrey(flat(join(*w, parts).pictures));
-    };
-    const Bytes apart = pictures(false, {true, true}), joined = pictures(true, {true, true});
-    const size_t one = size_t(width) * size_t(height);
-    ASSERT_EQ(apart.size(), one * v.pictures.size());
-    ASSERT_EQ(joined.size(), apart.size());
-    for (size_t n = 0; n < v.pictures.size(); ++n) {
-        const auto& cells = v.parts[v.pictures[n].part].cells;
-        size_t changed = 0;
-        int most = 0;
-        double squares = 0;
-        for (int y = 0; y < height; ++y)
-            for (int x = 0; x < width; ++x) {
-                const size_t i = n * one + size_t(y) * size_t(width) + size_t(x);
-                const int by = std::abs(int(apart[i]) - int(joined[i]));
-                if (!by) continue;
-                ++changed, most = std::max(most, by), squares += by * by;
-                if (!v.pictures[n].key) continue;
-                int near = 99;
-                for (const Stream& s : cells)
-                    if (const int l = int(s.at.left), t = int(s.at.top), r = l + int(s.at.width), b = t + int(s.at.height); x >= l && x < r && y >= t && y < b)
-                        near = std::min({l ? x - l : 99, t ? y - t : 99, r < width ? r - 1 - x : 99, b < height ? b - 1 - y : 99});
-                ASSERT_LT(near, 5) << "picture " << n << " at " << x << "," << y;
-            }
-        if (v.pictures[n].key) EXPECT_GT(changed, 100u) << "picture " << n;
-        EXPECT_LE(most, v.pictures[n].key ? 5 : 24) << "picture " << n;
-        EXPECT_LT(squares, 9. * double(std::max<size_t>(changed, 1))) << "picture " << n;
-    }
-    EXPECT_EQ(pictures(true, {false, false}), pictures(false, {false, false}));
 }
 
 TEST(HevcCells, PartsOfWholePicturesAndOfCellsAreOneStream) {
@@ -409,7 +375,7 @@ TEST(HevcCells, RefusesByName) {
     const View whole = v.whole.sets();
     const auto cut = [&](std::vector<uint32_t> at, View sets) {
         std::string why;
-        const auto w = HevcCells::create(sets, at, false, &why);
+        const auto w = HevcCells::create(sets, at, &why);
         EXPECT_EQ(why.empty(), bool(w));
         return why;
     };

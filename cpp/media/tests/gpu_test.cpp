@@ -1247,7 +1247,7 @@ TEST_F(Encode, TheLoopsSinkWritesWholePicturesWhereNoCellsAreChosen) {
     EXPECT_EQ(on.stats.inCells, 0u);
     ASSERT_EQ(on.pictures.size(), 20u);
     ASSERT_EQ(off.pictures.size(), 20u);
-    EXPECT_EQ(on.stats.inHalves, 0u) << "a half drifts from its frames, for a reason not found yet";
+    EXPECT_EQ(on.stats.inHalves, 0u) << "the two engines must share one session, not predict across a join";
     std::vector<uint32_t> shows(20);
     std::iota(shows.begin(), shows.end(), 0u);
     const auto got = areasPsnr(g.out + "/loop-pan-cells.mp4", pan, shows), want = areasPsnr(g.out + "/loop-pan.mp4", pan, shows);

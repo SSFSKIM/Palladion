@@ -13,8 +13,8 @@ with a surface given as a formula, which the `master` presets draw with code of 
 - the same packages with the loop's other 2D function (PALLADION_2D=tier0), from the same daemon: `frame` draws its
   video's frames too, under keys of their own, and neither function takes a chunk of the other's;
 - requests for several packages in turn, twice, from the daemon that drew all the others: a new daemon's bytes;
-- a 4K video is encoded in whole pictures (NVENC), each close to the lossless one, also after one of its chunks is
-  made again by itself;
+- a 4K video mixes cells and whole pictures (NVENC), each close to the lossless one, and its last chunk made
+  again by itself has the same bytes; a light changing in place stays in cells throughout;
 - a job the loop does not have yet, and a renderer or a 2D function nobody knows: refused by name;
 - the next daemon finds the last one's pipelines, of another project too and though that one was killed; one whose file was
   cut short it makes again;
@@ -127,6 +127,13 @@ struct Ink : IFrameEffect {
     static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(lerp(c.xyz, p.to, p.amount), c.w); }
 };
 '''
+PULSE = """
+import palladion as P
+
+s = P.Scene(fps=60)
+lamp = P.Circle(.6, fill_color="#ffe090", fill_opacity=1, stroke_width=0).set_opacity(.1)
+s.timeline = P.Sequential(P.Add(lamp), lamp.animate(run_time=.5, rate_func=P.linear).set_opacity(1))
+"""
 INKED = '''
 import palladion as P
 
@@ -362,6 +369,7 @@ def main() -> int:
         if encoder and sys.platform != "darwin":
             tall, tight, loose = dict(size="3840x2160"), scratch / "tall.mp4", scratch / "tall.mkv"
             b.master(packages["shapes"], loose, "--sink", "readback", **tall)
+            original = None
             shown = []
             for again, bits in ((False, 8), (True, 8), (False, 10)):
                 result, listing, _ = b.master(packages["shapes"], tight, "--bits", str(bits), **tall)
@@ -374,13 +382,22 @@ def main() -> int:
                         "-f", "null", "-"])
                 near = [float(v) for v in re.findall(r"psnr_y:(\S+)", table.read_text())]
                 shown.append(frame_md5(tight))
+                if not again:
+                    original = files[-1].read_bytes()
                 last = listing["chunks"][-1]
-                hold(len(files) > 1 and len(near) == len(counts) == lengths["shapes"] and max(counts) <= 2 and
+                # The moving outline soon reaches a cut. Exercise cells and the fallback without requiring a
+                # particular share: whole pictures have at most two slices (one per engine).
+                hold(len(files) > 1 and len(near) == len(counts) == lengths["shapes"] and min(counts) <= 2 < max(counts) and
                      min(near) > 40 and result["encode"]["kept"] == (last["first"] if again else 0) and
-                     (not again or shown[0][:last["first"]] == shown[1][:last["first"]]),
-                     f"at 4K, {bits} bits, {len(counts)} whole pictures, of up to {max(counts)} slices, in {len(files)} chunks, "
+                     (not again or (original == files[-1].read_bytes() and shown[0] == shown[1])),
+                     f"at 4K, {bits} bits, {sum(n > 2 for n in counts)} of {len(counts)} pictures have more than two slices, in {len(files)} chunks, "
                      f"{result['encode']['kept']} frames of them kept: {min(near):.1f} dB at least")
                 shutil.rmtree(files[-1].parent)
+            # In contrast, the light never leaves the same small disc. Every picture should be in cells.
+            _, listing, _ = b.master(scene("pulse", PULSE + RUN), scratch / "pulse.mp4", "--bits", "10", **tall)
+            counts = [n for f in b.files(listing) for n in slices(f.read_bytes())]
+            hold(len(counts) == 30 and min(counts) > 2,
+                 f"at 4K a light changing in place stays in cells: {sum(n > 2 for n in counts)} of {len(counts)} pictures")
         for its, preset, says in (({**env, "PALLADION_2D": "fast"}, "preview", "PALLADION_2D=fast"),
                                   (env, "shared", "preset shared"),  # which the loop has no 3D view for either
                                   ({**present, "PALLADION_2D": "coverage2d"}, "preview", "the present renderer has one 2D function"),

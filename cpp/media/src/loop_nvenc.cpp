@@ -423,13 +423,14 @@ public:
         cellsAsked_ = std::max(cellsAsked_, cells);
         opened_.notify_all();
     }
-    // Waits for them. Empty, or why there are none: then no later stream has them either.
-    std::string cellsOpened(size_t cells, uint64_t* ns) {
+    // A speculative request can exceed the final fit. Failure beyond the requested prefix must not change a byte.
+    std::string cellsOpened(size_t cells, size_t* available, uint64_t* ns) {
         openCellsSoon(cells);
         std::unique_lock l(openM_);
         opened_.wait(l, [&] { return cellsOpen_ >= cells || !cellsFailure_.empty(); });
+        *available = cellsOpen_;
         *ns = cellsNs_;
-        return cellsFailure_;
+        return cellsOpen_ >= cells ? std::string{} : cellsFailure_;
     }
     // Gives the cells of a part to sessions, the tallest to the largest, before its key frame, quantised `finer`. Pictures of
     // the part before may still be with them.
@@ -765,7 +766,7 @@ private:
         Current c(cuda_);
         if (std::string why = openSession(e); !why.empty()) return why;
         std::string why;
-        const auto writer = HevcCells::create(wholeSets(), CellFit::cuts(o_.format.width), true, &why);
+        const auto writer = HevcCells::create(wholeSets(), CellFit::cuts(o_.format.width), &why);
         if (writer) why = writer->takes(e.sets);
         // Its first input here, where a card without room for it leaves the pictures whole.
         return why.empty() ? firstInput(e) : why;
@@ -826,7 +827,7 @@ private:
         h.repeatSPSPPS = 1;  // parameter sets before every key frame: the stream stands alone
         h.chromaFormatIDC = 1;
         h.inputBitDepth = h.outputBitDepth = ten ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
-        // No motion and no filter crosses a cell's edge; each picture asks for it too. The decoder filters there.
+        // No motion and no filter crosses a cell's edge; each picture asks for it too, and the writer keeps the same edges.
         if (e.cell) h.enableConstrainedEncoding = h.disableDeblockAcrossSliceBoundary = 1;
         const ColourTags tags = videoTags(f);
         auto& v = h.hevcVUIParameters;
@@ -995,8 +996,7 @@ public:
             const auto [end, cut] = parts_.of(first);
             n = std::min({o.count - at, most, end - first});
             Queued q{index, first, n, 0, at != 0, at + n == o.count, first + n == end};
-            const bool key = !any_ || cut || first - key_ >= encoder_->interval || first + n - last_ > kReach ||
-                             (rule_ && rule_->restarts());
+            const bool key = !any_ || cut || first - key_ >= encoder_->interval || first + n - last_ > kReach;
             // Frames whose keys differ and whose pictures don't: only their rows can tell.
             if (!at && !key && encoder_->repeats() && shows(o)) {
                 q.still = rests(n);
@@ -1013,8 +1013,8 @@ public:
                 encode(q, key, nullptr, 0);
                 continue;
             }
-            rule_->add(q, o.rows, key, q.ends, planned_);
-            if (leant_ <= 2)  // the halves', until cells speak
+            if (rule_->add(q, o.rows, key, q.ends, planned_)) key_ = first;
+            if (!leant_)
                 if (const uint32_t cells = rule_->leans(); cells > leant_) encoder_->openCellsSoon(leant_ = cells);
             encodePlanned();
         }
@@ -1118,7 +1118,7 @@ private:
 
     // The committer's own, with every picture in order: gives one to the encoder. Whatever becomes of it, its surface
     // comes back with the last picture of its commit.
-    void encode(Queued q, bool key, const CellRule<Queued>::Cells& cells, uint32_t changed, bool halves = false) {
+    void encode(Queued q, bool key, const CellRule<Queued>::Cells& cells, uint32_t changed) {
         // A slot has one picture with the encoder at a time; and a surface must not go back while the encoder reads it.
         bool ok = q.again ? collected() : true;
         if (!q.again) {
@@ -1170,9 +1170,8 @@ private:
             stats_.submitCpuNs += threadCpu() - cpu;
             stats_.slotsNs = encoder_->slotsNs - slotsBefore_;
             if (why.empty()) {
-                stats_.inHalves += cells && halves;
-                stats_.inCells += cells && !halves;
-                stats_.cells += halves ? 0 : uint32_t(std::popcount(changed));
+                stats_.inCells += bool(cells);
+                stats_.cells += uint32_t(std::popcount(changed));
                 stats_.rested += uint32_t(std::popcount(rested));
                 stats_.cellsMoveNs += moving;
                 queue_.push_back(q);
@@ -1193,20 +1192,21 @@ private:
     void encodePlanned() {
         for (const auto& p : planned_) {
             const bool cells = p.cells && cellsOpen(p.cells->size());
-            encode(p.picture, p.key, cells ? p.cells : nullptr, cells ? p.changed : 0, p.halves);
+            encode(p.picture, p.key, cells ? p.cells : nullptr, cells ? p.changed : 0);
         }
         planned_.clear();
-        if (cellsRefused_) rule_->refuse();
     }
-    // Waits for the sessions of so many cells: a file must not depend on how soon they open. Without them the rest of the
-    // stream is whole: a part's first picture, a key frame, finds that out.
+    // Wait only at the key frame of a layout that needs more sessions than we already have.
     bool cellsOpen(size_t cells) {
-        if (cells <= cellsOpen_ || cellsRefused_) return !cellsRefused_;
+        if (cells <= cellsOpen_) return true;
+        if (cellsRefused_) return false;
         const auto t = Clock::now();
         uint64_t ns = 0;
-        const std::string why = encoder_->cellsOpened(cells, &ns);
-        if (why.empty()) cellsOpen_ = cells;
-        else cellsRefused_ = true;
+        const std::string why = encoder_->cellsOpened(cells, &cellsOpen_, &ns);
+        if (!why.empty()) {
+            cellsRefused_ = true;
+            rule_->limit(cellsOpen_);
+        }
         std::lock_guard l(m_);
         stats_.cellsRefused = why;
         stats_.cellsWaitNs += since(t);
@@ -1221,10 +1221,8 @@ private:
         std::string noCells;
         if (why.empty() && encoder_->limits.most) {
             const VideoFormat& f = encoder_->format();
-            cells_ = HevcCells::create(encoder_->wholeSets(), CellFit::cuts(f.width), true, &noCells);
-            // Where no cells are chosen the pictures are whole and not in halves: the lower half drifted from its frames in some
-            // videos (docs/doperpowers/plans/2026-12-25-c12-n4-cells.md, "A finish with grain"). output_check.py shows it.
-            if (cells_) rule_.emplace(f.width, f.height, encoder_->limits.most, ahead(encoder_->ring()), encoder_->limits.under, false);
+            cells_ = HevcCells::create(encoder_->wholeSets(), CellFit::cuts(f.width), &noCells);
+            if (cells_) rule_.emplace(f.width, f.height, encoder_->limits.most, ahead(encoder_->ring()), encoder_->limits.under);
         }
         begun_ = why.empty();
         std::lock_guard l(m_);
@@ -1429,7 +1427,7 @@ std::string streamSettings(const LoopEncoderOptions& o) {
            " key " + std::to_string(keyInterval(o)) +
            (o.format.bits == 10 ? " main10 left" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every") +
            (toldToSplit(o.format.height) ? " split" : "") +
-           (cells.most ? " cells/4 " + std::to_string(cells.most) + " under " + std::to_string(cells.under) + " ahead " +
+           (cells.most ? " cells/5 " + std::to_string(cells.most) + " under " + std::to_string(cells.under) + " ahead " +
                              std::to_string(ahead(std::max(o.ring, 1u)))
                        : "");
 }

@@ -2,10 +2,10 @@
 """Make the cell writer's test data on a machine with NVENC: one video as whole pictures, and as cells that each have a
 session of their own and are encoded only where they change. Its two parts have other cells.
 
-    make.py OUT        needs numpy, a C compiler, the pinned ffmpeg on PATH and PALLADION_DEPS (tools/env has all four)
+    make.py OUT [10]   needs numpy, a C compiler, the pinned ffmpeg on PATH and PALLADION_DEPS (tools/env has all four)
 
-cells-360p.hevc    the streams one after another: `whole`, then a cell's each
-cells-360p.txt     `stream NAME LEFT TOP WIDTH HEIGHT BYTES` for each, and `picture KEY CHANGED...` for each picture of the
+cells-360p[-10].hevc    the streams one after another: `whole`, then a cell's each
+cells-360p[-10].txt     `stream NAME LEFT TOP WIDTH HEIGHT BYTES` for each, and `picture KEY CHANGED...` for each picture of the
                    video: whether it is a key frame, and which cells of its part it encodes. `whole` has every picture.
                    `plain` is PLAIN's cell without constrained pictures: joined, it must decode to other pixels
 
@@ -62,7 +62,7 @@ def encode(pictures, keys, width, height, constrained, shim, path):
     cmd = ["ffmpeg", "-v", "warning", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{width}x{height}", "-r", "60", "-i", "-",
            "-c:v", "hevc_nvenc", "-preset", "p1", "-tune", "hq", "-rc", "constqp", "-qp", "32", "-bf", "0", "-g", "120",
            "-rc-lookahead", "0", "-split_encode_mode", "disabled", "-forced-idr", "1", "-force_key_frames", f"expr:{force}",
-           "-f", "hevc", path]
+           "-pix_fmt", "p010le" if sys.argv[2:] == ["10"] else "yuv420p", "-f", "hevc", path]
     data = b"".join(y.tobytes() + (255 - y[::2, ::2]).tobytes() + (y[::2, ::2] // 2 + 64).tobytes() for y in pictures)
     subprocess.run([str(c) for c in cmd], input=data, env=env, check=True)
     return path.read_bytes()
@@ -72,6 +72,7 @@ def main():
     out = Path(sys.argv[1]).resolve()
     out.mkdir(parents=True)
     shim = out / "shim"
+    stem = "cells-360p-10" if sys.argv[2:] == ["10"] else "cells-360p"
     shim.mkdir()
     header = next(Path(os.environ["PALLADION_DEPS"]).rglob("ffnvcodec/nvEncodeAPI.h"))
     subprocess.run(["cc", "-O2", "-Wall", "-shared", "-fPIC", f"-I{header.parent.parent}", "-o", shim / "libnvidia-encode.so.1",
@@ -84,10 +85,10 @@ def main():
             for name, constrained in [(f"cell-{p}-{i}", True)] + [("plain", False)] * ((p, i) == PLAIN):
                 streams.append((name, left, top, width, height,
                                 encode(mine, (0,), width, height, constrained, shim, out / f"{name}.h265")))
-    (out / "cells-360p.hevc").write_bytes(b"".join(s[-1] for s in streams))
+    (out / f"{stem}.hevc").write_bytes(b"".join(s[-1] for s in streams))
     lines = [f"stream {' '.join(map(str, s[:-1]))} {len(s[-1])}" for s in streams]
     lines += [f"picture {int(n in KEYS)} " + " ".join(str(int(n in KEYS or n in c[-1])) for c in cells_of(n)) for n in range(N)]
-    (out / "cells-360p.txt").write_text("\n".join(lines) + "\n")
+    (out / f"{stem}.txt").write_text("\n".join(lines) + "\n")
 
 
 if __name__ == "__main__":

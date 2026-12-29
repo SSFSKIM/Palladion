@@ -33,9 +33,8 @@ struct Stream {
             for (const Box& box : boxes)
                 for (uint32_t b = box.from; b < box.to; ++b)
                     for (uint32_t x = box.left; x < box.right; ++x) ++places[b * kPlaces + x];
-            const bool isKey = !at || at - key >= interval || rule.restarts();
-            if (isKey) key = at;
-            rule.add(at, known ? std::make_shared<const RowHashes>(places) : nullptr, isKey, ends && times == 1, out);
+            const bool due = !at || at - key >= interval;
+            if (rule.add(at, known ? std::make_shared<const RowHashes>(places) : nullptr, due, ends && times == 1, out)) key = at;
             most = std::max(most, rule.held());
         }
     }
@@ -109,7 +108,22 @@ TEST(CellFit, NoOtherCellsCostLess) {
         };
         const auto got = fit.cells(pictures);
         uint64_t least = ~uint64_t(0);
-        for (const auto& cells : every) least = std::min(least, cost(cells));
+        // Independently reject every partition touching a changed place at an internal edge.
+        const auto safe = [&](const std::vector<HevcCell>& cells) {
+            for (const auto& c : cells)
+                for (const auto& m : pictures)
+                    for (uint32_t y = 0; y < 6; ++y)
+                        for (uint32_t x = 0; x < 6; ++x) {
+                            if (!(m[y] >> x & 1)) continue;
+                            if (c.left && x * 128 <= c.left && (x + 1) * 128 >= c.left) return false;
+                            if (c.top && x * 128 >= c.left && x * 128 < c.left + c.width &&
+                                y * 32 <= c.top && (y + 1) * 32 >= c.top) return false;
+                        }
+            return true;
+        };
+        ASSERT_TRUE(safe(got)) << round;
+        for (const auto& cells : every)
+            if (safe(cells)) least = std::min(least, cost(cells));
         ASSERT_EQ(cost(got), least) << round;
         ASSERT_NE(std::ranges::find(every, got), every.end()) << "no way to cut the picture";
         cut += got.back().left != 0, split += got.size() > 1;
@@ -143,7 +157,7 @@ TEST(CellRule, AFewRowsThatMoveAreACellFromTheFirstKeyFrame) {
     Stream s;
     s.add(kRows, 130);
     EXPECT_EQ(s.text(), run('c', 'C', 60) + run('c', 'C', 60) + run('c', 'C', 10));
-    EXPECT_EQ(changedCells(s.out[1]), (std::vector<HevcCell>{{0, 640, 3840, 160}})) << "no more than moves";
+    EXPECT_EQ(changedCells(s.out[1]), (std::vector<HevcCell>{{0, 512, 3840, 416}})) << "room to move on each side";
     EXPECT_LE(s.out[0].cells->size(), 12u);
     EXPECT_EQ(changedCells(s.out[0]), *s.out[0].cells) << "a key frame has every one";
     EXPECT_EQ(s.out[59].cells, s.out[0].cells) << "a part has one set of them";
@@ -155,13 +169,13 @@ TEST(CellRule, WhatMovesAtOneSideIsCutFromTheOther) {
     Stream s;
     s.add({{40, 50, 20, 25}}, 20);
     EXPECT_EQ(s.text(), run('c', 'C', 20));
-    EXPECT_EQ(changedCells(s.out[1]), (std::vector<HevcCell>{{2560, 640, 1280, 160}}));
+    EXPECT_EQ(changedCells(s.out[1]), (std::vector<HevcCell>{{2304, 512, 1536, 416}}));
     // Two that move by turns, side by side, are a cell each.
     Stream two;
     for (int n = 0; n < 10; ++n) two.add({{40, 50, 0, 9}}), two.add({{44, 60, 20, 30}});
     EXPECT_EQ(two.text(), run('c', 'C', 20));
-    EXPECT_EQ(changedCells(two.out[1]), (std::vector<HevcCell>{{2560, 704, 1280, 256}}));
-    EXPECT_EQ(changedCells(two.out[2]), (std::vector<HevcCell>{{0, 640, 2560, 160}}));
+    EXPECT_EQ(changedCells(two.out[1]), (std::vector<HevcCell>{{2304, 576, 1536, 512}}));
+    EXPECT_EQ(changedCells(two.out[2]), (std::vector<HevcCell>{{0, 512, 2304, 416}}));
 }
 
 TEST(CellRule, APictureThatMovesEverywhereStaysWhole) {
@@ -183,7 +197,7 @@ TEST(CellRule, ItLeansToCellsAsSoonAsAPictureSpeaksForThem) {
         pan.add(kAll);
         ASSERT_EQ(pan.rule.leans(), 0u) << k;
     }
-    few.rule.refuse();
+    few.rule.limit(0);
     EXPECT_EQ(few.rule.leans(), 0u);
 }
 
@@ -214,10 +228,7 @@ TEST(CellRule, APictureOfUnknownPlacesInAPartOfCellsIsCodedWhole) {
     s.add(kRows, 20);
     s.add(kRows, 1, false, false);
     s.add(kRows, 3);
-    EXPECT_EQ(s.text(), run('c', 'C', 24));
-    EXPECT_EQ(changedCells(s.out[20]), *s.out[20].cells);
-    EXPECT_EQ(changedCells(s.out[21]), *s.out[21].cells) << "compared with a picture nothing is known of";
-    EXPECT_EQ(changedCells(s.out[22]).size(), 1u);
+    EXPECT_EQ(s.text(), run('c', 'C', 20) + "kWWW");
 }
 
 TEST(CellRule, TheChoiceIsMadeAnewAtEveryKeyFrameAndLooksAhead) {
@@ -232,27 +243,20 @@ TEST(CellRule, TheChoiceIsMadeAnewAtEveryKeyFrameAndLooksAhead) {
     still.add(kNothing, 6);
     still.add(kRows, 3);
     still.add(kAll, 1);
-    EXPECT_EQ(still.text(), run('c', 'C', 10));
+    EXPECT_EQ(still.text(), run('c', 'C', 9) + "k");
 }
 
 TEST(CellRule, ACameraMoveInAPartOfCellsEndsIt) {
     Stream s;
     s.add(kRows, 20);
     s.add(kAll, 100);
-    EXPECT_EQ(s.text(), run('c', 'C', 28) + run('k', 'W', 60) + run('k', 'W', 32));
-    // Seven are not enough, and a held picture between them does not count.
+    EXPECT_EQ(s.text(), run('c', 'C', 20) + run('k', 'W', 60) + run('k', 'W', 40));
+    // Even if the change is brief, don't let short parts pile up.
     Stream shorter;
-    shorter.add(kRows, 20);
-    shorter.add(kAll, 7);
-    shorter.add(kRows, 1);
-    shorter.add(kAll, 7);
-    EXPECT_EQ(shorter.text(), run('c', 'C', 35));
-    Stream held;
-    held.add(kRows, 20);
-    held.add(kAll, 4);
-    held.add(kNothing, 1);
-    held.add(kAll, 5);
-    EXPECT_EQ(held.text(), run('c', 'C', 29) + "k");
+    shorter.add(kRows, 12);
+    shorter.add(kAll, 1);
+    shorter.add(kRows, 69);
+    EXPECT_EQ(shorter.text(), run('c', 'C', 12) + run('k', 'W', 60) + run('c', 'C', 10));
 }
 
 // The sessions are asked for when the first cells are due, and a short part's are due as the next part's key frame comes.
@@ -264,9 +268,23 @@ TEST(CellRule, RefusedCellsLoseNoPictureThatIsHeld) {
     ASSERT_EQ(s.out.size(), 4u);
     EXPECT_TRUE(s.out[0].cells);
     ASSERT_EQ(s.rule.held(), 1u);
-    s.rule.refuse();
+    s.rule.limit(0);
     s.add(kRows, 10, false, true, 4);
     EXPECT_EQ(s.text().substr(4), "kWWWkWWWkWW");
+}
+
+// An opening thread can run ahead of the final choice. Its first refusal isn't a refusal of the sessions it opened.
+TEST(CellRule, ARefusedLayoutDoesNotDisableSmallerLayouts) {
+    Stream s;
+    s.add({{0, 1, 0, 2}}, 10);
+    ASSERT_TRUE(s.out[0].cells);
+    const size_t capacity = s.out[0].cells->size() - 1;
+    s.rule.limit(capacity);
+    s.add({{0, 1, 0, 2}}, 50);
+    s.add({{30, 96}}, 20);
+    EXPECT_FALSE(s.out[10].cells);
+    ASSERT_TRUE(s.out[60].cells);
+    EXPECT_LE(s.out[60].cells->size(), capacity);
 }
 
 TEST(CellRule, APartsEndClosesTheChoice) {
@@ -279,37 +297,32 @@ TEST(CellRule, APartsEndClosesTheChoice) {
     EXPECT_EQ(one.text(), "k") << "nothing speaks for cells";
 }
 
-TEST(CellRule, APartWithoutCellsIsOfTheHalves) {
-    Stream s{.rule{3840, 2160, 12, 8, 7, true}};
-    s.add(kAll, 1);
-    EXPECT_EQ(s.rule.leans(), 2u);
-    s.add(kAll, 30);
-    EXPECT_FALSE(s.rule.restarts()) << "there is nothing better to change to";
-    EXPECT_EQ(s.text(), run('c', 'C', 31));
-    for (const auto& p : s.out) {
-        ASSERT_TRUE(p.halves);
-        ASSERT_EQ(p.cells->size(), 2u);
-        EXPECT_EQ((*p.cells)[0].height, 1088u);
-        EXPECT_EQ((*p.cells)[1].top, 1088u);
-        EXPECT_EQ((*p.cells)[1].height, 1072u);
-        EXPECT_EQ(p.changed, 3u);
+TEST(CellRule, TheFirstChangeAtAnEdgeIsAlreadyANewKeyFrame) {
+    Stream s;
+    s.add(kRows, 20);
+    ASSERT_TRUE(s.out.front().cells);
+    const auto& cells = *s.out.front().cells;
+    ASSERT_GT(cells.size(), 1u);
+    const auto band = cells[1].top / 16;
+    s.add({{band, band + 1}}, 1, true);
+    ASSERT_EQ(s.out.size(), 21u);
+    EXPECT_TRUE(s.out.back().key);
+}
+
+TEST(CellRule, NoEdgeBordersAMovingPlaceEvenInTheLookahead) {
+    Stream s;
+    s.add({{40, 50, 20, 25}}, 20);
+    ASSERT_TRUE(s.out.front().cells);
+    for (const auto& c : *s.out.front().cells) {
+        if (c.left) EXPECT_TRUE(c.left < 20 * 128 || c.left > 25 * 128);
+        if (c.top && c.left < 25 * 128 && c.left + c.width > 20 * 128)
+            EXPECT_TRUE(c.top < 40 * 16 || c.top > 50 * 16);
     }
-    // Cells where they are cheaper, and then the halves again; and a half that doesn't change isn't coded.
-    s.add(kRows, 89);  // to the third part's end
-    s.add(kAll, 20);
-    s.add({{0, 60}}, 5);
-    s.text();
-    EXPECT_FALSE(s.out[70].halves);
-    EXPECT_TRUE(s.out.back().halves);
-    EXPECT_EQ(s.out.back().changed, 1u);
-    // Pictures that nothing is known of are not held back.
-    Stream unknown{.rule{3840, 2160, 12, 8, 7, true}};
-    unknown.add(kNothing, 3, false, false);
-    EXPECT_EQ(unknown.rule.held(), 0u);
-    ASSERT_EQ(unknown.out.size(), 3u);
-    EXPECT_TRUE(unknown.out[2].halves);
-    EXPECT_EQ(unknown.out[2].changed, 3u);
-    unknown.rule.refuse();
-    unknown.add(kNothing, 60, false, false);
-    EXPECT_EQ(unknown.text().substr(58), "WWkWW");
+}
+
+TEST(CellRule, ABoxCanMoveAWholeBlockWithoutForcingAnotherKeyFrame) {
+    Stream s;
+    s.add(kRows, 10);
+    s.add({{42, 52}}, 10);
+    EXPECT_EQ(s.text(), run('c', 'C', 20));
 }
