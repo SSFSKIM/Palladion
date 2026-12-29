@@ -96,6 +96,12 @@ Reads `C7`'s record of spoken words on `NarrationClip` (text, word offsets and t
 
 - **Next:** nothing is asked for. Known and not built, each waiting for a film that needs it: a noise louder than the voice, as a number after encoding; a text struck by a curve that is drawn in 3D; `SHADER_FIELD_UNREAD` said once a film instead of once a scene; `FRAME_ALONE` for the lossless sink; surfaces that only touch, for `GOES_THROUGH` (`M9`); the time that `FRAME_ALONE`'s sums take where a frame is composed, finished and coded in one pass, not measured.
 
+- **After the pause, from "The Kitchen Goes Left"** (`C10`'s `M2b`, 11:49, drawn people in a solid house, on the fifty-fourth; reported by `C10` on 2026-12-29, not looked at here yet). Its first draft from before any review tool ran, and 91 faults that a viewer listed in the finished cut, are kept on the MacBook in `~/.local/share/palladion-c10/` (`the_kitchen_goes_left/draft/`, `viewing/kitchen/faults.md`). Lint was silent on that cut; nearly all of the 91 are about acting, which a frame shows. To do, in this order:
+  1. *Frames that stand alone and were not named.* `FRAME_ALONE` named one, rightly. The author overlooked it at the end of a long log, and then found five more by comparing each frame with its neighbours (`tools_/alone.py` in the film's folder), among them a flickering corner of the house and two pots in one frame. Find out why the rule passes over them, and whether it can name them and still say nothing of the 129 clips. The warning also has to stand where an author sees it.
+  2. *A caption that ends before it begins* (443.810 to 443.770) went into the `.vtt` without a word: two lines spoken at once. No frame shows it.
+  3. The film judged as above, its first draft and its finished cut.
+  - *It helped:* `GOES_THROUGH` named a cupboard's door that swings into its own cupboard, which no viewer had seen. At 15 frames a second it was missed, at 60 it was named.
+
 Sound effects are rows of the storyboard's actions since `scene.add_sound` plays them (`c8/sounds`, for the forty-ninth); the warning once planned for each is dropped, as there is now a sound behind it. `C3`'s `Section` and `Caption` marks are not in the schema yet; when they land, the storyboard lists them.
 
 ## Verification
