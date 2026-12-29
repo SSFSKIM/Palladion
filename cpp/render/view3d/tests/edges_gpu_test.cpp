@@ -350,5 +350,41 @@ TEST_F(Edges, ACardTakesNoLightFromWhatItHides) {
   }
 }
 
+// Threads that glow, a quarter of a pixel wide, pass over a black ground, from one view. A cleaned pixel keeps what it shows beside the
+// picture of its mean light, mostly less than that, and here less than none of the blue: there is no such light, and what the frame's
+// glow adds up is as much as without the cleaning.
+TEST_F(Edges, WhatIsTakenFromAPixelMakesNoGlow) {
+  Things t;
+  t.eye();
+  t.domain = S::RadiometricDomain::SceneReferred;
+  t.base(t.light(), P::Illuminance, constant({.001}));
+  const double px = 9. * 2 * std::tan(.5 * 50 * M_PI / 180) / kHeight;
+  const U all = t.frames(4), finish = t.picture_finish();
+  t.t().root = all;
+  t.sheet({-12, -8, -1}, {24, 0, 0}, {0, 16, 0}, {0, 0, 0});
+  for (int k = 0; k < 12; ++k) {
+    const U n = t.sheet({0, 0, 0}, {.25 * px, 0, 0}, {.05 * (k % 9), 6, 0}, {0, 0, 0});
+    t.base(n, P::Emission, constant({30, 12, 1}));
+    t.tween(n, P::Translation, all, constant({-6. + .3 * k, -3, 0}), constant({-6. + .3 * k + 12 * px, -3, 0}));
+  }
+  t.base(finish, P::Bloom, constant({1})), t.base(finish, P::BloomFrom, constant({.05}));
+  const auto scene = t.open();
+  ASSERT_TRUE(scene);
+  std::array<std::array<double, 3>, 2> sum{};
+  for (const bool cleaned : {false, true}) {
+    const float contrast = cleaned ? 16 : 0;
+    std::vector<Picture> now;
+    ASSERT_NO_FATAL_FAILURE(draw(scene, tk::options(), {.width = kWidth, .height = kHeight, .steps = 8, .film = true, .edges = contrast, .one = true}, {1}, now, true));
+    if (IsSkipped()) return;
+    keep(now[0], "glow." + edge_group(contrast));
+    for (std::size_t i = 0; i < now[0].size(); ++i)
+      if (i % 4 != 3) sum[cleaned][i % 4] += light(now[0][i] / 255.);
+  }
+  for (U c = 0; c < 3; ++c) {
+    std::printf("[edges] threads that glow, channel %u: %.1f, cleaned %.1f\n", c, sum[0][c], sum[1][c]);
+    EXPECT_NEAR(sum[1][c] / sum[0][c], 1, .25) << c;
+  }
+}
+
 }  // namespace
 }  // namespace palladion::render::view3d::test

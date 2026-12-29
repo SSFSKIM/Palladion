@@ -38,6 +38,7 @@ struct FramesAsk {
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver{};
   std::optional<float> edges{};  // one of view.h's kEdgeContrasts; else the engine's
   float angle = 180;  // of a film's shutter
+  bool one = false;  // a film's from one view in the middle of its shutter, and not from two
   std::uint32_t overflow = ~0u;  // the frame, by the order they are begun in, whose every capacity is one: it overflows and is drawn again
   bool pictures = false;  // cards in the world are read as pictures, by N5's 2D function
   std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
@@ -65,7 +66,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   const std::uint32_t many = ask.group.starts_with("exact.") ? std::uint32_t(std::stoul(ask.group.substr(6))) : 0;
   source::Parts parts;
   parts.mirrors = !std::getenv("QUICK");  // as --light quick
-  parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows, parts.shaders = workers->brought.shaders, parts.formulas = workers->brought.formulas;
+  parts.lit = true, parts.two_views = ask.film, parts.middle = ask.one, parts.rows = workers->brought.rows, parts.shaders = workers->brought.shaders, parts.formulas = workers->brought.formulas;
   if (ask.pictures) parts.overlay = "coverage2d";
   const char* const named = std::getenv("PLD_PRESET");
   if (many)

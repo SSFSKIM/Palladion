@@ -117,7 +117,8 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines) {
             linesLaid(lines, O, W, S, C);
             places.at[j] = { float4(O, W), float4(S, C) };
         }
-    const float2 bright = mostOf(places, shares);
+    // Not below 0: O has a cleaned pixel's gap, which takes away what the samples have too much, and is nothing that is shown without a look.
+    const float2 bright = max(mostOf(places, shares), 0.0);
     // What can't glow is most of a frame.
     if ((bright.x + LOOK_MOST * bright.y) * gLight.exposure <= least && all(ov.o == 0.0)) return to;
     const Held held = { places };
@@ -219,6 +220,9 @@ void csGlowClear(uint3 t : SV_DispatchThreadID) {  // `row0` words a row, `rows`
     if (i < gPush.rows) gLight.sums[i] = 0u;
 }
 
+// What a pixel gives a cell: no channel below 0, as a cleaned pixel's gap may leave one (`composed`), for a sum that ends below 0 would be
+// read as the largest there is; and at most 200, which is brighter than any look is.
+float4 given(float4 glow) { return clamp(glow, 0.0, 200.0); }
 void give(uint* to, float v, float unit) { if (v != 0.0) InterlockedAdd(*to, uint(int(floor(clamp(v * unit, -0x1p30, 0x1p30) + 0.5)))); }
 
 // How the distance of draw `draw` grows there in that part of the shutter, by the distance it has. `near`: one over that.
@@ -371,7 +375,6 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
         const int2 xy = corner + int2(at), on = xy + int(gLight.margin);
         if (any(on < 0) || any(on >= view)) continue;
         const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent), leastOf<VEIL>());
-        // Over 200 is brighter than any look is.
         if (cards && all(xy >= 0) && all(xy < extent)) {  // what glows of the cards themselves, under the overlay; the moments' turn goes round the cell
             // They are shown without a look, as paper is. A veil's light begins at white wherever the bloom's does.
             // Every cell has all sixteen moments, as does every row and column of four cells.
@@ -388,11 +391,11 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
             if (most(own) > level) {
                 float left = gLight.exposure;
                 if ((gLight.flags & HAS_OVERLAY) != 0u) left *= 1.0 - unpackOverlay(overlayRecord(gLight.overlay, gLight.overlayTiles, uint2(xy), uint(extent.x))).a;
-                still.add(at, min(glowOf(left * own, levelOf(1.0)), 200.0), float2(0.0), float2(0.0), float3(0.0));
+                still.add(at, given(glowOf(left * own, levelOf(1.0))), float2(0.0), float2(0.0), float3(0.0));
                 if (VEIL) stillVeil.add(at, glareOf(left * own, left * own), float2(0.0), float2(0.0), float3(0.0));
             }
         }
-        float4 glow = min(glowOf(light.all, levelOf(light.ink), 1.0 - light.ink), 200.0);
+        float4 glow = given(glowOf(light.all, levelOf(light.ink), 1.0 - light.ink));
         float4 veil = VEIL ? glareOf(light.all, light.allBare) : float4(0.0);
         // The lines' pictures are of the whole shutter, as far as they go in it: what they add stays where they are, and what they hide of the rest
         // goes on without it.
@@ -411,7 +414,7 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
                     [ForceUnroll] for (uint which = 0; which < kLined; ++which) lines.of[which].sent = sent;
                 }
                 const Light lined = lightAt(uint2(on), uint2(xy), true, leastOf<VEIL>(), lines);
-                const float4 whole = min(glowOf(lined.all, levelOf(lined.ink), 1.0 - lined.ink), 200.0);
+                const float4 whole = given(glowOf(lined.all, levelOf(lined.ink), 1.0 - lined.ink));
                 still.add(at, max(whole - glow, 0.0), float2(0.0), float2(0.0), float3(0.0));
                 glow = min(glow, whole);
                 if (VEIL) {
@@ -422,7 +425,7 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
             }
         }
         if (all(glow == 0.0) && (!VEIL || all(veil == 0.0))) continue;
-        const float4 seen = light.plain ? glow : min(glowOf(light.seen, levelOf(light.seenInk), 1.0 - light.seenInk), glow);
+        const float4 seen = light.plain ? glow : min(given(glowOf(light.seen, levelOf(light.seenInk), 1.0 - light.seenInk)), glow);
         const float4 seenVeil = !VEIL ? float4(0.0) : light.plain ? veil : min(glareOf(light.seen, light.seenBare), veil);
         if (!light.plain) {
             still.add(at, glow - seen, float2(0.0), float2(0.0), float3(0.0));
