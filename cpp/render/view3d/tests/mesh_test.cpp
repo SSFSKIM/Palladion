@@ -198,6 +198,19 @@ TEST(View3dMesh, ASeamLeadsFromPieceToPiece) {
   EXPECT_EQ(seams_of(pieces), want);
   EXPECT_EQ(seams_of(std::span(pieces).first(2)), (std::vector<std::uint32_t>{0, 0})) << "one that ends has nobody to go on in";
 }
+// The store measures a content once, by the loader of the set that names it first, and any set's loader may write it.
+TEST(View3dMesh, SeamsAreWrittenByALoaderThatDidNotMeasureThem) {
+  const Bytes bytes = mesh({0,0,0, 1,0,0, 1,1,0, 0,1,0}, {0,1,2, 0,2,3});
+  const ir::Hash one = ir::blake3(bytes), both = ir::blake3(Bytes{1});
+  const auto request = [&] { return mesh_seams({{both, {one, one}}}, resource(bytes)); };
+  const auto first = request(), other = request();
+  const auto layout = first.loader->measure(both);
+  std::vector<std::byte> a(layout.bytes), b(layout.bytes);
+  first.loader->write(both, layout, a);
+  other.loader->write(both, layout, b);
+  EXPECT_FALSE(a.empty());
+  EXPECT_EQ(a, b);
+}
 
 // A mesh whose points a kernel works out has no places to go by: two of its corners are at one where they are of one point.
 TEST(View3dMesh, ARingOfAPosedMeshGoesByItsPoints) {
