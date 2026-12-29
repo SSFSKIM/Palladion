@@ -21,6 +21,10 @@ build)
   n=$2; cd ~/c1/n2-relaxed-"$n" || exit 1; rm -f "$D/turns-$n.built"
   t=(pld-ir pld-first-3d); [[ $n == new ]] && t+=(pld-source-2d pld-source-runs pld-sky-frames pld-loop-closedform)
   tools/env bash -c 'cmake --preset release >/dev/null && nice cmake --build --preset release --target "$@" -- -j 6' _ "${t[@]}" > "$D/turns-build-$n.log" 2>&1 || { tail -20 "$D/turns-build-$n.log"; exit 1; }
+  if [[ $n == old ]]; then  # its package too, since no later build's can be read by it
+    rm -rf "$D/packages-old"; mkdir -p "$D/packages-old"
+    tools/env python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, "cpp/render/source/tests"); import rate; rate.build_package(Path("build/release"), Path(sys.argv[1]), "classroom")' "$D/packages-old" || exit 1
+  fi
   cat .pld-sync-commit > "$D/turns-$n.built"; echo "built $n $(cat .pld-sync-commit)";;
 timed)
   for n in old new; do built $n || {

@@ -8,7 +8,7 @@ out, rounds = Path(sys.argv[1]).resolve(), int(sys.argv[2]); out.mkdir(parents=T
 C, D = Path.home() / "c1", Path.home() / "c1/n2-relaxed.d"
 own = D / "packages-new/classroom.pldn"
 ARMS = {  # checkout, package, the overlay's renderer
-    "25 Dec": ("n2-relaxed-old", C / "n2-m7.d/packages/classroom.pldn", None),
+    "25 Dec": ("n2-relaxed-old", D / "packages-old/classroom.pldn", None),
     "c6a7743ce9": ("n2-relaxed", D / "packages54/classroom.pldn", "tier0"),
     "c6a7743ce9, coverage2d": ("n2-relaxed", D / "packages54/classroom.pldn", "coverage2d"),
     "54th's newest": ("n2-relaxed-new", own, "tier0")}
