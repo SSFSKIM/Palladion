@@ -3,13 +3,18 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <deque>
+#include <functional>
+#include <future>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
 
 #include "palladion/eval/watch.h"
@@ -487,6 +492,19 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
   return description;
 }
 
+void SceneWorkers::let_go(std::size_t extra) {
+  for (; extra; --extra) {
+    std::optional<Describer> gone;  // outside the lock
+    std::lock_guard lock(mutex_);
+    if (idle_.size() < 2) return;
+    gone.emplace(std::move(idle_.back())), idle_.pop_back();
+  }
+}
+std::size_t SceneWorkers::resting() const {
+  std::lock_guard lock(mutex_);
+  return idle_.size();
+}
+
 // A formula's points at a step of its values, on the CPU as the device works them out; none of one that has no tape.
 static std::vector<float> points_of(const exprnodes::Package& formulas, const scene::Kernel& k, std::size_t step) {
   const exprnodes::Surface* s = formulas.find(k.kernel, k.outputs);
@@ -508,7 +526,7 @@ static std::vector<float> points_of(const exprnodes::Package& formulas, const sc
 
 OverlayStores OverlayStores::make() {
   return {std::make_shared<coverage2d::OutlineStore>(), std::make_shared<coverage2d::bin::PathStore>(),
-          std::make_shared<coverage2d::SoftStore>(), std::make_shared<coverage2d::LayerStore>(), std::make_shared<cuts::Faced>(), nullptr};
+          std::make_shared<coverage2d::SoftStore>(), std::make_shared<coverage2d::LayerStore>(), std::make_shared<cuts::Faced>(), nullptr, std::make_shared<graph::PlanMemo>(kPlanNodesKept)};
 }
 
 std::size_t OverlayStores::bytes() const { return outlines->bytes() + paths->bytes() + soft->bytes() + soft->images().bytes() + cuts->bytes(); }
@@ -564,7 +582,7 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
     : workers_(std::move(workers)),
       maker_(std::move(registry), std::move(preset), std::move(store), std::move(roots), bounds, std::move(kept),
              std::move(plans), std::move(flat), whose, std::move(in_steps)),
-      beside_(std::max(beside, 1u)) {
+      apart_(maker_.apart()), beside_(std::max(beside, 1u)) {
   if (!workers_) throw std::invalid_argument("package source requires an opened scene");
   maker_.tell_of(workers_->scene);
   if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
@@ -595,6 +613,23 @@ std::uint32_t PackageSource::frames(std::uint32_t stream, std::uint32_t pos) con
   return stream == 0 && pos < runs_.size() ? std::uint32_t(runs_[pos].length) : 1;
 }
 
+// A thread that describes a frame beside a picture. However many pictures are asked for at one moment, there are no more of them than processors.
+namespace {
+struct ThreadBeside {
+  static inline std::atomic<std::uint32_t> out{0}, most{loop::usableCpus()};
+  static inline std::atomic<std::chrono::microseconds> from{std::chrono::milliseconds(2)};
+  ThreadBeside() : has(out++ < most) {
+    if (!has) --out;
+  }
+  ThreadBeside(ThreadBeside&& of) noexcept : has(std::exchange(of.has, false)) {}
+  ~ThreadBeside() {
+    if (has) --out;
+  }
+  bool has;
+};
+}  // namespace
+void PackageSource::set_threads_beside(std::uint32_t most, std::chrono::microseconds from) { ThreadBeside::most = most, ThreadBeside::from = from; }
+
 std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t stream, std::uint32_t pos) {
   auto refused = [](std::string why) {
     auto result = std::make_shared<loop::Described>();
@@ -605,8 +640,40 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     return refused("no package frame at stream " + std::to_string(stream) + ", position " + std::to_string(pos));
   const std::int64_t frame = runs_[pos].first;
   if (!maker_.blur().beside) return own(frame);
-  const auto it = kept(frame);
+  // A source of one position: a picture that somebody waits for, most often, while the pool's other threads have nothing to do.
+  // Those beside it are made on threads of their own, and here what none has begun. With more positions they are described on
+  // several threads as it is, and find most of theirs.
+  struct Beside : std::vector<std::future<void>> {  // what they were described by goes when they are done
+    explicit Beside(SceneWorkers& of) : workers(of) {}
+    ~Beside() {
+      const std::size_t n = size();
+      clear(), workers.let_go(n);
+    }
+    SceneWorkers& workers;
+  } others(*workers_);
+  const auto start = [&](std::size_t after) {
+    const auto beside = frames_beside(*workers_->scene, frame);
+    for (const std::int64_t at : std::span(beside).subspan(after)) {
+      if (at == graph::kNoFrame) continue;
+      ThreadBeside one;
+      if (!one.has) return;
+      try {
+        others.push_back(std::async(std::launch::async, [this, at, one = std::move(one)] { kept(at); }));
+      } catch (const std::system_error&) {  // the system has no thread for it
+        return;
+      }
+    }
+  };
+  using Clock = std::chrono::steady_clock;
+  const auto began = Clock::now();
+  std::optional<Clock::duration> walked;
+  const auto it = kept(frame, runs_.size() > 1 ? std::function<void()>() : [&] {
+    walked = Clock::now() - began;
+    if (*walked >= ThreadBeside::from.load()) start(0);
+  });
   if (!it->refusal.empty() || !graph::has_record(*it->graph)) return it;
+  // Each of them takes this thread about what its own frame took after the walk, and another one a walk more.
+  if (walked && others.empty() && 3 * (Clock::now() - began - *walked) > *walked) start(1);
   std::vector<std::shared_ptr<const loop::Described>> frames;
   for (const std::int64_t at : frames_beside(*workers_->scene, frame)) {
     frames.push_back(at == graph::kNoFrame ? nullptr : kept(at));
@@ -618,7 +685,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   return maker_.beside(*it, frames, workers_->sets.around(frame));
 }
 
-std::shared_ptr<const loop::Described> PackageSource::kept(std::int64_t frame) {
+std::shared_ptr<const loop::Described> PackageSource::kept(std::int64_t frame, const std::function<void()>& reads) {
   // Those that the frames being described read, for as many threads as describe at once.
   constexpr std::size_t kKept = 32;
   std::promise<std::shared_ptr<const loop::Described>> making;
@@ -636,7 +703,7 @@ std::shared_ptr<const loop::Described> PackageSource::kept(std::int64_t frame) {
   }
   if (made.valid()) return made.get();
   try {
-    auto out = own(frame);
+    auto out = own(frame, reads);
     making.set_value(out);
     return out;
   } catch (...) {
@@ -645,7 +712,7 @@ std::shared_ptr<const loop::Described> PackageSource::kept(std::int64_t frame) {
   }
 }
 
-std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame) {
+std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame, const std::function<void()>& reads) {
   auto refused = [](std::string why) {
     auto result = std::make_shared<loop::Described>();
     result->refusal = std::move(why);
@@ -657,10 +724,13 @@ std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame) {
     result->name = name;
     return result;
   }
-  auto result = maker_.make(
+  const FrameMaker& maker = runs_.size() == 1 && frame != runs_[0].first ? apart_ : maker_;
+  auto result = maker.make(
       name,
       [&](ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) {
-        return workers_->describe(frame, maker_.blur(), diagnostics, drawn);
+        auto d = workers_->describe(frame, maker_.blur(), diagnostics, drawn);
+        if (reads && drawn.empty() && d && reads_beside(*d, maker_.blur())) reads();
+        return d;
       },
       resources_of(workers_->scene, workers_->footage), workers_->brought, runs_.size() == 1, beside_, frame);
   result->sizedAs = workers_->name;
@@ -822,7 +892,7 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
                        std::shared_ptr<const graph::ResolvedPreset> flat, Kept whose, std::shared_ptr<InSteps> in_steps)
     : registry_(std::move(registry)), preset_(std::move(preset)), flat_(std::move(flat)), store_(std::move(store)),
       roots_(std::move(roots)), bounds_(bounds), whose_(whose == Kept::All && preset_ && !keeps_layers(*preset_) ? Kept::Worlds : whose),
-      layer_bytes_(kept.layer_bytes), in_steps_(std::move(in_steps)), plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()),
+      layer_bytes_(kept.layer_bytes), in_steps_(std::move(in_steps)), plans_(plans ? std::move(plans) : kept.plans ? kept.plans : std::make_shared<graph::PlanMemo>()),
       sizes_(std::make_shared<Sizes>()), key_views_(std::make_shared<sky::KeptViews>()), draw_sets_(std::make_shared<view3d::DrawSets>()),
       cuts_(kept.cuts ? kept.cuts : std::make_shared<cuts::Faced>()), spreads_(std::make_shared<MeshSpreads>()) {
   if (!registry_ || !preset_ || !preset_->table.settings || !store_)
@@ -838,6 +908,14 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
     pictures_ = std::make_shared<coverage2d::PictureHistory>(), seen_ = std::make_shared<coverage2d::PicturesSeen>();
     refused_ = std::move(kept.refused);
   }
+}
+
+FrameMaker FrameMaker::apart() const {
+  FrameMaker out(*this);
+  out.sizes_ = std::make_shared<Sizes>();  // each view has such a history too
+  if (pictures_) out.pictures_ = std::make_shared<coverage2d::PictureHistory>();
+  if (seen_) out.seen_ = std::make_shared<coverage2d::PicturesSeen>();
+  return out;
 }
 
 void FrameMaker::tell_of(const std::shared_ptr<const scene::OpenedScene>& scene) const {
@@ -863,7 +941,7 @@ std::shared_ptr<const FrameMaker> FrameMaker::sized(std::uint32_t width, std::ui
     out->table.settings->output_transform = ir::name(ir::OutputTransform::Srgb);
     return out;
   };
-  auto made = std::make_shared<FrameMaker>(registry_, as(preset_), store_, roots_, bounds_, OverlayStores{outlines_, paths_, soft_, layers_, cuts_, nullptr, layer_bytes_}, plans_, as(flat_), whose_, InSteps::of_views(in_steps_));
+  auto made = std::make_shared<FrameMaker>(registry_, as(preset_), store_, roots_, bounds_, OverlayStores{outlines_, paths_, soft_, layers_, cuts_, nullptr, plans_, layer_bytes_}, nullptr, as(flat_), whose_, InSteps::of_views(in_steps_));
   made->key_views_ = key_views_, made->draw_sets_ = draw_sets_, made->spreads_ = spreads_;
   all.emplace_back(nth, made);
   if (all.size() > 16) all.pop_front();

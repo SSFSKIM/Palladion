@@ -4,6 +4,7 @@
 // job's stream is positions() long and not one for each frame.
 #pragma once
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -179,17 +180,21 @@ class SceneWorkers final {
   const Brought brought;
   const RecordSets sets;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn = {});
+  // Up to `extra` of those that rest are let go, and one is kept: each may hold tens of megabytes.
+  void let_go(std::size_t extra);
+  std::size_t resting() const;
 
  private:
   const Ahead ahead_;
-  std::mutex mutex_;
+  mutable std::mutex mutex_;
   std::vector<Describer> idle_;
 };
 
-// The strokes' outlines, the packed paths, the blurred pictures and what is known of the kept layers that N5's overlay has made, and the cut faces of solids, named by content alone: a
-// program that lives on keeps one set for all its sources, of any package and size, beside each other too, and then an edit's first picture
-// makes only what is new in it. Bounded (32, 128 and 256 MB, and 512 MB of images; 640 MB for faces), what was not used lately leaving first. The same bytes with or
-// without them.
+// The strokes' outlines, the packed paths, the blurred pictures and what is known of the kept layers that N5's overlay has made, the cut faces of solids, and the plans
+// of the graphs' shapes, named by content alone: a program that lives on keeps one set for all its sources, of any package and size, beside each other too, and then an
+// edit's first picture makes only what is new in it. Bounded (32, 128 and 256 MB, and 512 MB of images; 640 MB for faces; plans of kPlanNodesKept nodes), what was not used lately
+// leaving first. The same bytes with or without them.
+inline constexpr std::size_t kPlanNodesKept = 4096;  // of plans together (graph::PlanMemo): a shot has a few shapes, each planned anew for another preset or size
 struct OverlayStores {
   std::shared_ptr<coverage2d::OutlineStore> outlines;
   std::shared_ptr<coverage2d::bin::PathStore> paths;
@@ -197,6 +202,7 @@ struct OverlayStores {
   std::shared_ptr<coverage2d::LayerStore> layers;
   std::shared_ptr<cuts::Faced> cuts;
   std::shared_ptr<coverage2d::ProcessorTally> refused = {};  // not kept but told: one job's, or null
+  std::shared_ptr<graph::PlanMemo> plans = {};  // null: each source has its own
   std::uint64_t layer_bytes = 0;  // that a frame's overlay may read of kept pictures; 0: coverage2d::most_layer_bytes, less what the world's layers take
   static OverlayStores make();
   std::size_t bytes() const;  // held now
@@ -299,6 +305,8 @@ class FrameMaker final {
     return out;
   }
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
+  // Another by the same settings and stores, whose frames don't count among this one's as those before (PictureHistory).
+  FrameMaker apart() const;
 
  private:
   const std::shared_ptr<const graph::RegistrySnapshot> registry_;
@@ -340,6 +348,7 @@ class FrameMaker final {
 // `flat`: the job's preset with one shutter step. The preset's shutter is then for frames with something in the 3D pass
 // alone (Blur::only_3d), and the others are drawn by this one, as in a job of it.
 // `whose`: the scenes whose frames read kept layers, where the preset keeps them at all.
+// Of one picture, the frames beside it that it shares its light with are described on threads of their own.
 class PackageSource final : public loop::JobSource {
  public:
   PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<std::int64_t> frames,
@@ -359,18 +368,23 @@ class PackageSource final : public loop::JobSource {
   std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;
   // Frames that don't follow one another in the scene never share a position.
   std::uint32_t positions() const { return std::uint32_t(runs_.size()); }
+  // How many of those threads the process has at most, over all its sources: until it is said, one a processor that it may
+  // run on. 0: each picture is described on the thread that asks for it. `from`: they start as soon as the
+  // picture's own frame says that it reads others, where the scene took that long to walk; otherwise only once it is made,
+  // and where that promises to save time: another thread walks the whole scene first, which this one has done.
+  static void set_threads_beside(std::uint32_t most, std::chrono::microseconds from = std::chrono::milliseconds(2));
   // The strokes' outlines this source's frames share, the caller's where it gave them. Null unless the preset resolved
   // the overlay to N5's group.
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return maker_.outlines(); }
 
  private:
-  // A frame without those beside it.
-  std::shared_ptr<const loop::Described> own(std::int64_t frame);
+  // A frame without those beside it. `reads`: told once it is known that it reads those, before the rest of it is made.
+  std::shared_ptr<const loop::Described> own(std::int64_t frame, const std::function<void()>& reads = {});
   // The same, kept for the frames that read it: made once in a job whose frames follow one another.
-  std::shared_ptr<const loop::Described> kept(std::int64_t frame);
+  std::shared_ptr<const loop::Described> kept(std::int64_t frame, const std::function<void()>& reads = {});
 
   const std::shared_ptr<SceneWorkers> workers_;
-  const FrameMaker maker_;
+  const FrameMaker maker_, apart_;  // apart_: of a single picture, those beside it, which may be made before it
   const std::uint32_t beside_;  // how many scenes' frames are drawn as one: two of a film in a passage
   std::vector<scene::OpenedScene::Run> runs_;
   std::mutex m_;

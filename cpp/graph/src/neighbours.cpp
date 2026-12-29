@@ -5,10 +5,13 @@
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
 #include "palladion/eval/watch.h"
+#include "palladion/ir/self_check.h"
+#include "splice.h"
 
 namespace palladion::graph {
 
@@ -26,24 +29,13 @@ Params with_set(const Node& record, std::uint32_t set) {
   out[std::size_t(at - declared.begin())] = Value::u32(set);
   return out;
 }
-}  // namespace
 
-std::array<std::int64_t, kRecordOffsets.size()> frames_beside(std::int64_t frame, std::int64_t duration, std::span<const std::int64_t> jumps) {
-  std::array<std::int64_t, kRecordOffsets.size()> out;
-  for (std::size_t k = 0; k < out.size(); ++k) {
-    const std::int64_t at = frame + kRecordOffsets[k];
-    out[k] = at >= 0 && at < duration && !eval::jumps_between(jumps, frame, at) ? at : kNoFrame;
-  }
-  return out;
-}
-
-bool has_record(const Graph& g) { return record_of(g).has_value(); }
-
-BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<const Neighbour> beside, std::uint32_t set) {
+/// What neighbours.h says, by `b`: a GraphBuilder, or what makes the same graph of what is built already.
+template <class Into>
+void lay(Into& b, const Graph& g, std::span<const Neighbour> beside, std::uint32_t set) {
   const std::optional<std::uint32_t> at = record_of(g);
   if (!at) throw std::invalid_argument("a frame that has no record reads none of the frames beside it");
   const Node& record = g.nodes()[*at];
-  GraphBuilder b(registry);
   std::vector<NodeRef> added;
   bool read = false;
   std::vector<Input> same, other;  // of this frame's content; of others'
@@ -107,7 +99,49 @@ BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<c
   if (!read) throw std::invalid_argument("nothing that reads a frame's record reads other frames");
   b.picture(added[g.picture_index()]);
   for (const Root& r : g.roots()) b.root(r.kind, added[r.node]);
-  return b.build();
+}
+
+/// Null where `a` and `b` are one graph; else what of them differs.
+const char* differs(const Graph& a, const Graph& b) {
+  if (a.nodes().size() != b.nodes().size()) return "how many nodes";
+  for (std::size_t i = 0; i < a.nodes().size(); ++i) {
+    const Node &x = a.nodes()[i], &y = b.nodes()[i];
+    if (x.kind != y.kind || x.params != y.params || !(x.type == y.type) || x.reach != y.reach) return "a node";
+    if (x.place != y.place || x.frame != y.frame || x.context != y.context || x.extent != y.extent || x.place_read != y.place_read) return "where a node stands";
+    if (x.hash != y.hash || x.was != y.was) return "a node's hash";
+    const auto same = [](const Input& p, const Input& q) {
+      return p.from == q.from && p.node == q.node && p.offset == q.offset && p.place == q.place && p.present == q.present;
+    };
+    if (!std::ranges::equal(x.inputs, y.inputs, [&](const auto& p, const auto& q) { return std::ranges::equal(p, q, same); })) return "what a node reads";
+  }
+  return a.roots() != b.roots() || a.picture_index() != b.picture_index() || a.order_key() != b.order_key() ? "the roots, the picture or the order" : nullptr;
+}
+}  // namespace
+
+std::array<std::int64_t, kRecordOffsets.size()> frames_beside(std::int64_t frame, std::int64_t duration, std::span<const std::int64_t> jumps) {
+  std::array<std::int64_t, kRecordOffsets.size()> out;
+  for (std::size_t k = 0; k < out.size(); ++k) {
+    const std::int64_t at = frame + kRecordOffsets[k];
+    out[k] = at >= 0 && at < duration && !eval::jumps_between(jumps, frame, at) ? at : kNoFrame;
+  }
+  return out;
+}
+
+bool has_record(const Graph& g) { return record_of(g).has_value(); }
+
+BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<const Neighbour> beside, std::uint32_t set) {
+  Splice joined(g);
+  lay(joined, g, beside, set);
+  BuildResult out;
+  out.graph = joined.done();
+  if (out.graph && !ir::self_check()) return out;
+  GraphBuilder b(registry);
+  lay(b, g, beside, set);
+  BuildResult built = b.build();
+  if (!out.graph) return built;  // or why there is none
+  if (const char* what = built.graph ? differs(*out.graph, *built.graph) : "a builder refuses it")
+    throw std::logic_error(std::string("a frame's graph with those beside it is not what a builder makes: ") + what);
+  return out;
 }
 
 }  // namespace palladion::graph
