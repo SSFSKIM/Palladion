@@ -5,7 +5,7 @@
 //
 // How the layer's nouns meet Metal 4:
 //  * Memory. Every byte allocation is one MTLBuffer in shared storage (unified memory: mapped, and the CPU reads GPU
-//    writes after completion, MTLStorageModeShared in MTLResource.h; the checker's M6). An arena of MemKind::Textures
+//    writes after completion, MTLStorageModeShared in MTLResource.h; the checker's M6). An arena that holdsTextures
 //    is a placement heap (MTLHeapTypePlacement, MTLHeap.h) in private storage, and a frame's texture is placed in it
 //    (newTextureWithDescriptor:offset:, its size and alignment from heapTextureSizeAndAlignWithDescriptor:). A
 //    transient texture is memoryless (tile memory). Every buffer, heap and texture joins one MTLResidencySet attached
@@ -322,7 +322,7 @@ struct MtlStructure {  // src/structures.h
 
 struct MtlMem {
     id<MTLBuffer> buffer;  // or
-    id<MTLHeap> heap;      // an arena of MemKind::Textures; or both, the buffer over the whole heap (rayMemory)
+    id<MTLHeap> heap;      // an arena that holdsTextures; or both, the buffer over the whole heap (rayMemory)
     MemKind kind = MemKind::Scratch;
     uint64_t size = 0;
 };
@@ -1254,7 +1254,7 @@ bool MtlBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
     MtlMem mem;
     // Made outside `m`; joins the residency set under resM.
     countDriver(DriverOp::Made, DriverClass::Memory);
-    if (kind == MemKind::Textures) {
+    if (holdsTextures(kind)) {
         MTLHeapDescriptor* hd = [MTLHeapDescriptor new];
         hd.type = MTLHeapTypePlacement;
         hd.storageMode = MTLStorageModePrivate;

@@ -269,6 +269,7 @@ const char* memKindName(MemKind k) {
         case MemKind::Product: return "product";
         case MemKind::Surface: return "surface";
         case MemKind::ResidentIndex: return "resident index";
+        case MemKind::ProductTextures: return "product textures";
     }
     return "unknown";
 }
@@ -939,39 +940,73 @@ struct FramePool {
     }
 };
 
-// Memory of no owner kept for the next request of its size and kind: resident byte ranges, products' components
-// but textures, and idle staging (gpu.h, "Release"). A request takes the most recently kept of its size, so what a loop no longer
+// Memory of no owner kept for the next request of its size and kind: resident byte ranges, products' chunks and idle
+// staging (gpu.h, "Release"). A request takes the most recently kept of its size, so what a loop no longer
 // needs grows old. Under the device's lock; a steady loop's keeping and taking allocate nothing.
 class KeptMemory {
 public:
     using Time = std::chrono::steady_clock::time_point;
     struct Entry {
         Allocation alloc;
-        BudgetImpl* root = nullptr;  // the root it was charged to, whose `kept` counts it; none for idle staging
-        uint64_t charged = 0;        // what it was charged there: the bytes asked for, not its size class
+        BudgetImpl* root = nullptr;  // the root it was charged to, which counts it; none for idle staging
+        uint64_t charged = 0;        // a range: what it was charged there, the bytes asked for, not its size class
         Time since;                  // by the device's active clock (DeviceImpl::activeNow)
         bool idle = false;           // an owner let it go with no frame in flight: a pause ends its keeping
+        bool ahead = false;          // made for products to come (Device::makeAhead): goes before the rest
+        uint64_t image = 0;          // a product's chunk: the texture still placed in it, all of it, and its description
+        TextureDesc desc{};
+        bool product() const { return productKind(alloc.kind); }
     };
-    void push(const Allocation& a, BudgetImpl* root, uint64_t charged, Time since, bool idle = false);
-    bool take(MemKind k, uint64_t bytes, Allocation& out);
+    void push(const Entry& e);
+    bool take(MemKind k, uint64_t bytes, Allocation& out) {
+        Entry e;
+        if (!take(k, bytes, nullptr, [](uint64_t) { return true; }, e)) return false;
+        return out = e.alloc, true;
+    }
+    // The most recently kept of this kind and size. A chunk of textures: one with the image `want` describes, else one
+    // with none, else one whose image `clear` says may have another in its place.
+    template <class F>
+    bool take(MemKind k, uint64_t bytes, const TextureDesc* want, F&& clear, Entry& out) {
+        const auto at = bySize_.find({int(k), bytes});
+        if (at == bySize_.end() || at->second.empty()) return false;
+        std::vector<Place>& v = at->second;
+        size_t found = v.size();
+        if (holdsTextures(k)) {
+            size_t bare = v.size();
+            for (size_t i = v.size(); i-- > 0 && found == v.size();) {
+                if (want && v[i]->image && v[i]->desc == *want) found = i;
+                if (!v[i]->image && bare == v.size()) bare = i;
+            }
+            if (found == v.size()) found = bare;
+            for (size_t i = v.size(); i-- > 0 && found == v.size();)
+                if (clear(v[i]->image)) found = i;
+            if (found == v.size()) return false;
+        } else {
+            found = v.size() - 1;
+        }
+        out = *v[found];
+        remove(v[found]);
+        return true;
+    }
     size_t count(MemKind k, uint64_t bytes) const {
         const auto at = bySize_.find({int(k), bytes});
         return at == bySize_.end() ? 0 : at->second.size();
     }
     const Entry* oldest() const { return byAge_.empty() ? nullptr : &byAge_.front(); }
-    // Takes out the oldest; or the oldest of a root's (none: of the staging).
-    Allocation takeOldest() {
-        const Allocation a = byAge_.front().alloc;
+    // Takes out the oldest; or the oldest of a root's (none: of the staging), of its products' chunks or of its ranges,
+    // one made ahead before the rest.
+    Entry takeOldest() {
+        const Entry e = byAge_.front();
         remove(byAge_.begin());
-        return a;
+        return e;
     }
-    bool takeOldest(const BudgetImpl* root, Allocation& out);
+    bool takeOldest(const BudgetImpl* root, bool products, Entry& out);
     // Takes out each entry `goes(entry)` says, the most recently kept asked first.
     template <class F>
-    void takeOut(F&& goes, std::vector<Allocation>& out) {
+    void takeOut(F&& goes, std::vector<Entry>& out) {
         for (auto it = byAge_.end(); it != byAge_.begin();) {
             --it;
-            if (goes(*it)) out.push_back(it->alloc), it = remove(it);
+            if (goes(*it)) out.push_back(*it), it = remove(it);
         }
     }
     bool empty() const { return byAge_.empty(); }
@@ -987,6 +1022,16 @@ private:
     std::map<std::pair<int, uint64_t>, std::vector<Place>> bySize_;  // each oldest first
     uint64_t bytes_ = 0, by_[kMemKinds] = {};
     size_t idle_ = 0;  // of them, those let go with no frame in flight (Entry::idle)
+    size_t ahead_ = 0;
+};
+
+// What a root's products hold of the device (gpu.h, "A product's memory"), in the device's bytes: chunks whole, from before their
+// make to their free. `kept`: of it, chunks with no product (KeptMemory). `leaving`: on their way to their free. And what
+// products are charged of the root's `used_`.
+struct ProductsHeld {
+    uint64_t held = 0, kept = 0, leaving = 0, charged = 0;
+    // What only a product's end gives back.
+    uint64_t standing() const { return held - std::min(held, satAdd(kept, leaving)); }
 };
 
 class BudgetImpl final : public Budget {
@@ -1032,7 +1077,23 @@ public:
     bool fitsBeside(uint64_t bytes, Joins) const;
     void join(QueueChunk& c, uint64_t charge);
     void leave(QueueChunk& c, uint64_t charge, bool undone);
-    // A root's: what was charged to it of KeptMemory. Never more than its limit leaves beside what is charged now, so
+    // A root's: what its products hold, and how much that may be: its limit and one part in `productsMore` of it, less what
+    // others than products are charged. What is kept goes to its free while they hold more.
+    ProductsHeld products;
+    uint64_t productsMore = products::kOtherMore;
+    uint64_t productsHold(bool more = true) const {
+        const uint64_t most = more ? satAdd(lim(), lim() / productsMore) : lim(), others = used_ - std::min(used_, products.charged);
+        return most - std::min(most, others);
+    }
+    bool productsWithin() const;  // whether what is kept may stay: past the limit itself only while the system has memory
+    // Whether `bytes` more fit once everything kept has gone.
+    bool productsFit(uint64_t bytes) const { return within(products.standing(), bytes, productsHold()); }
+    // What products hold past that, beyond what the root is charged past its limit: who makes room for one has made it for both.
+    uint64_t productsPast() const {
+        const uint64_t standing = products.standing(), hold = satAdd(productsHold(), used_ - std::min(used_, lim()));
+        return standing - std::min(standing, hold);
+    }
+    // A root's: what was charged to it of KeptMemory's ranges. Never more than its limit leaves beside what is charged now, so
     // that what a full budget lets go is kept for what takes its place: whatever a charge, a credit or a lowered limit
     // puts past that goes to its free, the longest kept first.
     uint64_t kept = 0;
@@ -1192,7 +1253,7 @@ enum class AllocFail : uint8_t { None, Reservation, Credit, Bound, Gate, Physica
 // `border` (DeviceLimits::textureBorder, clearOfBorder; no other kind has one); the range is taken from `arenas`.
 bool takeFit(std::vector<Arena>& arenas, MemKind kind, uint64_t size, uint64_t align, uint64_t border, int& arena,
              uint64_t& offset) {
-    if (kind != MemKind::Textures) border = 0;
+    if (!holdsTextures(kind)) border = 0;
     for (size_t a = 0; a < arenas.size(); ++a) {
         if (arenas[a].alloc.kind != kind || arenas[a].held()) continue;  // a held chunk takes nothing new
         std::map<uint64_t, uint64_t>& free = arenas[a].free;
@@ -1307,39 +1368,33 @@ KeptMemory::Place KeptMemory::remove(Place it) {
     auto& places = bySize_.at({int(it->alloc.kind), it->alloc.bytes});
     if (places.back() == it) places.pop_back();
     else places.erase(std::find(places.begin(), places.end(), it));  // an old one: near the front
-    if (it->root) it->root->kept -= it->charged;  // an emptied `places` stays: there are few sizes
-    bytes_ -= it->alloc.bytes, by_[size_t(it->alloc.kind)] -= it->alloc.bytes, idle_ -= it->idle;
+    if (it->root) (it->product() ? it->root->products.kept : it->root->kept) -= it->product() ? it->alloc.bytes : it->charged;
+    // An emptied `places` stays: there are few sizes.
+    bytes_ -= it->alloc.bytes, by_[size_t(it->alloc.kind)] -= it->alloc.bytes, idle_ -= it->idle, ahead_ -= it->ahead;
     const Place next = std::next(it);
     free_.splice(free_.begin(), byAge_, it);
     return next;
 }
 
-void KeptMemory::push(const Allocation& a, BudgetImpl* root, uint64_t charged, Time since, bool idle) {
+void KeptMemory::push(const Entry& e) {
+    const Allocation& a = e.alloc;
     auto& places = bySize_[{int(a.kind), a.bytes}];
     if (free_.empty()) free_.emplace_back();
     places.push_back(free_.begin());  // the last that can throw
-    free_.front() = {a, root, charged, since, idle};
+    free_.front() = e;
     byAge_.splice(byAge_.end(), free_, free_.begin());
-    if (root) root->kept += charged;
-    bytes_ += a.bytes, by_[size_t(a.kind)] += a.bytes, idle_ += idle;
+    if (e.root) (e.product() ? e.root->products.kept : e.root->kept) += e.product() ? a.bytes : e.charged;
+    bytes_ += a.bytes, by_[size_t(a.kind)] += a.bytes, idle_ += e.idle, ahead_ += e.ahead;
 }
 
-bool KeptMemory::take(MemKind k, uint64_t bytes, Allocation& out) {
-    const auto at = bySize_.find({int(k), bytes});
-    if (at == bySize_.end() || at->second.empty()) return false;
-    const Place it = at->second.back();
-    out = it->alloc;
-    remove(it);
-    return true;
-}
-
-bool KeptMemory::takeOldest(const BudgetImpl* root, Allocation& out) {
-    for (Place it = byAge_.begin(); it != byAge_.end(); ++it)
-        if (it->root == root) {
-            out = it->alloc;
-            remove(it);
-            return true;
-        }
+bool KeptMemory::takeOldest(const BudgetImpl* root, bool products, Entry& out) {
+    for (const bool ahead : {true, false})
+        for (Place it = byAge_.begin(); (!ahead || ahead_) && it != byAge_.end(); ++it)
+            if (it->root == root && it->product() == products && it->ahead == ahead) {
+                out = *it;
+                remove(it);
+                return true;
+            }
     return false;
 }
 
@@ -1423,13 +1478,20 @@ public:
 
 // One generation of a product component's memory, which every recording binding it holds as long as it holds the
 // product (SlotBind::mem): a resize retires the old generation through those recordings. It stays charged to its budget
-// until it goes, freed and credited under the device's lock when the last of them lets it go (RecordingImpl::
+// until it goes, let go and credited under the device's lock when the last of them lets it go (RecordingImpl::
 // releaseHeld), or at once when none binds it.
 struct OwnedAlloc {
-    OwnedAlloc(DeviceImpl* d, const Allocation& al) : dev(d), a(al) {}
+    explicit OwnedAlloc(DeviceImpl* d) : dev(d) {}
     ~OwnedAlloc();
     DeviceImpl* dev;
+    // Where it lies (gpu.h, "A product's memory"): a share of a shared chunk, a chunk of its own, or the driver's own memory.
+    enum class How : uint8_t { None, Shared, Alone, Apart } how = How::None;
+    // As a binding names it: its chunk's id and buffer, its own address, CPU view and texture. `offset` in the chunk.
     Allocation a;
+    uint64_t offset = 0;
+    Allocation chunk;    // whole; Shared: its id alone
+    uint64_t bytes = 0;  // Shared: its share. Apart: what the root counts for it
+    TextureDesc desc;    // a texture's
     BudgetImpl* budget = nullptr;
     uint64_t charged = 0;
 };
@@ -1449,7 +1511,7 @@ public:
     Location location(size_t i) const override;
     Refusal resize(size_t component, uint64_t bytes, Lineage retryOf = {}) override;
     // Under the lock: component `i` is `bytes` in new memory, charged already; its old memory goes.
-    void renew(size_t i, uint64_t bytes, std::shared_ptr<OwnedAlloc> fresh, uint64_t charged);
+    void renew(size_t i, uint64_t bytes, std::shared_ptr<OwnedAlloc> fresh);
 
     DeviceImpl* dev_;
     BudgetImpl* budget_;
@@ -2213,7 +2275,8 @@ public:
     std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label,
                                      Lineage retryOf = {}) override;
     StructureSizes structureSizes(const StructureDesc&) const override;
-    bool reserveProduct(ProductImpl& p, BudgetImpl* b, Budget& budget, uint64_t& total, bool& reused);
+    struct Placing;
+    bool reserveProduct(ProductImpl& p, BudgetImpl* b, Budget& budget, uint64_t& total, Placing& placing);
     static uint64_t charged(const ComponentDesc& c) {
         return alignUp(c.kind == SlotKind::Texture ? textureBytes(c.texture) : c.bytes);
     }
@@ -2641,6 +2704,10 @@ public:
         Serial after = 0;
         BudgetImpl* pool = nullptr;  // a frame pool's chunk: its root, whose pool counts the chunk until it is freed
         bool staging = false;        // an idle staging buffer: counted in stagingHeld_ until it is freed
+        // A product's memory: its root, which counts it (ProductsHeld) until it is freed. Or the image of a product's texture that
+        // had a share of a chunk: `place` is that share's, free again with it (ProductChunks::Pending).
+        BudgetImpl* products = nullptr;
+        uint64_t place = 0;
         bool kept = false;     // a kept range (KeptMemory) sent to its free (Reclaimed::keptBytes)
         bool aged = false;     // for its age alone: nothing waits for its free
         bool pressed = false;  // a pool's chunk sent to its free for an unserved need (Reclaimed::pressure)
@@ -2648,6 +2715,9 @@ public:
         // free asked again that the backend had released on another thread (a parked removal, released as its
         // serial landed) answers 0 with no release here: acknowledged, and counted in no figure of the step's.
         bool releasedNow = false;
+        // What a product's memory counts at its root. A texture of the driver's own memory: at the driver's size.
+        uint64_t counts = 0;
+        uint64_t holds() const { return counts ? counts : alloc.bytes; }
     };
     bool alloc(MemKind k, uint64_t bytes, Allocation& out) {
         if (!backend_->allocate(k, bytes, out)) return notePressure(), false;
@@ -2684,17 +2754,58 @@ public:
     }
     // To the retire list, for the reclaim step to free (never on the caller's thread).
     void retire(Retired r);
-    // The memory of a range or of a product's component, `charged` under `root`: plain bytes are kept for the next
+    // The memory of a range, `charged` under `root`: plain bytes are kept for the next
     // allocation of their size (the steady loop that replaces a range each frame), but while a wait on the device
     // stands; else as retire.
     void letGo(const Allocation& a, TableIndex entry, BudgetImpl* root, uint64_t charged);
-    // Kept memory of `root` to its free, the longest kept first, until it is within the root's bound
-    // (BudgetImpl::keptWithin). On the thread that put it past: the reclaim step frees it.
+    // Kept memory of `root` to its free, the longest kept first, until it is within the root's bounds
+    // (BudgetImpl::keptWithin, productsWithin). On the thread that put it past: the reclaim step frees it.
     void boundKept(BudgetImpl* root) {
-        for (Allocation a; !root->keptWithin() && kept_.takeOldest(root, a);) retireKept(a, false, retired_);
+        KeptMemory::Entry e;
+        while (!root->keptWithin() && kept_.takeOldest(root, false, e)) retireKept(e, false, retired_);
+        while (!root->productsWithin() && kept_.takeOldest(root, true, e)) retireKept(e, false, retired_);
         dueHeld_ = true;
         reclaimCv_.notify_all();
     }
+    // ---- Products' memory (gpu.h, "A product's memory"). Under the lock but where said.
+    // A root's shared chunks, the oldest first, and the shares whose texture nobody uses any more but whose image still stands.
+    struct ProductChunks {
+        std::vector<Arena> shared;
+        struct Pending {
+            uint64_t id = 0, chunk = 0, offset = 0, bytes = 0, texture = 0;
+            bool undone = false;  // of a call that came to nothing: speculative (gpu.h, "Room")
+        };
+        std::vector<Pending> pending;
+        // The smallest shared chunk the device refused since the reclaim step `refusedIn` (freesBegun_): none that large is
+        // asked for until another has freed something.
+        uint64_t refused = ~uint64_t(0), refusedIn = 0;
+    };
+    std::map<BudgetImpl*, ProductChunks> products_;
+    uint64_t placeIds_ = 0;
+    void place(BudgetImpl* root, Placing& p);
+    void placeAhead(BudgetImpl* root, Placing& p);  // makeAhead's
+    uint64_t sharedChunk(BudgetImpl* root, uint64_t bytes, uint64_t total);
+    bool make(Placing& p);  // with no lock held
+    void publish(BudgetImpl* root, Placing& p, std::span<const std::shared_ptr<OwnedAlloc>> into);
+    uint64_t undo(BudgetImpl* root, Placing& p);
+    struct ProductCall;
+    void letGoProduct(OwnedAlloc& m);
+    void letGoImage(BudgetImpl* root, uint64_t chunk, uint64_t offset, uint64_t bytes, uint64_t image, bool undone);
+    void placeFree(BudgetImpl* root, const ProductChunks::Pending& x);
+    void giveShare(BudgetImpl* root, uint64_t chunk, uint64_t offset, uint64_t bytes);
+    void clearPending(BudgetImpl* root);
+    void placeCleared(BudgetImpl* root, uint64_t place);
+    void keepProductChunk(BudgetImpl* root, const Allocation& chunk, uint64_t image, const TextureDesc& desc, bool ahead);
+    uint64_t aloneChunk(uint64_t own, bool texture) const {  // the class of a component's own chunk
+        const uint64_t c = memoryFor(own), border = facts_.limits.textureBorder;
+        return texture && border ? std::min(c, std::max(border, own)) : c;
+    }
+    // To its free: its image first, whose object lies in it. Its bytes, for a maker's exit, where a refused call made it.
+    // `counts`: what the root counts for it, where that isn't its bytes.
+    uint64_t retireProduct(BudgetImpl* root, Allocation chunk, uint64_t image, bool speculative, std::vector<Retired>& to, uint64_t counts = 0);
+    uint64_t makeAhead(Budget&, std::span<const ComponentDesc>) override;
+    ProductMemoryStats productMemory(const Budget&) const override;
+
     // The memory a request of `bytes` takes, by which kept memory is found too: its size class (kept::sizeClass), or the
     // device's largest allocation where the class is past that and the request is not. One size serves all at the top,
     // whether or not the limit is a class's or aligned.
@@ -2703,11 +2814,13 @@ public:
         const uint64_t c = kept::sizeClass(bytes), most = facts_.limits.maxSlotBytes;
         return most && bytes <= most ? std::min(c, most) : c;
     }
-    void retireKept(const Allocation& a, bool pressed, std::vector<Retired>& to) {
-        Retired x{a};
+    void retireKept(const KeptMemory::Entry& e, bool pressed, std::vector<Retired>& to) {
+        const Allocation& a = e.alloc;
+        if (e.product()) retireProduct(e.root, a, e.image, false, to);
+        else to.push_back({a});
+        Retired& x = to.back();
         x.pressed = pressed, x.kept = a.kind != MemKind::Staging;
         if (!x.kept) stagingIdle_ -= a.bytes, x.staging = true;  // held until it is freed
-        to.push_back(x);
     }
     // The clock kept memory ages by: it stands still while the device is idle, so a pause ages nothing (what a paused
     // device keeps is the idle time's to trim).
@@ -3305,6 +3418,7 @@ public:
         DeviceLock l(m_);
         criticalDue_ = level == SystemMemory::Critical && (criticalDue_ || systemMemory_ != level);
         systemMemory_ = level;
+        for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->boundKept();
         reclaimCv_.notify_all();
     }
     void becameIdle() {
@@ -3665,7 +3779,7 @@ thread_local uint64_t tlCredits = 0;  // creditsOnThisThread (testing)
 
 uint64_t BudgetImpl::used() const {
     DeviceLock l(dev_->m_);
-    return used_;
+    return satAdd(used_, parent_ ? 0 : productsPast());
 }
 
 
@@ -3676,8 +3790,12 @@ void BudgetImpl::credit(uint64_t bytes) {
     boundKept();  // what was let go under a limit lowered past it
 }
 
+bool BudgetImpl::productsWithin() const {
+    return !products.kept || within(products.held - products.leaving, kept, productsHold(dev_->systemLevelLocked() == SystemMemory::Normal));
+}
+
 void BudgetImpl::boundKept() {
-    if (BudgetImpl* r = root(); !r->keptWithin()) dev_->boundKept(r);
+    if (BudgetImpl* r = root(); !r->keptWithin() || !r->productsWithin()) dev_->boundKept(r);
 }
 
 uint64_t BudgetImpl::addedHere(Joins joins) const {
@@ -5021,12 +5139,95 @@ bool StagedImpl::commit() {
 
 // ---- Products -------------------------------------------------------------------------------------------------------
 
+// The components of one call: where each is to lie, and the memory the call makes for them. It holds what it takes from
+// `place` on, and gives it back with `undo`, unless `publish` has handed it on.
+struct DeviceImpl::Placing {
+    struct Part {
+        MemKind kind = MemKind::Product;
+        bool texture = false, structure = false, apart = false;
+        TextureDesc desc;
+        uint64_t bytes = 0, align = kAlign;  // as it is placed beside others
+        uint64_t own = 0;                    // in memory of its own: the exact size under guard, or where the device has no more
+        OwnedAlloc::How how = OwnedAlloc::How::None;
+        int fresh = -1;       // of `Placing::fresh`: the memory made for it; else `chunk` is there already
+        Allocation chunk;
+        uint64_t offset = 0;
+        uint64_t image = 0;   // its texture: found with the chunk, or made by this call
+        bool ahead = false;   // `chunk` was kept as made ahead (Device::makeAhead)
+    };
+    struct Fresh {
+        Arena arena;  // its kind and bytes, then what was made; of a shared chunk, the shares left
+        bool shared = false, apart = false;
+        uint64_t counts = 0;  // what the root counts for it
+        bool made = false;
+    };
+    BudgetImpl* root = nullptr;  // from `place` on
+    std::vector<Part> parts;
+    std::vector<Fresh> fresh;
+
+    // `c` as the device places it. With no lock held: the backend may ask the driver.
+    void add(DeviceImpl& d, const ComponentDesc& c) {
+        Part p;
+        p.structure = c.kind == SlotKind::Structure;
+        p.apart = d.opts_.guard || !d.opts_.poolProducts;
+        if (c.kind == SlotKind::Texture) {
+            p.texture = true, p.desc = c.texture, p.kind = MemKind::ProductTextures;
+            const uint64_t least = textureBytes(c.texture);
+            if (least && d.ownTextureRefusal(c.texture).empty()) {
+                const TextureFootprint f = d.backend_->footprint(c.texture);
+                p.bytes = alignUp(std::max(f.bytes, least)), p.align = std::max<uint64_t>(f.align, kAlign);
+                p.own = p.bytes;
+                p.apart |= f.apart || !d.borderRefusal(p.bytes).empty();
+            }
+        } else {
+            p.bytes = alignUp(c.bytes);
+            const uint64_t most = d.facts_.limits.maxSlotBytes;
+            p.own = d.opts_.guard || (most && p.bytes > most) ? c.bytes : p.bytes;
+        }
+        parts.push_back(p);
+    }
+    bool drives() const {  // whether it asks the driver for anything
+        return !fresh.empty() || std::ranges::any_of(parts, [](const Part& p) { return p.texture && !p.image && !p.apart; });
+    }
+};
+
+// A product's call as a maker (gpu.h, "Room"), from its reservation on. It leaves by `leave`, or, by an exception, undone.
+struct DeviceImpl::ProductCall {
+    DeviceImpl* d;
+    Placing& placing;
+    BudgetImpl* b = nullptr;
+    uint64_t charge = 0;
+    MakerEntry entry{};
+    bool active = false;
+    // Under the lock, refused or undone: what it took goes back, and its reservation, a marked change and no credit.
+    void leave(needplan::Exit x) {
+        active = false;
+        if (x == needplan::Exit::Refused) d->notePressure();
+        const uint64_t spec = d->undo(b->root(), placing);
+        b->root()->products.charged -= charge;
+        b->rollBack(charge);
+        d->leaveMaker(entry, x, spec);
+    }
+    ~ProductCall() {
+        if (!active) return;
+        Deferred dd;
+        {
+            DeviceLock l(d->m_);
+            leave(needplan::Exit::Undone);
+        }
+        d->m_.settle(dd);
+    }
+};
+
 OwnedAlloc::~OwnedAlloc() {
     Deferred d;
     {
         DeviceLock l(dev->m_);
-        if (budget) dev->letGo(a, kNoTableIndex, budget->root(), charged), budget->credit(charged);
-        else dev->freeAlloc(a);
+        if (how != How::None) {
+            dev->letGoProduct(*this);
+            budget->root()->products.charged -= charged;
+            budget->credit(charged);
+        }
     }
     dev->m_.settle(d);
 }
@@ -5048,11 +5249,10 @@ std::string ProductImpl::refusal() const {
 
 Location ProductImpl::location(size_t i) const {
     DeviceLock l(dev_->m_);
-    return i < mem.size() ? Location{mem[i]->a.buffer, 0} : Location{};
+    return i < mem.size() ? Location{mem[i]->a.buffer, mem[i]->offset} : Location{};
 }
 
-void ProductImpl::renew(size_t i, uint64_t bytes, std::shared_ptr<OwnedAlloc> fresh, uint64_t charged) {
-    fresh->budget = budget_, fresh->charged = charged;
+void ProductImpl::renew(size_t i, uint64_t bytes, std::shared_ptr<OwnedAlloc> fresh) {
     mem[i] = std::move(fresh);
     memIds[i] = dev_->nextMemId();
     comps_[i].bytes = bytes;
@@ -5070,8 +5270,23 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes, Lineage retryOf) {
     // began producing it) is read again before the new memory is published.
     uint64_t now = 0;
     bool wasHeld = false;
-    MakerEntry entry;
     DeviceImpl::AtCommit at;
+    DeviceImpl::Placing placing;
+    if (i < comps_.size() && comps_[i].kind != SlotKind::Texture)  // neither changes in a product's life
+        placing.add(*dev_, ComponentDesc{comps_[i].kind, bytes, {}, {}});
+    struct Call : DeviceImpl::ProductCall {  // an exceptional exit ends the resizing too
+        ProductImpl* p;
+        ~Call() {
+            if (!active) return;
+            Deferred d;
+            {
+                DeviceLock l(p->dev_->m_);
+                p->resizing_ = false;
+                leave(needplan::Exit::Undone);
+            }
+            p->dev_->m_.settle(d);
+        }
+    } call{{dev_, placing}, this};
     DeviceImpl::LineageScope lineage(retryOf, fixedShape(LineageOp::Resize,
         std::array<uint64_t, 3>{reinterpret_cast<uintptr_t>(this), i, bytes}));
     lineage.at(budget_);
@@ -5100,71 +5315,52 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes, Lineage retryOf) {
             if (wasHeld && budget_->fits(diff)) return TA::ownEvent(Refusal::Action::LastUnbind);
             return dev_->roomWait(needplan::Obstacle::Budget, budget_, now);
         }
-        if (dev_->kept_.count(MemKind::Product, dev_->memoryFor(bytes))) {  // no driver call, no maker
-            auto fresh = std::make_shared<OwnedAlloc>(dev_, Allocation{});
-            (void)dev_->kept_.take(MemKind::Product, dev_->memoryFor(bytes), fresh->a);
-            renew(i, bytes, std::move(fresh), now);
+        auto fresh = std::make_shared<OwnedAlloc>(dev_);
+        BudgetImpl* const root = budget_->root();
+        dev_->place(root, placing);
+        if (!placing.drives()) {  // no driver call, no maker
+            dev_->publish(root, placing, {&fresh, 1});
+            fresh->budget = budget_, fresh->charged = now;
+            renew(i, bytes, std::move(fresh));
+            root->products.charged += now;
             budget_->charge(now);  // after the old memory's credit, so that the bound never sees both
             return {};
         }
-        if (!dev_->gateAvailable()) return dev_->gateWait(budget_, now);
+        if (!dev_->gateAvailable()) return dev_->undo(root, placing), dev_->gateWait(budget_, now);
         if (dev_->presentedHeld()) {
+            dev_->undo(root, placing);
             std::string why;
             return dev_->standingForValue(budget_, now, why, "product '" + label_ + "''s resize");
         }
+        root->products.charged += now;
         budget_->charge(now);  // reserved; the old generation's charge goes with it (OwnedAlloc)
         resizing_ = true;
-        entry = dev_->enterMaker(budget_, false), at = dev_->atCommit(budget_);
+        call.b = budget_, call.charge = now, call.entry = dev_->enterMaker(budget_, false), call.active = true;
+        at = dev_->atCommit(budget_);
     }
-    // An exceptional exit leaves as a refusal does: the reservation back (the root marked), the maker gone.
-    // What it made goes to its free, speculative (a throw after the make: the publication's own allocation).
-    Allocation a;
-    struct Guard {
-        ProductImpl* p;
-        uint64_t now;
-        const MakerEntry& e;
-        Allocation& made;
-        bool done = false;
-        ~Guard() {
-            if (done) return;
-            Deferred d;
-            {
-                DeviceLock l(p->dev_->m_);
-                p->resizing_ = false;
-                const uint64_t spec = made.id ? p->dev_->rollBackMade(made) : 0;
-                p->budget_->rollBack(now);
-                p->dev_->leaveMaker(e, needplan::Exit::Undone, spec);
-            }
-            p->dev_->m_.settle(d);
-        }
-    } guard{this, now, entry, a};
-    const bool ok = dev_->create(MemKind::Product, SlotKind::Bytes, dev_->memoryFor(bytes), {}, a);
+    const bool ok = dev_->make(placing);
     DeviceLock l(dev_->m_);
     resizing_ = false;
     const bool held = mem[i].use_count() > 1;
     if (!ok) {
-        guard.done = true;
-        dev_->notePressure();
-        budget_->rollBack(now);  // the reservation back: a marked change (a second resize's wait)
-        dev_->leaveMaker(entry, needplan::Exit::Refused, 0);
-        return dev_->deviceAnswer(entry, at, budget_, now, 0, nullptr);
+        call.leave(needplan::Exit::Refused);  // the reservation back: a marked change (a second resize's wait)
+        return dev_->deviceAnswer(call.entry, at, budget_, now, 0, nullptr);
     }
     // No longer a resize that holds: a producer began (or the product completed), or a recording bound the old
     // generation and the budget cannot hold both.
     const bool producerBegan = state_ != ProductState::Failed && state_ != ProductState::Empty;
     if (producerBegan || (held && !wasHeld && !budget_->fits(0))) {
-        guard.done = true;
-        const uint64_t spec = dev_->rollBackMade(a);
-        budget_->rollBack(now);
-        dev_->leaveMaker(entry, needplan::Exit::Undone, spec);
+        call.leave(needplan::Exit::Undone);
         if (!producerBegan) return TA::ownEvent(Refusal::Action::LastUnbind);
         return state_ == ProductState::Producing ? TA::ownEvent(Refusal::Action::ProducerSettles) : TA::never();
     }
-    auto fresh = std::make_shared<OwnedAlloc>(dev_, a);  // a throw here: the guard undoes the make and the reservation
-    guard.done = true;
-    renew(i, bytes, std::move(fresh), now);
+    auto fresh = std::make_shared<OwnedAlloc>(dev_);  // a throw here: `call` undoes the make and the reservation
+    dev_->publish(budget_->root(), placing, {&fresh, 1});
+    call.active = false;
+    fresh->budget = budget_, fresh->charged = now;
+    renew(i, bytes, std::move(fresh));
     budget_->marked();  // its exit marks the root: a second resize waiting on it is called
-    dev_->leaveMaker(entry, needplan::Exit::Published, 0);
+    dev_->leaveMaker(call.entry, needplan::Exit::Published, 0);
     return {};
 }
 
@@ -6862,6 +7058,7 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
     auto pick = [](uint64_t set, uint64_t dflt) { return set ? set : dflt; };
     resident_ = std::make_unique<BudgetImpl>(this, "resident", pick(o.budgets.resident, total / kOtherShare), nullptr);
     derived_ = std::make_unique<BudgetImpl>(this, "derived", pick(o.budgets.derived, total / kOtherShare), nullptr);
+    derived_->productsMore = products::kDerivedMore;
     frame_ = std::make_unique<BudgetImpl>(this, "frame", pick(o.budgets.frame, total / kFrameShare), nullptr);
     if (!o.budgets.frame) defaultFrameLimit_ = total / kFrameShare;
     surface_ = std::make_unique<BudgetImpl>(this, "surface", pick(o.budgets.surface, total / kOtherShare), nullptr);
@@ -6947,9 +7144,13 @@ DeviceImpl::~DeviceImpl() {
     for (auto& [serial, a] : uploadsInFlight_)
         for (Upload& u : a) all.push_back({u.staging});
     for (const Allocation& a : queuedStaging) all.push_back({a});
-    std::vector<Allocation> kept;
+    std::vector<KeptMemory::Entry> kept;
     kept_.takeOut([](const KeptMemory::Entry&) { return true; }, kept);
-    for (const Allocation& a : kept) all.push_back({a});
+    for (const KeptMemory::Entry& e : kept)
+        if (e.image) all.push_back({{}, e.image});
+    for (const KeptMemory::Entry& e : kept) all.push_back({e.alloc});
+    for (const auto& [root, chunks] : products_)
+        for (const Arena& c : chunks.shared) all.push_back({c.alloc});  // of shares whose image has just been retired
     for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
         for (const auto& c : b->pool.idle.takeAll()) all.push_back({c.alloc});
         for (const auto& c : std::exchange(b->pool.claimed, {})) all.push_back({c.alloc});
@@ -7184,7 +7385,7 @@ bool DeviceImpl::takeStaging(uint64_t size, Allocation& out) {
 
 void DeviceImpl::giveStaging(const Allocation& a) {
     if (!a.id) return;
-    kept_.push(a, nullptr, 0, activeNow());
+    kept_.push({a, nullptr, 0, activeNow()});
     stagingIdle_ += a.bytes, stagingUsed_ -= a.bytes;
     boundStaging();
     if (idleLocked() || kept_.size() == 1) reclaimCv_.notify_all();  // its trim, or its age, is the thread's to wait for
@@ -7201,7 +7402,8 @@ void DeviceImpl::boundStaging() {
     stagingPeak_ = std::max(stagingPeak_, stagingUsed_);
     const uint64_t bound = std::max({framepool::kFloorBytes, stagingPeak_, stagingPeakBefore_});
     if (stagingUsed_ + stagingIdle_ <= bound) return;
-    for (Allocation old; stagingUsed_ + stagingIdle_ > bound && kept_.takeOldest(nullptr, old);) retireKept(old, false, retired_);
+    for (KeptMemory::Entry old; stagingUsed_ + stagingIdle_ > bound && kept_.takeOldest(nullptr, false, old);)
+        retireKept(old, false, retired_);
     dueHeld_ = true;
     reclaimCv_.notify_all();
 }
@@ -7225,9 +7427,8 @@ void DeviceImpl::letGo(const Allocation& a, TableIndex entry, BudgetImpl* root, 
     // A speculative range (made by a refused call) goes to its free: kept, it would never come back as the return its
     // pending count waits for (needplan::Pressure::pendingSpec). So does a range let go while a wait on the device
     // stands, frames in flight or not: its return is what the wait is for.
-    const bool kind = residentKind(a.kind) || a.kind == MemKind::Product;
     // Under the guard its size is its own, and nothing is kept: a use after it was let go meets no buffer.
-    if (!a.id || a.texture || !kind || entry != kNoTableIndex || a.speculative || opts_.guard || deviceWaitStands()) {
+    if (!a.id || a.texture || !residentKind(a.kind) || entry != kNoTableIndex || a.speculative || opts_.guard || deviceWaitStands()) {
         Retired r{a};
         r.entry = entry;
         return retire(r);
@@ -7235,7 +7436,7 @@ void DeviceImpl::letGo(const Allocation& a, TableIndex entry, BudgetImpl* root, 
     // Let go with no frame in flight, off a frame's path: a loop's between two frames, which the next one takes, or
     // what an owner is done with, which a pause tells apart (keptIdleDueLocked).
     const bool idle = role() == Role::Other && framesInFlight_ == 0;
-    kept_.push(a, root, charged, activeNow(), idle);  // its charge is the root's still: the bound is judged at the credit
+    kept_.push({a, root, charged, activeNow(), idle});  // its charge is the root's still: the bound is judged at the credit
     reclaimCv_.notify_all();
 }
 
@@ -7356,6 +7557,7 @@ Reclaimed DeviceImpl::reclaimStep() {
         // Given back for the system's sake, not for a need of the device's or its own idle time: said in the log. A trim
         // is, at the critical level (it leaves no floor), and at the warning before the idle time itself has passed.
         level = systemLevelLocked(), heard = systemMemory_.value_or(SystemMemory::Normal);
+        for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->boundKept();
         forSystem = critical ||
                     (trim && (level == SystemMemory::Critical ||
                               (level == SystemMemory::Warning &&
@@ -7402,30 +7604,32 @@ Reclaimed DeviceImpl::reclaimStep() {
         // budget counts go while the process is over it.
         if (!kept_.empty() && (pressure || trim || over)) {
             uint64_t stays = 0;
-            std::vector<Allocation> swept, rest;
+            std::vector<KeptMemory::Entry> swept, rest;
             kept_.takeOut([&](const KeptMemory::Entry& e) { return pressure || counted(e.alloc.kind); }, swept);
-            kept_.takeOut(
-                [&](const KeptMemory::Entry& e) {
-                    const bool goes = trim && stays + e.alloc.bytes > floor;
-                    if (!goes) stays += e.alloc.bytes;
-                    return goes;
-                },
-                rest);
-            for (const Allocation& a : swept) retireKept(a, true, todo), idleFreed += a.bytes;
-            for (const Allocation& a : rest) retireKept(a, false, todo), idleFreed += a.bytes;
+            for (const bool ahead : {false, true})  // what was used stays before what was made ahead
+                kept_.takeOut(
+                    [&](const KeptMemory::Entry& e) {
+                        if (e.ahead != ahead) return false;
+                        const bool goes = trim && stays + e.alloc.bytes > floor;
+                        if (!goes) stays += e.alloc.bytes;
+                        return goes;
+                    },
+                    rest);
+            for (const KeptMemory::Entry& e : swept) retireKept(e, true, todo), idleFreed += e.alloc.bytes;
+            for (const KeptMemory::Entry& e : rest) retireKept(e, false, todo), idleFreed += e.alloc.bytes;
         }
         // What owners let go with no frame in flight: after a pause, or at once for an owner that asks here itself.
         if (const auto due = keptIdleDueLocked(); due && (now >= *due || !tlReclaimThread)) {
-            std::vector<Allocation> let;
+            std::vector<KeptMemory::Entry> let;
             kept_.takeOut([](const KeptMemory::Entry& e) { return e.idle; }, let);
-            for (const Allocation& a : let) retireKept(a, false, todo), idleFreed += a.bytes;
+            for (const KeptMemory::Entry& e : let) retireKept(e, false, todo), idleFreed += e.alloc.bytes;
         }
         // What was kept too long goes at every step: one of them on the device's own thread, whose next step takes the
         // next, so that a need that comes meanwhile is met first.
         const KeptMemory::Time old = activeNow() - keptFor();
         for (size_t n = tlReclaimThread ? 1 : kept_.size(); n && kept_.oldest() && kept_.oldest()->since <= old; --n) {
-            const Allocation a = kept_.takeOldest();
-            retireKept(a, false, todo), idleFreed += a.bytes;
+            const KeptMemory::Entry e = kept_.takeOldest();
+            retireKept(e, false, todo), idleFreed += e.alloc.bytes;
             todo.back().aged = true;
         }
         // A pressure step is one that starts a qualifying free (a batch's, a lowered limit's, the device's mark):
@@ -7467,6 +7671,8 @@ Reclaimed DeviceImpl::reclaimStep() {
                 r.pool->marked();  // a free completed: a marked change under its root (gpu.h, "Release", "Room")
             }
             if (r.staging) stagingHeld_ -= r.alloc.bytes;
+            if (r.products && r.alloc.id) r.products->products.held -= r.holds(), r.products->products.leaving -= r.holds();
+            if (r.place) placeCleared(r.products, r.place);
             if (!left[i].releasedNow) continue;
             if (r.pool) ++out.frameChunks;
             if (r.alloc.speculative) out.speculativeBytes += bytes;
@@ -7584,6 +7790,23 @@ Reclaimed DeviceImpl::reclaim() {
         out.retiredBytes += more.retiredBytes, out.speculativeBytes += more.speculativeBytes;
     }
     return out;
+}
+
+ProductMemoryStats DeviceImpl::productMemory(const Budget& budget) const {
+    DeviceLock l(m_);
+    const BudgetImpl* const root = static_cast<const BudgetImpl&>(budget).root();
+    const ProductsHeld& h = root->products;
+    ProductMemoryStats st;
+    st.held = h.held, st.kept = h.kept, st.leaving = h.leaving, st.charged = h.charged;
+    st.hold = root->productsHold(), st.past = root->productsPast();
+    if (const auto it = products_.find(const_cast<BudgetImpl*>(root)); it != products_.end()) {
+        st.pending = it->second.pending.size();
+        for (const Arena& c : it->second.shared) {
+            ++st.chunks, st.chunkBytes += c.alloc.bytes;
+            for (const auto& [at, bytes] : c.free) st.gapBytes += bytes;
+        }
+    }
+    return st;
 }
 
 FramePoolStats DeviceImpl::framePool() const {
@@ -8792,7 +9015,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                             sb.product = p, sb.component = b.component, sb.mem = p->mem[b.component];
                             const Allocation& pa = sb.mem->a;
                             sb.memId = p->memIds[b.component], sb.buffer = pa.buffer, sb.address = pa.address;
-                            sb.cpu = pa.cpu, sb.texture = pa.texture;
+                            sb.cpu = pa.cpu, sb.texture = pa.texture, sb.offset = sb.mem->offset;
                             Seed& seed = r->seeds[s];
                             seed.product = true;
                             // Its memory's first producer alone: what a later one binds, an earlier one's segment may
@@ -9930,64 +10153,371 @@ void DeviceImpl::handToBackend(const std::shared_ptr<SubmissionRec>& rec) {
     inst.backendSubmitNs.fetch_add(nowNs() - t0, std::memory_order_relaxed);
 }
 
+// ---- Products' memory (gpu.h, "A product's memory") -----------------------------------------------------------------
+
+// Under the lock: a place for each part, among what the root's products hold where there is one. What is to be made is
+// counted at the root from here on.
+void DeviceImpl::place(BudgetImpl* root, Placing& p) {
+    p.root = root;
+    ProductChunks& of = products_[root];
+    const auto make = [&](Placing::Part& x, uint64_t bytes, bool shared) {
+        Placing::Fresh f;
+        f.arena.alloc.kind = x.kind, f.arena.alloc.bytes = bytes, f.shared = shared, f.apart = x.apart, f.counts = bytes;
+        if (shared) f.arena.free[0] = bytes;
+        root->products.held += bytes;
+        x.fresh = int(p.fresh.size());
+        p.fresh.push_back(std::move(f));
+    };
+    const auto clear = [&](uint64_t image) { return backend_->textureClear(image); };
+    if (!of.pending.empty() && std::ranges::any_of(p.parts, &Placing::Part::texture)) clearPending(root);
+    for (Placing::Part& x : p.parts) {
+        if (x.apart) {
+            x.how = OwnedAlloc::How::Apart;
+            make(x, x.own, false);
+            continue;
+        }
+        if (x.bytes <= products::kShare && !x.structure && !opts_.poison) {
+            x.how = OwnedAlloc::How::Shared;
+            int arena = -1;
+            if (takeFit(of.shared, x.kind, x.bytes, x.align, facts_.limits.textureBorder, arena, x.offset)) {
+                x.chunk = of.shared[size_t(arena)].alloc;
+                continue;
+            }
+            for (size_t i = 0; i < p.fresh.size() && x.fresh < 0; ++i) {  // one this call makes
+                if (!p.fresh[i].shared) continue;
+                std::vector<Arena> one;
+                one.push_back(std::move(p.fresh[i].arena));
+                if (takeFit(one, x.kind, x.bytes, x.align, facts_.limits.textureBorder, arena, x.offset)) x.fresh = int(i);
+                p.fresh[i].arena = std::move(one.front());
+            }
+            if (x.fresh >= 0) continue;
+            uint64_t total = 0;
+            for (const Arena& c : of.shared) total += c.alloc.kind == x.kind ? c.alloc.bytes : 0;
+            const uint64_t size = products::chunkSize(x.bytes, total);
+            // A kept one: of this size, or a larger, or a smaller that holds it.
+            KeptMemory::Entry e;
+            bool kept = false;
+            for (uint64_t c = size; !kept && c <= products::kChunk; c *= 2) kept = kept_.take(x.kind, c, nullptr, clear, e);
+            for (uint64_t c = size / 2; !kept && c >= std::max(products::kLeastChunk, x.bytes); c /= 2)
+                kept = kept_.take(x.kind, c, nullptr, clear, e);
+            if (kept) {
+                if (e.image) retire({{}, e.image});
+                Arena a;
+                a.alloc = e.alloc, a.free[0] = e.alloc.bytes;
+                of.shared.push_back(std::move(a));
+                std::vector<Arena>& all = of.shared;
+                (void)takeFit(all, x.kind, x.bytes, x.align, facts_.limits.textureBorder, arena, x.offset);
+                x.chunk = all[size_t(arena)].alloc;
+                continue;
+            }
+            if (const uint64_t c = sharedChunk(root, x.bytes, total); c && root->productsFit(c)) {
+                make(x, c, true);
+                std::vector<Arena> one;
+                one.push_back(std::move(p.fresh.back().arena));
+                (void)takeFit(one, x.kind, x.bytes, x.align, facts_.limits.textureBorder, arena, x.offset);
+                p.fresh.back().arena = std::move(one.front());
+                continue;
+            }
+        }
+        x.how = OwnedAlloc::How::Alone;
+        const uint64_t c = aloneChunk(x.own, x.texture);
+        KeptMemory::Entry e;
+        const TextureDesc* const same = x.texture ? &x.desc : nullptr;
+        if (kept_.take(x.kind, c, same, clear, e) || (c != x.own && kept_.take(x.kind, x.own, same, clear, e))) {
+            x.chunk = e.alloc, x.ahead = e.ahead;
+            if (e.image && e.desc == x.desc) x.image = e.image;
+            else if (e.image) retire({{}, e.image});
+            continue;
+        }
+        make(x, root->productsFit(c) ? c : x.own, false);
+    }
+}
+
+// Under the lock: the size of a new shared chunk for a component of `bytes`, beside `total` in others of its kind: the largest
+// the device is not known to refuse now; 0 for none.
+uint64_t DeviceImpl::sharedChunk(BudgetImpl* root, uint64_t bytes, uint64_t total) {
+    ProductChunks& of = products_[root];
+    if (of.refusedIn != freesBegun_) of.refused = ~uint64_t(0);
+    uint64_t size = products::chunkSize(bytes, total);
+    const uint64_t most = facts_.limits.maxSlotBytes;
+    while (size >= of.refused || (most && size > most)) {
+        size /= 2;
+        if (size < std::max(products::kLeastChunk, bytes)) return 0;
+    }
+    return size;
+}
+
+// Under the lock: what of the chunks for such components is not there, as `p.fresh`, counted at the root. It looks, and takes
+// nothing: what stands is another product's meanwhile. A place not free yet is one here: it is by the time these come.
+void DeviceImpl::placeAhead(BudgetImpl* root, Placing& p) {
+    p.root = root;
+    ProductChunks& of = products_[root];
+    std::vector<Arena> shared = of.shared;
+    for (const ProductChunks::Pending& x : of.pending)
+        if (const auto a = std::ranges::find(shared, x.chunk, [](const Arena& c) { return c.alloc.id; }); a != shared.end())
+            giveRange(*a, x.offset, x.bytes);
+    std::map<std::pair<MemKind, uint64_t>, size_t> spoken;  // of the kept chunks, by this call
+    const auto kept = [&](MemKind k, uint64_t bytes) {
+        size_t& n = spoken[{k, bytes}];
+        return n < kept_.count(k, bytes) && ++n;
+    };
+    const auto make = [&](MemKind k, uint64_t bytes) {  // beside what is kept
+        ProductsHeld& h = root->products;
+        if (!BudgetImpl::within(satAdd(h.held - h.leaving, root->kept), bytes, root->productsHold())) return false;
+        Placing::Fresh f;
+        f.arena.alloc.kind = k, f.arena.alloc.bytes = f.counts = bytes;
+        h.held += bytes;
+        p.fresh.push_back(std::move(f));
+        return true;
+    };
+    for (const Placing::Part& x : p.parts) {
+        if (x.apart) continue;
+        if (x.bytes <= products::kShare && !x.structure && !opts_.poison) {
+            int arena = -1;
+            uint64_t offset = 0, total = 0, size = 0;
+            if (takeFit(shared, x.kind, x.bytes, x.align, facts_.limits.textureBorder, arena, offset)) continue;
+            for (const Arena& c : shared) total += c.alloc.kind == x.kind ? c.alloc.bytes : 0;
+            for (uint64_t c = products::kChunk; !size && c >= std::max(products::kLeastChunk, x.bytes); c /= 2)
+                if (kept(x.kind, c)) size = c;
+            if (!size) size = sharedChunk(root, x.bytes, total), size = size && make(x.kind, size) ? size : 0;
+            if (size) {
+                Arena a;
+                a.alloc.kind = x.kind, a.alloc.bytes = size, a.free[0] = size;
+                shared.push_back(std::move(a));
+                (void)takeFit(shared, x.kind, x.bytes, x.align, facts_.limits.textureBorder, arena, offset);
+                continue;
+            }
+        }
+        const uint64_t c = aloneChunk(x.own, x.texture);
+        if (!kept(x.kind, c) && (c == x.own || !kept(x.kind, x.own))) (void)make(x.kind, c);
+    }
+}
+
+// With no lock held: the memory the call makes, then the images. False when the device refuses it, once every chunk it
+// refused was asked for at its parts' own sizes.
+bool DeviceImpl::make(Placing& p) {
+    for (size_t i = 0; i < p.fresh.size(); ++i) {
+        const auto ask = [&](size_t n) {
+            Placing::Fresh& f = p.fresh[n];
+            const uint64_t bytes = f.arena.alloc.bytes;
+            const MemKind kind = f.arena.alloc.kind;
+            const auto x = std::ranges::find(p.parts, int(n), &Placing::Part::fresh);
+            Allocation a;
+            const bool ok = f.apart && x->texture ? create(MemKind::Product, SlotKind::Texture, 0, x->desc, a)
+                                                  : create(kind, SlotKind::Bytes, bytes, {}, a);
+            if (ok) f.arena.alloc = a, f.made = true;
+            return ok;
+        };
+        if (ask(i)) continue;
+        const uint64_t refused = p.fresh[i].arena.alloc.bytes;
+        uint64_t least = 0;
+        for (const Placing::Part& x : p.parts) least += x.fresh == int(i) ? x.own : 0;
+        if (p.fresh[i].apart || least >= refused) return false;
+        const bool shared = p.fresh[i].shared;
+        // Each at its own size instead, the first in this one's place.
+        bool first = true;
+        for (Placing::Part& x : p.parts) {
+            if (x.fresh != int(i)) continue;
+            Placing::Fresh f;
+            f.arena.alloc.kind = x.kind, f.arena.alloc.bytes = x.own, f.counts = x.own;
+            x.how = OwnedAlloc::How::Alone, x.offset = 0;
+            if (std::exchange(first, false)) p.fresh[i] = std::move(f);
+            else x.fresh = int(p.fresh.size()), p.fresh.push_back(std::move(f));
+        }
+        {
+            DeviceLock l(m_);
+            p.root->products.held -= refused - least;
+            if (shared) {
+                ProductChunks& of = products_[p.root];
+                of.refused = of.refusedIn == freesBegun_ ? std::min(of.refused, refused) : refused, of.refusedIn = freesBegun_;
+            }
+        }
+        if (!ask(i)) return false;
+    }
+    for (Placing::Part& x : p.parts) {
+        if (x.fresh >= 0) x.chunk = p.fresh[size_t(x.fresh)].arena.alloc;
+        if (!x.texture || x.image || x.apart) continue;
+        x.image = backend_->placeTexture(x.chunk, x.offset, x.desc);
+        if (!x.image) return false;
+    }
+    return true;
+}
+
+// Under the lock: what the call placed is its components', and its shared chunks are everyone's. Only its first line can throw.
+void DeviceImpl::publish(BudgetImpl* root, Placing& p, std::span<const std::shared_ptr<OwnedAlloc>> into) {
+    ProductChunks& of = products_[root];
+    of.shared.reserve(of.shared.size() + p.fresh.size());
+    for (size_t i = 0; i < p.parts.size(); ++i) {
+        const Placing::Part& x = p.parts[i];
+        OwnedAlloc& m = *into[i];
+        m.how = x.how, m.offset = x.offset, m.desc = x.desc, m.bytes = x.how == OwnedAlloc::How::Shared ? x.bytes : x.own;
+        m.a = m.chunk = x.chunk;
+        if (x.texture && !x.apart) m.a.texture = x.image;
+        if (x.how != OwnedAlloc::How::Shared) continue;
+        m.a.bytes = x.bytes;
+        if (m.a.address) m.a.address += x.offset;
+        if (m.a.cpu) m.a.cpu += x.offset;
+    }
+    for (Placing::Fresh& f : p.fresh)
+        if (f.shared) of.shared.push_back(std::move(f.arena));
+}
+
+// Under the lock: a call that came to nothing. What it took goes back, and what it made goes to its free, speculative:
+// its bytes, for the maker's exit.
+uint64_t DeviceImpl::undo(BudgetImpl* root, Placing& p) {
+    uint64_t spec = 0;
+    for (Placing::Part& x : p.parts) {
+        const bool here = x.fresh < 0;  // in memory that was there before the call
+        if (x.how == OwnedAlloc::How::None || (x.apart && here)) continue;
+        if (!here) {
+            if (x.image) retire({{}, x.image});
+        } else if (x.how == OwnedAlloc::How::Alone) {
+            keepProductChunk(root, x.chunk, x.image, x.desc, x.ahead);
+        } else if (x.image) {
+            letGoImage(root, x.chunk.id, x.offset, x.bytes, x.image, true), spec += x.bytes;
+        } else {
+            giveShare(root, x.chunk.id, x.offset, x.bytes);
+        }
+    }
+    for (Placing::Fresh& f : p.fresh)
+        if (f.made) spec += retireProduct(root, f.arena.alloc, 0, true, retired_, f.counts);
+        else root->products.held -= f.counts;
+    p.parts.clear(), p.fresh.clear();
+    return spec;
+}
+
+void DeviceImpl::letGoProduct(OwnedAlloc& m) {
+    BudgetImpl* const root = m.budget->root();
+    if (m.how == OwnedAlloc::How::Apart) retireProduct(root, m.chunk, 0, false, retired_, m.bytes);
+    else if (m.how == OwnedAlloc::How::Alone) keepProductChunk(root, m.chunk, m.a.texture, m.desc, false);
+    else if (m.a.texture) letGoImage(root, m.chunk.id, m.offset, m.bytes, m.a.texture, false);
+    else giveShare(root, m.chunk.id, m.offset, m.bytes);
+}
+
+// A share whose texture nobody uses any more: the image goes in the reclaim step. The share is free then, or as soon as
+// somebody looks for a place and the backend says that nothing submitted names the image (clearPending).
+void DeviceImpl::letGoImage(BudgetImpl* root, uint64_t chunk, uint64_t offset, uint64_t bytes, uint64_t image,
+                            bool undone) {
+    products_[root].pending.push_back({++placeIds_, chunk, offset, bytes, image, undone});
+    Retired r;
+    r.placed = image, r.products = root, r.place = placeIds_;
+    retire(r);
+}
+
+void DeviceImpl::clearPending(BudgetImpl* root) {
+    std::vector<ProductChunks::Pending>& v = products_[root].pending;
+    for (size_t i = v.size(); i-- > 0;) {
+        if (!backend_->textureClear(v[i].texture)) continue;
+        const ProductChunks::Pending x = v[i];
+        v.erase(v.begin() + std::ptrdiff_t(i));
+        placeFree(root, x);
+    }
+}
+
+// Its product's credit came before the place did, so the place is a credit of its own for who was refused in between. One of a
+// call that came to nothing is acknowledged as the memory such a call made is: a credit would call that very call again.
+void DeviceImpl::placeFree(BudgetImpl* root, const ProductChunks::Pending& x) {
+    giveShare(root, x.chunk, x.offset, x.bytes);
+    if (!x.undone) return root->roomCameBack();
+    for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->deviceReleased();
+    needplan::acknowledged(pressureState_, x.bytes, x.bytes);
+    m_.changed();
+}
+
+void DeviceImpl::placeCleared(BudgetImpl* root, uint64_t place) {
+    std::vector<ProductChunks::Pending>& v = products_[root].pending;
+    const auto it = std::ranges::find(v, place, &ProductChunks::Pending::id);
+    if (it == v.end()) return;  // free already
+    const ProductChunks::Pending x = *it;
+    v.erase(it);
+    placeFree(root, x);
+}
+
+void DeviceImpl::giveShare(BudgetImpl* root, uint64_t chunk, uint64_t offset, uint64_t bytes) {
+    std::vector<Arena>& v = products_[root].shared;
+    const auto it = std::ranges::find_if(v, [&](const Arena& a) { return a.alloc.id == chunk; });
+    assert(it != v.end() && "a share of a chunk that is gone");
+    if (it == v.end()) return;
+    giveRange(*it, offset, bytes);
+    if (it->free.begin()->second != it->alloc.bytes) return;
+    const Allocation whole = it->alloc;
+    v.erase(it);
+    keepProductChunk(root, whole, 0, {}, false);
+}
+
+// A chunk with no product: kept for the next, as letGo keeps a range, within what the root's products may hold.
+void DeviceImpl::keepProductChunk(BudgetImpl* root, const Allocation& chunk, uint64_t image, const TextureDesc& desc, bool ahead) {
+    if (deviceWaitStands()) {
+        retireProduct(root, chunk, image, false, retired_);
+        return;
+    }
+    KeptMemory::Entry e{chunk, root, 0, activeNow(), role() == Role::Other && framesInFlight_ == 0};
+    e.ahead = ahead, e.image = image, e.desc = desc;
+    kept_.push(e);
+    root->boundKept();
+    reclaimCv_.notify_all();
+}
+
+uint64_t DeviceImpl::retireProduct(BudgetImpl* root, Allocation chunk, uint64_t image, bool speculative, std::vector<Retired>& to,
+                                   uint64_t counts) {
+    if (image) to.push_back({{}, image});
+    chunk.speculative = speculative;
+    Retired r{chunk};
+    r.products = root, r.counts = counts;
+    root->products.leaving += r.holds();
+    to.push_back(r);
+    if (&to == &retired_) dueHeld_ = true, reclaimCv_.notify_all();
+    return chunk.bytes;
+}
+
 // Reserved under the lock, made with no lock held, published under it (the threading model); nothing sees the product
 // before it is returned.
 std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<ComponentDesc> comps, std::string label,
                                              Lineage retryOf) {
     LineageScope lineage(retryOf, listShape(LineageOp::Product, comps));
+    Placing placing;
+    for (const ComponentDesc& c : comps) placing.add(*this, c);
     std::shared_ptr<ProductImpl> p;
     BudgetImpl* b = nullptr;
     uint64_t total = 0;
-    // What it makes is owned from its make on: by `made` (room reserved before the first make), then by its wrappers,
-    // made before the memory, so nothing that can throw comes between a make and its owner (the guard undoes `made`).
-    std::vector<Allocation> made;
-    made.reserve(comps.size());
-    CreationGuard guard{this, nullptr, 0, {}, &made};
+    ProductCall call{this, placing};
     AtCommit at;
+    const auto publishes = [&] {
+        publish(b->root(), placing, p->mem);
+        for (size_t i = 0; i < p->comps_.size(); ++i) {
+            p->memIds[i] = nextMemId();
+            p->mem[i]->budget = b, p->mem[i]->charged = charged(p->comps_[i]);
+        }
+    };
     {
         DeviceLock l(m_);
         b = ours(budget);
         lineage.at(b);
         p = std::make_shared<ProductImpl>(this, b ? b : derived_.get(), std::move(comps), std::move(label));
-        bool reused = false;
-        if (!reserveProduct(*p, b, budget, total, reused) || reused) return p;
-        guard.b = b, guard.charge = total, guard.entry = enterMaker(b, false), guard.active = true;
+        if (!reserveProduct(*p, b, budget, total, placing)) return p;
+        if (!placing.drives()) return publishes(), p;  // no driver call, no maker
+        call.b = b, call.charge = total, call.entry = enterMaker(b, false), call.active = true;
         at = atCommit(b);
     }
-    p->mem.reserve(p->comps_.size());
-    for (size_t i = 0; i < p->comps_.size(); ++i) p->mem.push_back(std::make_shared<OwnedAlloc>(this, Allocation{}));
-    for (const ComponentDesc& c : p->comps_) {
-        Allocation a;
-        if (!create(MemKind::Product, c.kind, memoryFor(c.bytes), c.texture, a)) break;
-        made.push_back(a);
-    }
+    const bool ok = make(placing);
     DeviceLock l(m_);
-    guard.active = false;
-    if (made.size() != p->comps_.size()) {
-        uint64_t spec = 0;
-        for (const Allocation& a : made) spec += rollBackMade(a);  // what it made: to its free, speculative
-        notePressure();
-        b->rollBack(total);  // as allocate
-        leaveMaker(guard.entry, needplan::Exit::Refused, spec);
+    if (!ok) {
+        call.leave(needplan::Exit::Refused);
         p->mem.clear();  // its wrappers, empty: nothing to free
         p->state_ = ProductState::Refused;
-        p->refused_ = deviceAnswer(guard.entry, at, b, total, made.size(), nullptr);
+        p->refused_ = deviceAnswer(call.entry, at, b, total, 0, nullptr);
         p->refusal_ = p->refused_.never() ? deviceFinal("product '" + p->label_ + "' was") : deviceRefused();
         return p;
     }
-    for (size_t i = 0; i < made.size(); ++i) {
-        p->mem[i]->a = made[i];
-        p->memIds[i] = nextMemId();
-        p->mem[i]->budget = b, p->mem[i]->charged = charged(p->comps_[i]);
-    }
-    leaveMaker(guard.entry, needplan::Exit::Published, 0);
+    publishes();
+    call.active = false;
+    leaveMaker(call.entry, needplan::Exit::Published, 0);
     return p;
 }
 
-// Under the lock: a product's checks, its budget reserved and the gate passed (false, with its refusal, when it is
-// refused); or, `reused`, the whole product in kept memory, charged and complete, with no driver call and no maker. The
-// memory of a texture's component is not kept (its image is made with it), so a product with one is made whole.
-bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, uint64_t& total, bool& reused) {
+// Under the lock: a product's checks, its places, its budget charged and, where it asks the driver for anything, the gate
+// passed (false, with its refusal, when it is refused).
+bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, uint64_t& total, Placing& placing) {
     ProductImpl* p = &pr;
     total = 0;
     for (const ComponentDesc& c : p->comps_) total += charged(c);
@@ -10001,6 +10531,7 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
         p->state_ = ProductState::Refused;
         p->refusal_ = std::move(why);
         p->refused_ = a;
+        p->mem.clear();
         return false;
     };
     if (!b) return refuse(foreign(budget), TA::never());
@@ -10019,35 +10550,59 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
                       TA::never());
     if (!b->fits(total))
         return refuse("refused by budget '" + b->name() + "'", roomWait(needplan::Obstacle::Budget, b, total));
-    // Each component's memory is kept: as many of its size class as the product has components of that class.
-    const auto served = [&](const ComponentDesc& c) {
-        const uint64_t n = memoryFor(c.bytes);
-        return c.kind != SlotKind::Texture &&  // bytes and structures lie in buffers of one make
-               kept_.count(MemKind::Product, n) >= size_t(std::ranges::count_if(p->comps_, [&](const ComponentDesc& o) {
-                   return o.kind != SlotKind::Texture && memoryFor(o.bytes) == n;
-               }));
-    };
-    if (std::ranges::all_of(p->comps_, served)) {
-        while (p->mem.size() < p->comps_.size()) p->mem.push_back(std::make_shared<OwnedAlloc>(this, Allocation{}));
-        for (size_t i = 0; i < p->comps_.size(); ++i) {  // nothing here throws: each has its owner as it is taken
-            (void)kept_.take(MemKind::Product, memoryFor(p->comps_[i].bytes), p->mem[i]->a);
-            p->mem[i]->budget = b, p->mem[i]->charged = charged(p->comps_[i]);
-            p->memIds[i] = nextMemId();
-        }
-        b->charge(total);  // once all are taken: a charge may send kept memory to its free
-        return reused = true;
-    }
-    if (!gateAvailable())
+    while (p->mem.size() < p->comps_.size()) p->mem.push_back(std::make_shared<OwnedAlloc>(this));
+    place(b->root(), placing);
+    if (placing.drives() && !gateAvailable()) {
+        undo(b->root(), placing);
         return refuse("the device is under memory pressure and another call is making memory: product '" + p->label_ +
                           "' waits for the gate",
                       gateWait(b, total));
-    if (presentedHeld()) {
+    }
+    if (placing.drives() && presentedHeld()) {
+        undo(b->root(), placing);
         std::string why;
         Refusal a = standingForValue(b, total, why, "product '" + p->label_ + "'");
         return refuse(std::move(why), a);
     }
-    b->charge(total);  // a reservation, kept or rolled back by product, its one caller
+    b->root()->products.charged += total;
+    b->charge(total);  // kept, or rolled back by product, its one caller. It sends what is kept and in the way of a new chunk to its free
     return true;
+}
+
+uint64_t DeviceImpl::makeAhead(Budget& budget, std::span<const ComponentDesc> comps) {
+    if (framePath(role()) || opts_.guard || !opts_.poolProducts) return 0;
+    Placing placing;
+    for (const ComponentDesc& c : comps) placing.add(*this, c);
+    std::erase_if(placing.parts, [](const Placing::Part& x) { return x.apart || !x.bytes; });
+    ProductCall call{this, placing};
+    {
+        DeviceLock l(m_);
+        BudgetImpl* const b = ours(budget);
+        if (!b || pressureState_.gated || pressure_ || deviceWaitStands() || systemLevelLocked() != SystemMemory::Normal) return 0;
+        placeAhead(b->root(), placing);
+        placing.parts.clear();  // what is there stays there
+        if (placing.fresh.empty()) return 0;
+        call.b = b, call.entry = enterMaker(b, false), call.active = true;
+    }
+    for (Placing::Fresh& f : placing.fresh) {
+        Allocation a;
+        if (!create(f.arena.alloc.kind, SlotKind::Bytes, f.arena.alloc.bytes, {}, a)) break;
+        f.arena.alloc = a, f.made = true;
+    }
+    DeviceLock l(m_);
+    BudgetImpl* const root = call.b->root();
+    uint64_t made = 0;
+    for (Placing::Fresh& f : placing.fresh) {
+        if (!f.made) continue;
+        KeptMemory::Entry e{f.arena.alloc, root, 0, activeNow()};
+        e.ahead = true;
+        kept_.push(e);
+        f.made = false, made += f.counts, root->products.held += f.counts;  // `undo` counts it off with those not made
+    }
+    // One that the device refused is nobody's refusal: nothing waits for it, and nothing goes for it.
+    call.leave(needplan::Exit::Undone);
+    root->boundKept();
+    return made;
 }
 
 // Reserved under the lock, made with no lock held, published under it (the threading model).

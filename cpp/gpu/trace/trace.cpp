@@ -167,6 +167,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t allowed = ~uint64_t(0);       // allocations still granted before the device refuses
     uint64_t placementsAllowed = ~uint64_t(0);  // textures still placed in arenas before the device refuses one
     uint64_t opensAllowed = ~uint64_t(0);  // passes still opened before the device refuses one's memory
+    uint64_t opensRefused = 0;             // and how many it refuses before it opens them again
     uint64_t cap = ~uint64_t(0);           // the device refuses an allocation that would take live bytes past it
     uint64_t throwAfter = ~uint64_t(0);    // allocations still answered before one throws (throwOnAllocate)
     uint64_t liveBytes = 0;
@@ -537,6 +538,11 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         placed.erase(id);
         return 0;
     }
+    // As if a submission of those holdFrees stands for had each texture at its head.
+    bool textureClear(uint64_t) override {
+        std::lock_guard<std::mutex> l(m);
+        return !holdUntil || ended.load() >= holdUntil;
+    }
     void reuseTexture(uint64_t) override {
         std::lock_guard<std::mutex> l(m);
         ++texturesReused;
@@ -571,6 +577,7 @@ struct TraceList final : detail::NativeList {
     void open(const detail::PassOpen& po) override {
         std::lock_guard<std::mutex> l(b_->m);
         if (b_->opensAllowed == 0) {  // refused, as a driver out of memory refuses an attachment's view
+            if (b_->opensRefused != ~uint64_t(0) && !--b_->opensRefused) b_->opensAllowed = ~uint64_t(0);
             detail::noteRefusal("out of memory for the pass's attachment views", true);
             return;
         }
@@ -1006,9 +1013,9 @@ void TraceDevice::refuseTexturePlacementsAfter(uint64_t count) {
     backend_->placementsAllowed = count;
 }
 
-void TraceDevice::refusePassOpensAfter(uint64_t count) {
+void TraceDevice::refusePassOpensAfter(uint64_t count, uint64_t refusals) {
     std::lock_guard<std::mutex> l(backend_->m);
-    backend_->opensAllowed = count;
+    backend_->opensAllowed = count, backend_->opensRefused = refusals;
 }
 
 void TraceDevice::holdFrees(Serial until) {

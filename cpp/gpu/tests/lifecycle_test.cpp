@@ -3200,14 +3200,28 @@ PWorld creationInFlightWorld() {
     return w;
 }
 // A rollback-only exchange: H holds a product and never releases it (until the drain); A and B each ask for a product
-// one component more than the device has, each made part rolled back when the next is refused.
+// one component more than the device has, each made part rolled back when the next is refused. Each component has memory of
+// its own: larger than what lies beside others in a shared chunk (gpu.h, "A product's memory").
 PWorld rollbackExchangeWorld() {
     PWorld w = creationWorld();
     w.name = "pressure-rollback-exchange";
+    w.derivedRoot = 64 * 9 * kUnit, w.capSlack = 72 * kUnit;
+    AgentSpec a{"A"}, b{"B"}, h{"H"};
+    a.product = b.product = h.product = 72 * kUnit;
+    w.agents = {a, b, h};
+    w.alphabet = {P::Product, P::ProductMade, P::Resume, P::Reclaim, P::Cap};
+    w.mustReach = {"a product refused by the device", "a product's answer held after its first driver call"};
+    return w;
+}
+// The same three whose components share a chunk, and may be let go: with the device full, a place that comes free is all there
+// is to wait for.
+PWorld productPlacesWorld() {
+    PWorld w = creationWorld();
+    w.name = "pressure-product-places";
     AgentSpec a{"A"}, b{"B"}, h{"H"};
     a.product = b.product = h.product = 8 * kUnit;
     w.agents = {a, b, h};
-    w.alphabet = {P::Product, P::ProductMade, P::Resume, P::Reclaim, P::Cap};
+    w.alphabet = {P::Product, P::ProductMade, P::Resume, P::ReleaseProduct, P::Reclaim, P::Cap};
     w.mustReach = {"a product refused by the device", "a product's answer held after its first driver call"};
     return w;
 }
@@ -3277,6 +3291,7 @@ TEST(Pressure, CreationsUnderACappedDevice) { explore(creationWorld()); }
 TEST(Pressure, AdmissionsOnTwoRootsUnderOneDevice) { explore(twoRootsWorld()); }
 TEST(Pressure, CreationsBesideAFrameInFlight) { explore(creationInFlightWorld()); }
 TEST(Pressure, ARollbackOnlyExchange) { explore(rollbackExchangeWorld()); }
+TEST(Pressure, ProductsInPlacesOfOneChunk) { explore(productPlacesWorld()); }
 TEST(Pressure, AGrowthCircleUnderAChildBudget) { explore(childCircleWorld()); }
 TEST(Pressure, AdmissionsOnTheResidentRootBesideHeldRanges) { explore(residentAdmitWorld()); }
 TEST(Pressure, AChunkLentAtTheBound) { explore(lentWorld()); }

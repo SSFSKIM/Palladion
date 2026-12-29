@@ -193,8 +193,9 @@ public:
     // after (~0: all; the default), as a driver out of memory refuses an image in memory it already has.
     void refuseTexturePlacementsAfter(uint64_t count);
     // Testing: the device opens `count` more passes and refuses every one after for memory (~0: none refused; the
-    // default), as a driver out of memory refuses a pass's attachment views (detail::NativeList::open).
-    void refusePassOpensAfter(uint64_t count);
+    // default), or the next `refusals` (one or more) and then none, as a driver out of memory refuses a pass's attachment
+    // views (detail::NativeList::open).
+    void refusePassOpensAfter(uint64_t count, uint64_t refusals = ~uint64_t(0));
     // Testing: every free and unplacing answers `until` (does nothing) while submission `until` has not completed, as
     // a backend whose own queued work still names what it was asked to free answers (BackendImpl::free); 0 ends it.
     // `until` is a submission's serial: with a mark's, which completes nothing here, reclaim() asks again for ever.

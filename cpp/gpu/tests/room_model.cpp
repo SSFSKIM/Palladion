@@ -139,6 +139,12 @@ std::string digest(std::string* err) {
 // shares take in turn stands while a frame holds it; a share no larger joins it, a larger one takes an idle chunk or makes
 // one beside it, one at a time. Its holders are charged together the largest share under each node. A frame admitted
 // without loans joins its own size alone, and beside a larger chunk that stands has one of its own that no other joins.
+// Products' memory (gpu.h, "A product's memory"): a creation may ask the device for more than its bytes, a size class or a
+// chunk, and asks for the bytes alone where that is refused, before it counts as refused. One that may lie in the shared
+// chunk that stands takes places there, with no make, and with no gate where it makes nothing at all; a texture's image is
+// a make of its own beside a place. The chunk holds a persistent product, whose release may never come, and goes whole when
+// nothing is left in it. A place without an image is free as its product goes, with the credit. One with an image is free once
+// the image is destroyed: a credit then; or, of a call that came to nothing, as speculative memory is acknowledged.
 // The gate form (ruled): a retry revalidates and runs its ungated parts first; a contender then enters the gate only as
 // its lineage's first gated entry or after a moved mark the gate reads; otherwise it is answered the standing refusal
 // without entering: AHolderEnds while the scope is stalled with it counted, never when nothing but what it holds for
@@ -208,6 +214,9 @@ const char* formName(Form f) { return f == Form::Fourth ? "fourth" : f == Form::
 // end that leaves the chunk others hold calls nobody, though a node's charge fell; 64 the end of the make that others wait
 // for calls nobody; 65 a chunk larger than its lone holder's share is no loan of that frame; 66 a frame readmitted without
 // loans joins a larger chunk.
+// Products' memory: 67 a chunk or class refused counts as the call's refusal, its bytes alone not asked for; 68 a place that is
+// free only after its product's credit calls nobody; 69 the place of a call that came to nothing is a credit; 70 it is not
+// speculative; 71 a chunk with nothing left in it is not given back.
 // Redundancies and retired arms. 2 is redundant since its cohort's recovery left
 // the lineage value: the drain end's extra call meets a held-back retry. 8 and 10 are retired by ruling: the
 // own-rollback exclusion is gone and never has one judgement, the standing refusal's; 10 restores the old judgement at
@@ -262,6 +271,9 @@ struct Spec {
     uint8_t share = 0;    // KAdm: the share of the queue's memory it asks. KPlc: the one its frame holds
     uint8_t nol = 0;      // KAdm: admitted without loans
     uint8_t stays = 0;    // KAdm: its frame's end may never come (another loop's)
+    uint8_t cls = 0;      // KCre: what its class or chunk has beside each make's bytes, asked for first
+    uint8_t inp = 0;      // KCre: its parts may lie in the shared chunk (World::chunk)
+    uint8_t tex = 0;      // KCre: each part has an image, made after all its memory
     uint8_t borrow = 0;   // presents owner borrow-1's lineage value at its arrival (another request's shape or scope)
     uint8_t total() const { return uint8_t(sz[0] + sz[1]); }
     // KPlc: what its frame's reservation charged at its admission: its chunk too, unless the chunk needs extra credit
@@ -288,6 +300,9 @@ struct World {
     uint8_t q0 = 0;                        // the queue's chunk that stands at the start, held by the placements that share
     uint8_t abandon = 0;                   // an owner may leave a refusal unregistered
     uint8_t prod = 0, prodRoot = kR;       // a product's bytes (held from the start), which resizes resize
+    uint8_t chunk = 0, chunkHeld = 0;      // a shared chunk of products under the derived root, and of it a persistent
+                                           // product's bytes (its release may never come)
+    uint8_t imageRefused = 0;              // the device refuses a creation's second image while `holder` holds
     uint8_t endOwn = 1;                    // a frame's caller may end it at any Wait instead of waiting
     uint8_t early = 0;                     // how many retries before a ticket is called (registered or not) the
                                            // owners may make in all
@@ -336,6 +351,9 @@ struct Own {
     // The gate form: its request's retry lineage (a new request, readmission or arrival starts one) has made a gated
     // entry (gl); a mark the gate's decision reads (E2, E3) has moved since that entry (gm).
     uint8_t gl = 0, gm = 0;
+    // Cre, a bit per part: in the shared chunk; its memory made with what its class has more. `ex`: that was refused, and
+    // the next ask is for the bytes alone.
+    uint8_t placed = 0, big = 0, ex = 0;
     Tok t;
 };
 // The frees: the unreleased ones are each held on the device (at most `cap` of them); the released ones wait only for
@@ -365,6 +383,9 @@ struct State {
     // The queue's memory: its chunks' bytes (0: none), which stands, which owner makes one (each + 1), the size of the last
     // that stood; per owner, the chunk its frame holds (+ 1) and what its share is charged.
     uint8_t qb[kN] = {}, qs = 0, qm = 0, ql = 0, qc[kN] = {}, qn[kN] = {};
+    // The products' shared chunk: its bytes (0: gone), those free, its persistent product (1 held, 2 released), and the
+    // places whose image still stands: of products that went, and of calls that came to nothing.
+    uint8_t cb = 0, cg = 0, ch = 0, pp = 0, ps = 0;
 };
 static_assert(std::is_trivially_copyable_v<State>);
 std::string key(const State& s) { return std::string(reinterpret_cast<const char*>(&s), sizeof s); }
@@ -449,7 +470,7 @@ bool gateHeld(const State& s) {
 uint64_t pendSpec(const State& s) {
     uint64_t b = 0;
     for (int j = 0; j < s.nFree; ++j) b += frSpec(s.fr[j]) ? frSize(s.fr[j]) : 0;
-    return b;
+    return b + (gMut != 70 ? s.ps : 0);
 }
 bool gateWaiters(const State& s) {
     for (const Own& o : s.o)
@@ -533,14 +554,29 @@ bool everFits(const State& s, const World& w, int i) {
     return chainLimitsHold(s, sp.root, sp.reservation() + extra + (sp.deficit ? sp.sz[0] : 0) + sp.share) &&
            (s.o[i].gaveBack ? 0 : sp.frame) + sp.sz[0] + sp.share <= s.L[rootOfNode(sp.root)];
 }
+// Whether the device refuses the image of a creation's part k now.
+bool imageRefused(const State& s, const World& w, int k) { return w.imageRefused && k == 1 && s.holder == 1; }
+// A creation's makes: the memory of each part that has no place, then each part's image. The next from `k` on (-1: none).
+int creMake(const Spec& sp, uint8_t placed, int k) {
+    for (; k < 4; ++k)
+        if (k < 2 ? sp.sz[k] && !(placed >> k & 1) : sp.tex && sp.sz[k - 2]) return k;
+    return -1;
+}
+// What part k's memory has of the device.
+int partBytes(const Spec& sp, const Own& o, int k) { return sp.sz[k] + (o.big >> k & 1 ? sp.cls : 0); }
 // Whether the owner's request could be served with everything but the persistent holder gone: a never must not be
 // answered to it.
 bool idealFits(const State& s, const World& w, int i) {
     const Spec& sp = w.o[i];
     const int room = int(w.cap) - (s.holder == 1 ? int(w.holder) : 0) - (s.holder2 == 1 ? int(w.holder2) : 0) -
                      (s.fh == 1 ? int(w.fh) : 0);
-    const int dev = (sp.kind == KPlc ? (s.o[i].gaveBack ? 0 : sp.frame) + sp.sz[0] + sp.rec : sp.total()) + sp.share;
-    return dev <= room && everFits(s, w, i);
+    int dev = (sp.kind == KPlc ? (s.o[i].gaveBack ? 0 : sp.frame) + sp.sz[0] + sp.rec : sp.total()) + sp.share;
+    if (s.ch == 1) {  // the chunk stands with its persistent product, the rest of it free
+        dev += w.chunk;
+        for (int k = 0, left = w.chunk - w.chunkHeld; k < 2 && sp.kind == KCre && sp.inp; ++k)
+            if (sp.sz[k] <= left) left -= sp.sz[k], dev -= sp.sz[k];
+    }
+    return dev <= room && everFits(s, w, i) && !(imageRefused(s, w, 1) && sp.tex && sp.sz[1]);
 }
 // E6: a placement excludes its own reservation and its own whole chunk, never idle memory (including a
 // returned loan) or another frame's credit even when it holds no chunk. 10 also counts out its own rollback.
@@ -627,6 +663,14 @@ void retire(State& s, int size, bool spec, bool pool) {
     if (!size) return;
     pushFree(s, freeRec(size, spec, pool));
     if (pool) s.retiring = uint8_t(s.retiring + size);
+}
+
+// Bytes of the shared chunk free again. With nothing left in it, it goes to its free whole.
+void givePlaces(State& s, int n) {
+    s.cg = uint8_t(s.cg + n);
+    if (!s.cb || s.cg != s.cb || gMut == 71) return;
+    retire(s, s.cb, false, false);
+    s.cb = s.cg = 0;
 }
 
 // ---- Events.
@@ -941,7 +985,7 @@ bool pressed(const State& s, const World& w) {
 bool oracleOutside(const State& s, const World& w, uint16_t x) {
     if (s.rb) return true;
     if (s.fh == 1 && (holdsIn(w.fhNode) & x)) return true;
-    if (x == kObDevice) return makers(s) || s.nFree || (s.nIdle && pressed(s, w));
+    if (x == kObDevice) return makers(s) || s.nFree || s.pp || s.ps || (s.nIdle && pressed(s, w));
     bool maker = false;
     for (int i = 0; i < kN; ++i) {
         if (s.o[i].ph != InCall) continue;
@@ -988,7 +1032,7 @@ std::vector<ModelGroup> stallGroups(const State& s, const World& w, bool* pair =
     }
     budgets[kF].held = s.held;
     budgets[kF].retiring = (gMut != 25 && s.retiring) || (gMut == 55 && s.nIdle);
-    np::StallDevice device{0, gMut != 24 && makers(s), gMut != 25 && s.nFree, bool(s.rb),
+    np::StallDevice device{0, gMut != 24 && makers(s), gMut != 25 && (s.nFree || s.pp || s.ps), bool(s.rb),
                            gMut != 25 && s.nIdle, pressed(s, w)};
     auto holder = [&](int node) {
         ++device.frames;
@@ -1313,11 +1357,22 @@ Asked ask(State& s, const World& w, int i) {
         if (sp.rsz && s.prodBusy && s.prodBusy != i + 1) return wait(np::Obstacle::Budget);
         const int need = sp.rsz ? resizeNeed(s, sp) : sp.total();
         if (need && s.used[r] + need > s.L[r]) return wait(np::Obstacle::Budget);
+        uint8_t placed = 0, took = 0;
+        for (int k = 0; k < 2 && sp.inp; ++k)
+            if (sp.sz[k] && took + sp.sz[k] <= s.cg) placed = uint8_t(placed | 1 << k), took = uint8_t(took + sp.sz[k]);
+        const int first = creMake(sp, placed, 0);
+        if (first < 0) {  // it makes nothing: no maker
+            s.cg = uint8_t(s.cg - took), s.used[r] = uint8_t(s.used[r] + sp.total());
+            o.placed = placed, o.ph = Holding;
+            a.r = RPub;
+            return a;
+        }
         if (!mayEnter(s)) return wait(np::Obstacle::Gate);
         if (suppressed(s, o)) return standingNever(s, w, i) ? never() : wait(np::Obstacle::Device);
         s.used[r] = uint8_t(s.used[r] + sp.total());
         if (sp.rsz) s.prodBusy = uint8_t(i + 1);
-        o.ph = InCall, o.mk = sp.sz[0] ? 0 : 1;
+        s.cg = uint8_t(s.cg - took), o.placed = placed, o.big = 0, o.ex = 0;
+        o.ph = InCall, o.mk = uint8_t(first);
         enterCall(s, o, a);
         a.r = RCommit;
         return a;
@@ -1597,7 +1652,7 @@ void leaveCall(State& s, const World& w, int i, np::Exit x, int spec) {
 }
 int makeSize(const World& w, int i, int mk) {
     const Spec& sp = w.o[i];
-    return sp.kind == KPlc ? sp.sz[0] : sp.kind == KAdm ? (mk == 2 ? sp.share : sp.sz[mk]) : sp.sz[mk];
+    return sp.kind == KPlc ? sp.sz[0] : sp.kind == KAdm ? (mk == 2 ? sp.share : sp.sz[mk]) : mk < 2 ? sp.sz[mk] : 0;
 }
 int nextMake(const Spec& sp, const Own& o) {
     if (sp.kind == KAdm) {  // its parts, then the queue's chunk
@@ -1605,7 +1660,7 @@ int nextMake(const Spec& sp, const Own& o) {
             if (o.fresh >> k & 1) return k;
         return -1;
     }
-    if (sp.kind == KCre) return (o.mk == 0 && sp.sz[1]) ? 1 : -1;
+    if (sp.kind == KCre) return creMake(sp, o.placed, o.mk + 1);
     return -1;
 }
 // A committed call undone: what it made to its free (speculative), what it took back idle, its reservation and charge
@@ -1631,8 +1686,12 @@ std::pair<int, int> rollBack(State& s, const World& w, int i) {
         leaveShare(s, w, i, true);
         if (s.qm == i + 1) s.qm = 0;
     } else if (sp.kind == KCre) {
-        for (int k = 0; k < 2; ++k)
-            if (o.made & (1 << k)) retire(s, sp.sz[k], true, false), own += sp.sz[k], ++n;
+        for (int k = 0; k < 2; ++k) {
+            const int b = partBytes(sp, o, k);
+            if (o.placed >> k & 1) (o.made >> (k + 2) & 1 ? s.ps : s.cg) += sp.sz[k];
+            else if (o.made & (1 << k)) retire(s, b, true, false), own += b, ++n;
+        }
+        givePlaces(s, 0);
         if (sp.rsz) s.prodBusy = 0;
         if (sp.rsz && gMut == 32) s.used[sp.root] = uint8_t(s.used[sp.root] - sp.total());  // mark omitted
         else uncharge(s, w, sp.root, sp.total());
@@ -1689,13 +1748,13 @@ std::string deviceAnswer(State& s, const World& w, int i, int own, int ownFrees)
 // ---- Transitions.
 enum class T : uint8_t {
     Arrive, Retry, Register, Abandon, Cancel, Drive, Count, Sample, Lock, Recheck, Release, HolderRelease, Reclaim,
-    Ack, Pressure, Cut, Restore, Grow, EndOwn, EndSelf, EndOther, Redo, RedoBatch, Rearrive, Drop, Unwind
+    Ack, Pressure, Cut, Restore, Grow, EndOwn, EndSelf, EndOther, Redo, RedoBatch, Rearrive, Drop, Unwind, Clear
 };
 const char* tName(T t) {
     static const char* n[] = {"arrive", "retry", "register", "abandon", "limit-cancels", "driver", "count", "sample",
                               "lock", "recheck", "release", "holder-releases", "reclaim", "ack", "pressure", "cut",
                               "restore", "grow", "ends-own", "ends-self", "ends-other", "readmits",
-                              "readmit-retires", "rearrive", "hold-drops", "unwinds"};
+                              "readmit-retires", "rearrive", "hold-drops", "unwinds", "place-clears"};
     return n[int(t)];
 }
 struct Next {
@@ -1882,9 +1941,16 @@ std::vector<Next> successors(const State& s0, const World& w) {
                     }
                     State s = s0;
                     Own& x = s.o[i];
-                    x.ok = s.phys + size <= w.cap;
+                    const int more = sp.kind == KCre && o.mk < 2 && !x.ex ? sp.cls : 0;
+                    x.ok = sp.kind == KCre && o.mk >= 2 ? !imageRefused(s, w, o.mk - 2) : s.phys + size + more <= w.cap;
+                    if (!x.ok && more && gMut != 67) {  // its bytes alone are asked for next
+                        x.ex = 1;
+                        emit(s, T::Drive, i, false);
+                        break;
+                    }
                     if (sp.kind == KCre && sp.thr) x.ok = 2;  // the driver throws: nothing made
-                    if (x.ok == 1) s.phys = uint8_t(s.phys + size);
+                    if (x.ok == 1) s.phys = uint8_t(s.phys + size + more);
+                    if (x.ok == 1 && more) x.big = uint8_t(x.big | 1 << o.mk);
                     x.sub = 1;
                     emit(s, T::Drive, i, false);
                     break;
@@ -1918,7 +1984,7 @@ std::vector<Next> successors(const State& s0, const World& w) {
                 }
                 if (x.ok) {
                     x.made |= uint8_t(1 << (sp.kind == KPlc ? 0 : o.mk));
-                    x.ok = 0, x.sub = 0;
+                    x.ok = 0, x.sub = 0, x.ex = 0;
                     if (sp.kind == KPlc) {
                         x.sub = 4;
                         emit(s, T::Lock, i, false);
@@ -1946,8 +2012,9 @@ std::vector<Next> successors(const State& s0, const World& w) {
                         s.qs = s.qc[i], s.qm = 0;
                         if (gMut != 64) mark(s, w, kF);
                     }
-                    const uint8_t t0 = x.took[0], t1 = x.took[1], m = x.made;
+                    const uint8_t t0 = x.took[0], t1 = x.took[1], m = x.made, pl = x.placed, bg = x.big;
                     x = Own{};
+                    x.placed = pl, x.big = bg;
                     x.ph = Holding, x.took[0] = t0, x.took[1] = t1, x.made = m;
                     emit(s, T::Lock, i, true);
                     break;
@@ -2074,7 +2141,10 @@ std::vector<Next> successors(const State& s0, const World& w) {
                         creditRoot(s, w, kF);
                     }
                 } else if (sp.kind == KCre) {
-                    for (int k = 0; k < 2; ++k) retire(s, sp.sz[k], false, false);
+                    for (int k = 0; k < 2; ++k)
+                        if (x.placed >> k & 1) (sp.tex ? s.pp : s.cg) += sp.sz[k];
+                        else retire(s, partBytes(sp, x, k), false, false);
+                    givePlaces(s, 0);
                     s.used[sp.root] = uint8_t(s.used[sp.root] - sp.total());
                     creditRoot(s, w, sp.root);
                 } else {
@@ -2122,6 +2192,30 @@ std::vector<Next> successors(const State& s0, const World& w) {
         chainCharge(s, w.fhNode, -int(w.fh));
         creditRoot(s, w, rootOfNode(w.fhNode));
         emit(s, T::HolderRelease, -1, false);
+    }
+    if (s0.ch == 1) {  // the persistent product in the shared chunk
+        State s = s0;
+        s.ch = 2;
+        s.used[kD] = uint8_t(s.used[kD] - w.chunkHeld);
+        givePlaces(s, w.chunkHeld);
+        creditRoot(s, w, kD);
+        emit(s, T::HolderRelease, -1, false);
+    }
+    // The images of places nobody has any more, destroyed.
+    if (s0.pp) {
+        State s = s0;
+        s.pp = 0;
+        givePlaces(s, s0.pp);
+        if (gMut != 68) creditRoot(s, w, kD);
+        emit(s, T::Clear, -1, false);
+    }
+    if (s0.ps) {
+        State s = s0;
+        s.ps = 0;
+        givePlaces(s, s0.ps);
+        if (gMut == 69) creditRoot(s, w, kD);
+        else markAll(s, w);  // the bytes were pendSpec's
+        emit(s, T::Clear, -1, false);
     }
     // The reclaim step frees one retired entry (fair reclaim, any order); an acknowledgement takes every release.
     for (int j = 0; j < s0.nFree; ++j) {
@@ -2183,6 +2277,11 @@ State initial(const World& w) {
     if (w.prod) {
         s.prod = w.prod, s.phys = uint8_t(s.phys + w.prod), s.live = uint8_t(s.live + w.prod);
         s.used[w.prodRoot] = uint8_t(s.used[w.prodRoot] + w.prod);
+    }
+    if (w.chunk) {
+        s.cb = w.chunk, s.cg = uint8_t(w.chunk - w.chunkHeld), s.ch = 1;
+        s.phys = uint8_t(s.phys + w.chunk), s.live = uint8_t(s.live + w.chunk);
+        s.used[kD] = uint8_t(s.used[kD] + w.chunkHeld);
     }
     if (w.idle0) {
         pushIdle(s, chunk(w.idle0 >> 4, 0, w.idle0 & 7));
@@ -2267,7 +2366,9 @@ bool feasibleNow(const State& s, const World& w, int i) {
     if (sp.kind == KCre) {  // every make
         if (sp.rsz && (s.prodBusy || sp.total() > s.L[sp.root])) return false;
         const int need = sp.rsz ? resizeNeed(s, sp) : sp.total();
-        return (!need || s.used[sp.root] + need <= s.L[sp.root]) && device(sp.total());
+        int left = sp.inp ? s.cg : 0, fresh = 0;
+        for (const uint8_t n : sp.sz) (n <= left ? left : fresh) += n <= left ? -int(n) : int(n);
+        return (!need || s.used[sp.root] + need <= s.L[sp.root]) && device(fresh) && !(sp.tex && sp.sz[1] && imageRefused(s, w, 1));
     }
     return false;
 }
@@ -2277,12 +2378,13 @@ bool feasibleNow(const State& s, const World& w, int i) {
 // ticket (ruled (A)): the pressure step retires them, and their acknowledgement is E2. Production presses the device
 // in every pass that leaves a Device ticket standing while a pool holds an idle chunk (decide(), pressDevice), so the
 // step is due the moment a chunk goes idle; the delivery check below follows it to the waiter.
-bool wakeDue(const State& s, const World& w, const Own& o) {
+bool wakeDue(const State& s, const World& w, int i) {
+    const Own& o = s.o[i];
     if (o.t.cohort == 1 && s.recovering) return true;
     if (s.nIdle && pressed(s, w) && gMut != 54) return true;
     for (int j = 0; j < s.nFree; ++j)
         if (!frSpec(s.fr[j])) return true;
-    return false;
+    return s.pp && gMut != 68 && rootOf(w, i) == kD;  // a place about to be free: its root's credit
 }
 
 // "Due" means delivered: from a state the completeness check excuses for a due wake, the due events' owners alone (the
@@ -2298,7 +2400,7 @@ int deliveredDue(const State& s0, const World& w, int i) {
         if (s.o[i].ph != Waiting || s.o[i].t.st != Registered) continue;  // called, or re-judged
         bool any = false;
         for (const Next& n : successors(s, w)) {
-            const bool owner = n.who < 0 ? (n.t == T::Reclaim || n.t == T::Ack || n.t == T::Pressure)
+            const bool owner = n.who < 0 ? (n.t == T::Reclaim || n.t == T::Ack || n.t == T::Pressure || n.t == T::Clear)
                                          : (n.who != i && s.o[n.who].ph == InCall);
             if (!owner) continue;
             any = true;
@@ -2345,7 +2447,8 @@ std::string describe(const World& w) {
                           x.deficit ? " def" : "", x.unwind ? " unw" : "",
                           x.loan ? (" l" + std::to_string(x.loan)).c_str() : "",
                           x.blocked ? " blk" : x.rec ? (" rec" + std::to_string(x.rec)).c_str() : "");
-        return std::string(b) + (x.share ? " shares " + std::to_string(x.share) : std::string()) + (x.spin ? " spins" : "") +
+        return std::string(b) + (x.cls ? " class+" + std::to_string(x.cls) : std::string()) + (x.inp ? " placed" : "") +
+               (x.tex ? " tex" : "") + (x.share ? " shares " + std::to_string(x.share) : std::string()) + (x.spin ? " spins" : "") +
                (x.borrow ? " presenting " + who(x.borrow - 1) + "'s lineage" : std::string());
     };
     char b[256];
@@ -2362,6 +2465,8 @@ std::string describe(const World& w) {
     if (w.fh) out += "; another loop's frame " + std::to_string(w.fh) + "FRD12"[w.fhNode];
     for (int i = 0; i < kN; ++i)
         if ((w.o[i].kind == KPlc || w.o[i].kind == KAdm) && w.o[i].root != kF) out += "; " + who(i) + " under " + "FRD12"[w.o[i].root];
+    if (w.chunk) out += "; a products' chunk of " + std::to_string(w.chunk) + " with " + std::to_string(w.chunkHeld) + " held";
+    if (w.imageRefused) out += "; second images refused beside the holder";
     if (w.q0) out += "; the queue's chunk of " + std::to_string(w.q0) + " stands";
     return out;
 }
@@ -2382,6 +2487,9 @@ std::string dump(const State& s) {
             if (s.qc[i]) out += " " + who(i) + ":" + std::to_string(s.qn[i]) + "/" + std::to_string(s.qb[s.qc[i] - 1]);
         out += "}";
     }
+    if (s.cb || s.pp || s.ps)
+        out += " products{chunk " + std::to_string(s.cb) + " free " + std::to_string(s.cg) + " pending " + std::to_string(s.pp) +
+               "+" + std::to_string(s.ps) + "}";
     char b[160];
     std::snprintf(b, sizeof b, " dev{phys %d phase %d rec %d owed %d frees %d idle %d held %d L %d/%d/%d used %d/%d/%d}",
                   s.phys, s.phase, s.recovering, s.owed, s.nFree, s.nIdle, s.held, s.L[0], s.L[1], s.L[2], s.used[0],
@@ -2453,7 +2561,7 @@ Counts explore(const World& w) {
                 const Own& o = s.o[i];
                 if (w.o[i].kind == KNone || o.ph != Waiting || o.t.st != Registered) continue;
                 if (o.t.ob != ob(np::Obstacle::Device) || wakesNow(s, w, i) || !feasibleNow(s, w, i)) continue;
-                if (!wakeDue(s, w, o)) {
+                if (!wakeDue(s, w, i)) {
                     fail(KStrand, who(i) + " parked on a Device token that does not wake while its request would be served now", at);
                     continue;
                 }
@@ -2573,6 +2681,15 @@ Spec plcL(int frame, int chunk, int loan, int blocked) {
 // `x` with a share of the queue's memory: an admission asks it, a placement's frame holds it (World::q0).
 Spec sharing(Spec x, int share, int node = kF, bool nol = false, bool stays = false) {
     x.share = uint8_t(share), x.root = uint8_t(node), x.nol = nol, x.stays = stays;
+    return x;
+}
+// `x` with a class one larger than each of its makes; one whose parts may lie in the shared chunk, textures or buffers.
+Spec classed(Spec x) {
+    x.cls = 1;
+    return x;
+}
+Spec inChunk(Spec x, bool tex) {
+    x.inp = 1, x.tex = tex;
     return x;
 }
 World world(std::string name, Spec a, Spec b, int cap, int lf, int lr = 8, int ld = 8) {
@@ -3262,6 +3379,25 @@ std::vector<Named> namedWorlds() {
         t.prod = 1, t.prodRoot = kR;
         v.push_back({t, Form::Fourth, KTerminal, 32});
     }
+    // Products' memory. K1: the device has room for A's bytes and not for its class. K2: two textures and one place beside the
+    // persistent product; B waits on the device, and A's image goes after A's credit. K3: A's second image is refused
+    // for as long as the holder stays, so its call comes to nothing with an image in a place (69: its own undoing calls it again
+    // and again); B needs that place and the other. K4: B, of another root, has room once the chunk goes with its last product.
+    {
+        World w = world("K1 a refused class", classed(cre(kD, 2)), Spec{}, 3, 2);
+        w.holder = 1;
+        v.push_back({w, Form::Fourth, KStrand, 67});
+        w = world("K2 a place clears after its credit", inChunk(cre(kD, 1), true), inChunk(cre(kD, 1), true), 2, 2);
+        w.chunk = 2, w.chunkHeld = 1;
+        v.push_back({w, Form::Fourth, KStrand, 68});
+        w = world("K3 an undone place", inChunk(cre(kD, 1, 1), true), inChunk(cre(kD, 2), true), 4, 2);
+        w.chunk = 3, w.chunkHeld = 1, w.holder = 1, w.imageRefused = 1, w.abandon = 1;
+        v.push_back({w, Form::Fourth, KCycle, 69});
+        v.push_back({w, Form::Fourth, KStrand, 70});
+        w = world("K4 a chunk goes with its last product", inChunk(cre(kD, 1), false), cre(kR, 2), 3, 2);
+        w.chunk = 2, w.chunkHeld = 1;
+        v.push_back({w, Form::Fourth, KTerminal, 71});
+    }
     return v;
 }
 
@@ -3271,13 +3407,13 @@ std::vector<Spec> programs() {
     return {adm(1, 0), adm(2, 0), adm(1, 1), adm(2, 1), adm(1, 2), cre(kR, 1), cre(kD, 1), cre(kR, 1, 1),
             cre(kD, 2), cre(kD, 1, 1), plc(1, 1), plc(1, 1, 1), plc(1, 0, 1), plc(1, 1, 0, 1, 1), plc(2, 1),
             plcL(1, 1, 1, 1),
-            plc(1, 2, 1)};
+            plc(1, 2, 1), classed(cre(kD, 1)), inChunk(cre(kD, 1), true)};
 }
 std::string specName(const Spec& x) {
     char b[48];
     if (x.kind == KNone) return "none";
     if (x.kind == KAdm) std::snprintf(b, sizeof b, "adm%d%d", x.sz[0], x.sz[1]);
-    else if (x.kind == KCre) std::snprintf(b, sizeof b, "cre%c%d%d", "FRD"[x.root], x.sz[0], x.sz[1]);
+    else if (x.kind == KCre) std::snprintf(b, sizeof b, "cre%c%d%d%s%s", "FRD"[x.root], x.sz[0], x.sz[1], x.cls ? "c" : "", x.inp ? "p" : "");
     else std::snprintf(b, sizeof b, "plc%d%d%d%d%d%s", x.frame, x.sz[0], x.extra, x.deficit, x.unwind,
                        x.loan ? ("L" + std::to_string(x.loan) + (x.blocked ? "b" : "")).c_str() : "");
     return b;
@@ -3322,9 +3458,10 @@ std::vector<World> worlds(const Class& c) {
         if (x->kind != KNone) cutRoots.insert(x->kind == KCre ? x->root : kF);
     for (int holder = 0; holder < 3; ++holder) {
         const int h = holder ? 1 : 0;
+        const int inUse = a.inp || b.inp ? 2 : 0;  // the products' chunk, half of it a persistent one's
         std::set<int> caps;
         for (int cap : {big - 1, big, sum - 1, sum})
-            if (cap >= 0) caps.insert(cap + h);
+            if (cap >= 0) caps.insert(cap + h + inUse);
         // The frame root: both its credit and its pool's bound (2 when no owner uses it).
         const int fBig = std::max({creditOn(a, kF), creditOn(b, kF), poolOn(a), poolOn(b)});
         const int fSum = std::max(creditOn(a, kF) + creditOn(b, kF), poolOn(a) + poolOn(b));
@@ -3348,11 +3485,12 @@ std::vector<World> worlds(const Class& c) {
                                     w.holderRoot = uint8_t(holder == 2 ? kD : kR);
                                     w.L[kF] = uint8_t(lf);
                                     for (int r : {kR, kD}) {
-                                        const int mine = h && w.holderRoot == r ? h : 0;
+                                        const int mine = (h && w.holderRoot == r ? h : 0) + (r == kD ? inUse / 2 : 0);
                                         const int need = creditOn(a, r) + creditOn(b, r) + mine;
                                         const int one = std::max(creditOn(a, r), creditOn(b, r)) + mine;
                                         w.L[r] = uint8_t(std::max(2, tight ? one : need));
                                     }
+                                    w.chunk = uint8_t(inUse), w.chunkHeld = uint8_t(inUse / 2);
                                     if (cut && w.L[cr] < 2) continue;
                                     w.cut = uint8_t(cut), w.cutRoot = uint8_t(cr);
                                     w.idle0 = uint8_t(idle ? (0 << 4 | 1) : 0), w.abandon = uint8_t(abandon);

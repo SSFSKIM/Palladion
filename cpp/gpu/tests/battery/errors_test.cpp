@@ -649,8 +649,10 @@ struct DeliveryHold {
 // A product made and dropped before its first use (a cancelled frame), with an owner's reclaim forced while that
 // flight is pending (held so by a DeliveryHold), must not destroy the image or its memory under it (validation's
 // destroy-in-use); once the flight ends, the next reclaim frees them.
-TEST(ImageInitialisation, AProductDroppedBeforeItsFirstUseWaitsForTheSubmissionInitialisingIt) {
+// With the products' pool only the image goes: its place in the chunk is another product's then, and the chunk is kept.
+void dropBeforeFirstUse(bool pool) {
     DeviceOptions o = testkit::options();
+    o.poolProducts = pool;
     o.reclaimThread = false;  // the owner's reclaim decides when the step runs
     PLD_GPU_OPEN(d, o);
     if (!testkit::runsKernels(*d)) GTEST_SKIP() << "no queue to show a flight pending on";
@@ -674,9 +676,9 @@ TEST(ImageInitialisation, AProductDroppedBeforeItsFirstUseWaitsForTheSubmissionI
     ASSERT_TRUE(d->reclaim());
     const char* how = "under the flight initialising it, held pending";
     EXPECT_EQ(releasedOf(testkit::DriverClass::Texture), textures) << "the image was freed " << how;
-    // The image's memory, where it has its own (Vulkan: the image's VkDeviceMemory). A Metal private texture is one
-    // object with no separate allocation, so its release is the Texture count's alone.
-    const bool ownMemory = d->facts().backend != Backend::Metal;
+    // The image's memory, where it has its own (Vulkan without the pool: the image's VkDeviceMemory). A Metal private texture
+    // is one object with no separate allocation, so its release is the Texture count's alone.
+    const bool ownMemory = !d->options().poolProducts && d->facts().backend != Backend::Metal;
     if (ownMemory) EXPECT_EQ(releasedOf(testkit::DriverClass::Memory), memory) << "the image's memory was freed " << how;
     held.open();
     EXPECT_EQ(outcomeSaying(*d, held.first.serial, "the holding submission (product dropped)"), Outcome::Completed);
@@ -685,45 +687,13 @@ TEST(ImageInitialisation, AProductDroppedBeforeItsFirstUseWaitsForTheSubmissionI
     EXPECT_GT(releasedOf(testkit::DriverClass::Texture), textures) << "the image was never freed";
     if (ownMemory) EXPECT_GT(releasedOf(testkit::DriverClass::Memory), memory) << "the image's memory was never freed";
     std::printf("[gpu-battery] %s: %s; a product dropped before its first use, reclaimed under the flight initialising "
-                "its image\n",
-                testkit::executor().c_str(), testkit::validationTag(*d).c_str());
+                "its image%s\n",
+                testkit::executor().c_str(), testkit::validationTag(*d).c_str(), pool ? "" : ", without the pool");
     EXPECT_TRUE(testkit::noErrors(*d));
 }
-
-// Products' textures lie in shared blocks of memory where the device gives an image none of its own (Vulkan): a film with
-// a lens makes many a frame, and each allocation takes the driver a third of a millisecond. A place given back is taken
-// again, a large texture has memory of its own, and when the last texture has gone nothing is held.
-TEST(ImageMemory, ProductsTexturesShareBlocksAndGiveThemBack) {
-    DeviceOptions o = testkit::options();
-    o.reclaimThread = false;
-    PLD_GPU_OPEN(d, o);
-    if (d->facts().backend != Backend::Vulkan || !testkit::runsKernels(*d)) GTEST_SKIP() << "Vulkan's blocks";
-    const auto madeOf = [] {
-        const testkit::DriverCounts k = testkit::driverCounts();
-        uint64_t n = 0;
-        for (size_t r = 0; r < testkit::kRoles; ++r) n += k.madeOf[size_t(testkit::DriverClass::Memory)][r];
-        return n;
-    };
-    const auto product = [&](uint32_t side) {
-        auto p = d->product(d->derivedBudget(), {{SlotKind::Texture, 0, {Format::RGBA8Unorm, side, side, 1, 1, 1, kTexSampled | kTexStorage}, "t"}}, "shared");
-        EXPECT_EQ(p->state(), ProductState::Empty) << p->refusal();
-        return p;
-    };
-    const uint64_t made = madeOf(), released = releasedOf(testkit::DriverClass::Memory);
-    std::vector<decltype(product(1))> all;
-    for (uint32_t i = 0; i < 24; ++i) all.push_back(product(i % 3 ? 512 : 300));  // 1 MB or .36 MB each
-    EXPECT_EQ(madeOf() - made, 1u);
-    for (size_t i = 0; i < all.size(); i += 2) all[i].reset();
-    ASSERT_TRUE(d->reclaim());
-    for (size_t i = 0; i < all.size(); i += 2) all[i] = product(i % 3 ? 512 : 300);
-    EXPECT_EQ(madeOf() - made, 1u) << "a place given back was not taken again";
-    all.push_back(product(2048));  // 16 MB
-    EXPECT_EQ(madeOf() - made, 2u) << "a large texture has memory of its own";
-    all.clear();
-    d->wait(d->mark());
-    ASSERT_TRUE(d->reclaim());
-    EXPECT_EQ(releasedOf(testkit::DriverClass::Memory) - released, madeOf() - made) << "a block was held with nothing in it";
-    EXPECT_TRUE(testkit::noErrors(*d));
+TEST(ImageInitialisation, AProductDroppedBeforeItsFirstUseWaitsForTheSubmissionInitialisingIt) {
+    ASSERT_NO_FATAL_FAILURE(dropBeforeFirstUse(true));
+    dropBeforeFirstUse(false);
 }
 
 // The same for a texture placed in an arena, freed by the reclaim step under the pool's pressure: a frame's recording

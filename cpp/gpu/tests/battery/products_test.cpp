@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <deque>
 
 namespace palladion::gpu::battery {
 namespace {
@@ -390,6 +391,102 @@ TEST(Products, AKeptSlotSettledBeforeARejectionIsCarriedWithItsBytes) {
     if (testkit::runsKernels(*d)) EXPECT_EQ(words(cap->get()[0]), written(kN, 30));
     f->release();
     EXPECT_EQ(d->errorCount(), 1u) << "the refused carry, and nothing else";
+}
+
+// Products come and go beside others in their root's chunks (gpu.h, "A product's memory"), buffers and textures of many sizes,
+// with work in flight all the while: each keeps its own bytes and pixels until it goes, whoever had its place before and
+// whoever is made beside it. Two of the sizes are past what a shared chunk takes, so that kept chunks and images serve too.
+TEST(Products, EachKeepsItsOwnBytesBesideOthersThatComeAndGo) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    struct Live {
+        std::shared_ptr<Product> p;
+        uint32_t w = 0, h = 0, salt = 0;
+    };
+    const auto textureOf = [](uint32_t w, uint32_t h) {
+        TextureDesc t;
+        t.format = Format::R32Uint, t.width = w, t.height = h, t.usage = kTexSampled | kTexCopySrc | kTexCopyDst;
+        return t;
+    };
+    std::deque<Live> live;
+    std::deque<Serial> flight;
+    uint32_t checked = 0;
+    const auto check = [&](const Live& x) {
+        const uint64_t n = uint64_t(x.w) * x.h * 4;
+        Builder b;
+        const uint32_t P = b.product(false, n), T = b.product(false, 0), RP = b.readback(n), RT = b.readback(n);
+        b.slot(T).kind = SlotKind::Texture, b.slot(T).texture = textureOf(x.w, x.h);
+        b.copy(P, RP), b.copy(T, RT);
+        const PassGraph g = b.build();
+        Bindings at = bindProduct(g, P, x.p);
+        at.slots[T].product = x.p, at.slots[T].component = 1;
+        auto f = testkit::admit(*d, g);
+        auto r = d->record(f, g, at);
+        auto cap = Captured::on(r, {RP, RT});
+        const Serial s = recordAndSubmit(*d, r, g, 0, *f, [&](List& l, uint32_t p, Frame&) { return l.copy(p, 0, 0, p ? 0 : n); });
+        ASSERT_NE(s, 0u) << r->refusal();
+        ASSERT_EQ(outcomeOf(*d, s), Outcome::Completed);
+        f->release();
+        ++checked;
+        if (!testkit::runsKernels(*d)) return;
+        const std::vector<uint32_t> want = written(x.w * x.h, x.salt);
+        ASSERT_EQ(words(cap->get()[0]), want) << "the bytes of product " << x.salt;
+        ASSERT_EQ(words(cap->get()[1]), want) << "the pixels of product " << x.salt;
+    };
+    uint32_t rnd = 5;
+    for (uint32_t i = 0; i < 160; ++i) {
+        rnd = rnd * 1664525u + 1013904223u;
+        const uint32_t r = rnd >> 8;
+        Live x;
+        x.w = 64u << (r % 3), x.h = 16 + r / 8 % 200, x.salt = 100 + i;
+        if (i % 20 == 19) x.w = 2048, x.h = 1088 + 64 * (r / 8 % 2);  // 8.5 or 9 MiB
+        const uint64_t n = uint64_t(x.w) * x.h * 4;
+        x.p = d->product(d->derivedBudget(), {{SlotKind::Bytes, n, {}, "words"}, {SlotKind::Texture, 0, textureOf(x.w, x.h), "pixels"}},
+                         "p" + std::to_string(i));
+        ASSERT_EQ(x.p->state(), ProductState::Empty) << x.p->refusal();
+        Builder b;
+        const uint32_t P = b.product(true, n), T = b.product(true, 0);
+        b.slot(T).kind = SlotKind::Texture, b.slot(T).texture = textureOf(x.w, x.h);
+        b.compute({{P, W, kStageCompute}});
+        b.copy(P, T);
+        const PassGraph g = b.build();
+        Bindings at = bindProduct(g, P, x.p);
+        at.slots[T].product = x.p, at.slots[T].component = 1;
+        auto f = testkit::admit(*d, g);
+        auto rec = d->record(f, g, at);
+        const Serial s = recordAndSubmit(*d, rec, g, 0, *f, [&](List& l, uint32_t p, Frame&) {
+            if (p == 1) return l.copy(p, 0, 0, 0);
+            PassEncoder* e = l.compute(p);
+            if (!e) return false;
+            WritePush w;
+            w.dst = e->address(0), w.n = x.w * x.h, w.salt = x.salt;
+            e->dispatch(write.get(), &w, sizeof w, (x.w * x.h + 63) / 64);
+            e->end();
+            return true;
+        });
+        ASSERT_NE(s, 0u) << rec->refusal();
+        f->release();
+        flight.push_back(s);
+        if (flight.size() > 3) ASSERT_EQ(outcomeOf(*d, flight.front()), Outcome::Completed), flight.pop_front();
+        live.push_back(std::move(x));
+        if (live.size() <= 24) continue;
+        const size_t goes = r % 12;
+        check(live[goes]);
+        live.erase(live.begin() + std::ptrdiff_t(goes));
+        if (::testing::Test::HasFatalFailure()) return;
+    }
+    for (const Live& x : live) {
+        check(x);
+        if (::testing::Test::HasFatalFailure()) return;
+    }
+    EXPECT_EQ(checked, 160u);
+    const testkit::ProductMemory m = testkit::productMemory(*d, d->derivedBudget());
+    if (!d->options().guard && !d->options().poison) EXPECT_GT(m.chunks, 0u) << "nothing lay beside anything";
+    std::printf("[products] %.1f MiB held for %.1f charged, %llu shared chunks with %.1f MiB free\n", double(m.held) / 1048576.0,
+                double(m.charged) / 1048576.0, (unsigned long long)m.chunks, double(m.gapBytes) / 1048576.0);
+    EXPECT_TRUE(testkit::noErrors(*d));
 }
 
 }  // namespace

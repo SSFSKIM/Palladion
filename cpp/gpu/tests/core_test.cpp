@@ -13815,17 +13815,20 @@ TEST(Device, RangesWhoseBytesComeToTheLimitAreAllServed) {
     frame->release();
 }
 
-// A product let go with a frame in flight gives its byte components' memory to the next product of their size classes,
-// with no allocation and no free: each component its own, two of one size too, for a resize as well. It is charged what
-// it asked for. A texture component's memory goes back to the device, and a product with one is made whole.
+// A product let go with a frame in flight gives its components' memory to the next products of their size classes, with
+// no allocation and no free: each component its own, and what none has left is made. For a resize as well. It is charged
+// what it asked for. (Beside others in one chunk: product_memory_test.cpp. This root's hold has no room for a chunk.)
 TEST(Device, ADroppedProductsMemoryServesTheNextOfItsSizes) {
     DeviceOptions o;
     o.budgets.derived = 1 * MiB;
     Fixture f(DeviceClass::VulkanCore, o);
     Budget& b = f.d().derivedBudget();
     const auto bytes = [](uint64_t n) { return ComponentDesc{SlotKind::Bytes, n, {}, "bytes"}; };
-    const auto made = [] { return detail::instruments().backendAllocs[size_t(detail::MemKind::Product)]; };
-    const auto freed = [] { return detail::instruments().backendFrees[size_t(detail::MemKind::Product)]; };
+    const auto of = [](const uint64_t (&n)[detail::kMemKinds]) {
+        return n[size_t(detail::MemKind::Product)] + n[size_t(detail::MemKind::ProductTextures)];
+    };
+    const auto made = [&] { return of(detail::instruments().backendAllocs); };
+    const auto freed = [&] { return of(detail::instruments().backendFrees); };
     auto frame = f.admit(256);
     detail::resetInstruments();
     auto p = f.d().product(b, {bytes(100'000), bytes(100'000), bytes(40'000)}, "first");
@@ -13835,15 +13838,15 @@ TEST(Device, ADroppedProductsMemoryServesTheNextOfItsSizes) {
     p.reset();
     EXPECT_EQ(b.used(), 0u);
     EXPECT_EQ(f.d().outstanding().spareRanges, 3u);
-    // Two of the three in a larger product: not enough of the one size, so it is made whole and the three stay.
+    // Two of the three in a larger product: the third of the size is made, and the small one stays.
     p = f.d().product(b, {bytes(100'000), bytes(99'000), bytes(98'500)}, "three of one size");
-    EXPECT_EQ(made(), 6u);
-    EXPECT_EQ(f.d().outstanding().spareRanges, 3u);
+    EXPECT_EQ(made(), 4u);
+    EXPECT_EQ(f.d().outstanding().spareRanges, 1u);
+    p.reset();
     auto q = f.d().product(b, {bytes(39'000), bytes(98'500), bytes(99'999)}, "second");
     ASSERT_EQ(q->state(), ProductState::Empty) << q->refusal();
-    EXPECT_EQ(made(), 6u);
-    EXPECT_EQ((std::set<uint64_t>{q->location(0).buffer, q->location(1).buffer, q->location(2).buffer}), first);
-    p.reset();
+    EXPECT_EQ(made(), 4u);
+    EXPECT_TRUE(first.count(q->location(0).buffer));
     EXPECT_EQ(b.used(), detail::alignUp(39'000) + detail::alignUp(98'500) + detail::alignUp(99'999));
     // Its smallest component grown to the others' size: from what is kept, and its old memory is kept in turn.
     const uint64_t small = q->location(0).buffer;
@@ -13853,21 +13856,21 @@ TEST(Device, ADroppedProductsMemoryServesTheNextOfItsSizes) {
     EXPECT_EQ(b.used(), detail::alignUp(100'000) + detail::alignUp(98'500) + detail::alignUp(99'999));
     ASSERT_FALSE(q->resize(0, 40'000));
     EXPECT_EQ(q->location(0).buffer, small);
-    EXPECT_EQ(made(), 6u);
+    EXPECT_EQ(made(), 4u);
     EXPECT_EQ(freed(), 0u);
     q.reset();
-    // Beside a texture nothing is reused, and only the bytes are kept.
-    const uint64_t kept = f.d().outstanding().spareRanges;
+    // A texture's memory is kept as well, for a texture.
     TextureDesc t;
     t.format = Format::RGBA8Unorm, t.width = t.height = 64;
-    auto mixed = f.d().product(b, {bytes(100'000), ComponentDesc{SlotKind::Texture, 0, t, "picture"}}, "mixed");
-    ASSERT_EQ(mixed->state(), ProductState::Empty) << mixed->refusal();
-    EXPECT_EQ(made(), 8u);
-    mixed.reset();
-    EXPECT_EQ(f.d().outstanding().spareRanges, kept + 1);
+    for (int i = 0; i < 2; ++i) {
+        auto mixed = f.d().product(b, {bytes(100'000), ComponentDesc{SlotKind::Texture, 0, t, "picture"}}, "mixed");
+        ASSERT_EQ(mixed->state(), ProductState::Empty) << mixed->refusal();
+        EXPECT_EQ(made(), 5u);
+    }
+    EXPECT_EQ(f.d().outstanding().spareRanges, 5u);
     EXPECT_EQ(b.used(), 0u);
     ASSERT_TRUE(f.d().reclaim());
-    EXPECT_EQ(freed(), 1u);
+    EXPECT_EQ(freed(), 0u);
     frame->release();
 }
 
