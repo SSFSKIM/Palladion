@@ -3,6 +3,7 @@ they came. The file is data from elsewhere: tables are read within their bounds,
 
 from __future__ import annotations
 
+import copy
 import json
 import struct
 
@@ -24,8 +25,20 @@ class Solid:
             raise ValueError("the mesh has bones already")
         self.parts = []  # (node, primitive, its place, its points' numbers among all, its triangles among all)
         points, faces, count = [], [], 0
+        eyes = set()
         for n, place in self._places():
-            for p in self.doc["meshes"][self.doc["nodes"][n]["mesh"]]["primitives"] if "mesh" in self.doc["nodes"][n] else ():
+            node = self.doc["nodes"][n]
+            if "mesh" not in node:
+                continue
+            mesh = self.doc["meshes"][node["mesh"]]
+            if node.get("name") in ("eye.l", "eye.r"):
+                # Linked copies of a ball share tables and paint, but each needs its own joint and weight accessors.
+                if node["mesh"] in eyes:
+                    node["mesh"] = len(self.doc["meshes"])
+                    mesh = copy.deepcopy(mesh)
+                    self.doc["meshes"].append(mesh)
+                eyes.add(node["mesh"])
+            for p in mesh["primitives"]:
                 if p.get("mode", 4) != 4:
                     raise ValueError("the mesh is not all triangles")
                 at = self.table(p["attributes"]["POSITION"]).astype(float)

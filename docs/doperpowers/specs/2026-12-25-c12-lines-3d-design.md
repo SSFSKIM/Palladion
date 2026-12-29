@@ -1,6 +1,6 @@
 # Lines in space and points of light
 
-> **Parent:** `C12`'s [3D picture](2026-12-24-c12-3d-picture-design.md), section 3. Measured beforehand in [the study of the form](../ledgers/2026-12-25-3d-picture-study-lines.md), which says how a line is drawn and why. Owner: `C12-lines-3d`. The record is settled with the schema's owner and with `C3` (2026-12-25); what an exact picture of it is, [C9's definition](2026-12-24-3d-light-definition.md) says ("Lines and points in space"). Status: built, reviewed, in the 52nd; lines by tiles offered for the 54th; on Metal under way (`c12/lines-metal`).
+> **Parent:** `C12`'s [3D picture](2026-12-24-c12-3d-picture-design.md), section 3. Measured beforehand in [the study of the form](../ledgers/2026-12-25-3d-picture-study-lines.md), which says how a line is drawn and why. Owner: `C12-lines-3d`. The record is settled with the schema's owner and with `C3` (2026-12-25); what an exact picture of it is, [C9's definition](2026-12-24-3d-light-definition.md) says ("Lines and points in space"). Status: built, reviewed, in the 52nd; lines by tiles in the 54th; a line's own glow and `P.Sparks` offered for the 55th; on Metal under way (`c12/lines-metal`).
 
 ## What it is for
 
@@ -56,6 +56,8 @@ table Lines {
   end:uint = 4294967295 (id: 15);
   along:uint = 4294967295 (id: 16); // a Number 1 wide, 0 at a line's first row to 1 at its last, never falling: how the two are
                                     // counted. None: by the rows, evenly
+  glow:LineGlow (id: 17);           // with GlowSize and GlowStrength. It fades with the line's own opacity, and a thin line has less
+                                    // of it than a thick one, as in 2D
 }
 ```
 
@@ -67,7 +69,11 @@ The table holds every number. A curve by formula is a table with a Formula colum
 
 **Words for authors** (`C3`): `P.Curve3D(f)` is a drawn line with `stroke_width=4`; `emission=` makes it light; `thickness=` a tube, as today. `blend="plus"` or `"screen"` writes `covers = false`. `motion_blur=` is the property; a drawn line has `most_smear = 3` by itself, light has none. `along` is the length wherever it is known, or `Create` runs unevenly along a curve by formula.
 
+**Sparks** (`P.Sparks`, `python/palladion/three_d/sparks.py`) are a table with formulas and one Lines of `dots`, and nothing in the engine knows of them: a spark's place at a moment is where it was born, how fast it left and how the air slows it, in closed form with its bounces, so any frame stands alone. What moved or changed when it was born is read there and then (`ago` in a table's formula). Known there: a bounce inside one shutter is a small bowl, since a point's way is a parabola through three places; `floor=` is one endless level; and in a frame that is drawn step by step, as one with mist in the air is, a streak blooms from its middle alone.
+
 ## How a picture takes them
+
+**Against the exact picture** (`C9`'s renderer; lines among mist and shafts of light): the mean is .47 of an 8-bit code off, the 99th percentile 6, and .6 % of the pixels are off by more than 8.
 
 Each piece is drawn once for a shutter step's whole part of the shutter, as one quad over the room that it sweeps (`shaders/view3d/lines_draw.slang`), into pictures of their own beside the view: one for the lines that are light and one for those that are shown. Then they are laid over each of a pixel's samples in the order of their distance, among its glass and cards too (`lines_over.slang`). Nothing of a line is developed there. A sample keeps root `I4`'s means, and a line adds to them:
 
@@ -124,6 +130,34 @@ Known there, each rare or a pixel wide:
 - A pixel with cards has one distance for all of its lines, by which they lie before a card or behind it in what they hide.
 - Under an overlay that changes within the shutter a line has its light by quarters of it, and what hides it as the mean of its way past the pixel.
 - Of a shutter of more than 32 steps two or more share a bit of `LinePoint.there`.
+- A line that goes by behind glass, in a tile that moves as one with the glass or among cards, takes the glass's own light from the first view, so that light isn't blurred there.
+- Which of two pieces lies over the other goes by one number a piece. Where long pieces of many colours cross in chains at one depth, no such number is right for every crossing.
+
+### A line's own glow
+
+`glow=True` or `glow=P.Glow(...)` on a line in space is the same word as on a 2D stroke and gives the same look at the same size in the picture. In 2D that look is two blurred pictures of the stroke, added in encoded values. In space it has to be light: added before the finish, hidden place by place by what stands in front, dimmed by glass, and carried by the shutter with its line.
+
+- **How bright.** On black a glowing line shows what 2D's formula says for a stroke of its width, opacity, length and strength, by channel; the light is what the look must be given for that. So two glows add as light does, and on a ground that isn't black a glow shows less than 2D's: on a dark navy .34 where 2D has .46. Against 2D's formula, on black, the tests' worst is .035 of an encoded value.
+- **One halo for the whole shutter** (`engine.lines.halo`, `lines_halo.h`, `shaders/view3d/lines_halo.slang`). Every piece is laid as a few wide Gaussians into grids whose cells are as coarse as the Gaussian allows, each level twice as coarse as the one before; they are blurred, added up and read smoothly. The Gaussians are counted first and then written in the order of their points, for sums of floats go by their order and a frame is to be the same each time it is drawn. Beside the light each cell keeps how near the line is whose glow it is, how much that varies, and where it stands in the picture. A piece that moves is one splat however far it goes: how long its glow is over a place has a closed form. Against the mean of 40 still pictures that is .004 off in motion and .011 where a line turns; past white, where a picture of each moment is cut off at white, .14.
+- **What hides it.** A place of the picture asks what solid thing stands there, carries that thing's surface to where the light comes from by its lean, and hides as much of the light as comes from behind it, softly over .3 of the glow's own size in the scene. So a line on a floor, or just before a ball, keeps its whole glow, and a wall before it cuts the glow off at the wall's edge.
+- **In a moving frame** it is the sixth picture of `engine.lines.drawn.glow`, a second kind of `engine.lines.drawn` that is there only where something glows, so a frame without a glow has the nodes and kernels that it had. **Still, and step by step,** it is light in the view's air (`airSum`), before surfaces, glass and cards.
+- **A glow alone.** `Lines.glow` is `Own` (each row's colour, light and opacity), `Alone` (the same, with nothing drawn of the line itself) or `Stated` (`GlowColor`); `GlowSize` and `GlowStrength` are properties, as they animate. A list of glows is one line for each further glow, `Alone` or black and covering nothing, that the drawing passes over (`LINE_DARK`).
+
+**What it costs**, on an L4 at 1080p with an open shutter: ten thousand threads that fall and all glow take .6 ms more than the same without a glow (.34 to draw the splats, .16 to count, blur, add up and ask, .07 for the glow's picture), and their whole frame 3.4 ms. A frame whose lines don't glow costs what it did: the stage 8.7 ms where it had 8.6, the field 7.4 where it had 7.3.
+
+**Where it ends.** The glow is drawn round the line and lights nothing: not the wall behind it, not the floor. No mirror shows it, as none shows a line. What should light the room is a thing with a size: a tube with `emission_strength=`, and along it a line with a glow for the light round it in the picture. From the 55th landing such a tube lights what is round it as the frame is drawn, with a soft shadow (`3d-light`: a tube 5 mm across, 6 cm before a wall, shows its soft outline on it all along; 5 to 8 ms a frame on an L4 as yet). Before that, and for a room's light in all, the measured light holds: at most 64 places, right for the room, a soft blotch on a wall close to a thin tube. Strip lamps along the tube do it there, and steer its light apart from its look.
+
+**Known there:**
+
+- Two lines at one place of the picture at different distances have one mean distance and its spread, so what stands between them hides a part of both glows.
+- A frame has one glow, the mean of its whole shutter, and what hides it is a mean too. So a spark that is there for the first half of the shutter only, under a label that is there for that half as well, leaves half its glow where the label no longer is.
+- `white=` lays a white line over the line, so one that is half transparent hides a little more with it than without (.66 for .5 at `white=.65`); 2D's doesn't.
+- Past strength 2 or so the glow at a line's ends is up to .15 off 2D's, and a short line that flips through no length at all up to .10 while it does.
+- Some pixels inside the rim of a round thing before a glow there may be a very faint edge.
+- A frame that moves, with something in its air and a line that glows, is drawn at every step of its shutter, right and slow, and its author is told so (`ShutterRefuses::AirGlow`). From two views `engine.air.before` lays the air over the lines alone. For the glow it needs the picture's light times what the air leaves on the way to its lines, and so the lines' distance in both of the glow's pictures; and `linesLaid` has to know how much of it shown mist lets through.
+- Without a finish the picture's 8 bits show as steps in a faint wide glow; the finish dithers them.
+- A tube takes no glow and says so, by the two ways above; nor does a glow with `mix="linear"`.
+- Metal has the halo's kernels and no picture of them yet.
 
 ### What solid stands at a pixel, for whoever is in no view
 

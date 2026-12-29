@@ -30,7 +30,7 @@ from palladion.core.properties import LINEAR, UNPLACED
 from palladion.mobject.form import DEEP, TILTED, by_hand, stands
 from palladion.mobject.frame import Frame, add, affine_vector, inverse, leans, linear_of, matmul3, mul, numbers
 from palladion.mobject.lowering import _chain, _owner_attr, hand_of
-from palladion.mobject.membership import owner_of, reachable, scene_affine, scene_linear
+from palladion.mobject.membership import HELD, owner_of, reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.turn_to import place_of
 from palladion.mobject.typeset import Typeset
@@ -67,6 +67,13 @@ def _world(h, component):
     for k in range(3):
         value = add(value, mul(A[row, k], t[k]))
     return value
+
+
+def _owners_above(h) -> list:
+    out = []
+    while (h := owner_of(h)) is not None:
+        out.append(h)
+    return out
 
 
 def _own(h, t):
@@ -299,10 +306,10 @@ def _put(node, prop, value) -> None:
 
 
 class Cut:
-    """An edit at full progress, whose rate end is proved by ScriptState, or on its way, `at` a share of its time."""
+    """An edit at full progress, whose rate end is proved by ScriptState, or on its way, `at` a share of its time, by the `rate` that something gives it."""
 
-    def __init__(self, state, leaf, writing, at: float = 1.):
-        self.writing, self.held, self.at = writing, leaf.held, at
+    def __init__(self, state, leaf, writing, at: float = 1., rate=None):
+        self.writing, self.held, self.at, self.rate = writing, leaf.held, at, rate
         self.state, self.item = state, leaf.item
         play = state._play
         self.first = leaf.place is play or type(play) is Parallel and leaf.place._at is None and any(
@@ -367,6 +374,9 @@ class Cut:
                 return self._as_found(_components(t.node.current(t.node.property_names()[t.property]))[t.component])
             raise _UNKNOWN
         start = self.state.state(h)
+        layer = None if t.frame is None or t.frame is t.node else getattr(t.frame, "_palladion_owner", None)
+        if layer is not None and not (t.frame is t.node.parent and t.component < 12 and t.channel == "world"):
+            return self._inside(t, layer)
         own = t.frame is not None  # what the node itself holds: its turn and size, or its box in its own coordinates
         if own and not (t.frame is t.node.parent and t.component < 12 if t.channel == "world" else
                         t.frame is t.node and owner_of(start) is None):
@@ -405,6 +415,53 @@ class Cut:
             raise _UNKNOWN
         self.cache[t] = value = self._as_found(value)
         return value
+
+    def _inside(self, t, layer):
+        """What the captured read `t` of a part of `layer` finds in that (`mobject.inside`): as its owners up to the layer have
+        it, or, of a part whose shadow stands in the scene by itself, what it has there taken back by how the layer lies."""
+        from palladion.mobject.membership import _PROBE, _affine, owner_of
+        from palladion.timeline.script_state import _contributors
+
+        if t in self.cache:
+            return self.cache[t]
+        if (h := self.handles.get(id(t.node)) or self._followed(t)) is None:
+            raise _UNKNOWN
+        over = {id(layer), *map(id, _owners_above(layer))}
+        for x in _contributors([h] if t.channel == "world" else counted(h, reachable([h]))):
+            if id(x) not in over and (mark := self.state.unknown.get(id(x))) and mark.fields.keys() & TRANSFORM:
+                raise _UNKNOWN
+        start, held = self.state.state(h), self.state.state(layer)
+        world, still = t.channel == "world", (None, None, None)
+        drawn = [start] if world else plain_reads._drawing(start)
+
+        def up(m) -> list:
+            groups = Frame(m.node).map_groups([(_PROBE.copy(), still)]) if world else m._placed_local_groups(t.channel == "anchor_box")
+            while (o := owner_of(m)) is not None and o.node is not held.node:
+                groups, m = o._member_groups(m, groups), o
+            return groups if o is not None else self._back(layer, held).map_groups(groups)
+
+        groups = [g for m in drawn for g in up(m) if len(g[0])]
+        if world:
+            (a, off), = groups
+            A, b = _affine(a, off)
+            j, i = divmod(t.component, 4)
+            value = float(j == 3) if i == 3 else b[i] if j == 3 else A[i, j]
+        else:
+            value = plain_reads._box_component(start, t.channel, t.component, groups)
+        self.cache[t] = value = self._as_found(value)
+        return value
+
+    def _back(self, layer, held) -> Frame:
+        """The way from the scene into `layer`, which is `held` here."""
+        from palladion.timeline.script_state import _contributors
+
+        if any((mark := self.state.unknown.get(id(x))) and mark.fields.keys() & TRANSFORM for x in _contributors([layer])):
+            raise _UNKNOWN
+        M = np.array([[_world(held, 4 * j + i) for j in range(4)] for i in range(3)], dtype=object)
+        back, numbers_only = Frame(held.node), not any(isinstance(v, X.Expr) for v in M[:, :3].flat)
+        back._M = inverse(M[:, :3].astype(float) if numbers_only else M[:, :3])
+        back.t = affine_vector(back._M, [mul(-1., v) for v in M[:, 3]], (0., 0., 0.))
+        return back
 
     def _followed(self, t):
         """The object outside this edit that the read `t` is of, or None where it, or how it stands, is not known."""
@@ -488,10 +545,9 @@ class Cut:
             return stands(self.state.state(h).node)
 
         own, above = stand(form.node), [stand(n) for n in _chain(form.node)]
-        if form.above and (hand := hand_of(form.node)) is not None:
-            above.append(by_hand(self._lies(hand)))
-        form.general = not form.short or bool(form.own & own) or any(form.above & x for x in above)
-        form.flat = form.flat and not (own | (frozenset() if form.card else frozenset().union(*above))) & {TILTED, DEEP}
+        held = frozenset() if (hand := hand_of(form.node)) is None or not (form.above or form.flat) else by_hand(self._lies(hand))
+        form.general = not form.short or bool(form.own & own) or any(form.above & x for x in (*above, held))
+        form.flat = form.flat and not (own | held | (frozenset() if form.card else frozenset().union(*above))) & {TILTED, DEEP}
 
     def _lies(self, hand) -> list:
         """How what a hand has in its group `hand` lies as this starts, which the compile is told too."""
@@ -552,8 +608,15 @@ class Cut:
         from .compile import resumes_binding
         from .script_state import _contributors
 
+        if HELD[0]:
+            from palladion.rig.together import told
+
+            with self.state.as_it_begins(self):
+                vars(self.item)["_goes_with"] = told(getattr(self.item, "mobjects", ()))  # for the compile too
         # Lower a private recording, never installing it on the score.
         item = copy.copy(self.item)
+        if self.rate is not None:
+            vars(item)["rate_func"] = self.rate
         if isinstance(item, AnimationBuilder):
             # _decide proved the chain ends at full progress, including
             # when a wrapper changed its rate. On its way it is asked for beside another (`together`).

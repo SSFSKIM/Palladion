@@ -1,4 +1,4 @@
-// The first frame of a package that is not built yet, such as rust/palladion_vector's of an SVG file.
+// A frame of a package that is not built yet, such as rust/palladion_vector's of an SVG file: `file@frame`, or `file` for its first.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -26,7 +26,9 @@ struct WireFrame {
   }
   int width(int height) const { return std::max(1, int(std::lround(double(height) * frame->view->frame_size[0] / frame->view->frame_size[1]))); }
 };
-inline WireFrame read_wire(const std::string& file) {
+inline WireFrame read_wire(const std::string& named) {
+  const size_t at = named.rfind('@');
+  const std::string file = named.substr(0, at);
   std::ifstream in(file, std::ios::binary);
   const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(in), {}};
   ir::Diagnostics d;
@@ -39,7 +41,7 @@ inline WireFrame read_wire(const std::string& file) {
   WireFrame out;
   const auto built = must(ir::build_package(bytes, d));
   out.scene = must(scene::OpenedScene::open(built->file, d));
-  out.frame = must(scene::Worker(out.scene).describe(0, {1}, d));
+  out.frame = must(scene::Worker(out.scene).describe(at == std::string::npos ? 0 : std::stoll(named.substr(at + 1)), {1}, d));
   return out;
 }
 

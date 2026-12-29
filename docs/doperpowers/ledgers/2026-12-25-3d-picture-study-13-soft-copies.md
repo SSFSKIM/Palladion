@@ -111,3 +111,152 @@ So the batches halve the grass and cost everybody else, and the picture is *not*
 ## To repeat it
 
 Branch `scratch/soft-copies`, `spikes/soft-copies/`: `cases.py` makes the scenes, `truths.sh` and `big.sh` count the exact pictures, `soft.slang` is the form, `go.sh` draws and judges, `timed.sh` times it, `engine_today.py`, `engine_build.sh` and `engine_time.sh` do the same scenes with today's engine. `b-k4-g1-core` is the form with the shutter open, `s-core-xAREA=1` with it closed, `b-k1-g1-xLOW=4` the coarse layer.
+
+## In the engine: what whole frames are held to (2026-12-26)
+
+Branch `c12/soft-copies`, `cpp/render/view3d/tests/shutter_crowd_gpu_test.cpp`. The copies are the 53rd's: on this date they are not good enough to be the default.
+
+**The reference** is 64 steps drawn three times as fine and averaged over each pixel, for every case and for both sides. A pixel is the mean over its area once (root `I4`). A step's picture is already filtered over a pixel, so steps that also look from other places in the pixel average twice, and their mean is too soft. The fine picture does it once, but for its own filter of a third of a pixel.
+
+This reference was chosen after the first one, 64 such jittered steps, had put the copies behind eight plain steps in 16 of 16 cases (`still` 6.1 against 3.1, `moving` 4.6 against 2.7). The reason above holds without that result, but the order of events belongs beside the numbers.
+
+**The bar:** no further from it than eight plain steps are in the same case, over the whole frame. The limit is measured in the test and never set from what the copies reach.
+
+The limit is no less than half a step: a right picture is 0.29 off by its rounding to 8 bits alone, and the eight steps less, since they are rounded as the reference's own steps are. The reference itself isn't rounded.
+
+Root of the mean square in steps of 255, 256x144, L40S, copies on one view / eight steps:
+
+- no further: still 2.5/3.4, still light 2.1/3.1, still behind glass 2.4/3.4, over things at rest 1.7/2.2, light 3.8/3.9, light with glass 4.6/4.6, marks flat on a floor 2.7/2.7, the same at rest 2.8/2.9, large puffs at rest 0.43/0.33 (under the half step)
+- further, by the view's own fault (a turning cube uncovers what one view has not seen; where the view is right without copies, they are nearer than eight steps): moving 3.2/2.6, glass 3.9/2.9, cards 3.2/2.7, a solid panel through the crowd 3.0/2.7, a clear one 2.7/2.4, both kinds of light 4.3/3.5, a turning camera 2.2/1.8
+- the same, by less: overlays 1.8/1.7, overlays with glass 2.3/1.9
+- further, by the copies' own part and the view's: large leaning puffs 0.87/0.38, the same all facing the camera 0.78/0.38
+
+**Two faults behind the first numbers** (large puffs were at 1.5, at rest at 0.6):
+
+1. *The look saw dimmed light.* `C`, by which the look knows how light was sent, is at each instant the cover times the light. A copy that is shown as it is dims both, so it leaves `C` its square and not itself. Without that the view ran on light that copies had dimmed: a bright lit wall behind puffs came out up to 7 steps too bright, a dark one too dark. Found by working the frame out on the CPU: the reference agreed with it to half a step, the copies didn't at any choice of what hides what.
+2. *The order.* See below.
+
+**The order, counted in a film that others made** (C5's painted bay, 17,000 to 18,000 strokes seen, all composited on the CPU at 960x540 in the order of their depth at each pixel, and in cheaper orders; colours from the film's own picture):
+
+| | frame 124 | frame 48 | pieces, frame 124 |
+|---|---|---|---|
+| by the distance of their middles | 8.6 | 8.0 | 17,234 |
+| cut into parts of 8 px, each by its middle | 8.4 | 7.6 | 78,138 |
+| cut along squares of 64 px, by the depth in the square's middle | 1.8 | 1.3 | 28,735 |
+| squares of 32 px | 1.3 | 1.5 | 42,718 |
+| squares of 16 px | 1.3 | 1.4 | 77,695 |
+
+- By their middles 9 to 12% of the pixels gave more than a fifth of themselves to the wrong stroke, in all seven frames counted. 98 to 99% of that comes from the 1,828 strokes that lie flat on the water; the leaves, which lean over one another, add next to nothing.
+- Size is not the reason, the place of comparison is. Two marks on a floor lie millimetres apart and metres deep, so their depths tell which is on top only at one common place. That is why parting them does nothing and one grid for all does.
+- Against it speak small steep things, whose planes run off far on the way to a square's middle: tumbling leaves of 22 px go from 0.7 by their middles to 1.4 with squares of 32 px, and to 0.6 with squares of 8.
+
+So copies longer than 16 px whose depth isn't one all over are cut along one grid over the picture, in the same sort; the grid is the finest of 8, 16, 32, 64 and 128 px (twice that in the coarse layer) for which there is room. No list for each cell is built. What is left of the order is stairs of 8 or 16 px along the line where two puffs pass through each other.
+
+**Whole frames of the engine against the exact picture** of the same package, worked out on the CPU (16 places a pixel, 64 instants, the look once a pixel), 1920x1080, frame 6 of each scene, root of the mean square in steps of 255. In brackets: where copies are.
+
+| | copies on one view | eight steps |
+|---|---|---|
+| bay | 0.74 (0.98) | 2.58 (3.53) |
+| leaves | 1.27 (1.85) | 2.25 (3.56) |
+| snow | 1.17 (2.08) | 2.37 (4.25) |
+| sparks | 4.45 (6.14) | 18.97 (26.51) |
+| grass | 0.65 (0.76) | 0.91 (1.11) |
+| cells | 0.31 (0.32) | 0.32 (0.32) |
+| smoke | 0.38 (0.39) | 0.33 (0.30) |
+| dust | 1.45 (2.46) | not drawn |
+
+- Smoke is the one that is no nearer than eight steps; both are under the half step.
+- The mean brightness is within 0.1 of a step in all but smoke (-0.12) and sparks (-0.69; eight steps -1.31).
+- The bay with the running camera has a frame but no exact picture yet. Confetti's cards are opaque, so they stay on today's path.
+- Not a like-for-like judge of the author's words: the exact picture takes the package as it is, with its straightened cards and its 8-bit pictures.
+
+**The bay's brightness.** It came out 0.9 of a step brighter than by eight steps, 2.3 in the water. The exact picture says that the eight steps are too dark (mean -0.94; the copies -0.06). Where a card gives off light by the picture that is its opacity too, today's path reads the picture's colour and its opacity apart, each filtered by itself, and multiplies them. The black under texels that nobody sees comes into the colour, and every stroke gets a dark rim. The copies read light times opacity in one.
+
+**Times in the engine**, L4 alone, 1080p, `palladion master` over 24 frames without the frame cache, ms a frame, the second and third of three runs; clocks 1.89 to 2.03 GHz, 47 to 71 W; read after the daemon said twice that its pipelines were ready and at least 12 s of work. Not the final rows: with clip distances, since taken out.
+
+| | copies on one view | eight steps |
+|---|---|---|
+| snow | 6.4, 6.3 | 28.9, 29.6 |
+| cells | 8.9, 8.9 | 40.6, 39.3 |
+| sparks | 11.0, 8.8 | 146.3, 146.6 |
+| dust | 10.1, 10.0 | 34.1, 34.2 |
+| grass | 14.7, 14.7 | 121.5, 122.6 |
+| leaves | 15.7, 15.8 | 28.5, 28.3 |
+| bay | 16.7, 16.1 | 15.4, 15.2 |
+| bay, running camera | 18.0, 17.9 | 42.0, 36.4 |
+| smoke | 22.9, 23.0 | 206.5, 206.6 |
+
+The bay is no faster yet, and leaves, bay and smoke are far from the study's 2.9, 3.0 and 0.7 ms for the copies alone. Which pass takes it isn't measured yet.
+
+## The first head, for the 56th (2026-12-29)
+
+Branch `c12/soft-copies` (170ebfc0f5), on `c12/one-view-54` (5c4e3dd28b), both on `c1/55-next` (e7b7a616a6). What the two sections above say of the engine's copies is of the 26th; this is what stands now.
+
+**What a film gets.** Thousands of flat copies in motion are drawn once a frame and laid over one view in the middle of the shutter, in place of eight times with everything else. That is so for see-through ones (leaves, snow, sparks, smoke) with a colour or a picture, a glow or a lamp's light on them, and for opaque ones from 64 rows on (confetti) whose longest side is under 48 px at 1080p. An author does nothing for it.
+
+- *Opaque cards* are found where and when each is the nearest: four places of a pixel by eight moments of each of four slices (`engine.crowd.cards`).
+- *Light and shadow:* a copy is lit at its middle as it stands at both ends of each slice, by the lamps' own functions, with the lamps' shadows (`shadows::add_crowd_light`), an opaque one at up to eight moments of a slice. What the scene's surfaces send on reaches it from the same grid as everything else (`engine.sent_grid`).
+- *What hides them* is `engine.solids`, as for lines. A pane or a glass parts them: those behind it are laid under it.
+- *The glow* begins from them too.
+
+**How near.** Root of the mean square in steps of 255 against 64 steps drawn three times as fine, 256x144, copies on one view / eight steps, an L4 (palladion-l4), where the view is right without copies:
+
+- *Opaque cards:* few 2.26 / 2.08, dense 1.82 / 1.75, large 1.26 / 1.33, confetti 2.48 / 2.17, flutter 3.43 / 2.81, wall 1.39 / 1.31, wall slow 2.26 / 2.26, leaping 2.96 / 2.39, small 4.48 / 4.41, cards glass 2.13 / 1.95, cards sent 2.51 / 2.34.
+- *Leaves and the like:* still 2.19 / 3.22, still light 1.75 / 2.81, still glass 2.18 / 3.20, moving 1.18 / 1.83, over things at rest 1.13 / 1.87, glass 1.16 / 1.84, cards 1.16 / 2.03, gate 1.63 / 2.45, clear gate 1.49 / 2.12, overlays 0.84 / 1.20, overlays glass 0.82 / 1.21, light 2.45 / 3.35, lamps 1.96 / 1.96, light glass 2.71 / 3.90, both 1.54 / 1.81, camera 1.23 / 1.51, leaping leaves 4.17 / 1.54, one sided 1.33 / 1.90, matt 1.52 / 1.72, other glow 1.61 / 2.50, sent 2.18 / 2.19, floor still 2.38 / 2.49, floor 2.33 / 2.30.
+- *Large soft puffs:* coarse 0.77 / 0.25, coarse as sharp 0.64 / 0.25, coarse facing 0.60 / 0.25, coarse facing as sharp 0.45 / 0.25, coarse facing still 0.35 / 0.22.
+- *Lit cards and leaves in one frame:* mixed 4.61 / 3.31, mixed glass 4.56 / 3.28.
+
+The bar was: no further than eight steps, whose own error in the same case is the limit. Of 41 cases 23 are at or below eight steps, and the five of puffs are under one step of 255. The other 13 are above: ten by 1.01 to 1.24 times, all but one of them opaque cards; the two mixed ones by 1.39; and leaves that leap to another place in the shutter by 2.7. So by the letter it isn't kept for opaque cards: a pixel asks for them at 32 moments, but each place of it at eight of its own, and the tests allow 1.2 to 1.5 times there. The mix and the leap are named limits below.
+
+**By eye,** beside 64 steps at 1080p (1,000 lit cards; 1,000 leaves; [cards](2026-12-25-3d-picture-study-13-soft-copies/cards-64-one-eight.png) and [leaves](2026-12-25-3d-picture-study-13-soft-copies/leaves-64-one-eight.png), left 64 steps, middle the copies, right eight steps): rms 1.62 for the cards against 1.54 for eight steps, 1.54 for the leaves against 1.26. What differs: a copy whose dark side is seen near a wall or the floor is a little too light, since the sky's light reaches it unhindered; fast dark cards show a comb slightly stronger than eight steps do.
+
+**Times**, palladion-l4-spot3 (an L4), alone, the build of 85ac9b20dc, 24 frames, the median of the warm runs, ms a frame with everything in it, shutter 180 degrees:
+
+| | 1080p | 4K | 4K at eight steps |
+| --- | --- | --- | --- |
+| 1,000 lit cards | 6.2 | 18.6 | 78 to 177 (five runs that didn't agree) |
+| 1,000 leaves | 5.9 | 17.3 | refused: the frame needs 26.5 GB of the card, and an L4 gives frames 11.5 |
+| 400,000 cards | 54.7 | not timed | not timed |
+
+That refusal isn't this head's: the build under it (c517ec1372) gives the same one. Of the 4K frames the card works 16.9 ms on the cards' (3.8 on the copies themselves) and 16.0 on the leaves' (3.6).
+
+- Earlier, on palladion-l4-spot alone with an older build (28 Dec, 1080p): 1,000 cards 6.5 against 19.6 at eight steps; 1,000 leaves 6.1 against 30.6; 400,000 cards 53 against 126.
+- *The next step for 400,000 cards:* 17.9 of their 53 ms are the raster of cards of a few pixels. A raster in a compute shader for those is the known way; it isn't built.
+- *What it costs a film without copies:* nothing that shows. Whole films at 1080p, base c517ec1372 against 85ac9b20dc in one job, the median of six, seconds: classroom 9.695 / 9.712, diorama 8.858 / 8.875, gearbox 15.491 / 15.492, noon 34.47 / 34.12, street lamps 24.02 / 23.96.
+
+**Pipelines** with nothing kept by the driver, none may take over 30 s: the longest takes 6.5 s. Seconds of each new or changed entry, same job: `csPlaces` 3.54, `csGeneral` 3.17, `crowdLight` 2.69, `csStill` 2.42, `csGlowMoved` 2.17, `csSolids` 2.00, `crowdPieces` 0.69, `crowdCuts` 0.59, `crowdKeys` 0.52, `fsCrowdMore` 0.52, `crowdCardsSum` 0.28, `crowdWrite` 0.23, `fsNearest` 0.18, `crowdAsks` 0.17, the rest 0.15 or less. Those for glass beside copies, timed apart on the same card while others worked on that machine: `csGlass` 6.5, `csPlacesGlass` 6.5, `fsCrowdMoreParted` 0.69, `fsCrowdParted` 0.43, `fsLayMoreParted` 0.39. Not timed: `csOver` and `csOverGlass`, 0.63 and 0.81 MB of SPIR-V where `csPlacesGlass` has 1.40.
+
+**What it doesn't do**
+
+- These frames stay on today's path: an orthographic camera; entity ids; copies that aren't flat, or that an author's shader paints; another number of steps than eight; under 64 opaque rows; lines in space, a clear solid or a changing field in the same frame; air; cards with a stroke, a gradient or a picture on them; pictures over 8192 px; Metal.
+- Lit cards and see-through leaves in one frame are up to 1.45 times as far off as eight steps where they cross at their edges.
+- A leaf that leaps to another place is kept where it was until its slice closes. A shadow on a copy is that of the shutter's middle. One light a copy, from its middle, so lit cards longer than 48 px at 1080p stay with the view. The sky and the light from all round reach copies unhindered, and they mirror no surroundings. More than eight casting lamps don't shade them. Large soft puffs lose the coarse layer where copies of both kinds of light are in the frame. In the glow all coarse copies count as before a pane.
+
+**Checked.** On 43e2c8de3d, from which the head differs in three tests and a comment: ctest 333 of 333, Python 32,498 passed (209 skipped, 97 known failures). On L4 cards:
+
+- the copies' own suites `pld_view3d_shutter_crowd_gpu_test` 45 of 45 and `pld_view3d_crowd_gpu_test` 12 of 12;
+- what they touch: glow 9 and copies 4 tests, glass 3, lines 44, materials 69, shadows 37 and their frames 2, copies' frames 1, finish 15, all green;
+- `pld_source_forms_gpu_test`, which makes every pipeline of a daemon's registries under the validation, after a mend of the test itself: it laid one view's registry over two views';
+- `pld_view3d_shutter_gpu_test` 91 of 92. The one, bars before a pane from one view, is one view's own limit; it fails alike without the copies and has a bar of its own in 5c4e3dd28b.
+
+Not run: `pld_view3d_cards_gpu_test`, which has to be alone on a card, and the suites of what the head doesn't touch (sky, mirrors, clear solids, air, 2D, the daemon's). The times are of an older build (85ac9b20dc), before the merge with the 55th.
+
+An independent review of the whole head returned ten findings, all mended; one more came out of its test: a frame with leaves and a drawing with a line round it was refused, since one view has its cards from their paths; it now keeps its two views. **Nobody ran it on a Mac.** The copies are registered for Vulkan alone, but `finish_light.slang` and `placed.slang` changed, which Metal compiles too.
+
+**To run it again,** the folder [beside this page](2026-12-25-3d-picture-study-13-soft-copies/) has the pool's jobs: `suites.sh` and `gpu.sh` for the suites; `build.sh timing`, `scenes.sh` (of `cards_scene.py`) and `rows.sh` for the times. The head of each says what it takes.
+
+**Next, after the pause, in this order**
+
+1. *Merge it with the 55th*, together with `c12/one-view-54`, as one piece of work. The 55th's trial (`c1/55-trial` a0e78876c3) meets the two branches in 52 files, 37 of them one view's; most of it comes from C5's `c5/copies-on-row` (75d7e161db), where two views draw a moving copy between two moments and blur it by its own motion.
+   Take one view as it stands at 36e5eda06f or later, not at the 5c4e3dd28b that this head has: until then a film with a bloom can show sparks with halos beside edges under lamps, since a cleaned pixel's gap below 0 made a glow below 0 (mended in e82ef821ba). It meets this head in three places of `finish_light.slang`, and each needs both sides: `composed` lays the copies and then takes `max(mostOf(...), 0.0)`; `moved` keeps `crowdAt`; and `whole` is `given(glowOf(lined...))` of the `lightAt` that is told of the copies. With that the copies' glow is guarded too, since it is part of `lined`. Run `pld_view3d_glow_gpu_test` and the copies' `CopiesThatGlow` after it.
+2. *Measure against that first.* The times above are against eight steps, which the 55th no longer takes for many moving copies. Two views still keep only what is nearest, so many see-through copies one over another are where this head should stay ahead; for opaque cards it is open. If two views are as fast and as near there, `engine.crowd.cards` can go, and most of what the merge meets with it.
+3. *One run on a Mac* (below), then the offer.
+4. The raster of cards of a few pixels, if 400,000 of them are wanted.
+
+## Copies that an author's shader paints (stopped 2026-12-28 with the owner's pause)
+
+Branch `c12/painted-copies` (b62acd6174, on `c12/soft-copies`). **It is written and wired, and has never been built as it stands.** C5's bay is what it is for (its scene: `shot5_placed.py` of 5e8e4790ba): of its 376 ms a frame at eight steps, 205 are the strokes' shader, asked anew at every step for every fragment (`c12/n6-marks-once`, plan M16).
+
+- **How it goes.** `engine.crowd.marks` gives each painted copy that is seen a tile of texels, about one for each pixel that it takes in the middle of the shutter; where all of them don't fit, all are as much coarser. `engine.materials.tiles` (N6's, on `main`) asks the author's shader once for each texel, once a frame. The slabs then read a copy's picture out of its tile, along its way, as they read an image.
+- **Which copies:** see-through ones whose shader is a painted surface's, reads neither colours nor values of the vertices, and either looks at no light or says where its light is asked (`ILitAtPlace`). One that looks at the light of its own points stays with the views, since nothing tells a tile what hides a lamp from them.
+- **To do next, in this order:** build it; `pld_materials_gpu_test --gtest_filter='PaintedCopies.*'` holds it against 64 moments (written, not run); measure what room the texels and their points take (the first guess is about 100 bytes a texel, 800 MB for 1080p, likely too much); the bay's films against today's, for picture and time, both cameras; then a review and an offer of its own.

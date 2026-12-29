@@ -15,6 +15,8 @@
 #include "on_processor.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/daemon/jobs/schema_id.h"
+#include "palladion/ir/container.h"
+#include "palladion/ir/diagnostics.h"
 #include "palladion/media/store.h"
 
 namespace palladion::daemon::cli {
@@ -114,12 +116,74 @@ void tell_processor(const std::optional<std::vector<Picture>>& pictures) {
   if (const std::string line = processor_line(p.processor_frames, p.rendered, p.processor_draws, p.processor_why); !line.empty()) std::fprintf(stderr, "palladion: %s\n", line.c_str());
 }
 
+// Which of the video's frames took a picture for each step of the shutter, a line for each reason: of those kept from an earlier run too.
+void tell_steps(std::optional<std::vector<Picture>>& pictures, const Film& film) {
+  if (!pictures) return;
+  std::vector<media::BlurSteps> all, made;
+  const std::vector<Film::Part> parts = film.parts();
+  const Picture* first = nullptr;  // that the video has
+  struct Read {
+    std::optional<std::vector<std::uint8_t>> file;
+    std::optional<ir::Container> package;
+  };
+  std::map<std::string, Read> packages;  // by hash, read where something in them is named
+  const auto package = [&](std::size_t shot) -> const schema::ScenePackage* {
+    const Film::Shot& s = film.shots[shot];
+    const auto [at, fresh] = packages.try_emplace(s.package_hash.empty() ? s.package.string() : s.package_hash);
+    if (fresh) {
+      std::string error;
+      ir::Diagnostics d;
+      Read& r = at->second;
+      if ((r.file = ir::read_file(s.package, error))) r.package = ir::parse_container(*r.file, ir::Verify::Structure, d);
+      if (r.package && !s.package_hash.empty() && r.package->package_hash.hex() != s.package_hash) r.package.reset();  // another by now
+    }
+    return at->second.package ? at->second.package->package() : nullptr;
+  };
+  for (std::size_t i = 0; i < pictures->size(); ++i)
+    for (const Picture::Chunk& c : (*pictures)[i].chunks) {
+      if (!first) first = &(*pictures)[i];
+      for (media::BlurSteps s : c.in_steps) {
+        // As its scene has them now: a chunk is kept while its script is edited, and another script may show the same.
+        const Film::Part& part = parts[i];
+        std::vector<const schema::ScenePackage*> shows;
+        if (!part.passage) shows.push_back(package(part.index));
+        else for (const std::int64_t shot : {film.passages[part.index].after, film.passages[part.index].after + 1})
+          if (shot >= 0 && std::size_t(shot) < film.shots.size()) shows.push_back(package(std::size_t(shot)));
+        media::nameThings(s, shows);
+        media::addSteps(all, s, parts[i].at + c.first);
+        if (c.made) media::addSteps(made, s, parts[i].at + c.first);
+      }
+    }
+  std::vector<std::string> said;
+  for (const media::BlurSteps& s : all) {
+    const ir::DiagnosticCode& code = ir::code("BLUR_IN_STEPS");
+    const bool kept = std::ranges::none_of(made, [&](const media::BlurSteps& m) { return m.why == s.why && m.pictures == s.pictures; });
+    said.push_back("{\"code\": " + escape(std::string(code.code)) + ", \"severity\": \"warning\", \"message\": " +
+                   escape(media::stepsTold(s, media::framesTold(s, first->rate), s.count() > 1) + (kept ? " An earlier run drew them, and they are kept." : "")) +
+                   ", \"fix\": " + escape(s.cure.empty() ? std::string(code.fix) : s.cure) + ", \"node_id\": \"0000000000000000\"}");
+  }
+  for (const std::string& line : lines_of(said)) std::fprintf(stderr, "%s\n", line.c_str());
+  for (Picture& p : *pictures)
+    if (p.width) {
+      p.diagnostics.insert(p.diagnostics.end(), said.begin(), said.end());
+      break;
+    }
+}
+
+// Once a render, as soon as it is known and there is something to draw: why it will take so long.
+void tell_blur(std::uint32_t steps) {
+  static bool told = false;
+  if (steps && !std::exchange(told, true))
+    std::fprintf(stderr, "palladion: frames with 3D in them have motion blur, a film camera's 180 degrees: here each is the mean of %u pictures and takes about %u "
+                         "times as long as a sharp one; --shutter-steps 1 draws them sharp\n", steps, steps + 1);
+}
+
 // Where the chunks are, and how many were there before this run.
 void find_files(Picture& p, const media::EntryDir& mine) {
   for (Picture::Chunk& c : p.chunks) {
     const std::optional<media::Entry> e = mine.find(c.key);
     if (!e) throw DaemonError("chunk " + c.key + " went missing from " + mine.dir().string());
-    c.file = e->file.string(), c.render_epoch = e->fact("render_epoch");
+    c.file = e->file.string(), c.render_epoch = e->fact("render_epoch"), c.in_steps = media::stepsOf(e->facts);
     if (!c.made) p.kept += std::uint64_t(c.count);
   }
 }
@@ -150,8 +214,8 @@ struct Shoot {
 };
 
 // The shot as one renderer draws it, or the daemon's choice for an empty `renderer`, with every chunk that is there
-// already. Nothing, the reason printed, when it is refused.
-std::unique_ptr<Shoot> planned(Client& client, const PictureOptions& options, const std::string& renderer) {
+// already. Nothing when it is refused, the reason printed, or in `blur` where it is to be had without its blur.
+std::unique_ptr<Shoot> planned(Client& client, const PictureOptions& options, const std::string& renderer, std::string& blur) {
   auto made = std::make_unique<Shoot>();
   Shoot& shoot = *made;
   shoot.o = options, shoot.renderer = renderer;
@@ -170,11 +234,12 @@ std::unique_ptr<Shoot> planned(Client& client, const PictureOptions& options, co
     const auto* r = reply_as<W::ChunkPlanReply>(reply);
     collect(r->outcome(), p.diagnostics);
     if (!print_outcome(r->outcome())) return nullptr;
+    if (r->refused_blur()) return blur = text(r->refused()), nullptr;
     if (!r->frame_keys() || !r->chunks()) throw DaemonError("the daemon's chunk plan is empty");
     p.render_epoch = text(r->render_epoch()), p.preset_key = text(r->preset_key()), p.device = text(r->device());
     p.renderer = text(r->renderer()), p.loop_refused = text(r->refused());
     if (p.renderer == "present") shoot.renderer = p.renderer;
-    p.bits = r->bits();
+    p.bits = r->bits(), p.blur_steps = r->blur_steps();
     if (p.bits == 8) shoot.o.bits = 8;
     p.width = r->width(), p.height = r->height(), p.rate = {r->rate_num(), r->rate_den()};
     p.frame_keys.assign(r->frame_keys()->begin(), r->frame_keys()->end());
@@ -247,9 +312,10 @@ std::unique_ptr<Shoot> planned(Client& client, const PictureOptions& options, co
 }
 
 // What came of asking for chunks. A refusal is the frame loop's, where it is the daemon's choice: nothing is wrong, and
-// `who` is then the present renderer's. With `bits` it is an encoder's, of 10 bits that were the daemon's choice.
+// `who` is then the present renderer's. With `bits` it is an encoder's, of 10 bits that were the daemon's choice, and with
+// `blur` the blur's, which was that too.
 struct Asked {
-  bool ok = false, bits = false;
+  bool ok = false, bits = false, blur = false;
   std::string refused;
   std::vector<Shoot*> who;
 };
@@ -258,6 +324,7 @@ struct Asked {
 // ends a stream at a cut. It may leave some, where the daemon had to make room for another job.
 Asked encode(Client& client, const std::vector<Shoot*>& shoots) {
   const Shoot& first = *shoots.front();
+  for (const Shoot* s : shoots) tell_blur(s->p.blur_steps);
   flatbuffers::FlatBufferBuilder b;
   std::vector<PictureOptions::Package> packages;  // each once
   std::vector<flatbuffers::Offset<W::ChunkSpec>> specs;
@@ -281,7 +348,7 @@ Asked encode(Client& client, const std::vector<Shoot*>& shoots) {
   const Reply reply = client.call("chunk_encode", bytes(b));
   const auto* r = reply_as<W::ChunkEncodeReply>(reply);
   Asked out;
-  out.refused = text(r->refused()), out.bits = r->refused_bits();
+  out.refused = text(r->refused()), out.bits = r->refused_bits(), out.blur = r->refused_blur();
   out.ok = print_outcome(r->outcome()) && !r->backend_errors();
   Picture& all = shoots.front()->p;  // what is the job's and no chunk's is told of the first
   collect(r->outcome(), all.diagnostics);
@@ -373,10 +440,18 @@ Picture finished(Shoot& s) {
   return std::move(s.p);
 }
 
+// Of what the daemon chose, what a film is not to be had with, and why; and what the jobs cost until then. Nothing is wrong: every
+// shot is asked for again without it.
+struct Without {
+  std::string ten_bits, blur;
+  Picture spent;
+};
+
 // The parts of a film in one request, which the daemon plans while it draws (chunk_encode's `parts`). `by_plans`: nothing
-// was wrong, and it is to be asked for by each part's plan. Else nothing where it is refused, the reason printed.
+// was wrong, and it is to be asked for by each part's plan. Else nothing where it is refused, the reason printed, or is to be had without
+// its blur.
 std::optional<std::vector<Picture>> at_once(Client& client, const std::vector<PictureOptions>& parts,
-                                            const std::function<std::string(std::size_t)>& called, const std::string& renderer, bool& by_plans) {
+                                            const std::function<std::string(std::size_t)>& called, const std::string& renderer, bool& by_plans, Without& without) {
   const PictureOptions& o = parts.front();  // what they share
   const auto ask = [&](bool look) {
     flatbuffers::FlatBufferBuilder b;
@@ -405,6 +480,7 @@ std::optional<std::vector<Picture>> at_once(Client& client, const std::vector<Pi
     const auto* r = reply_as<W::ChunkEncodeReply>(reply);
     if ((by_plans = r->by_plans())) return std::nullopt;
     if (!print_outcome(r->outcome())) return std::nullopt;
+    if (r->frames_left()) tell_blur(r->blur_steps());
     o.drawing(std::int64_t(r->frames_left()));
   }
   const std::shared_ptr<void> over(nullptr, [&](void*) {
@@ -429,10 +505,11 @@ std::optional<std::vector<Picture>> at_once(Client& client, const std::vector<Pi
       std::vector<std::uint8_t>& sources = made[text(c.key())];
       for (std::uint32_t k = 0; c.sources() && k < c.sources()->size(); ++k) sources.push_back(std::uint8_t(c.sources()->Get(k)));
     }
-    ++costs.jobs;
+    ++costs.jobs, costs.blur_steps = r->blur_steps();
     costs.bitstream_bytes += r->bitstream_bytes(), costs.frame_bytes_read_on_cpu += r->frame_bytes_read_on_cpu();
     costs.typeset_calls += r->typeset_calls(), costs.job_seconds += r->job_seconds();
     add_on_processor(costs, r->processor_frames(), r->processor_draws(), text(r->processor_why()));
+    if (r->refused_blur()) return without.blur = text(r->refused()), without.spent = std::move(costs), std::nullopt;
     if (r->unfinished()) continue;  // it made room for another job
 
     const W::ChunkMaker* maker = r->maker();
@@ -473,10 +550,10 @@ std::string not_the_loops(const Film::Shot& shot, const std::string& refused, co
                            : std::string(renderer == "present" ? "PALLADION_FRAME_PATH=present" : "--cache-write") + " asks for it");
 }
 
-// make_pictures with one choice of bits. Where a shot does not get the 10 that are the daemon's choice, `eight` says why
-// and `spent` has what the jobs cost until then: nothing is wrong, and every shot is asked for again with 8.
+// make_pictures with one choice of bits and of blur. Where a shot does not get the 10 or the blur that are the daemon's choice,
+// `without` says so.
 std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOptions& options, const Film& film,
-                                                const std::string& renderer, std::string& eight, Picture& spent) {
+                                                const std::string& renderer, Without& without) {
   const std::vector<Film::Part> parts = film.parts();
   std::vector<std::unique_ptr<Shoot>> shoots(parts.size());  // none for a part outside the range
   const auto shot_of = [&](std::size_t i) -> const Film::Shot& { return film.shots[parts[i].index]; };
@@ -524,8 +601,8 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
       o.range = {options.range->first - part.at, options.range->second - part.at};
       if (o.range->second <= 0 || (shot_of(i).end && o.range->first >= part.frames)) return true;
     }
-    shoots[i] = planned(client, o, by);
-    if (!shoots[i] && !called(i).empty()) std::fprintf(stderr, "palladion: that was %s\n", called(i).c_str());
+    shoots[i] = planned(client, o, by, without.blur);
+    if (!shoots[i] && without.blur.empty() && !called(i).empty()) std::fprintf(stderr, "palladion: that was %s\n", called(i).c_str());
     return shoots[i] != nullptr;
   };
   // The film in one request, where the loop makes all of it and into this run's own directory.
@@ -533,11 +610,12 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
     std::vector<PictureOptions> all;
     for (std::size_t i = 0; i < parts.size(); ++i) all.push_back(options_of(i));
     bool by_plans = false;
-    auto out = at_once(client, all, called, renderer, by_plans);
+    auto out = at_once(client, all, called, renderer, by_plans, without);
     if (!by_plans) return out;
   }
-  const auto give_up = [&](const std::string& why) {
-    eight = why;
+  const auto give_up = [&](std::string& what, const std::string& why) {
+    what = why;
+    Picture& spent = without.spent;
     for (const auto& s : shoots) {
       if (!s) continue;
       add_costs(spent, s->p);
@@ -548,7 +626,7 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
   // The same where no job was refused its bits, so that no daemon has said it.
   const auto too_few = [&](const std::string& why) {
     std::fprintf(stderr, "palladion: TEN_BITS_REFUSED: this video's samples have 8 bits: %s\n", why.c_str());
-    return give_up(why);
+    return give_up(without.ten_bits, why);
   };
   // Whether the loop draws what a passage in part `i` stands between; the reason is printed. Before anything of the film is
   // encoded, where the shots' plans say it.
@@ -566,7 +644,8 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
   for (const bool passages : {false, true})
     for (std::size_t i = 0; i < parts.size(); ++i) {
       if (parts[i].passage != passages) continue;
-      if ((passages && !stands(i)) || !of_part(i, [&] { return plan(i, renderer); })) return std::nullopt;
+      if (passages && !stands(i)) return std::nullopt;
+      if (!of_part(i, [&] { return plan(i, renderer); })) return without.blur.empty() ? std::nullopt : give_up(without.blur, std::string(without.blur));
       if (!shoots[i]) continue;
       const Picture& p = shoots[i]->p;
       const Picture& first = (before = before ? before : shoots[i].get())->p;
@@ -589,7 +668,8 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
     if (together.empty()) break;
     const Asked asked = encode_all(client, together);
     if (asked.ok) continue;
-    if (asked.bits) return give_up(asked.refused);
+    if (asked.blur) return give_up(without.blur, asked.refused);
+    if (asked.bits) return give_up(without.ten_bits, asked.refused);
     if (asked.who.empty()) return std::nullopt;
     const auto refused = [&](std::size_t i) { return std::ranges::find(asked.who, shoots[i].get()) != asked.who.end(); };
     // A passage goes to nobody else, nor may a shot beside it.
@@ -626,7 +706,7 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
     if (shoots[i]->todo.empty()) continue;
     try {
       const Asked asked = of_part(i, [&] { return encode_all(client, {shoots[i].get()}); });
-      if (asked.bits) return give_up(asked.refused);
+      if (asked.bits) return give_up(without.ten_bits, asked.refused);
       if (!asked.ok) {
         if (!called(i).empty()) std::fprintf(stderr, "palladion: that was %s\n", called(i).c_str());
         return std::nullopt;
@@ -650,26 +730,38 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
   } catch (const std::invalid_argument& e) {
     throw DaemonError(e.what());
   }
-  std::string eight, again;
-  Picture spent;
-  std::optional<std::vector<Picture>> out = pictures_of(client, options, film, renderer, eight, spent);
-  if (eight.empty()) return tell_processor(out), out;
-  // One video has one depth. The loop's job is the first, so as a rule no frame was made with 10 bits by then.
+  // One video has one depth, and is all blurred or all sharp. The loop's job is the first, so as a rule no frame was made with 10 bits
+  // by then. A blurred one may have been: the frame that has no room may come late.
   PictureOptions o = options;
-  o.bits = 8;
-  Picture none;
-  out = pictures_of(client, o, film, renderer, again, none);
-  if (!again.empty()) throw DaemonError("the daemon refuses 8 bits a sample: " + again);
+  std::string eight, sharp;
+  Picture spent;
+  std::optional<std::vector<Picture>> out;
+  for (;;) {
+    Without without;
+    out = pictures_of(client, o, film, renderer, without);
+    const bool again = !without.ten_bits.empty() || !without.blur.empty();
+    if (!again) break;
+    if (!without.blur.empty()) {
+      if (!sharp.empty()) throw DaemonError("the daemon refuses a sharp video for its blur: " + without.blur);
+      sharp = without.blur, o.shutter_steps = 1;
+    } else {
+      if (!eight.empty()) throw DaemonError("the daemon refuses 8 bits a sample: " + without.ten_bits);
+      eight = without.ten_bits, o.bits = 8;
+    }
+    add_costs(spent, without.spent);
+    spent.diagnostics.insert(spent.diagnostics.end(), without.spent.diagnostics.begin(), without.spent.diagnostics.end());
+  }
   if (!out) return out;
+  if (eight.empty() && sharp.empty()) return tell_processor(out), tell_steps(out, film), out;
   bool first = true;
   for (Picture& p : *out) {
     if (!p.width) continue;
-    p.bits_refused = eight;
+    p.bits_refused = eight, p.blur_refused = sharp;
     if (!std::exchange(first, false)) continue;
     add_costs(p, spent);
     p.diagnostics.insert(p.diagnostics.begin(), spent.diagnostics.begin(), spent.diagnostics.end());
   }
-  tell_processor(out);
+  tell_processor(out), tell_steps(out, film);
   return out;
 }
 
@@ -681,6 +773,8 @@ Picture together(const std::vector<Picture>& pictures) {
     if (p.renderer != t.renderer) t.renderer = "both";
     if (t.loop_refused.empty()) t.loop_refused = p.loop_refused;
     if (t.bits_refused.empty()) t.bits_refused = p.bits_refused;
+    if (t.blur_refused.empty()) t.blur_refused = p.blur_refused;
+    t.blur_steps = std::max(t.blur_steps, p.blur_steps);
     t.rendered += p.rendered, t.reused += p.reused, t.cached += p.cached, t.kept += p.kept, t.taken += p.taken;
     add_costs(t, p);
     t.diagnostics.insert(t.diagnostics.end(), p.diagnostics.begin(), p.diagnostics.end());

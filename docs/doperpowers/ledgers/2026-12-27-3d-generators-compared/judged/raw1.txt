@@ -1,0 +1,77 @@
+0, A, 1, cleaner face; B has wart-like blobs, blotches and odd bun
+1, B, 1, softer natural face and finer hair; A's face stiff
+2, B, 3, believable face; A's face red with smeared eyes
+3, B, 2, clean helmet and readable face; A mangled fittings, tilted, open base
+4, A, 3, good head and whiskers; B's chest cut like a block
+5, B, 3, real face; A has no eyes and wig-like hair
+6, B, 1, face better sized in helmet; A's face fills the window
+7, A, 2, face sits deep in helmet with natural shadow; rich patina
+8, A, 1, natural skin and leaves; B looks like moulded plastic
+9, B, 2, real worn shell surface; A smooth like polished bronze
+10, A, 3, fine whiskers; B's are thick grey sticks covering face
+11, A, 1, cleaner seeds and shape; B lumpy with torn pits
+12, B, 2, natural skin; A lacquered, jagged highlights, daisy-like stem end
+13, B, 1, clear eyes, furry outline; A has holes in back fur
+14, B, 1, clean seeds and form; A lumpy, torn pits, false tip
+15, B, 2, convincing skin, seeds and leaves; A wet lacquer look
+16, A, 3, good face; B's face red with smeared eyes
+17, A, 2, crisp seeds, even pits; B lumpy with smeared seeds
+18, A, 3, real face, clean metal; B's moustache a lump, metal faceted
+19, B, 1, stands properly; A tilted, skewed face, cup-shaped bun
+20, A, 2, tidy form; B lacquered, jagged highlights, stray spikes
+21, A, 1, better fur colour and detail; B's body wrinkled like clay
+22, B, 3, natural husk; A cut open twice, orange painted edge
+23, A, 2, most lifelike face and hair; B more like a figurine
+24, A, 3, clean helmet, real face; B's lumpy moustache, faceted metal
+25, A, 2, sharp lifelike face; B's eyes washed out, hair stained
+26, B, 2, graceful face; A has black mouth line and heavy pits
+27, A, 2, natural matte skin and leaves; B looks lacquered
+28, B, 2, true shell texture and ridged abdomen; A oddly bluish patches
+29, A, 1, very real husk and pulp; B slightly painted
+30, B, 3, lifelike face, fine patina; A's lumpy moustache and tangled back
+31, A, 2, clean calm face; B black mouth line, crude pits
+32, A, 3, real husk, closed back; B opened twice, orange edge
+33, A, 2, face readable; B's stick whiskers ruin it
+34, A, 1, more natural husk and wet beans; B's husk like plastic
+35, B, 3, good head and fur; A's fur like melted wax, blotched
+36, A, 2, more real husk and pulp; B smooth plastic
+37, A, 3, clean fittings and lit face; B mangled, dark, open base
+38, A, 2, fine face and hair; B warty blobs and blotches
+39, A, 1, cleaner carving; B warty blobs, blotched stone
+40, B, 1, truer brown and calmer sheen; A's red-gold too shiny
+41, A, 1, smoother, softer head and colour; B's fur leaf-like
+42, A, 3, lifelike face; B eyeless with wig-like hair
+43, A, 1, wet natural beans; B's beans faceted and hazy
+44, B, 2, B at least has eyes; A's eyes missing
+45, B, 2, sound closed husk; A opened twice, orange rim
+46, A, 3, believable face; B red skin, smeared eyes
+47, A, 1, better beans; B's beans visibly faceted
+48, A, 2, face has depth and shadow; B's face flat and ashen
+49, B, 1, more natural husk; A glossy plastic with stamped spots behind
+50, A, 2, upright and well-proportioned; B tilted, skewed face, cup bun
+51, A, 1, real close surface, good legs; B's bluish patches look false
+52, A, 1, more believable face; B's moustache a lump, metal faceted
+53, A, 3, good face; B has no eyes, ragged hairline
+54, A, 3, natural head and fur; B melted, blotched fur
+55, B, 3, fine fur and clear eye; A's stick whiskers
+56, A, 2, sound husk; B opened twice with orange edge
+57, A, 1, well-formed shell; B dented and melted around eyes
+58, B, 1, stands level; A tilted, skewed face, cup-shaped bun
+59, B, 2, beautiful balanced face; A tilted with broken-looking bun
+60, B, 2, real skin and leaves; A like moulded plastic
+61, B, 3, complete, well-furred; A's chest cut flat, body crusty
+62, B, 2, warmer, fuller fur; A has holes and hard neck band
+63, B, 1, clean sound shape; A's shell dented and warped
+64, B, 1, clear eyes, crisp suit; A's eyes washed out
+65, A, 2, clean helmet, clear face; B mangled, tilted, open base
+66, B, 2, true matte shell; A over-shiny, red and gold
+67, B, 1, even seeds, better close skin; A has doubled, empty pits
+68, A, 2, clear face and defined fur; B melted, blotched
+69, B, 1, cleaner ridges and spines; A bluish glassy patches, flat abdomen
+70, A, 1, better barnacles, legs and ridges; B's bluish patches false
+71, B, 2, natural shell form and surface; A dented like metal
+Faces failed worst: astronaut with missing, smeared or washed-out eyes and red skin; diver with lump moustache or flat ashen face.
+Fur looked sculpted in every bear and rabbit: leaf-like or melted clumps, hard colour bands, seams; one rabbit had stick whiskers.
+Wrong surface: lacquered or plastic strawberries and cacao husks, metallic horseshoe crab shells, faceted copper and beans.
+Broken form: cacao opened twice, rabbit chest cut flat, tilted bust with cup bun, mangled diver fittings with open base, dented crab.
+Busts: marble pits often read as black specks or warts, and the back hair was simplified or odd.

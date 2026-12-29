@@ -55,7 +55,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   return f;
 }
 
-A room_of(const SizeContext& c) { return (std::max<A>(c.learned[0].value_or(c.nodes[0]->params[PExpected].u), 1) + 63) / 64 * 64; }
+A room_of(const SizeContext& c) { return view3d::room_for_places(c, c.nodes[0]->params[PExpected].u); }
 How how(const Node& n) { return {n.params[PStep].u, n.params[PWhole].u != 0, n.params[PSheer].u != 0, n.params[PMoving].hash != ir::Hash{}}; }
 const scene::FrameDescription& description(const void* frame) { return *regions::FrameContext::from(frame).description; }
 // By 1 + a draw, which is what a place names (LightPlace::whose), where surfaces have their chunk.
@@ -172,13 +172,6 @@ std::vector<NodeRef> add_placed_light(GraphBuilder& b, const scene::FrameDescrip
 void register_placed(Registry& r) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_placed: " + error); };
-  Component places;
-  places.name = "places", places.kind = gpu::SlotKind::Bytes, places.record_bytes = sizeof(LightPlace);
-  require(r.add_form({.id = kLightPlacesForm, .components = {places}, .rounding = ""}, &error));
-  Component shares;
-  shares.name = "shares", shares.kind = gpu::SlotKind::Bytes, shares.record_bytes = 8;
-  require(r.add_form({.id = kPlacedLightForm, .components = {shares}, .rounding = "", .lies_as_inputs = true}, &error));
-
   NodeKind k;
   k.id = kPlacedLight;
   k.stage = Stage::Data;

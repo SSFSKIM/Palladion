@@ -20,7 +20,12 @@ IMAGE_ROLES = frozenset({"first_frame", "last_frame", "reference", "base", *VIEW
 
 # What a request of each kind gives (a made one what its recipe does), and what an input's role takes.
 SOLID_KINDS = ("mesh", "skeleton", "texture")
-GIVES = {"image": "picture", "video": "film", "speech": "speech", **dict.fromkeys(SOLID_KINDS, "solid")}
+GIVES = {"image": "picture", "video": "film", "speech": "speech", "sound": "sound", **dict.fromkeys(SOLID_KINDS, "solid")}
+WORD = {"picture": "an image", "film": "a video", "speech": "speech", "sound": "a sound", "solid": "a mesh"}  # what is given, as an author says it
+
+# A draft and a final one, the latter bought with a go-ahead. A kind that isn't here is made one way: locked as final, with one cap.
+TIERED = frozenset({"image", "video", *SOLID_KINDS})
+ON_DELIVERY = frozenset({"speech"})  # bound as it comes; anything else waits for somebody to take it by name
 
 
 def role_takes(role: str) -> str:
@@ -64,6 +69,15 @@ class ModelCapabilities:
     # A frame of the scene is then drawn at ``input_size``.
     as_is: bool = False
     input_size: tuple[int, int] = (1024, 1024)
+    # What a file that goes to it may be: its kinds (``PICTURES``), and its bytes at most. ``()`` and ``None``: whatever comes.
+    takes: tuple[str, ...] = ()
+    most_bytes: int | None = None
+    # What one call costs in dollars at the provider's list, by the value of the one spec field that decides it, which a request then has to
+    # say. A script tells its author this before anything is bought (``price``). Empty: nothing, or it isn't known before.
+    priced_by: str = ""
+    prices: Mapping[str, str] = field(default_factory=dict)
+    # The other spec fields that the adapter can't make a call without: a request says them, or is refused before anything is sent.
+    needs: tuple[str, ...] = ()
 
 
 SPEECH_RENDITIONS = MappingProxyType({"final": MappingProxyType({"output_format": "pcm_24000"})})
@@ -79,11 +93,15 @@ VIDEO_ALLOWED = MappingProxyType({"draft": {"resolution": ("480p",)}, "final": {
 IMAGE_ALLOWED = MappingProxyType({"draft": {"quality": ("low",)}, "final": {"quality": ("low", "medium", "high")}})
 _ONE = MappingProxyType({"draft": MappingProxyType({}), "final": MappingProxyType({})})
 SPEECH_ALLOWED = MappingProxyType({"final": {"output_format": ("pcm_24000",)}})
+# The best that every plan of ElevenLabs gives: PCM at a full rate and MP3 at 192 kbit/s are kept for dearer ones.
+SOUND_RENDITIONS = MappingProxyType({"final": MappingProxyType({"output_format": "opus_48000_192"})})
+SOUND_ALLOWED = MappingProxyType({"final": {"output_format": ("opus_48000_192",)}})
 
 
 # Spec field types (checked by ``manifest.validate_manifest``). ``settings`` are
 # ElevenLabs voice settings: decimal strings, and one boolean.
-# ``integer:5:120`` is one within these ends, ``one:person,animal`` one of these words.
+# ``integer:5:120`` is one within these ends, ``decimal:0:1`` a decimal string within them, ``one:person,animal`` one of these words, and
+# ``parts:3000:120000:30`` the parts of a piece of music, each so many milliseconds long, and at most so many of them.
 SPEC_TYPES = ("string", "integer", "boolean", "aspect", "background", "voice_settings", "timestamps")
 VOICE_DECIMAL_SETTINGS = frozenset({"stability", "similarity_boost", "style", "speed"})
 VOICE_BOOL_SETTINGS = frozenset({"use_speaker_boost"})
@@ -96,6 +114,14 @@ IMAGE_FIELDS = MappingProxyType({**_BASE_FIELDS, "prompt": "string", "aspect": "
                                  "seed": "integer"})
 SPEECH_FIELDS = MappingProxyType({**_BASE_FIELDS, "voice": "string", "text": "string", "language": "string",
                                   "seed": "integer", "settings": "voice_settings", "timestamps": "timestamps"})
+
+# A sound's length is always said (``duration_ms``), so that a scene is laid out before it is there. It is made from words (``prompt``), or a piece of
+# music from its parts: what each is like, how long it is, and what is sung in it.
+EFFECT_FIELDS = MappingProxyType({**_BASE_FIELDS, "prompt": "string", "duration_ms": "integer:500:30000", "loop": "boolean",
+                                  "influence": "decimal:0:1"})
+MUSIC_FIELDS = MappingProxyType({**_BASE_FIELDS, "prompt": "string", "parts": "parts:3000:120000:30", "duration_ms": "integer:3000:600000",
+                                 "instrumental": "boolean"})
+_SOUND = {"kind": "sound", "renditions": SOUND_RENDITIONS, "allowed_renditions": SOUND_ALLOWED}
 
 _SPEECH = ModelCapabilities(kind="speech", renditions=SPEECH_RENDITIONS, allowed_renditions=SPEECH_ALLOWED,
                             spec_fields=SPEECH_FIELDS)
@@ -113,6 +139,9 @@ OPEN: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType({
         kind="image", max_inputs={"base": 1, "reference": 3}, image_area=896 * 1536, as_is=True, renditions=_ONE,
         allowed_renditions={"draft": {}, "final": {}},
         spec_fields={**_BASE_FIELDS, "prompt": "string", "aspect": "aspect", "seed": "integer"}),
+    # The picture ``base`` without its light: the own colour of each thing in it, point on point. It takes no words.
+    ("open", "marigold-v2-albedo"): ModelCapabilities(
+        kind="image", max_inputs={"base": 1}, as_is=True, renditions=_ONE, allowed_renditions={"draft": {}, "final": {}}, spec_fields=_BASE_FIELDS),
     # ``fov``: how many degrees the picture is wide, as a camera would have taken it (40 for a whole figure, 34 near).
     ("open", "pixal3d"): ModelCapabilities(
         kind="mesh", max_inputs={"view_front": 1}, as_is=True, renditions=_ONE, allowed_renditions={"draft": {}, "final": {}},
@@ -131,6 +160,19 @@ LIBRARY: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType({
         spec_fields={**_BASE_FIELDS, "name": "string", "resolution": "one:1k,2k,4k,8k"}),
 })
 
+# Services that make a mesh of one picture, a paid call each (``adapters/services.py``). Prices, limits and names are those of their
+# documents on 2026-12-28; a name that moves ("latest") isn't taken. Neither promises the same mesh for the same request.
+_SERVICE = {"kind": "mesh", "max_inputs": {"view_front": 1}, "as_is": True, "renditions": _ONE, "allowed_renditions": {"draft": {}, "final": {}}, "most_bytes": 20_000_000}
+SERVICES: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType({
+    ("hi3d", "hi3dv3.0"): ModelCapabilities(
+        **_SERVICE, takes=("png", "jpeg", "webp"), priced_by="resolution", prices={"2048flash": "0.30", "2048quality": "0.90", "2048master": "2.90"},
+        spec_fields={**_BASE_FIELDS, "resolution": "one:2048flash,2048quality,2048master", "faces": "integer:100000:5000000"}),
+    # Its form and its colours are two models, each named.
+    ("tripo", "v3.5-20261108"): ModelCapabilities(
+        **_SERVICE, takes=("png", "jpeg"), priced_by="texture_quality", prices={"standard": "0.40", "detailed": "0.50", "extreme": "0.60"}, needs=("texture_model",),
+        spec_fields={**_BASE_FIELDS, "texture_model": "one:v3.5-20260815", "texture_quality": "one:standard,detailed,extreme", "faces": "integer:20000:2000000"}),
+})
+
 DEFAULT: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType(
     {
         # Wan 3.0, the modes S4 measured: text only; first frame; first + last; one or two
@@ -147,14 +189,35 @@ DEFAULT: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType(
         ("openrouter", "openai/gpt-image-2.6-sunburst"): _GPT_IMAGE,
         **OPEN,
         **LIBRARY,
+        **SERVICES,
         ("elevenlabs", "eleven_multilingual_v2"): _SPEECH,
         ("elevenlabs", "eleven_flash_v2_5"): _SPEECH,
         ("elevenlabs", "eleven_v3"): ModelCapabilities(
             kind="speech", provider_timestamps=False, renditions=SPEECH_RENDITIONS, allowed_renditions=SPEECH_ALLOWED,
             spec_fields=SPEECH_FIELDS,
         ),
+        ("elevenlabs", "eleven_text_to_sound_v3"): ModelCapabilities(**_SOUND, spec_fields=EFFECT_FIELDS),
+        ("elevenlabs", "music_v2_5"): ModelCapabilities(**_SOUND, spec_fields=MUSIC_FIELDS),
     }
 )
+
+
+PICTURES = {"png": (b"\x89PNG\r\n\x1a\n",), "jpeg": (b"\xff\xd8\xff",), "webp": (b"RIFF",)}  # how a file of each kind begins
+
+
+def unfit(model_caps: ModelCapabilities, begins: bytes, size: int) -> str | None:
+    """Why a model would refuse a file, by its first bytes and its length: said before anything is paid."""
+    kind = next((k for k, starts in PICTURES.items() if begins.startswith(starts) and (k != "webp" or begins[8:12] == b"WEBP")), None)
+    if model_caps.takes and kind not in model_caps.takes:
+        return f"it takes a picture that is {' or '.join(k.upper() for k in model_caps.takes)}, and this is {kind.upper() if kind else 'none of them'}"
+    if model_caps.most_bytes is not None and size > model_caps.most_bytes:
+        return f"it takes a picture of {model_caps.most_bytes / 1e6:g} MB at most, and this one has {size / 1e6:.1f}"
+    return None
+
+
+def price(model_caps: ModelCapabilities, spec: Mapping[str, Any]) -> str | None:
+    """What one call costs in dollars by the provider's list; ``None``: nothing, or it isn't known before."""
+    return model_caps.prices.get(spec.get(model_caps.priced_by))
 
 
 def effective_rendition(model_caps: ModelCapabilities, request: Mapping[str, Any], tier: str) -> dict:

@@ -60,5 +60,54 @@ TEST(FilmLooks, AreAFilmWhereverItsPassagesStand) {
   EXPECT_EQ(taken.positions(), frames);
 }
 
+// Of a film's frames the heaviest of each kind, and the film of those alone: they stand in it as they stood, passages too.
+TEST(FilmLooks, TheHeaviestOfEachKindAreAFilmOfTheirOwn) {
+  const std::vector<W::MixedFrame> into{mix(0, 100, 1, 0)};
+  const std::vector<ChunkSupply::Stretch> film{{0, 0, 21, {}}, {0, 0, 1, into}, {1, 5, 11, {}}};
+  const FilmLooks looks = film_looks(film, 10, shot_of);  // 0, 20, 10; the passage; 5, 15
+  ASSERT_EQ(looks.shots.front().frames, (std::vector<std::int64_t>{0, 20, 10}));
+  ASSERT_EQ(looks.shots.back().frames.size(), 2u);
+  using Weight = render::loop::Engine::Weight;
+  const auto kind = [](std::uint8_t k) {
+    ir::Hash h{};
+    h.bytes[0] = k;
+    return h;
+  };
+  const std::vector<std::optional<Weight>> weights{Weight{5, kind(1)}, Weight{9, kind(1)}, std::nullopt, Weight{7, kind(2)}, Weight{3, kind(3)}, Weight{8, kind(1)}};
+  EXPECT_EQ(heaviest(weights, 12), (std::vector<std::uint32_t>{1, 3, 4}));
+  EXPECT_EQ(heaviest(weights, 2), (std::vector<std::uint32_t>{1, 3})) << "the heavier kinds";
+  const Chosen all = only(looks, heaviest(weights, 12), [](std::uint32_t package) { return "s" + std::to_string(package); });
+  EXPECT_EQ(all.places, (std::vector<std::string>{"frame 20 of s0", "a frame of two pictures", "frame " + std::to_string(looks.shots.back().frames[0]) + " of s1"}));
+  source::FilmSource taken{source::FilmSource::With{}};
+  ASSERT_NO_THROW(taken.append(all.looks.shots, all.looks.passages));
+  EXPECT_EQ(taken.positions(), 3u);
+}
+
+// Whichever of its frames are chosen: a shot of which none is stands in no film, unless a passage shows it.
+TEST(FilmLooks, AnyOfItsFramesAreAFilm) {
+  const std::vector<W::MixedFrame> into{mix(0, 100, 1, 0)}, back{mix(1, 60, 2, 0)};
+  const std::vector<ChunkSupply::Stretch> film{{0, 0, 1, {}}, {0, 0, 1, into}, {1, 5, 1, {}}, {0, 0, 1, back}, {2, 9, 1, {}}, {3, 0, 1, {}}};
+  const FilmLooks looks = film_looks(film, 10, shot_of);
+  const std::vector<std::string> places{"frame 0 of 0", "a frame of two pictures", "frame 5 of 1", "a frame of two pictures", "frame 9 of 2", "frame 0 of 3"};
+  for (std::uint32_t which = 1; which < 64; ++which) {
+    std::vector<std::uint32_t> at;
+    std::vector<std::string> want;
+    for (std::uint32_t pos = 0; pos < 6; ++pos)
+      if (which >> pos & 1) at.push_back(pos), want.push_back(places[pos]);
+    const Chosen few = only(looks, at, [](std::uint32_t package) { return std::to_string(package); });
+    EXPECT_EQ(few.places, want) << which;
+    for (const source::Passage& p : few.looks.passages) {
+      const source::Mix& m = p.frames.at(0);
+      ASSERT_TRUE(m.first && m.second);
+      const std::uint32_t from = m.second->frame == 0 && m.first->frame == 100 ? 0 : 1;
+      EXPECT_EQ(few.looks.shots.at(m.first->shot).scene, from) << which;
+      EXPECT_EQ(few.looks.shots.at(m.second->shot).scene, from + 1) << which;
+    }
+    source::FilmSource taken{source::FilmSource::With{}};
+    ASSERT_NO_THROW(taken.append(few.looks.shots, few.looks.passages)) << which;
+    EXPECT_EQ(taken.positions(), at.size()) << which;
+  }
+}
+
 }  // namespace
 }  // namespace palladion::daemon::jobs::detail

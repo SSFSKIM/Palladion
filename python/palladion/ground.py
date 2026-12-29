@@ -160,15 +160,23 @@ class Ground(Surface):
 
     `P.Ground(below=1.6)`: in the world, so far under the scene's camera where it first stands; `above=3` is a ceiling. It is for
     drawings that have a distance: `boy.stand_on(ground, at=(3, 12))` stands 3 to the right of the camera and 12 ahead, `x.lay_on(ground)`
-    lies there in the same numbers. It needs no `scene.add`.
+    lies there in the same numbers. It needs no `scene.add`. What lies there is lit as it lies, `floor.set_light(lamp, casts=boy)`, and his
+    shadow goes over it, up the wall that stands there and over whoever else does.
 
     `ground.wall(y)` is a wall whose foot is drawn at that height, `ground.level(h)` a table so high. Each is where a drawing may stand
-    (`girl.stand_on(ground)`), and the form for the light on what is drawn there (`floor.set_light(sun, form=ground, casts=girl)`)."""
+    (`girl.stand_on(ground)`), and the form for the light on what is drawn there (`floor.set_light(sun, form=ground, casts=girl)`).
 
-    def __init__(self, y=None, horizon=None, eye=None, *, tilt=None, below=None, above=None):
-        for name, v in (("the ground's height", y), ("its horizon", horizon), ("the eye's distance", eye), ("the tilt", tilt), ("the ground's height", below), ("a ceiling's height", above)):
+    What is lit there gives light to the rest. `closed`, from 0 to 1, is how much of it the walls and the ceiling send back that aren't drawn: .5 by
+    itself for a room, on one of whose walls something is lit, and 0 for a field or a street."""
+
+    def __init__(self, y=None, horizon=None, eye=None, *, tilt=None, below=None, above=None, closed=None):
+        for name, v in (("the ground's height", y), ("its horizon", horizon), ("the eye's distance", eye), ("the tilt", tilt), ("the ground's height", below), ("a ceiling's height", above), ("how closed its room is", closed)):
             if any(is_expr(c) for c in (v if isinstance(v, (tuple, list)) else (v,))):
                 raise NotImplementedError(f"{name} doesn't change yet: the ground stands still while lamps, things and the camera move")
+        if closed is not None and not 0 <= closed <= 1:
+            raise ValueError(f"P.Ground: closed= goes from 0, open all round, to 1, not {closed:g}")
+        #: How much of the light the walls send back that aren't drawn; None: as what is lit there says (`light/given.py`).
+        self.closed = None if closed is None else float(closed)
         painted = [name for name, v in (("the height where its feet are", y), ("horizon=", horizon), ("eye=", eye), ("tilt=", tilt)) if v is not None]
         #: How far it is under the camera's eye, below 0 for a ceiling; None for one that is painted.
         self.below = None
@@ -208,8 +216,8 @@ class Ground(Surface):
 
             return space_of(self, scene)
         if self.below is not None:
-            raise NotImplementedError("P.Ground(below=...) lies in the world, before the scene's camera: light doesn't fall on it yet, and it has no place in a flat "
-                                      "picture. `P.Ground(-2.6, horizon=.9)` is a ground as it is painted")
+            raise NotImplementedError("P.Ground(below=...) lies in the world, before the scene's camera, and has no place in a flat picture: what lies there is "
+                                      "laid there, `floor.lay_flat(below=1.6)`, and then lit. `P.Ground(-2.6, horizon=.9)` is a ground as it is painted")
         return self._space
 
     @property

@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include "palladion/scene/encoder.h"
@@ -34,21 +35,30 @@ std::vector<Run> runs_of(const std::vector<PaintsWith>& pictures, uint64_t most)
   std::vector<Run> out;
   Run open;
   uint64_t all = 0;
+  uint32_t reader = 0;  // of the open one
+  std::unordered_set<ir::Hash, NameHash> alone_, open_, known;  // by themselves, in the open one, and the runs
   const auto close = [&](Run& r) {
     scene::Encoder e("palladion.coverage2d.run.v1");
     for (const auto& p : r.pictures) e.hash(p->name);
     r.name = e.done();
-    all += room_of(r.bytes);
-    out.push_back(std::exchange(r, {}));
+    if (known.insert(r.name).second) all += room_of(r.bytes), out.push_back(std::move(r));
+    r = {};
   };
-  for (const auto& [p, entity] : pictures) {
+  for (const auto& [p, entity, by] : pictures) {
     const uint64_t n = bytes_of(*p);
+    const bool large = lies_alone(*p);
+    if (!large && by != std::exchange(reader, by)) {
+      if (!open.pictures.empty()) close(open);
+      open_.clear();
+    }
+    if ((large ? alone_ : open_).contains(p->name)) continue;
     Run alone;
-    Run& to = n >= kAlone ? alone : open;
-    if (all + (&to == &alone ? room_of(open.bytes) : 0) + room_of(to.bytes + n) > most) continue;  // it goes with the frame
+    Run& to = large ? alone : open;
+    if (all + (large ? room_of(open.bytes) : 0) + room_of(to.bytes + n) > most) continue;  // it goes with the frame
+    (large ? alone_ : open_).insert(p->name);
     if (to.pictures.empty()) to.entity = entity;
     to.pictures.push_back(p), to.bytes += n, to.nanos += n * p->nanos;
-    if (&to == &alone) {
+    if (large) {
       close(alone);
       continue;
     }
@@ -95,13 +105,11 @@ class PictureLoader final : public loop::ResidentLoader {
 
 }  // namespace
 
+bool lies_alone(const PictureWords& picture) { return bytes_of(picture) >= kAlone; }
+
 ResidentPictures keep_pictures(loop::ResidentStore& store, const std::vector<PaintsWith>& pictures, uint64_t room) {
   ResidentPictures out;
-  std::vector<PaintsWith> once;
-  for (const PaintsWith& p : pictures)
-    if (out.places.try_emplace(p.words->name).second) once.push_back(p);
-  out.places.clear();
-  const auto runs = runs_of(once, room);
+  const auto runs = runs_of(pictures, room);
   if (runs.empty()) return out;
   loop::ResidentRequest ask{"coverage2d.pictures", 1, gpu::ResidentUsage::Bytes, {}, nullptr};
   for (const Run& r : runs) ask.contents.push_back(r.name);

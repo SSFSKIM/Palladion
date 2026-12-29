@@ -17,7 +17,7 @@ on:
   pull_request:
   push:
     branches: [main]
-    paths-ignore: ['docs/**', 'CLAUDE.md']
+    paths-ignore: ['docs/**', '.doperpowers/**', 'CLAUDE.md']
   workflow_dispatch:
 concurrency:
   group: gate-${{ github.event.pull_request.number || github.ref }}
@@ -43,6 +43,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      # room for the build directory and its archive
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/share/swift /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; df -h .
+        continue-on-error: true
+        timeout-minutes: 10
       - id: deps
         uses: actions/cache/restore@v6
         with:
@@ -99,7 +103,7 @@ jobs:
           retention-days: 7
       # the build directory, for the lanes that start after this one
       - if: steps.gate.outcome == 'success'
-        run: du -sh build && mkdir "$RUNNER_TEMP/handoff" && tar -cf - build | zstd --long=30 -T0 -3 -o "$RUNNER_TEMP/handoff/build.tar.zst" && split -n 4 -d "$RUNNER_TEMP/handoff/build.tar.zst" "$RUNNER_TEMP/handoff/build.tar.zst." && rm "$RUNNER_TEMP/handoff/build.tar.zst" && ls -l "$RUNNER_TEMP/handoff"
+        run: du -sh build && mkdir "$RUNNER_TEMP/handoff" && tar -cf - build | zstd --long=30 -T0 -3 -o "$RUNNER_TEMP/handoff/build.tar.zst" && rm -rf build && split -n 4 -d "$RUNNER_TEMP/handoff/build.tar.zst" "$RUNNER_TEMP/handoff/build.tar.zst." && rm "$RUNNER_TEMP/handoff/build.tar.zst" && ls -l "$RUNNER_TEMP/handoff"
       - if: steps.gate.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
@@ -174,6 +178,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      # room for the build directory and its archive
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/share/swift /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; df -h .
+        continue-on-error: true
+        timeout-minutes: 10
       - id: deps
         uses: actions/cache/restore@v6
         with:
@@ -230,7 +238,7 @@ jobs:
           retention-days: 7
       # the build directory, for the lanes that start after this one
       - if: steps.gate.outcome == 'success'
-        run: du -sh build && mkdir "$RUNNER_TEMP/handoff" && tar -cf - build | zstd --long=30 -T0 -3 -o "$RUNNER_TEMP/handoff/build.tar.zst" && split -n 4 -d "$RUNNER_TEMP/handoff/build.tar.zst" "$RUNNER_TEMP/handoff/build.tar.zst." && rm "$RUNNER_TEMP/handoff/build.tar.zst" && ls -l "$RUNNER_TEMP/handoff"
+        run: du -sh build && mkdir "$RUNNER_TEMP/handoff" && tar -cf - build | zstd --long=30 -T0 -3 -o "$RUNNER_TEMP/handoff/build.tar.zst" && rm -rf build && split -n 4 -d "$RUNNER_TEMP/handoff/build.tar.zst" "$RUNNER_TEMP/handoff/build.tar.zst." && rm "$RUNNER_TEMP/handoff/build.tar.zst" && ls -l "$RUNNER_TEMP/handoff"
       - if: steps.gate.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
@@ -297,6 +305,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      # room for the build directory and its archive
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/share/swift /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; df -h .
+        continue-on-error: true
+        timeout-minutes: 10
       # the builder's outputs, newer than every source here: its build is up to date
       - run: git ls-files -z | xargs -0 touch -h -d 2000-01-01T00:00:00Z
       - uses: actions/download-artifact@v8
@@ -357,6 +369,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      # room for the build directory and its archive
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/share/swift /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; df -h .
+        continue-on-error: true
+        timeout-minutes: 10
       # the builder's outputs, newer than every source here: its build is up to date
       - run: git ls-files -z | xargs -0 touch -h -d 2000-01-01T00:00:00Z
       - uses: actions/download-artifact@v8
@@ -413,6 +429,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      # room for the build directory and its archive
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/share/swift /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; df -h .
+        continue-on-error: true
+        timeout-minutes: 10
       # the builder's outputs, newer than every source here: its build is up to date
       - run: git ls-files -z | xargs -0 touch -h -d 2000-01-01T00:00:00Z
       - uses: actions/download-artifact@v8

@@ -192,6 +192,25 @@ inline constexpr std::uint32_t kSeamExtentV = 8;
 
 inline constexpr std::uint32_t kModePoints = 0;
 inline constexpr std::uint32_t kModeGrid = 1;
+// Above the mode, how many steps share one index stream, which then lies at kJobOutI alone: it leaves out a triangle that has a
+// position-flagged corner at any of them. 0: each step has its own. Only the fix-up pass looks here.
+inline constexpr std::uint32_t kModeSteps = 8;
+// Of a kernel of three parameters, the points of a mesh at one step, where each goes. `uv` has a place and a normal a point, as
+// the draw stream, and `out` takes the same at kJobOutA: the place, or the one it had where the kernel gives none that is
+// finite, and the normal turned by the kernel's slope, or as it was where that turns it nowhere. There are no flags, no index
+// stream and no seam, one step, and its leaves from the first on. Four words are named anew.
+inline constexpr std::uint32_t kModePlaces = 2;
+inline constexpr std::uint32_t kJobPlacesValues = kJobGridU;   // a number goes along with each point: where the first lies in `uv`,
+inline constexpr std::uint32_t kJobPlacesStride = kJobGridV;   // how many words apart they are,
+inline constexpr std::uint32_t kJobPlacesValuesTo = kJobOutB;  // and where they go in `out`, one after another; or kNoRegion
+inline constexpr std::uint32_t kJobPlacesRestTo = kJobOutI;    // where the places it was told go, three words each; or kNoRegion
+// Where such a kernel reads rows of a table (Lowered::formed), it says where the points go in each of several forms, form after form:
+// kJobCount is the points of them all. `leaves` then has the values of the rows, and `aux` the leaves too, from kJobPlacesOf on, behind a
+// Use (rows.h) for each of the kernel's values, whose `at` is of the step that is worked out. Four words more are named.
+inline constexpr std::uint32_t kJobPlacesPoints = kJobU0;  // of one form
+inline constexpr std::uint32_t kJobPlacesForm = kJobU1;    // words from one form to the next in `out`
+inline constexpr std::uint32_t kJobPlacesRows = kJobV0;    // where `aux` says the row of each form; kNoRegion: a form's number is its row's
+inline constexpr std::uint32_t kJobPlacesOf = kJobV1;
 
 inline constexpr std::uint32_t kFlagNormalFallback = 1u << 0;
 inline constexpr std::uint32_t kFlagDerivative = 1u << 1;

@@ -70,6 +70,11 @@ def glasses(s: Surface, marks: Marks, skin: np.ndarray, log=lambda *_: None) -> 
         parts.append(_tube(r.at(t), r.thick, r.deep, True))
     a, b = (r.at(np.array([way]))[0] for r, way in zip(rims, (np.pi, 0.0)))
     between = like & (x[:, 0] > b[0]) & (x[:, 0] < a[0]) & (np.abs(x[:, 2] - (a[2] + b[2]) / 2 - .03 * wide) < .10 * wide) & (x[:, 1] < max(a[1], b[1]) + .03 * wide)
+    # Over the nose goes a bridge. Without one these are lashes, each eye with its own.
+    if a[0] - b[0] > .1 * wide:  # rims that all but touch need none
+        along = np.unique((6 * ((x[between | which & (x[:, 0] > b[0]) & (x[:, 0] < a[0]), 0] - b[0]) / (a[0] - b[0]))).astype(int))
+        if not {2, 3} <= set(along.tolist()):
+            return None
     out |= between
     thick = min(r.thick for r in rims)
     parts.append(_bridge(x[between], rims, thick, wide))
@@ -77,6 +82,9 @@ def glasses(s: Surface, marks: Marks, skin: np.ndarray, log=lambda *_: None) -> 
     arms = which & ((x[:, 0] < outer[0] - .3 * thick) | (x[:, 0] > outer[1] + .3 * thick))
     arms = s.only(arms)
     parts.append(replace(arms, uv=np.full_like(arms.uv, .5)))
+    for r, way in zip(rims, (0.0, np.pi)):  # left first: each from its rim to where it ends
+        hinge = r.at(np.array([way]))[0]
+        parts += _mended(arms.points[(arms.points[:, 0] > hinge[0]) == (way == 0)], hinge, ears, thick, wide)
     out &= ~inside
     shift = np.cumsum([0, *(len(q.points) for q in parts)])
     frame = Surface(np.concatenate([q.points for q in parts]), np.concatenate([q.faces + k for q, k in zip(parts, shift)]), np.concatenate([q.uv for q in parts]))
@@ -138,7 +146,8 @@ def _tube(line: np.ndarray, thick: float, deep: float, closed: bool, around: int
     n = len(line)
     go = np.roll(line, -1, 0) - np.roll(line, 1, 0) if closed else np.gradient(line, axis=0)
     go = unit(go)
-    ahead = unit(np.array([0, -1.0, 0]) + go[:, 1:2] * go)
+    from_ = np.array([0, -1.0, 0]) if np.abs(go[:, 1]).max() < .9 else np.array([0, 0, 1.0])  # an arm goes straight back
+    ahead = unit(from_ - (go @ from_)[:, None] * go)
     aside = np.cross(go, ahead)
     t = (np.arange(around) + .5) / around * 2 * np.pi
     p = line[:, None] + thick * np.cos(t)[None, :, None] * aside[:, None] + deep * np.sin(t)[None, :, None] * ahead[:, None]
@@ -166,6 +175,27 @@ def _bridge(x: np.ndarray, rims: list[_Rim], thick: float, wide: float) -> Surfa
             line[:, 1:] = np.polynomial.polynomial.polyval(t, way).T
             line[:, 1] -= .4 * thick
     return _tube(line, thick, thick, False)
+
+
+def _mended(arm: np.ndarray, hinge: np.ndarray, ear: float, thick: float, wide: float) -> list[Surface]:
+    """What an arm of them lacks from its rim to the ear, as tubes: of a mesh's it is often only some that stands free. ``arm``: its points."""
+    if len(arm) < 60:
+        return []
+    line, by = [hinge], .02 * wide
+    ends = float(np.percentile(arm[:, 1], 98))
+    at = np.floor((arm[:, 1] - hinge[1]) / by).astype(int)
+    for k in range(1, int((ends - hinge[1]) / by)):
+        if (at == k).sum() > 5:
+            line.append(np.median(arm[at == k], 0))
+    if len(line) < 6:
+        return []
+    last = np.array(line[len(line) // 2:])
+    go = np.polyfit(last[:, 1], last, 1)[0]
+    line, out = np.array([*line, last[-1] + go * float(np.clip(ear - last[-1, 1], 0, .35 * wide))]), []
+    for a, b in zip(line, line[1:]):
+        if b[1] - a[1] > 1.6 * by or a[1] == hinge[1]:
+            out.append(_tube(a + (b - a) * np.linspace(-.05, 1.05, 12)[:, None], .9 * thick, .9 * thick, False))
+    return out
 
 
 def off(s: Surface, which: np.ndarray, marks: Marks) -> Surface:

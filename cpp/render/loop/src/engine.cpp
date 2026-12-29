@@ -3256,12 +3256,10 @@ void Engine::layOut(const Ahead& a) {
   if (options_.onLayout) options_.onLayout(a.job, a.pos, false);
 }
 
-std::vector<gpu::Pipeline*> Engine::unmade(const EngineJob& job, std::uint32_t pos) const {
-  if (!job.pipelines || job.pipelines->complete()) return {};
-  const std::shared_ptr<const Described> desc = describe(*job.source, 0, pos);
-  const Described& d = *desc;
+std::optional<graph::Instance> Engine::instanceAhead(const EngineJob& job, const Described& d) const {
   if (!d.refusal.empty() || !d.graph || !d.canonical || !d.plan) return {};
   graph::InstanceContext ctx = contextOf(job, d);
+  ctx.keep_roots_only = ctx.placed_by_lifetime;  // as a frame is made that has no room to keep more
   KeepsAll resolver;
   ViewsChooser chooser(severalSteps(ctx));
   ctx.resolver = &resolver;
@@ -3272,11 +3270,32 @@ std::vector<gpu::Pipeline*> Engine::unmade(const EngineJob& job, std::uint32_t p
   Builders& own = builders();
   const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);
   try {
-    const graph::Instantiated made = graph::instantiate(ctx);
-    return made.instance ? graph::unmade(*made.instance, dev_) : std::vector<gpu::Pipeline*>{};
+    graph::Instantiated made = graph::instantiate(ctx);
+    return std::move(made.instance);
   } catch (...) {  // the frame's own walk throws it too, and answers for it
     return {};
   }
+}
+
+std::vector<gpu::Pipeline*> Engine::unmade(const EngineJob& job, std::uint32_t pos) const {
+  if (!job.pipelines || job.pipelines->complete()) return {};
+  const std::shared_ptr<const Described> desc = describe(*job.source, 0, pos);  // which the instance reads as its passes are seen
+  const std::optional<graph::Instance> made = instanceAhead(job, *desc);
+  return made ? graph::unmade(*made, dev_) : std::vector<gpu::Pipeline*>{};
+}
+
+std::optional<Engine::Weight> Engine::weigh(const EngineJob& job, std::uint32_t pos) const {
+  const std::shared_ptr<const Described> desc = describe(*job.source, 0, pos);
+  const std::optional<graph::Instance> made = instanceAhead(job, *desc);
+  if (!made) return std::nullopt;
+  Weight out;
+  for (const graph::Unit& u : made->units) out.bytes += dev_.frameCharge(u.reservation);
+  std::set<std::string> kinds;
+  for (const graph::PlanNode& n : desc->plan->nodes) kinds.insert(n.shape.kind + "=" + n.group);
+  std::string all;
+  for (const std::string& k : kinds) all += k + ";";
+  out.kinds = ir::blake3({reinterpret_cast<const std::uint8_t*>(all.data()), all.size()});
+  return out;
 }
 
 gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unmade& unmade) {
@@ -3438,6 +3457,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
   } handBack{*resolver, d};
   const auto sizes = std::make_shared<FixedCapacities>(*capacities_, desc->sizedAs, e.job, options_.capacityMargin, sized);
   FixedCapacities& fixed = *sizes;
+  if (const auto* of = ctx.preset ? ctx.preset->table.settings.get() : nullptr) capacities_->drawn_at(ctx.preset->key, std::uint64_t(of->output_width) * of->output_height);
   if (!retry && options_.startSmall && options_.startSmall(e.pos)) fixed.small();
   ctx.capacities = &fixed;
   {
@@ -3893,7 +3913,19 @@ void Engine::doRecord(const Effect& e) {
     d.reject = so.verdict.reject;
     d.holdRefused = !holdRefused.empty();
     d.text = std::move(holdRefused);
-    for (const auto& [capacity, demand] : so.verdict.demands) d.demand = std::max(d.demand, demand);
+    // graph::retry carries the maximum for each CapacityId, not for the unit. A later
+    // stage can overflow a smaller pool in that same unit, or ask for more a second time.
+    for (const auto& [capacity, demand] : so.verdict.demands) {
+      const auto& id = tr->inst->capacities[capacity];
+      const auto it = tr->inst->demands.find(id);
+      const std::uint64_t prior = it == tr->inst->demands.end() ? 0 : it->second;
+      const bool grows = demand > prior;
+      if (!d.holdRefused && (d.text.empty() || (grows && !d.anew)))
+        d.text = "capacity '" + id.role + "' of " + id.implementation + " requested " + std::to_string(demand) +
+                 " (previous demand " + std::to_string(prior) + ")";
+      d.anew |= grows;
+      d.demand = std::max(d.demand, demand);
+    }
     {
       std::lock_guard l(tr->m);
       tr->again |= so.verdict.retry || so.verdict.reject;

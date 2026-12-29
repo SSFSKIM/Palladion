@@ -19,7 +19,7 @@ struct Shape {
 };
 struct Source {
   std::uint32_t shape;
-  float grow, size, unrest;
+  float grow, size, unrest, patches;
 };
 struct Pose {
   float own[12], rate[12], scale, none;
@@ -38,7 +38,7 @@ struct Air {
   std::uint32_t gusts;
   Gust gust[4];
 };
-static_assert(sizeof(Brick) == 132 && sizeof(Shape) == 60 && sizeof(Source) == 16 && sizeof(Pose) == 104 && sizeof(Flow) == 32 && sizeof(Air) == 112);
+static_assert(sizeof(Brick) == 132 && sizeof(Shape) == 60 && sizeof(Source) == 20 && sizeof(Pose) == 104 && sizeof(Flow) == 32 && sizeof(Air) == 112);
 
 struct Scene {
   std::uint64_t m0, m1, s0, s1, most, flow, bricks, list, count, air, poses, pours, shapes, sources, grids, out;

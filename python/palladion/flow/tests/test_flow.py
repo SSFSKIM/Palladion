@@ -8,6 +8,8 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion.core.tests.test_paints import kind_of, nodes_of
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 
 X = P.expr
@@ -486,6 +488,14 @@ def test_ten_thousand_are_written_as_ten_are() -> None:
 
     (few, small), (many, large) = made(10), made(10_000)
     assert many < few + .5 and large < small + 300_000
+
+
+def test_far_ones_may_be_fewer_where_they_flow_close_together() -> None:
+    """As copies that stand (three_d/tests/test_copies.py); asked once it is known how far each has come, of a copy too."""
+    crowd, few, drawn = (P.Flow(m, along=P.Circle(3), count=4000) for m in (ball(.05), ball(.0005), P.Dot()))
+    s = scene(crowd, crowd.copy(), few, drawn, wait=1)
+    got = [n for n in nodes_of(s) if n.KindType() == fb.NodeKind.Copies]
+    assert [kind_of(n, fb.Copies).Thins() for n in got] == [True, True, False, False]
 
 
 def test_what_has_no_line_is_said_by_name() -> None:

@@ -20,11 +20,11 @@ class ScreenRectangle(Rectangle):
 
     @property
     def aspect_ratio(self) -> float:
-        return self.width / self.height
+        return self.width / self._picture_height()
 
     @aspect_ratio.setter
     def aspect_ratio(self, value: float) -> None:
-        self.stretch_to_fit_width(value * self.height)
+        self.stretch_to_fit_width(value * self._picture_height())
 
 
 class FullScreenRectangle(ScreenRectangle):

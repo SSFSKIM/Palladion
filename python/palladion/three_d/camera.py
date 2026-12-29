@@ -59,7 +59,7 @@ def _seen_point(of):
                                       "move_to(...)`; to go towards it, `camera.animate.travel(...)`; to have it sharp, focus=it")
         of = of._seen_middle() if hasattr(type(of), "_seen_middle") and not is_view(of) else of.get_center() if is_view(of) else of.live.get_center()
     elif isinstance(of, Copy):
-        of = of.get_center()
+        of = of._place()
     return as_point(of, "point")
 
 
@@ -138,7 +138,7 @@ def _drawn(of) -> bool:
     from palladion.core import Node
     from palladion.mobject.style import drawn, is_solid
 
-    if not isinstance(of, Mobject):
+    if not isinstance(of, Mobject) or getattr(vars(of).get("_real", of), "in_world", False):
         return False
     planar, curve = Node.EMBEDDINGS["planar_in_world"], Node.EMBEDDINGS["curve_3d"]
     parts = drawn(vars(of).get("_real", of))
@@ -383,6 +383,12 @@ class Camera(FrameCamera, Mobject):
         The light that keeps its place under `contrast`: 0.18, a middle grey. Near 1 white paper stays white, and every colour
         below it deepens.""")
     saturation = finish.word("saturation", """How strong all colours are: 1 leaves them, 0 is grey.""")
+    contrast_color = finish.word("contrast_color", """
+        How much a `contrast` above 1 also strengthens colours, from 0 to 1. 0: only light and dark move apart, and every colour
+        keeps its strength, so skin in lamp light stays skin. 1: red, green and blue each get the contrast by themselves, as in a
+        print, and strong colours get stronger still, up to flat orange or red. It holds for a `saturation` above 1 as well: 0
+        strengthens the pale colours and spares those that are strong already, 1 strengthens all alike. With the finish
+        "film" it starts at 0.35, elsewhere at 1.""")
     tint_darks = finish.word("tint_darks", """
         A colour towards which the dark parts lean, `P.TEAL`; None for none. Only its hue and how strong it is count: it
         makes nothing lighter or darker. Read, it is what is added at a `tint` of 1.""")
@@ -398,8 +404,10 @@ class Camera(FrameCamera, Mobject):
         is stated, `--at` says so of a lit frame more than two stops from one; stating 0 ends that.
         `P.measured_exposure(clock)` is that number, measured by each run while the scene is built.""")
     finish = property(lambda self: self._finish.name, lambda self, v: self.set(finish=v), doc="""
-        All of these words at once, by a name: "film" is a soft glow, a little more contrast
-        and colour, darker corners and grain, for a lit 3D scene. A word said with it or after it goes by what it says. None: no finish.""")
+        All of these words at once, by a name: "film" is a soft glow, a little more contrast and colour, darker corners and
+        grain, for a lit 3D scene, with a `contrast_color` of 0.35: skin in lamp light stays skin. A word of your own goes
+        before it, whichever is said first; in a play, or on a line after one, it takes each word that it names. None: no
+        finish, and an `exposure` stays.""")
 
     def _quantity(self, name: str):
         self._posed = True

@@ -14,11 +14,15 @@ A serial run is unchanged.
 hosted lane does (ci/hosts.toml `ci_lanes`, tools/lib/shard.py), and writes what it ran into
 $PALLADION_ARTIFACTS for `tools/gate ci-verify`, which proves the N slices are the whole suite.
 
+A test marked `memory` holds gigabytes for a while. Of those that a run's workers have, one runs at a time: two
+of them fill a machine of 16 GB, whose other tests then run into their time limits.
+
 In a gate job a test that fails is named as it fails, not only in the summary after the last one: the
 gate prints such a line on its screen at once (tools/lib/gate.py Faults)."""
 
 from __future__ import annotations
 
+import fcntl
 import importlib.util
 import os
 import shutil
@@ -68,6 +72,16 @@ def pytest_sessionstart(session):
 def pytest_runtest_logreport(report):
     if _screen is not None and report.failed:
         _screen.write_line(f"\nFAILED {report.nodeid}", flush=True)  # after the row of dots, which -q leaves open
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol(item):
+    if not os.environ.get("PYTEST_XDIST_WORKER") or item.get_closest_marker("memory") is None:
+        return (yield)
+    # pytest-xdist gives each worker a directory of its own in the run's.
+    with (item.config._tmp_path_factory.getbasetemp().parent / "memory.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return (yield)
 
 
 def pytest_unconfigure(config):

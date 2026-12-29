@@ -115,6 +115,65 @@ TEST(SceneAround, AGlowAloneIsLightFromAllRound) {
   }
 }
 
+// Surroundings that no camera sees and that light nothing matte are there for what is polished to mirror: they don't ask that surfaces
+// send on the lamps' light, as a sky that casts shadows does, and take no daylight from an automatic fill beside a sun.
+TEST(SceneAround, WhatIsOnlyMirroredHasNoSayInWhatSurfacesSendOn) {
+  const auto described = [](bool unseen, bool around, bool filled) {
+    Room r(false);
+    r.thing(0, 0, 1);
+    const auto sun = r.light();
+    r.base(sun, P::Illuminance, constant({8})), r.pkg->composition->nodes[sun]->kind.AsLight()->casts_shadows = true;
+    if (around) {
+      const auto n = r.light(0, S::LightKind::Environment);
+      auto& l = *r.pkg->composition->nodes[n]->kind.AsLight();
+      l.picture = std::make_unique<S::ResourceRef>(r.ref(eval::test::half_data(4, 2, std::vector<std::uint16_t>(24, 0x3C00))));
+      l.casts_shadows = true, l.unseen = unseen, r.base(n, P::LightDiffuse, constant({0}));
+    }
+    if (filled) {
+      auto& l = *r.pkg->composition->nodes[r.light(0, S::LightKind::Fill)]->kind.AsLight();
+      l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(.5, .4, .3), l.area = 12, l.middle = std::make_unique<S::Vec3>(0, 0, 1), l.reach = 2;
+    }
+    const auto o = r.open(2);
+    ir::Diagnostics x;
+    auto d = o ? Worker(o).describe(0, {}, x) : nullptr;
+    EXPECT_TRUE(d) << messages(x);
+    return d;
+  };
+  const auto sends = described(false, true, false), mirrored = described(true, true, false), alone = described(true, false, true), beside = described(true, true, true);
+  ASSERT_TRUE(sends && mirrored && alone && beside);
+  EXPECT_FALSE(sends->scene3->sent.places.empty());
+  EXPECT_TRUE(mirrored->scene3->sent.places.empty());
+  ASSERT_FALSE(alone->scene3->sent.places.empty());
+  // What the floor reads where the camera sees it. The one place that lies under the thing is told by nothing that is seen, and lies otherwise in both.
+  const auto read = [](const ir::SentAround& sent, double x, double y, std::size_t c) {
+    const ir::SentValue& v = sent.light.at(0);
+    double all = 0, sum = 0, floor = 0;
+    for (const auto& at : sent.places) floor = std::min(floor, double(at[2]));
+    for (std::size_t k = 0; k < sent.places.size(); ++k) {
+      const auto& at = sent.places[k];
+      const double far = 4.5 * double(sent.reaches[k]), p = 1 / (far * far), w = p * std::pow(std::max(1 - (std::pow(double(at[0]) - x, 2) + std::pow(double(at[1]) - y, 2) + std::pow(double(at[2]) - floor, 2)) * p, 0.), 3);
+      all += w, sum += w * double(v.at[k][c][0] + v.at[k][c][3]);
+    }
+    EXPECT_GT(all, 0) << x << " " << y;
+    return sum / all;
+  };
+  // The daylight is most of what is there; what the floor sends on of the sun is told by chance rays at places that chance takes, not the same
+  // ones in both: here and there by a twentieth, and in the mean by next to nothing.
+  for (std::size_t c = 0; c < 3; ++c) {
+    double sum = 0;
+    int many = 0;
+    for (double x = -3; x <= 3; x += .5)
+      for (double y = -3; y <= 3; y += .5)
+        if (y < -1.2 || std::abs(x) > (y < 1.2 ? 1.3 - (y + 1) / 2 : -1)) {  // past the thing
+          const double with = read(beside->scene3->sent, x, y, c), without = read(alone->scene3->sent, x, y, c);
+          EXPECT_NEAR(with, without, .04) << x << " " << y;
+          sum += with - without, ++many;
+        }
+    EXPECT_LT(std::abs(sum) / many, .004);
+    for (const auto* sent : {&beside->scene3->sent, &alone->scene3->sent}) EXPECT_GT(read(*sent, 0, -1.25, c), 1.2 * read(*sent, 3, -3, c)) << "the sunlit floor lights the thing, and that the floor beside it";
+  }
+}
+
 // What a light's own factors make of it: of a lamp the two stand beside its light, and its matte part is what an automatic fill
 // sends on; of a sky and a fill the matte part gets its light times the one, what is mirrored times the other, each less what
 // the room sends on of the first.
@@ -242,6 +301,54 @@ TEST(SceneAround, AThingIsStillWhileItRests) {
   EXPECT_LT(d[119]->around->moving[0].loose, .05) << "and is in a frame";
   EXPECT_EQ(d[90]->around->moving[0].loose, 1);
   EXPECT_NE(d[0]->around->keys[0].seen->digest, d[179]->around->keys[0].seen->digest) << "it stands elsewhere";
+}
+
+// The camera of every frame, asked for apart from a frame's description, is the one that the frame is described with.
+TEST(SceneAround, WhereTheCameraStandsIsWhatAFrameSays) {
+  for (const bool perspective : {true, false}) {
+    Room s;
+    s.pkg->composition->nodes[s.eye]->kind.AsCamera()->projection = perspective ? S::Projection::Perspective : S::Projection::Orthographic;
+    s.slide(s.eye, 10, 20, {0, 0, 10}, {3, 1, 6});
+    s.tween(s.eye, perspective ? P::VerticalFov : P::OrthoHeight, s.span(20, 20), constant({.5}), constant({.9}));
+    const auto o = s.open(50);
+    const auto at = o->standpoints();
+    ASSERT_EQ(at.size(), 50u);
+    Worker w(o);
+    for (std::int64_t f = 0; f < 50; ++f) {
+      ir::Diagnostics d;
+      const auto made = w.describe(f, {1}, d);
+      ASSERT_TRUE(made && made->view) << messages(d);
+      const CameraStep& c = made->view->steps.at(0);
+      const auto& m = c.view_from_world;
+      for (std::size_t k = 0; k < 3; ++k) {
+        const double from = -(double(m[4 * k]) * m[12] + double(m[4 * k + 1]) * m[13] + double(m[4 * k + 2]) * m[14]) + made->scene3->origin[k];
+        EXPECT_NEAR(at[std::size_t(f)].at[k], from, 1e-5) << f;
+        EXPECT_NEAR(at[std::size_t(f)].ahead[k], -m[4 * k + 2], 1e-6) << f;
+      }
+      EXPECT_EQ(at[std::size_t(f)].perspective, perspective);
+      EXPECT_NEAR(at[std::size_t(f)].lens, perspective ? std::tan(double(c.vertical_fov) / 2) : double(c.ortho_height), 1e-6) << f;
+    }
+  }
+}
+
+// The frames over which a surface is what it is in one of them: up to what changes it next, and from where that is over.
+TEST(SceneAround, ASurfaceRestsFromOneChangeToTheNext) {
+  using F = OpenedScene::Frames;
+  Room s;
+  const auto n = s.thing(-3, 0, 1);
+  s.slide(n, 20, 10, {-3, 0, 1}, {3, 0, 1});
+  s.slide(s.eye, 0, 50, {0, 0, 10}, {3, 0, 10});
+  s.slide(n, 40, 0, {3, 0, 1}, {3, 0, 2});  // all at once
+  const auto o = s.open(60);
+  EXPECT_EQ(o->rests(n, 5, 0, 60), (F{0, 20}));
+  EXPECT_EQ(o->rests(n, 5, 4, 12), (F{4, 12}));
+  EXPECT_EQ(o->rests(n, 20, 0, 60), (F{20, 20}));
+  EXPECT_EQ(o->rests(n, 29, 0, 60), (F{29, 29}));
+  EXPECT_EQ(o->rests(n, 30, 0, 60), (F{30, 40}));
+  EXPECT_EQ(o->rests(n, 39, 24, 48), (F{30, 40}));
+  EXPECT_EQ(o->rests(n, 40, 24, 48), (F{40, 48}));
+  EXPECT_EQ(o->rests(s.floor, 25, 0, 99), (F{0, 60})) << "another's changes, and the camera's, are not its own";
+  EXPECT_EQ(o->rests(s.eye, 25, 0, 60), (F{25, 25})) << "no surface";
 }
 
 enum class Moves { Nothing, Place, Picture };

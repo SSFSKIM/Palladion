@@ -13,6 +13,7 @@
 #include "palladion/daemon/cli/client.h"
 #include "palladion/daemon/cli/film.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
+#include "palladion/media/blur_steps.h"
 #include "palladion/media/video.h"
 
 #include "args.h"
@@ -66,6 +67,7 @@ struct Picture {
     std::string render_epoch;           // its maker's: this daemon's unless taken from `from`
     bool made = false;                  // by this call, at this place in the video
     std::vector<std::uint8_t> sources;  // of its frames when made (W::ChunkFrameSource)
+    std::vector<media::BlurSteps> in_steps;  // as its record says, whoever made it
   };
   std::vector<Chunk> chunks;  // in order, covering every frame once (or those of the range)
   std::string render_epoch, preset_key, device;
@@ -73,6 +75,8 @@ struct Picture {
   std::string loop_refused;  // why the frame loop did not, where it was asked first
   std::uint32_t bits = 8;    // of its samples; the present renderer's pictures have 8 in a stream of 10 too
   std::string bits_refused;  // why they are not the 10 that the daemon chose first
+  std::uint32_t blur_steps = 0;  // of how many separate pictures each of its frames with 3D is made, blurred unasked; else 0
+  std::string blur_refused;      // why it is all sharp, where it was to be blurred unasked
   std::uint32_t width = 0, height = 0;
   media::Rate rate;
   std::vector<std::uint8_t> frame_keys;  // 32 bytes each

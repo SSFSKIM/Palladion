@@ -283,16 +283,22 @@ Scene.to_wire = to_wire
     assert report["first_frame"]["same"] is False and "drawing it again" in said
 
 
-@pytest.mark.parametrize("wrong, why", [
-    ("raise KeyError('only here')", "KeyError: 'only here'"),
-    ("import os; os.abort()", "its process ended with wait status"),
-    ("import time; time.sleep(60)", "it was stopped"),
+@pytest.mark.parametrize("wrong, ends, why", [
+    ("raise KeyError('only here')", True, "KeyError: 'only here'"),
+    ("os.abort()", True, "its process ended with wait status"),
+    ("import time; time.sleep(60)", False, "it was stopped"),
 ])
-def test_a_frame_the_copy_cannot_give_is_the_whole_builds(run, wrong, why) -> None:
-    status, report, drawn, said, *_ = run("", *AT, before=f"""real = Scene.to_wire
+def test_a_frame_the_copy_cannot_give_is_the_whole_builds(run, wrong, ends, why) -> None:
+    """Of a copy that `ends`, the whole build waits for the end, which closes the last end of a pipe: a system that keeps
+    an aborted process's memory may take longer for that than a copy is given."""
+    status, report, drawn, said, *_ = run("", *AT, before=f"""import os
+real, pipe = Scene.to_wire, list(os.pipe())
 def to_wire(self, *, at=None, **k):
     if at is not None:
         {wrong}
+    if {ends} and pipe:
+        os.close(pipe.pop())
+        os.read(pipe.pop(), 1)
     return real(self, **k)
 Scene.to_wire = to_wire
 """)

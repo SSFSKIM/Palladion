@@ -1,0 +1,20 @@
+## h_off | h_room | keepn
+Edit this picture: take away ONLY the blue-white electric spark between the two brass balls on the big coil at the left, and the thin smoke right above it: between the balls there is now nothing but the dark cloth behind. The balls, coil and everything else keep the light they have.
+
+## hc_off | hc0 | keepn
+Edit this picture: take away ONLY the blue-white electric spark between the two distant, blurred brass balls at the far left, and its glow and smoke: there is now only darkness between and around the balls. Everything else keeps the light it has.
+
+## hc_boxin | hc0 hc_box | mid
+Draw the in-between half way from the first drawing to the second: the two hands with the open black card box are coming down from above, the box is still a hand's breadth above the two brass knobs, which are fully lit yet.
+
+## hc_glassin | hc0 hc_glass | mid
+Draw the in-between half way from the first drawing to the second: the hand with the pane of glass is coming in from above: the pane's lower edge is still well above the table, at the height of the knobs.
+
+## hc_wirein | hc0 hc_wire | mid
+Draw the in-between half way from the first drawing to the second: the hand with the tongs and the white-hot wire loop is just coming into the picture from the upper right corner; its warm light only begins to touch the knobs from the upper right.
+
+## h_i1 | h_room h_box | mid
+Draw the in-between half way from the first drawing to the second: he takes his left hand from the table and brings up the black card box, beginning to bend down.
+
+## h_i2 | h_box h_wonder | mid
+Draw the in-between half way from the first drawing to the second: he is straightening up, head lifting and beginning to turn to the left, the black box in one hand sinking to the table.

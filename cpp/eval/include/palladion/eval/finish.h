@@ -33,7 +33,7 @@ bool may_have_grain(const schema::Composition& composition);
 /// snapshot.fbs FinishSection, but for the drawings over it.
 struct FinishNumbers {
   float bloom = 0, bloom_from = 1, halation = 0;
-  float contrast = 1, contrast_around = 0.18f, saturation = 1;
+  float contrast = 1, contrast_around = 0.18f, saturation = 1, contrast_color = 1;
   std::array<float, 3> tint_darks{}, tint_lights{};
   float grain = 0, exposure = 1, glare = 0, vignette = 0;
   std::int64_t time = 0;

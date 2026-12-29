@@ -17,6 +17,7 @@ namespace exprnodes { struct FrameData; }
 namespace view3d { struct FrameData; struct ShutterData; struct Copies; struct ViewLines; }
 namespace coverage2d { class FrameData; class LayerData; class DrawnCards; class FrameParts; class ProcessorFrame; }
 namespace rays { struct FrameData; }
+namespace clear { struct Solids; }
 namespace package { class FrameData; }
 namespace materials { class FrameData; }
 namespace rows { struct FrameData; }
@@ -44,6 +45,7 @@ struct Producers {
   std::shared_ptr<const rows::FrameData> rows{};            // of its tables
   std::shared_ptr<const view3d::Copies> copies{};           // of `view`
   std::shared_ptr<const view3d::ViewLines> lines{};         // of the frame, in its views
+  std::shared_ptr<const view3d::ViewLines> whole_lines{};   // and as one picture has the whole shutter, where some glow in a frame whose steps have their own
   std::shared_ptr<const coverage2d::LayerData> layers{};    // for engine.layer2d
   std::shared_ptr<const world2d::FrameWorld> world{};       // for engine.world2d and engine.lens2d
   std::shared_ptr<const coverage2d::DrawnCards> drawn{};    // for engine.cards2d
@@ -51,6 +53,7 @@ struct Producers {
   std::shared_ptr<const coverage2d::FrameParts> parts{};    // for engine.parts2d
   std::shared_ptr<const shapes::FrameData> shapes{};        // of its meshes whose points are data over time
   std::shared_ptr<coverage2d::ProcessorFrame> on_processor{};  // where a job counts what the front passes refused
+  std::shared_ptr<const clear::Solids> clear{};             // for engine.clear
 };
 
 class FrameContext final : public CompositeFrame {

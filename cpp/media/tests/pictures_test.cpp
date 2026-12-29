@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include "palladion/ir/picture_file.h"
 #include "palladion/ir/schema.h"
@@ -208,6 +209,34 @@ TEST(PictureFiles, TheNextOnesAreReadAheadWhereOneComesAfterAnother) {
     EXPECT_EQ(after(all), all) << "and the next ones, of four that are left";
     for (uint8_t k = 5; k <= 8; ++k) EXPECT_EQ(pictures->pixels(file(k))->front(), k);
     EXPECT_EQ(after(6), 6);
+}
+
+// What an animation's drawings are made into is kept by whoever draws them: when it comes round, one that has to be read again
+// brings no others with it, until two in a row had to.
+TEST(PictureFiles, WhatWasReadOnceIsReadAheadAgainOnlyWhereTwoInARowHadToBe) {
+    const auto store = std::make_shared<Store>();
+    std::vector<std::vector<uint8_t>> resources;
+    std::vector<ir::Hash> blobs;
+    std::array<uint8_t, 24> pixels{};
+    for (uint8_t k = 1; k <= 8; ++k) {
+        blobs.push_back(name(k));
+        pixels[0] = k;
+        store->files[name(k)] = png(pixels);
+        resources.push_back(resource(3, 2, nullptr, &blobs.back()));
+    }
+    const Shows shows(resources, blobs);
+    const auto pictures = media::openPictures(std::array{&std::as_const(shows.container)}, store, nullptr, 3 * pixels.size());  // of which one is read ahead at a time
+    const auto after = [&](int many) {
+        for (int k = 0; k < 2000 && store->read < many; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        return int(store->read);
+    };
+    for (uint8_t k = 1; k <= 8; ++k) EXPECT_EQ(pictures->pixels(file(k))->front(), k);
+    EXPECT_EQ(after(8), 8);
+    pictures->pixels(file(2)), pictures->pixels(file(5));
+    EXPECT_EQ(after(10), 10);
+    pictures->pixels(file(6));
+    EXPECT_EQ(after(12), 12);
 }
 
 }  // namespace

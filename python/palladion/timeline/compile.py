@@ -167,8 +167,9 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             from palladion.timeline import view as view_of_scene
             from palladion.paint import edge, grain
             from palladion.mobject.effects import gather, settle_shadows
-            from palladion.rig import joined, sheet
+            from palladion.rig import alike, joined, sheet
             from palladion.theme import tokens
+            from palladion.three_d import sparks
 
             if at is not None and bakes.moves(core.root):
                 raise NotImplementedError("the frames of a simulation follow from those before them, so the scene is written whole")
@@ -179,11 +180,12 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             compiler.compile()
 
             settle_shadows(core, compiler.shapes.in_place() if "shapes" in compiler.__dict__ else ())
+            alike.settle(core)
             edge.settle(core)
             grain.settle(core)
             nets: dict = {}  # under what figures bend, for what is painted on it
             sheet.settle(core, nets)
-            light.settle(core, nets)  # it takes the place of what the others settle
+            light.settle(core, nets, compiler)  # it takes the place of what the others settle
             light.lamp.settle(core, compiler)
             view_of_scene.emit(scene, compiler)
             if (stage := sys.modules.get("palladion.figures.stage")) is not None and any(isinstance(f, stage.Figure) for f in stage.holding._FIGURES):
@@ -200,6 +202,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             joined.settle(core)
             bakes.settle(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
+            sparks.written(compiler)  # by the seconds that its moments are
             if at is None:
                 cuts.check(compiler)
             tokens.settle(scene, compiler)
@@ -693,7 +696,8 @@ class Compiler(PresenceMixin):
         footage.anchor(self)
         self.touched: dict[int, tuple] = {}  # node id -> (node, the animation that writes it)
         self.stands = Stands(self)  # what every change of a turn, a lean and a size leaves a node as
-        self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
+        # expressions of the clips written, for the trackers they read; and how loud a sound is
+        self.extra_exprs: list = [] if self.only is not None else [s.level.value for s in self.s._sounds if s.level is not None]
         self.stood_at: list = []  # (item, interval): from where an object stands otherwise before the camera
         if root is None:  # a still scene: what it reads must still be on it
             self._emit_base_warps()
@@ -798,6 +802,7 @@ class Compiler(PresenceMixin):
 
         constant_points.check(self)  # the live reads of points served as constant geometry (V3); the wire asks for it
         self._settle_forms()
+        self._check_inside()
         self.maps.apply(self)  # after inspecting authored poses, before presence and trails
         self._check_conditioning()
         self.presence_trackers: list = []
@@ -807,7 +812,7 @@ class Compiler(PresenceMixin):
         self.carriers.put_back()
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
         self._flows()  # after presence, which says when one is there, and before a trail, which may be of one of them
-        stepped.emit(self)
+        stepped.emit(self, sys.modules["palladion.rig.holding"].lines(self) if "palladion.rig.holding" in sys.modules else ())
         if self.traces():
             trails.emit(self)  # after presence, which says when a trail starts, and every clip its point reads
         footage.emit(self)  # after presence too, with which a video begins
@@ -842,10 +847,10 @@ class Compiler(PresenceMixin):
     # through `Sequential`s from the root flattened into them (plays in sequence); a root that
     # is not a `Sequential` is one child. Each as played.
     def _stand(self) -> None:
-        """How each object stands before the camera, and the lamps by the solids, once every clip is written (`mobject/world.py`,
-        `light/lamp.py`)."""
+        """How each object stands before the camera, copies on what they lie on, how finely what is round is cut, what is bent, and the lamps by the solids, once every
+        clip is written (`mobject/world.py`, `three_d/roundness.py`, `mobject/bending.py`, `three_d/laid.py`, `light/lamp.py`)."""
         from palladion import light
-        from palladion.mobject import membership
+        from palladion.mobject import bending, membership
         from palladion.mobject.world import place
 
         if membership.HELD[0]:
@@ -855,13 +860,25 @@ class Compiler(PresenceMixin):
         if (between := sys.modules.get("palladion.rig.between")) is not None and between.ROUND[0]:
             between.place_round(self.core)
         place(self)
+        if "palladion.three_d.strewn" in sys.modules:
+            sys.modules["palladion.three_d.strewn"].stand(self)
+        if "palladion.three_d.roundness" in sys.modules:
+            sys.modules["palladion.three_d.roundness"].refine(self)
+        bending.place(self)
+        if "palladion.three_d.copies" in sys.modules:
+            sys.modules["palladion.three_d.copies"].assemble(self.core.root)
+        if "palladion.three_d.laid" in sys.modules:
+            sys.modules["palladion.three_d.laid"].lie(self)
         light.stand(self)
 
     def _flows(self) -> None:
-        """How far what flows along a line has gone, once every clip is written (`flow/settle.py`)."""
+        """How far what flows along a line has gone, and from when sparks fly, once every clip is written (`flow/settle.py`,
+        `three_d/sparks.py`)."""
         from palladion.flow.settle import settle
+        from palladion.three_d import sparks
 
         settle(self)
+        sparks.settle(self)
 
     def _root_children(self) -> tuple[list, set]:
         """`(children, flattened)`: the root children in order, and the ids of the root and
@@ -2484,6 +2501,42 @@ class Compiler(PresenceMixin):
         from palladion.tex.changing import check_following
 
         check_following(self)
+
+    def _check_inside(self) -> None:
+        """Refuses a move of a layer in which something goes by the place of another part of it as that is in the scene: the layer
+        would take it along twice. Of what an object follows, that is a box read as the layer was turned already
+        (`mobject.inside`); of what a play has one go by, any place, while the layer moves beside it."""
+        from palladion.animation.follows import Follows, From
+        from palladion.core.nodes import Clip
+        from palladion.mobject import inside
+
+        from .composition import _called
+
+        moved, lines = {}, {}
+        for _, edits in self.maps.edits.values():
+            for item, c, *_ in edits:
+                lines[id(item)] = item
+                if c.prop in PLACING:
+                    moved.setdefault(id(c.node), []).append(item)
+        follow = [(n, [w for v in value if isinstance(w := v.by if isinstance(v, From) else v, X.Expr)], item)
+                  for item in lines.values() if isinstance(item, Follows) for _, n, prop, value, _ in item._sets if prop in PLACING]
+        for n, part, layer, how in inside.left(self.core.root, follow):
+            said = self.item_of.get(id(how.interval)) if isinstance(how, Clip) else how
+
+            def twice(w) -> bool:
+                return w is not said and (said is None or not self.lens.over(w, said) and not (how is not said and self.lens.over(said, w)))
+
+            c = layer
+            while c is not None:
+                its = (*(self.item_of.get(id(k.interval)) for p in PLACING if hasattr(type(c), p) for k in c.clips(p)), *moved.get(id(c), ()))
+                if (by := next((w for w in its if w is not None and twice(w)), None)) is not None:
+                    what = f"{_called(by)} moves {_name(c)}, in which {_name(n)} goes by the {{}} of {_name(part)}, another part of it, "
+                    raise DiagnosticError("MANIM_FORM_UNSUPPORTED", what.format("box") + (
+                        f"and that was said while the layer was turned: a box lies along the scene's axes, so it cannot go with the layer. "
+                        f"Say what {_name(n)} goes by before the layer is turned") if how is said else what.format("place") + (
+                        f"in {_called(said)} beside it, and the layer would take it along twice. Play one after the other, or have "
+                        f"{_name(n)} follow {_name(part)} (`x.always`) before the layer moves"), *by.site[:2])
+                c = c.parent
 
     def _check_conditioning(self) -> None:
         """The scene's generated requests' conditioning frames against the timeline (anchors

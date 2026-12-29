@@ -115,7 +115,7 @@ VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_style",
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
                               "_members_view", "_own_paint", "_casts", "_said_casts", "_cast_ends", "_cast_nodes",
-                              "_casts_become", "_says", "_laid_under", "_laid_over", "_cut_along", "_cut_said", "_own_time", "_said_time"))
+                              "_casts_become", "_says", "_bent_by", "_bent_in", "_laid_under", "_laid_over", "_cut_along", "_cut_said", "_own_time", "_said_time"))
 # The commonest types of a handle's attributes, none of which holds a handle (`_Views._rebound`).
 _ENDS = "ends", "pose"  # edits of a view that leave it at a place of their own, which nothing after them in the chain reads
 _HOLDS_NOTHING = frozenset((type(None), bool, int, float, str, bytes, np.ndarray))
@@ -771,7 +771,7 @@ class AnimationBuilder(Animation):
                                     else c.prop) in v._drawn_whole)
         if (own := getattr(self.mobjects[0], "_recorded", None)) is not None:  # one that knows better how its values go
             out = own(self, out)
-        self._moved = moved(out)
+        self._moved = moved(out, self)
         return out
 
     def _chain_order(self) -> list:
@@ -1452,7 +1452,7 @@ class _View:
                 "Start it with a VectorizedPoint, or use get_center() without .live for the origin.")
         return [c._box(which, role=self._real) if lamp_of(c._real) is None else c._lamp_box() for c in carriers
                 if "_in_no_box" not in vars(c._real)  # a witness (`ScriptState`)
-                and (c._real is self._real or not is_cutter(c._real)) and lamp_of(c._real) is not False]
+                and (c._real is self._real or not is_cutter(c._real)) and lamp_of(c._real) is not False and (lamp_of(c._real) or c._real._shaped())]
 
     def _lamp_box(self) -> tuple[list, list]:
         """A panel of light has no extent that the engine would know: it is where it stands (`handle.lamp_of`)."""
@@ -2006,6 +2006,10 @@ class _View:
             # this one draws, if the timeline plays this one first (`_own_paint_read_before`)
             real.__dict__["_own_cleared"] = frozenset((*real.__dict__.get("_own_cleared", ()), name))
         value = _paint_color(value, real, self.sheen_direction) if name.endswith("color") else _one_value(value, name)
+        if name == "fill_color" and self._material() and real.node.clear is not None:
+            from palladion.three_d.clear import refuse_beside
+
+            refuse_beside(type(real).__name__, "color", real.node._clear_said)
         if self._material() and isinstance(value, Paint):
             raise NotImplementedError(f"{real!r}.animate: the colour of a surface does not change into an image yet. Give it the image "
                                       "before the scene plays, or show another surface in its place: `P.FadeTransform(it, other)`")
@@ -2133,6 +2137,10 @@ class _View:
         if name == "sheen" and not isinstance(value, ImagePaint) and shone(self._real.node, name) is None:
             self._values[name] = tuple(map(fold, sheen_of(value)))
             return
+        if self._real.node.clear is not None:
+            from palladion.three_d.clear import refuse_beside
+
+            refuse_beside(type(self._real).__name__, name, self._real.node._clear_said)
         if self._real._shine(name) is None or shone(self._real.node, name) is not None or not (isinstance(fold(value), (int, float)) or is_expr(fold(value))):
             raise NotImplementedError(f"`.animate` sets the {name} of {self._real!r}: from a number to a number, not from or "
                                       f"to an image yet. Give it the image before the timeline, `it.set({name}=...)`")
@@ -2144,6 +2152,15 @@ class _View:
 
         from_own(self._real)
         self._values["cut_color"] = tuple(srgb_to_linear(color))
+
+    # And the tint and the roughness of a clear one.
+    def _said_clear(self):
+        return self._real._said_clear()
+
+    def _set_clear(self, value) -> None:
+        from palladion.three_d.clear import toward
+
+        self._values.update(toward(self._real, value))
 
     # -- the clips ----------------------------------------------------------------------------
     def _changes(self, builder: AnimationBuilder, index: int, count: int) -> list[Change]:

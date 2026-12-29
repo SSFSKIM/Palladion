@@ -45,6 +45,8 @@ constexpr size_t kEntryBytes = 64;
 
 }  // namespace
 
+Digest digestOf(std::span<const char> data) { return digestOf(data.data(), data.size()); }
+
 std::string cacheNameOf(std::span<const uint8_t> code, const std::string& what) {
     blake3_hasher h;
     blake3_hasher_init(&h);

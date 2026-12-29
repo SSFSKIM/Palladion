@@ -59,6 +59,24 @@ struct Layers {
   }
 };
 
+// Has the dear paints of a tile made before it is laid: its record then names them by their numbers.
+void make_paints(uint tile, uint n, uint steps, uint* entries) {
+  const uint room = cU(C_MADE), jobs = cover_at(V_JOBS);
+  [loop] for (uint i=0u; i<n; ++i) {
+    const uint entry = gWork[steps+i];
+    if ((entry>>30) == 3u) continue;
+    const uint row = entry&0x3fffffffu, what = gDraws[PAINT_WORDS*row+PAINT_WHAT], of = MADE_BY(what);
+    if (!PAINT_DEAR(what)) continue;
+    uint number, slot;
+    InterlockedAdd(g.cover[V_MADE_COUNT],1u,number);
+    InterlockedAdd(g.cover[3u*(V_MAKE+of)],1u,slot);
+    g.cover[jobs+2u*number] = tile;
+    g.cover[jobs+2u*number+1u] = row;
+    g.cover[jobs+(2u+of)*room+slot] = number;
+    entries[i] = (entry&0xc0000000u)|MADE_ENTRY|number;
+  }
+}
+
 [shader("compute")]
 [numthreads(64,1,1)]
 void layTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
@@ -147,10 +165,13 @@ void layTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       }
     }
   }
+  AllMemoryBarrierWithGroupSync();
   if (lid != 0u) return;
   uint pixels = 0u;
   [ForceUnroll] for (uint k=0u; k<8u; ++k) pixels += countbits(sComplex[k]);
-  const uint nt = cU(C_TX)*cU(C_TY), kind = H_KIND(what);
+  const uint nt = cU(C_TX)*cU(C_TY), made = (what&H_MADE) != 0u && gCtr[found(B_MADE)] <= cU(C_MADE);
+  const uint kind = made ? V_MADE : H_KIND(what);
+  if (made) make_paints(tile,n,steps,record+start);
   if ((what&H_VALUE) != 0u) {
     uint slot;
     InterlockedAdd(g.cover[3u*(V_VALUES+1u)],1u,slot);
@@ -161,13 +182,14 @@ void layTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     InterlockedAdd(g.cover[V_FIRST-1u],1u);
     return;
   }
+  const bool creased = (what&H_CREASED) != 0u;  // from the far end of lists that it can't be in, as whole forms above
   [unroll] for (uint k=0u; k<2u; ++k) {
     if (k == 1u && pixels == 0u) break;
-    const uint list = kind+k*V_KINDS;
+    const uint list = (creased ? V_MANY : kind)+k*V_KINDS, args = 3u*(creased ? V_CREASED+k : list);
     uint slot;
-    InterlockedAdd(g.cover[3u*list],1u,slot);
-    if (k == 1u) InterlockedMax(g.cover[3u*list+2u],(pixels+31u)/32u);  // a group for each 32 of its complex pixels
-    const uint w = cover_at(V_LISTS)+2u*(list*nt+slot);
+    InterlockedAdd(g.cover[args],1u,slot);
+    if (k == 1u) InterlockedMax(g.cover[args+2u],(pixels+31u)/32u);  // a group for each 32 of its complex pixels
+    const uint w = cover_at(V_LISTS)+2u*(creased ? (list+1u)*nt-1u-slot : list*nt+slot);
     g.cover[w] = tile;
     g.cover[w+1u] = sHead;
   }

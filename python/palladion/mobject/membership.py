@@ -36,6 +36,7 @@ method, `Owner._member_groups`.
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import weakref
 
@@ -165,6 +166,25 @@ def member_read(handle) -> None:
 
 HELD = [False]  # whether anything lies in a hand of a figure at some time of the film (`rig.holding`)
 CHANGES: list = []  # who is told that something is about to be edited, or that a play begins: `[f()]` (`rig.holding.Lay`)
+_WITHIN = [0]  # how many of `one_edit` this line is in
+
+
+def about_to() -> None:
+    """Something is about to be edited, or a play begins."""
+    if not _WITHIN[0]:
+        for told in CHANGES:
+            told()
+
+
+@contextlib.contextmanager
+def one_edit():
+    """What is said within is one edit, whose first is told and none after that: things stand there as half of it has them."""
+    about_to()
+    _WITHIN[0] += 1
+    try:
+        yield
+    finally:
+        _WITHIN[0] -= 1
 
 
 def alone(handle) -> bool:
@@ -183,6 +203,16 @@ def _in_hand(h, groups: list) -> list:
     """Points of what is round `h` as a hand has them that holds it."""
     got = h.__dict__.get("_lent") if HELD[0] else None
     return groups if got is None else got.groups(groups)
+
+
+def lies_in_hand(h) -> tuple | None:
+    """`(R, p)`, how `h` is moved by this line of the script by a hand that has it at some time, from where its node has it: a copy leaves that, and its
+    points have what the node said (`copying.copy_placed`). None where no hand ever has it."""
+    got = h.__dict__.get("_lent") if in_hand(h.node) is not None else None
+    if got is None or not got.hands:
+        return None
+    M = np.reshape(got.matrix_now(), (4, 4)).T
+    return M[:3, :3], M[:3, 3]
 
 
 def to_scene(handle, groups: list) -> list:

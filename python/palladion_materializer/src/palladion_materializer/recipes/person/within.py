@@ -42,7 +42,7 @@ def filled_in(face: plain.Face, head: Head, picture: np.ndarray | None, log=lamb
     out = Within(balls(face, head, picture, log))
     for side, b in zip(SIDES, out.balls):
         out.meshes[f"{side} eye"], out.meshes[f"{side} cornea"] = eyeball(b, SIDES.index(side), *(() if fine else (16, 2)))
-    out.meshes["lashes"] = lashes(face, head, out.balls, log, *(() if fine else (42, 20)))
+    out.meshes["lashes"] = lashes(face, head, out.balls, lashed(picture), log, *(() if fine else (42, 20)))
     out.meshes["teeth"], out.meshes["tongue"] = mouth(face, head, log)
     return out
 
@@ -103,11 +103,19 @@ def eyeball(b: Ball, k: int, around: int = 32, each: int = 1) -> tuple[Surface, 
     aside = np.where(iris, np.sin(b.iris) * a / b.iris, np.sin(a))
     ball = made(ahead, aside, np.where(iris, a / b.iris * .25, .25 + (a - b.iris) / (2.0 - b.iris) * .24))
     ball.pictures["colour"] = iris_picture(b, k)
+    ball.pictures["rough"] = wet()
     out = np.clip(1 - c / (b.iris * 1.3), 0, 1)
     q = .994 + .105 * out * out * (3 - 2 * out)  # it rises out of the ball: at its rim it would show through a lid
     front = made(q * np.cos(c), q * np.sin(c), c / c[-1] * .45)
     front.pictures["colour"] = np.full((4, 4, 3), 255, "u1")
     return ball, front
+
+
+def wet(size: int = 256, white: float = .22) -> np.ndarray:
+    """How rough the ball is, laid out as ``iris_picture``. The white is wet. The iris lies in water behind the clear front and has no gloss of its own: it is
+    nearly flat, so with one it mirrors a whole lamp at once, and a head that turns has blind grey eyes for a moment."""
+    y, x = (np.mgrid[:size, :size] + .5) / size - .5
+    return np.round(255 * (1 - (1 - white) * step(np.hypot(x, y) / .25, .96, 1.07))).astype("u1")
 
 
 def iris_picture(b: Ball, k: int, size: int = 768) -> np.ndarray:
@@ -136,17 +144,42 @@ def iris_picture(b: Ball, k: int, size: int = 768) -> np.ndarray:
 
 
 # -- lashes ---------------------------------------------------------------------------------------------------------------
-def lashes(face: plain.Face, head: Head, eyes: list[Ball], log, upper: int = 84, lower: int = 40) -> Surface:
-    """Thin blades that stand on the lids' edges and turn with them about the ball, dark as the brows are."""
+def lashed(picture: np.ndarray | None) -> float:
+    """How strongly a face in a picture has lashes, from 0, none that one would see, to 1: by how dark it is just over the line of the upper lids."""
+    from scipy.ndimage import map_coordinates
+
+    seen = None if picture is None else detect.face(picture)
+    if seen is None:
+        return .4
+    light, marks, much = lab(picture / 255.0)[..., 0], seen[:, :2], []
+    for side in SIDES:
+        line, ring, corners = marks[LIDS[side][0]], marks[list(IRIS[side])], marks[LIDS[side][1]].mean(0)
+        r = float(np.median(np.linalg.norm(ring[1:] - ring[0], axis=1)))
+        far = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
+        p = np.stack([np.interp(np.linspace(0, far[-1], 81), far, line[:, k]) for k in (0, 1)], 1)
+        go = np.gradient(p, axis=0)
+        up = unit(np.stack([go[:, 1], -go[:, 0]], 1))
+        up *= np.sign((up * (p - corners)).sum(1).mean())
+        off = np.linspace(0, 1.3, 53)
+        q = p[:, None] + off[None, :, None] * r * up[:, None]
+        v = map_coordinates(light, [q[..., 1], q[..., 0]], order=1, mode="nearest")
+        dark = np.clip(np.median(v[:, off > .5]) - v - 10, 0, 25) / 25
+        much.append(float(dark[:, (off > .15) & (off < .30)].mean()))
+    return float(step((max(much) + np.mean(much)) / 2, .02, .75))
+
+
+def lashes(face: plain.Face, head: Head, eyes: list[Ball], much: float, log, upper: int = 84, lower: int = 40) -> Surface:
+    """Thin blades that stand on the lids' edges and turn with them about the ball, dark as the brows are; as long and as many as the picture shows (``much``)."""
+    upper, lower = (max(int(n * (.35 + .65 * much)), 8) for n in (upper, lower))
     room, rng = head.room, np.random.default_rng(5)
     points, faces, count, moved = [], [], 0, {n: [] for n in head.shapes}
     along = np.linspace(0, 1, 4)
     for e, its, b in zip(face.eyes, room.eyes, eyes):
         a, u, f = (room.turn @ its.turn @ v for v in (e.a, e.u, e.f))
-        for many, sign, long in ((upper, 1, .40), (lower, -1, .22)):
+        for many, sign, long in ((upper, 1, .08 + .24 * much), (lower, -1, .05 + .13 * much)):
             t = np.linspace(.03, .92, many) + rng.normal(size=many) * .003  # from the outer corner to the inner one
-            two, much = e.lip(face, t, sign > 0)
-            at_root = lambda v: (v[two] * much[..., None]).sum(1)  # noqa: B023, E731
+            two, share = e.lip(face, t, sign > 0)
+            at_root = lambda v: (v[two] * share[..., None]).sum(1)  # noqa: B023, E731
             root = at_root(head.at_rest)
             out = unit(root - b.middle - ((root - b.middle) @ a)[:, None] * a)
             up = unit(sign * np.cross(a, out) * np.sign(np.cross(a, f) @ u))
@@ -181,8 +214,9 @@ def lashes(face: plain.Face, head: Head, eyes: list[Ball], log, upper: int = 84,
                     moved[n].append(gone(at) if np.abs(at).max() > 1e-6 else np.zeros((8 * many, 3)))
     p, f = np.concatenate(points), np.concatenate(faces)
     brow = lab(Near(head.whole.points, head.whole.faces).at(head.whole.colours, Near(head.whole.points, head.whole.faces)(head.marks.at[[105, 334, 66, 296]])))
-    tone = rgb(np.array([min(16.0, .5 * np.median(brow[:, 0])), *(.5 * np.median(brow[:, 1:], 0))]))
+    tone = rgb(np.array([min(16.0, .5 * np.median(brow[:, 0])) + 22 * (1 - much), *(.5 * np.median(brow[:, 1:], 0))]))
     shapes = {n: np.concatenate(d) for n, d in moved.items()}
+    log(f"its lashes are {much:.0%} of the longest")
     return Surface(p, f, np.full((len(f), 3, 2), .5), {"colour": np.full((4, 4, 3), np.round(tone * 255), "u1")}, shapes={n: d for n, d in shapes.items() if np.abs(d).max() > 1e-6})
 
 

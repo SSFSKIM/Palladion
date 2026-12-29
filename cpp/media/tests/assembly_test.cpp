@@ -1,6 +1,7 @@
 // Whole files (C7): chunks made with the pinned ffmpeg, joined with a mix, and read back.
 #include "../src/aac.h"
 #include "../src/hevc_syntax.h"
+#include "../src/loudness.h"
 #include "palladion/media/assembly.h"
 
 #include <gtest/gtest.h>
@@ -392,6 +393,176 @@ TEST_F(Assembly, AStemFollowsItsLevels) {
     EXPECT_NEAR(rising.samples[size_t(2.5 * 48000)], 0.5 * 0.25, 2e-3);
     EXPECT_NEAR(rising.samples[size_t(3.5 * 48000)], 0.5 * 0.5, 2e-3);
     near(0.2, 1), near(0.5, 1), near(0.75, 0.625), near(1, 0.25), near(1.25, 0.25), near(1.9, 0.25), near(2.5, 1);
+
+    // In decibels it goes straight in them, however short the way: out of silence in the time of a frame.
+    Stem steep = stem(at("dc.wav"), 0);
+    steep.effect = true, steep.decibels = {{kS / 2, -100}, {kS / 2 + kS / 60, -6}, {kS, -6}, {3 * kS / 2, -26}};
+    ASSERT_TRUE(mix({steep}, 2 * kS, {}, &m, &error)) << error;
+    for (size_t k = 0; k <= 24000; ++k) ASSERT_EQ(m.samples[k], 0) << k;
+    for (size_t k = 24001; k < 96000; ++k) {
+        const double db = k < 24800 ? -100 + 94 * double(k - 24000) / 800 : k < 48000 ? -6 : std::max(-26., -6 - 20 * double(k - 48000) / 24000);
+        ASSERT_NEAR(m.samples[k] / (0.5 * std::pow(10, db / 20)), 1, 1e-4) << k;
+    }
+}
+
+// Every moment of a stem goes to its own nearest sample: what ends where another begins leaves no gap and no overlap, between
+// samples too. One that begins further up its rise is the end of the whole one.
+TEST_F(Assembly, AStemsMomentsAreItsOwn) {
+    const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                   "aevalsrc=0.5:s=48000:d=2", "-c:a", "pcm_f32le", at("dc.wav")});
+    ASSERT_EQ(r.status, 0) << r.err;
+    constexpr int64_t kSample = kS / 48000;
+    Stem one = stem(at("dc.wav"), kSample * 2 / 5), two = stem(at("dc.wav"), 1000 * kSample + kSample * 4 / 5);
+    one.effect = two.effect = true, one.duration = two.start - one.start;
+    Mix m;
+    std::string error;
+    ASSERT_TRUE(mix({one, two}, kS, {}, &m, &error)) << error;
+    for (size_t k = 0; k < 48000; ++k) ASSERT_EQ(m.samples[k], 0.5f) << k;
+
+    Stem whole = stem(at("dc.wav"), 0);
+    whole.effect = true, whole.fadeIn = kS, whole.decibels = {{kS / 4, 0}, {kS / 2, -20}};
+    ASSERT_TRUE(mix({whole}, 2 * kS, {}, &m, &error)) << error;
+    Stem rest = whole;
+    rest.start = rest.from = rest.risen = 3 * kS / 8, rest.decibels = {{-kS / 8, 0}, {kS / 8, -20}};
+    Mix late;
+    ASSERT_TRUE(mix({rest}, 2 * kS, {}, &late, &error)) << error;
+    for (size_t k = 18000; k < 96000; ++k) ASSERT_EQ(m.samples[k], late.samples[k]) << k;
+}
+
+// A file that goes round: its last sample is followed by its first, or each round crosses the one before at equal power.
+TEST_F(Assembly, AStemGoesRound) {
+    constexpr int64_t kHeld = 4800;  // a tenth of a second
+    const auto made = [&](const char* name, const std::string& form) {
+        const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                       "aevalsrc=" + form + ":s=48000:d=0.1", "-c:a", "pcm_f32le", at(name)});
+        EXPECT_EQ(r.status, 0) << r.err;
+        return at(name);
+    };
+    Stem ramp = stem(made("ramp.wav", "n/9600"), kS);
+    ramp.loops = ramp.effect = true, ramp.duration = kS / 4, ramp.from = 7 * kS / 100;
+    Mix m;
+    std::string error;
+    ASSERT_TRUE(mix({ramp}, 2 * kS, {}, &m, &error)) << error;
+    EXPECT_EQ(m.played[0], 0.25);
+    for (const int64_t k : {0, 1, 1439, 1440, 6239, 6240, 11999}) EXPECT_NEAR(m.samples[size_t(48000 + k)], double((3360 + k) % kHeld) / 9600, 1e-5) << k;
+    EXPECT_EQ(m.samples[47999], 0);
+    EXPECT_EQ(m.samples[60000], 0) << "it is over where it is said to be";
+    // Begun later in its file by a whole number of rounds it is the same: an effect whose start lies before the film.
+    Mix later;
+    ramp.from += 3 * kS / 10;
+    ASSERT_TRUE(mix({ramp}, 2 * kS, {}, &later, &error)) << error;
+    EXPECT_EQ(m.samples, later.samples);
+
+    // Crossing by a fifth: no step, and of two that have nothing in common the power stays.
+    Stem noise = stem(made("noise.wav", "0.5*(random(0)-0.5)"), 0);
+    noise.loops = noise.effect = true, noise.duration = 2 * kS, noise.overlap = kS / 50;
+    ASSERT_TRUE(mix({noise}, 2 * kS, {}, &m, &error)) << error;
+    double inside = 0, across = 0;
+    int64_t n = 0, x = 0;
+    for (int64_t k = 3840; k < 96000; ++k) {
+        const double p = double(m.samples[size_t(k)]) * m.samples[size_t(k)];
+        if (k % 3840 < 960) across += p, ++x;
+        else inside += p, ++n;
+    }
+    EXPECT_NEAR(across / double(x), inside / double(n), 0.15 * inside / double(n));
+    Stem flat = stem(made("flat.wav", "0.25"), 0);
+    flat.loops = flat.effect = true, flat.duration = kS, flat.overlap = kS / 50;
+    ASSERT_TRUE(mix({flat}, kS, {}, &m, &error)) << error;
+    EXPECT_NEAR(m.samples[100], 0.25, 1e-6) << "the first round has none before it";
+    EXPECT_NEAR(m.samples[3840 + 480], 0.25 * std::sqrt(2), 1e-3) << "alike, the two add up in the middle of a crossing";
+    for (size_t k = 1; k < 48000; ++k) ASSERT_LT(std::fabs(m.samples[k] - m.samples[k - 1]), 1e-3) << k;
+
+    flat.overlap = kS / 10;
+    EXPECT_FALSE(mix({flat}, kS, {}, &m, &error));
+    EXPECT_NE(error.find("more than half"), std::string::npos) << error;
+}
+
+// Music stays under speech by what is asked, measured on what comes out; and what is under it already is the same to the sample.
+TEST_F(Assembly, MusicMakesWayForSpeech) {
+    const auto noise = [&](const char* name, const char* seed, const char* loud, const char* seconds) {
+        const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                       std::string("anoisesrc=c=pink:r=48000:seed=") + seed + ":a=" + loud + ":d=" + seconds,
+                                                       "-c:a", "pcm_f32le", at(name)});
+        EXPECT_EQ(r.status, 0) << r.err;
+        return at(name);
+    };
+    Stem voice = stem(noise("voice.wav", "1", "0.2", "3"), 3 * kS), music = stem(noise("music.wav", "2", "0.3", "10"), 0);
+    voice.leads = true, music.under = 12;
+    const MixOptions quiet{.loudness = -40};  // the limiter has nothing to do
+    Mix with, voiceAlone, before;
+    std::string error;
+    const auto alone = [&](const Mix& m) {  // the music as it comes out, at the level it went in with
+        std::vector<float> s(m.samples.size());
+        for (size_t k = 0; k < s.size(); ++k)
+            s[k] = float(m.samples[k] / std::pow(10, m.gainDb / 20) - voiceAlone.samples[k] / std::pow(10, voiceAlone.gainDb / 20));
+        return s;
+    };
+    const auto over = [&](std::span<const float> s, size_t first, size_t end) { return measure(s.subspan(first * 48000, (end - first) * 48000), 1).integrated; };
+    ASSERT_TRUE(mix({voice}, 10 * kS, quiet, &voiceAlone, &error)) << error;
+    ASSERT_TRUE(mix({voice, music}, 10 * kS, quiet, &with, &error)) << error;
+    music.under = -1;
+    ASSERT_TRUE(mix({voice, music}, 10 * kS, quiet, &before, &error)) << error;
+    ASSERT_EQ(with.lowered.size(), 1u);
+    const Mix::Lowered& l = with.lowered[0];
+    EXPECT_EQ(l.stem, 1u);
+    EXPECT_NEAR(l.from, 3, 1e-9);
+    EXPECT_NEAR(l.to, 6, 0.11);
+    EXPECT_NEAR(l.by, 12 - (l.front - l.behind), 0.6) << "noise has no loud moments";
+    const std::vector<float> now = alone(with), was = alone(before);
+    EXPECT_NEAR(over(was, 3, 6), l.behind, 0.1);
+    EXPECT_NEAR(over(voiceAlone.samples, 3, 6) - voiceAlone.gainDb, l.front, 0.1);
+    EXPECT_LE(over(now, 3, 6), l.front - 12 + 0.1);
+    EXPECT_GE(over(now, 3, 6), l.front - 12 - 0.7);
+    EXPECT_NEAR(over(now, 0, 2), over(was, 0, 2), 0.01);
+    EXPECT_NEAR(over(now, 8, 10), over(was, 8, 10), 0.01);
+
+    music.gainDb = l.front - l.behind - 13;
+    Mix set, same;
+    ASSERT_TRUE(mix({voice, music}, 10 * kS, quiet, &set, &error)) << error;
+    music.under = 12;
+    ASSERT_TRUE(mix({voice, music}, 10 * kS, quiet, &same, &error)) << error;
+    EXPECT_TRUE(same.lowered.empty());
+    EXPECT_EQ(set.samples, same.samples);
+
+    // Two pieces at once are one group: together they are under it, and neither moves against the other.
+    Stem other = stem(noise("other.wav", "3", "0.3", "10"), 0);
+    other.under = 12, music.gainDb = 0;
+    Mix both;
+    ASSERT_TRUE(mix({voice, music, other}, 10 * kS, quiet, &both, &error)) << error;
+    ASSERT_EQ(both.lowered.size(), 2u);
+    EXPECT_EQ(both.lowered[0].by, both.lowered[1].by);
+    EXPECT_NEAR(both.lowered[0].by, l.by + 3, 0.5);
+}
+
+// Of two pieces one after the other under one voice, each is told by how much it went down itself.
+TEST_F(Assembly, EachPieceIsToldItsOwn) {
+    const auto noise = [&](const char* name, const char* seed, const char* loud, const char* seconds) {
+        const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                       std::string("anoisesrc=c=pink:r=48000:seed=") + seed + ":a=" + loud + ":d=" + seconds,
+                                                       "-c:a", "pcm_f32le", at(name)});
+        EXPECT_EQ(r.status, 0) << r.err;
+        return at(name);
+    };
+    Stem voice = stem(noise("voice.wav", "1", "0.2", "16"), 3 * kS), one = stem(noise("one.wav", "2", "0.1", "13"), 0),
+         two = stem(noise("two.wav", "3", "0.316", "3"), 16 * kS);
+    voice.leads = true, one.under = two.under = 12;
+    const MixOptions quiet{.loudness = -40};
+    Mix m, alone;
+    std::string error;
+    ASSERT_TRUE(mix({voice}, 20 * kS, quiet, &alone, &error)) << error;
+    ASSERT_TRUE(mix({voice, one, two}, 20 * kS, quiet, &m, &error)) << error;
+    ASSERT_EQ(m.lowered.size(), 2u);
+    EXPECT_GT(m.lowered[1].by, m.lowered[0].by + 1);
+    const auto rawOf = [](const Mix& x, size_t k) { return double(x.samples[k]) / std::pow(10, x.gainDb / 20); };
+    Mix before;
+    one.under = two.under = -1;
+    ASSERT_TRUE(mix({voice, one, two}, 20 * kS, quiet, &before, &error)) << error;
+    for (const Mix::Lowered& l : m.lowered) {
+        double most = 0;
+        for (size_t k = size_t(l.from * 48000); k < size_t(l.to * 48000); ++k)
+            if (const double was = rawOf(before, k) - rawOf(alone, k); std::fabs(was) > 0.02) most = std::max(most, -20 * std::log10((rawOf(m, k) - rawOf(alone, k)) / was));
+        EXPECT_NEAR(l.by, most, 0.05) << l.stem;
+    }
 }
 
 TEST_F(Assembly, TheMixIsTheSumAtOneGain) {

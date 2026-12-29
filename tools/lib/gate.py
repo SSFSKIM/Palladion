@@ -2106,8 +2106,9 @@ def reap_pass(root: Path, run_id: str, before: dict[int, str] | None, grace: flo
 
     def running(pid: int) -> bool:
         h = held[pid]
-        if h is None:
-            return alive(pid)
+        if h is None:  # one that ended counts as ended here too, though its parent has yet to collect it
+            return alive(pid) and not subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True,
+                                                     text=True).stdout.startswith("Z")
         p = select.poll()
         p.register(h, select.POLLIN)
         return not p.poll(0)  # a pidfd is readable once its process has ended
@@ -4825,6 +4826,10 @@ HANDOFF_PARTS = 4
 # build repeats the same bytes across a hundred binaries, further apart than zstd's default window:
 # a 1 GiB window (which the reader names too) finds them.
 HANDOFF_ZSTD = "zstd --long=30"
+# What a hosted Ubuntu image brings and nothing here uses. The sanitizer's build directory (52 GB with the
+# fifty-fourth landing, more since) filled the 146 GB beside them while it was packed.
+UNUSED_ON_UBUNTU = ("/usr/local/lib/android", "/usr/share/dotnet", "/usr/share/swift", "/usr/local/.ghcup",
+                    "/opt/hostedtoolcache/CodeQL")
 # A checkout's files are as old as this in a lane that starts from a hand-on, so every output the
 # builder made is newer than its sources and ninja finds the build up to date.
 SOURCES_TIME = "2000-01-01T00:00:00Z"  # in the form GNU and BSD touch -d both read
@@ -4953,6 +4958,9 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
           if n > 1 else []),
         "    steps:",
         *checkout_step(),
+        *(["      # room for the build directory and its archive",
+           f"      - run: sudo rm -rf {' '.join(UNUSED_ON_UBUNTU)}; df -h .",
+           *BEST_EFFORT] if ci_platform(spec).startswith("linux") else []),
     ]
     if after:
         out += [
@@ -5011,7 +5019,7 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
             "      # the build directory, for the lanes that start after this one",
             "      - if: steps.gate.outcome == 'success'",
             f"        run: du -sh build && mkdir \"{HANDOFF}\" && tar -cf - build | {HANDOFF_ZSTD} -T0 -3 "
-            f"-o \"{HANDOFF}/build.tar.zst\" && split -n {HANDOFF_PARTS} -d \"{HANDOFF}/build.tar.zst\" "
+            f"-o \"{HANDOFF}/build.tar.zst\" && rm -rf build && split -n {HANDOFF_PARTS} -d \"{HANDOFF}/build.tar.zst\" "
             f"\"{HANDOFF}/build.tar.zst.\" && rm \"{HANDOFF}/build.tar.zst\" && ls -l \"{HANDOFF}\"",
         ]
         for i in range(HANDOFF_PARTS):

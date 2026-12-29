@@ -21,7 +21,7 @@ struct Compose {
     uint4* pixels;   // the overlay's: a stored tile's 256 places are together (an opaque one's, by halves)
     uint4* records;  // the overlay's: one a tile
     uint4* places;   // the pictures' (coverage2d_places.slang)
-    uint* found;     // the check build: eight words a tile
+    [MayBeNull] uint* found;  // the check build: eight words a tile. Else the colours of the paints that were made before (coverage2d_levels.slang)
     uint width;
     uint height;
     uint begin;      // the chunk's first tile, in its list
@@ -42,8 +42,9 @@ struct Compose {
                      // no paint is taken from a few of its points (coverage2d_lean.slang)
     uint ends;       // the groups' ends' first word in `paints`
     uint one;        // of the levels' kernels, not 0: the list's tiles have one value each, which goes to `records`, 256 tiles
-                     // a group; and this is the word of `tiles` that says how many
-    [MayBeNull] uint64_t* products;  // of a step that reads kept layers: where each of them is, for a row of PAINT_LAYER
+                     // a group; and this is the word of `tiles` that says how many. The others': the first word there of the made paints' tiles and rows
+    [MayBeNull] uint64_t* products;  // of a step that reads kept layers: where each of them is, for a row of PAINT_LAYER. Of the
+                     // kernels of joined tiles, which have none: what is joined (coverage2d_join.slang), whose lists have room for `begin` tiles
     DescriptorHandle<WTexture2D<uint>> ids;
 };
 [[vk::push_constant]] ConstantBuffer<Compose> g;
@@ -102,7 +103,8 @@ bool opaqueTile(uint* record) {
     return PAINTS != 0 && (based() || (record[(record[1] & 1u) != 0u ? 10u : 2u] >> 30) == 1u);
 }
 void store<let IDS : bool>(uint tile, uint q, uint2 p, uint4 y5, uint entity, bool opaque) {
-    if (opaque) ((uint2*)(g.pixels + placeOf(tile)))[q] = y5.xy;
+    if (PAINTS != 0 && (g.base & COMPOSE_NAMES) != 0u) {}
+    else if (opaque) ((uint2*)(g.pixels + placeOf(tile)))[q] = y5.xy;
     else g.pixels[placeOf(tile) + q] = y5;
     if (IDS && (PAINTS == 0 || (g.base >> 31) != 0u)) storeId(p, entity);
 }
@@ -111,7 +113,7 @@ Row rowOf(uint entry) {
     uint4* at = (uint4*)g.paints + PAINT_WORDS / 4 * (entry & 0x3FFFFFFFu);
     return Row(at[0], at[1]);
 }
-Drawn drawnAt<let RARE : bool, let DRAWN : bool>(Row row, uint2 pixel) { return drawnBy<RARE, DRAWN>(g.paints, g.places, g.products, row, pixel); }
+Drawn drawnAt<let RARE : bool, let DRAWN : bool, let GROWN : bool, let CREASED : bool>(Row row, uint2 pixel) { return drawnBy<RARE, DRAWN, GROWN, CREASED>(g.paints, g.places, g.products, row, pixel); }
 // Where what isn't one colour shows nothing it is not picked. One with alphas of its own at the four positions may show
 // something there.
 bool unseen(Row row, Drawn d) {
@@ -122,14 +124,14 @@ bool unseen(Row row, Drawn d) {
     return false;
 #endif
 }
-bool based() { return PAINTS != 0 && (g.base & 0x0FFFFFFFu) != 0u; }
+bool based() { return PAINTS != 0 && (g.base & 0x07FFFFFFu) != 0u; }
 uint4 recordOf(uint4 c, float4 keep) {
     if (PAINTS != 0 && (g.base & COMPOSE_CELLS) != 0u) return packCells(c);
     return packY5(PAINTS != 0 && (g.base & COMPOSE_ABOVE) != 0u ? uint4(c.xyz << ABOVE_BITS, c.w) : c, keep);
 }
 uint4 baseColor() {
     if (!based()) return uint4(0u);
-    return rowOf((g.base & 0x0FFFFFFFu) - 1u).color;
+    return rowOf((g.base & 0x07FFFFFFu) - 1u).color;
 }
 
 // What the draws so far leave at the four 3D positions, and the last draw
@@ -270,7 +272,7 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
             if (hit != 1u) ++read;
 #endif
             let row = rowOf(entry);
-            const Drawn d = drawnAt<false, false>(row, p);
+            const Drawn d = drawnAt<false, false, false, false>(row, p);
             if (unseen(row, d)) continue;
 #if PAINTS
             const uint v = hit == 1u ? 65536u | (15u << 17) : w.record[hit];
@@ -393,7 +395,7 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
             here += hit == 1u ? 0u : 2u;
 #endif
             let row = rowOf(entry);
-            const Drawn d = drawnAt<false, false>(row, p);
+            const Drawn d = drawnAt<false, false, false, false>(row, p);
             if (unseen(row, d)) continue;
 #if PAINTS
             const uint2 m = hit == 1u ? uint2(0xFFFFFFFFu, 0xFFFFFFFFu) : uint2(w.record[hit], w.record[hit + 1u]);
