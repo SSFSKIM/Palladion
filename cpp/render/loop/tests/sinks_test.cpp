@@ -1468,6 +1468,11 @@ TEST(SinkLoop, KeptHoldIsRevokedForAWaitingPlacement) {
   };
   r.gpu->overflowBehind = 2;  // position 1 completes (and keeps its hold) right after position 0's overflow
   r.estimateNs = 1000;        // ... so both are in flight at once
+  // Position 1 may be submitted first. Completed before position 0 has its frame, it leaves that its own frame's room, and
+  // the growth then fits beside the kept hold.
+  r.gpu->pause = [&](const std::vector<SubmittedSegment>& segs) {
+    return segs.front().pos == 1 && !forced.load() && r.w.td->pending().size() < 2;
+  };
   Collected c;
   r.start(4, 2, c.sink());
   ASSERT_EQ(r.end(), Failure::None) << r.text();

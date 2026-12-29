@@ -293,9 +293,9 @@ def test_what_goes_through_a_sea_makes_waves_by_its_own_size(monkeypatch):
     made = wakes.Wakes.__init__
     monkeypatch.setattr(wakes.Wakes, "__init__", lambda self, goers, *a: (told.extend((g.hull, g.much) for g in goers), made(self, goers, *a))[1])
     sea = Sea(3, size=(60, 60))
-    boat = pl.Group(pl.Box(6, 2, 1), pl.Box(1, 1, 5).shift((0, 0, 2))).shift((2, 1, .1)).always.float_on(sea, draught=.4)
-    turned = pl.Box(4, 2, 1).rotate(math.pi / 2).shift((-9, 0, 0)).always.float_on(sea)
-    none, stone = pl.Box(1, 1, 1).always.float_on(sea, wake=0), pl.Sphere(radius=.2).shift((5 * pl.time(), 8, 3))
+    boat = pl.Group(pl.Box(6, 2, 1), pl.Box(1, 1, 5).shift((0, 0, 2))).shift((2 + pl.time(), 1, .1)).always.float_on(sea, draught=.4)
+    turned = pl.Box(4, 2, 1).rotate(math.pi / 2).shift((-9 + pl.time(), 0, 0)).always.float_on(sea)
+    none, stone = pl.Box(1, 1, 1).shift((pl.time(), 0, 0)).always.float_on(sea, wake=0), pl.Sphere(radius=.2).shift((5 * pl.time(), 8, 3))
     s = scene(sea, boat, turned, none, stone)
     sea.feels(stone, wake=2)
     s.to_wire()
@@ -304,6 +304,58 @@ def test_what_goes_through_a_sea_makes_waves_by_its_own_size(monkeypatch):
     assert hull.half == pytest.approx((3, 1), abs=1e-5) and much == 1, "the hull is what lies widest on the water, not the mast"
     assert across.half == pytest.approx((1, 2), abs=1e-4)
     assert ball.high - ball.low == pytest.approx(.4, abs=.01) and twice == 2
+
+
+def program(*things, **said) -> str:
+    """Which of its programs a sea is drawn by with what `things` add to the scene, each a function of it and its sea."""
+    sea = Sea(3, size=(60, 60), **said)
+    s = scene(sea)
+    for add in things:
+        add(s, sea)
+    s.wait(1)
+    s.to_wire()
+    return sea._look.node.label
+
+
+def floats(s, sea, **how):
+    s.add(x := pl.Group(pl.Box(3, 1, 1)).always.float_on(sea, **how))
+    return x
+
+
+@pytest.mark.parametrize("paint", ["", "Painted"])
+def test_a_sea_is_drawn_by_a_program_that_holds_what_is_in_it_alone(paint):
+    """A card keeps room for all that a program could do, so a sea that nothing goes through has none with things' waves in it."""
+    said = dict(material=pl.PaintedMaterial("#6b8f86")) if paint else {}
+
+    def felt(s, sea):
+        s.add(x := pl.Box(1, 1, 1))
+        sea.feels(x)
+
+    def falls(s, sea):
+        s.add(ball := pl.Sphere(radius=.2), pl.Liquid(sea, touches=ball, finest=.1, size=(2, 2, 1)))
+
+    assert program(**said) == paint + "Water"
+    assert program(felt, **said) == paint + "Stirred"
+    assert program(falls, **said) == paint + "Worked"
+
+
+def test_what_goes_with_the_water_alone_makes_no_waves():
+    def held(s, sea):
+        s.add(pl.Group(pl.Box(3, 1, 1).always.float_on(sea)).shift((pl.time(), 0, 0)))
+
+    def once(s, sea):
+        x = floats(s, sea)
+        s.wait(1)
+        x.shift((4, 0, 0))
+
+    def fades(s, sea):
+        s.play(pl.FadeIn(pl.Box(3, 1, 1).always.float_on(sea)))
+
+    assert program(floats) == program(fades) == program(floats, current=(1, 0)) == "Water"
+    goes = [lambda s, sea: floats(s, sea).shift((pl.time(), 0, 0)), lambda s, sea: s.play(floats(s, sea).animate.shift((4, 0, 0))), held, once,
+            lambda s, sea: s.add(pl.Box(3, 1, 1).always.float_on(sea).add_updater(lambda m, dt: m.shift((dt, 0, 0)))), lambda s, sea: s.play(floats(s, sea)[0].animate.shift((0, 0, 2)))]
+    assert [program(f) for f in goes] == ["Stirred"] * len(goes)
+    assert program(lambda s, sea: floats(s, sea, drifts=False)) == "Stirred", "the water goes by it"
 
 
 @pytest.mark.parametrize("say, says", [

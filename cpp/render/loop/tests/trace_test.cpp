@@ -4693,7 +4693,9 @@ TEST(TraceLoop, AJobTakesTheMostViewsThatFit) {
 TEST(TraceLoop, AFastFrameNeedsMoreOfThemAtOnce) {
   const std::map<std::uint32_t, std::uint64_t> members{{8, 4 * kMiB}};
   const Charge need = needWith(8, 4 * kMiB);
-  for (const auto& [ns, member] : {std::pair{10'000'000u, ".views8"}, std::pair{5'000'000u, ".views8"}}) {
+  // The choice learns what this machine's own thread takes for a frame, too: three frames are enough for one of 20 ms while that
+  // is at most 38 ms, and for one of 5 ms only 8, which a small machine under the sanitizers went past.
+  for (const auto& [ns, member] : {std::pair{40'000'000u, ".views8"}, std::pair{20'000'000u, ".views8"}}) {
     FoldRig w(members, frameBudget(need.of(3)));
     EXPECT_EQ(w.run(6, 6, Class::Master, ns), Failure::None);
     EXPECT_EQ(w.members(), Members{member}) << ns;

@@ -444,7 +444,7 @@ struct Water : ISurfaceMaterial {
                 o.lift += m.xyz;
                 squeeze += float3(up.zw, m.w);
                 const float inside = smoothstep(0.5, 0.42, max(abs(d.x), abs(d.y)) / L);
-                left = lerp(left, p.band.mean(at, right / L, below / L), inside);
+                left = lerp(left, p.band.mean(p.band.cell(at, right / L, below / L), p.smooth), inside);
             }
             if (left.x > 0.002) left.x = stirred(left.x, x, max(p.way.sample(int2(2, 6 * b)).y, 0.005), uint(b), max(length(right), length(below)));
             if (left.x > white.x) white = left;
@@ -543,8 +543,10 @@ struct Water : ISurfaceMaterial {
         float2 foam;     // how much of the place it covers, and how thick it lies
         float2 covered;  // before it is drawn as lace, and how young
     };
-    // `kSheet`: of the sheet, else of the skin of a part that is worked out.
-    static Here here<let kSheet : bool>(Params p, MaterialPoint at) {
+    // `kSheet`: of the sheet, else of the skin of a part that is worked out. `kThings`: the waves of things that go through
+    // it are in it; `kParts`: such parts are. These are constants and not asked of the fields, since a card keeps room for all that a program
+    // could do, whether it does it or not.
+    static Here here<let kSheet : bool, let kThings : bool, let kParts : bool>(Params p, MaterialPoint at) {
         const bool sheeted = kSheet, leans = !kSheet || p.shaped != 0;
         float2 stands, right, below, across, on;
         int which = p.own;    // which of the parts this place is of,
@@ -556,7 +558,7 @@ struct Water : ISurfaceMaterial {
             // With a form of the author's own under the waves, once more over the mesh's cell: what the mesh leans beyond that is the form's.
             across = p.shaped != 0 ? sheet.place(at.uv + float2(p.cells.x, 0.0)) - stands : right, on = p.shaped != 0 ? sheet.place(at.uv + float2(0.0, p.cells.y)) - stands : below;
             much = 0.0;
-            [ForceUnroll] for (int i = 0; i < 4; ++i) {
+            if (kParts) [ForceUnroll] for (int i = 0; i < 4; ++i) {
                 const float is_ = i < p.splashes ? isOf(p, i, at.position.xy) : 0.0;
                 if (is_ > much) much = is_, which = i;
             }
@@ -569,30 +571,46 @@ struct Water : ISurfaceMaterial {
             [loop] for (int turn = 0; turn < 3; ++turn) stands = at.position.xy - brought(p, stands - p.adrift, wide);
         }
         const float2 x = stands - p.adrift;  // among the waves
-        // What waves say over the pixel; over the cell that the mesh knows; and over that which a part's cells know. In one loop, as above.
-        Seen all[3] = {}, made[2] = {};
-        const float2 rights[3] = { right, across, float2(kKnown * p.rims[clamp(which, 0, 3)].x, 0.0) }, belows[3] = { below, on, float2(0.0, kKnown * p.rims[clamp(which, 0, 3)].x) };
-        const bool asked[3] = { true, leans, sheeted && much > 0.0 };
+        Seen seen = {}, mesh = {}, coarse = {};
         float2 white = 0.0;
-        for (int k = 0; k < 3; ++k) {
-            if (!asked[k]) continue;
+        if (kParts) {
+            // What waves say over the pixel; over the cell that the mesh knows; and over that which a part's cells know. In one loop, as above.
+            Seen all[3] = {}, made[2] = {};
+            const float known = kKnown * p.rims[clamp(which, 0, 3)].x;
+            const float2 rights[3] = { right, across, float2(known, 0.0) }, belows[3] = { below, on, float2(0.0, known) };
+            const bool asked[3] = { true, leans, sheeted && much > 0.0 };
+            for (int k = 0; k < 3; ++k) {
+                if (!asked[k]) continue;
+                for (int i = 0; i < 5; ++i)
+                    if (p.lengths[i] > 0.0) add(p, i, x, rights[k], belows[k], all[k]);
+                if (!kThings || p.wakes == 0 || much >= 1.0 || !sheeted || k == 2) continue;  // what is worked out has its own
+                const float2 w = wakes(p, x, rights[k], belows[k], all[k].squeeze, made[k]);
+                if (k == 0) white = w * (1.0 - much);
+            }
+            seen = all[0], mesh = all[1], coarse = all[2];
+            seen.up += made[0].up * (1.0 - much), seen.squeeze += made[0].squeeze * (1.0 - much), seen.lift += made[0].lift * (1.0 - much);
+            mesh.up += made[1].up, mesh.squeeze += made[1].squeeze;
+        } else {
             for (int i = 0; i < 5; ++i)
-                if (p.lengths[i] > 0.0) add(p, i, x, rights[k], belows[k], all[k]);
-            if (p.wakes == 0 || much >= 1.0 || !sheeted || k == 2) continue;  // what is worked out has its own
-            const float2 w = wakes(p, x, rights[k], belows[k], all[k].squeeze, made[k]);
-            if (k == 0) white = w * (1.0 - much);
+                if (p.lengths[i] > 0.0) add(p, i, x, right, below, seen);
+            for (int i = 0; i < 5 && leans; ++i)
+                if (p.lengths[i] > 0.0) add(p, i, x, across, on, mesh);
+            if (kThings) {
+                Seen made = {};
+                white = wakes(p, x, right, below, seen.squeeze, made);
+                seen.up += made.up, seen.squeeze += made.squeeze, seen.lift += made.lift;
+                if (leans) {
+                    made = {};
+                    wakes(p, x, across, on, mesh.squeeze, made);
+                    mesh.up += made.up, mesh.squeeze += made.squeeze;
+                }
+            }
         }
-        Seen seen = all[0], mesh = all[1];
-        seen.up += made[0].up * (1.0 - much), seen.squeeze += made[0].squeeze * (1.0 - much), seen.lift += made[0].lift * (1.0 - much);
-        mesh.up += made[1].up, mesh.squeeze += made[1].squeeze;
         float2 up = seen.up;
         const float3 squeeze = seen.squeeze, lift = seen.lift;
-        if (much > 0.0) {
+        if (kParts && much > 0.0) {
             const float4 worked = workedOut(p, which, at.position.xy, max(length(right), length(below)));
-            if (sheeted) {  // over the rim, in place of the sea's own
-                const Seen coarse = all[2];
-                up += much * (worked.xy * max(1.0 + 0.5 * (coarse.squeeze.x + coarse.squeeze.y), 0.2) - coarse.up);
-            }
+            if (sheeted) up += much * (worked.xy * max(1.0 + 0.5 * (coarse.squeeze.x + coarse.squeeze.y), 0.2) - coarse.up);  // over the rim, in place of the sea's own
             white = max(white, worked.zw * float2(much, 1.0));
         }
         Here o;
@@ -642,7 +660,7 @@ struct Water : ISurfaceMaterial {
                 if (surf > o.covered.x) o.covered = float2(surf, 0.4 + 0.6 * o.high);
             }
         }
-        if (white.x > o.covered.x) o.covered = white;
+        if ((kThings || kParts) && white.x > o.covered.x) o.covered = white;
         if (o.covered.x < 0.004) return o;
         // Seen from the side a pixel is a long strip of the water that lies over many threads: it is asked at places along the strip,
         // each as wide as its part, and an edge within a part is as soft as the part is wide.
@@ -669,9 +687,9 @@ struct Water : ISurfaceMaterial {
         return o;
     }
 
-    static Material eval(Params p, MaterialPoint at) { return of<true>(p, at); }
-    static Material of<let kSheet : bool>(Params p, MaterialPoint at) {
-        const Here w = here<kSheet>(p, at);
+    static Material eval(Params p, MaterialPoint at) { return of<true, false, false>(p, at); }
+    static Material of<let kSheet : bool, let kThings : bool, let kParts : bool>(Params p, MaterialPoint at) {
+        const Here w = here<kSheet, kThings, kParts>(p, at);
         // Light that comes through a crest before the sun.
         const float against = saturate(dot(-at.toEye, normalize(float3(p.sun.xy, p.sun.z * 0.3))));
         const float3 lit = p.through * p.sun_light * (0.09 * against * against * against * w.high * w.high * w.high * saturate(0.4 + 1.5 * length(w.n.xy)));
@@ -683,11 +701,25 @@ struct Water : ISurfaceMaterial {
     }
 };
 
-// Of the same water the skin of a part that is worked out.
+// The same water with the waves of things that go through it.
+struct Stirred : ISurfaceMaterial {
+    typealias Params = Water.Params;
+    static const uint reads = kReadsUv | kAskedOnce;
+    static Material eval(Params p, MaterialPoint at) { return Water.of<true, true, false>(p, at); }
+};
+
+// And with parts that are worked out as a liquid.
+struct Worked : ISurfaceMaterial {
+    typealias Params = Water.Params;
+    static const uint reads = kReadsUv | kAskedOnce;
+    static Material eval(Params p, MaterialPoint at) { return Water.of<true, true, true>(p, at); }
+};
+
+// Of that water the skin of a part that is worked out.
 struct Splash : ISurfaceMaterial {
     typealias Params = Water.Params;
     static const uint reads = kAskedOnce;
-    static Material eval(Params p, MaterialPoint at) { return Water.of<false>(p, at); }
+    static Material eval(Params p, MaterialPoint at) { return Water.of<false, false, true>(p, at); }
 };
 
 // Water as a painter has it: his darkest colour where one looks into it, the lighter ones where it mirrors the sky or stands
@@ -697,9 +729,9 @@ struct PaintedWater : IPaintedSurface {
     static const uint reads = kReadsUv | kAskedOnce;
     static const uint lamps = 0u;
     static float3 mixed(float3 a, float3 b, float t) { return linear(lerp(encoded(max(a, 0.0)), encoded(max(b, 0.0)), t)); }
-    static Answer eval(Params p, MaterialPoint at, Arriving light) { return of<true>(p, at, light); }
-    static Answer of<let kSheet : bool>(Params p, MaterialPoint at, Arriving light) {
-        const Water.Here w = Water.here<kSheet>(p, at);
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return of<true, false, false>(p, at, light); }
+    static Answer of<let kSheet : bool, let kThings : bool, let kParts : bool>(Params p, MaterialPoint at, Arriving light) {
+        const Water.Here w = Water.here<kSheet, kThings, kParts>(p, at);
         const int n = clamp(p.count, 2, 8);
         const float into_ = 1.0 - saturate(dot(w.n, at.toEye)), mirrors = into_ * into_;
         const float s = 0.05 + 0.6 * mirrors + 0.2 * (w.high - 0.5) + 0.3 * saturate(light.together.value) * light.open.value;
@@ -711,9 +743,23 @@ struct PaintedWater : IPaintedSurface {
     }
 };
 
+struct PaintedStirred : IPaintedSurface {
+    typealias Params = Water.Params;
+    static const uint reads = kReadsUv | kAskedOnce;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return PaintedWater.of<true, true, false>(p, at, light); }
+};
+
+struct PaintedWorked : IPaintedSurface {
+    typealias Params = Water.Params;
+    static const uint reads = kReadsUv | kAskedOnce;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return PaintedWater.of<true, true, true>(p, at, light); }
+};
+
 struct PaintedSplash : IPaintedSurface {
     typealias Params = Water.Params;
     static const uint reads = kAskedOnce;
     static const uint lamps = 0u;
-    static Answer eval(Params p, MaterialPoint at, Arriving light) { return PaintedWater.of<false>(p, at, light); }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return PaintedWater.of<false, false, true>(p, at, light); }
 };

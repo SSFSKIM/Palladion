@@ -1512,7 +1512,8 @@ LinesHere linesHere(float m, uint2 xy) {
     [ForceUnroll] for (uint which = 0; which < kLined; ++which) {
         if (here.of[which].area <= 0.0) continue;
         if (all > 0.0) {  // what it hides of that, of all: as much as is there while it is
-            const float4 those = max(behindThem - here.behind[which] * beforeThem, 0.0);
+            // The light round lines lies there too, as much in every quarter: over what is all but black it is the most of it.
+            const float4 those = max(behindThem - here.behind[which] * beforeThem, 0.0) + m * (lightLuminance(here.glow[0]) + lightLuminance(here.glow[1])) * inQuarters(linesDuring.x, linesDuring.y);
             float hides = 0.0;
             [ForceUnroll] for (uint q = 0; q < LINE_PARTS; ++q) hides += those[q] * linedCover(linedRef()->light[LINE_PARTS * which + q].Load(int3(int2(xy - g.p->margin), 0)));
             here.of[which].cover = min(here.of[which].cover * clamp(hides / max(here.of[which].cover * dot(those, float4(1.0)), 1e-20), 0.0, 8.0), 1.0);

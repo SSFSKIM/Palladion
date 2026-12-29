@@ -349,6 +349,9 @@ std::vector<Shot> shots() {
   // Mist that is shown as it is among that light: the light stays light, and the pane lies over light.
   const Mist shown{density(Kind::Haze, true, kShown, {.3f, .35f, .42f}, .03f), [](double) { return scene::Pose{}; }};
   out.push_back({"that beam behind that pane, in shown mist", all(kRoom, std::vector{lit}), {beam, shown}, 0, {.4, 0, 0}});
+  // What stands in a halo's bright middle, where half a hand's breadth of the way holds a good part of the light before it.
+  out.push_back({"posts in the middle of halos, the camera goes in", {kFar, {still({0, 0, 0}), {.05, 9, .05}, {.02f, .02f, .02f}}, {still({2, 0, 0}), {.2, 9, .2}, {.02f, .02f, .02f}}},
+                 {halo({2, 1.6f, .8f}, 1, .05f, 1.3, still({0, .3, 0})), halo({2, 1.6f, .8f}, 1, .05f, 1.3, still({2, .3, 0}))}, 0, {0, 0, -.2}});
   return out;
 }
 

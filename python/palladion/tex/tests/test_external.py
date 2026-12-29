@@ -268,10 +268,15 @@ PART_PLAYS = {
 }
 
 
+@pytest.mark.parametrize("attached", [False, True], ids=["", "beside what goes along"])
 @pytest.mark.parametrize("form", PART_PLAYS)
-def test_a_play_of_an_uncompiled_part_asks_for_no_page(form, project, fake):
+def test_a_play_of_an_uncompiled_part_asks_for_no_page(form, attached, project, fake):
     """What a play leaves is recorded when it is written; the page arrives at the build. (No TeX needed.)"""
     scene, eq = P.Scene(fps=30), equation()
+    if attached:  # from then on each play looks for what of it goes along
+        scene.add(held := P.Square(key="held"), dot := P.Dot(key="dot"))
+        dot.attach_to(held)
+        scene.play(held.animate.shift(P.UP))
     PART_PLAYS[form](scene, eq)
     with pytest.raises(DiagnosticError, match="materialize_tex"):
         eq[1].get_center()

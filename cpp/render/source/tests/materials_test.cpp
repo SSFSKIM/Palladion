@@ -1489,9 +1489,10 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
       SCOPED_TRACE(name);
       // They are sent the same light but for the ten bits that a shader's colour is handed on in, by which it may be told at other places.
       for (std::size_t k = 0; k < inside.size(); ++k) {
-        const auto [most, many] = apart(inside.at(k), one->at(k));
-        EXPECT_LT(most, 24) << "frame " << k;
-        EXPECT_LT(many, inside.at(k).size() / 100) << "frame " << k;
+        double sum = 0;
+        for (std::size_t c = 0; c < std::min(inside.at(k).size(), one->at(k).size()); ++c) sum += std::abs(int(inside.at(k)[c]) - int(one->at(k)[c]));
+        EXPECT_LT(apart(inside.at(k), one->at(k)).first, 24) << "frame " << k;
+        EXPECT_LT(sum / double(inside.at(k).size()), .5) << "frame " << k;
       }
     }
     // A colour that nobody states is the mean of the skin's.

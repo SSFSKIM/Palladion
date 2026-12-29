@@ -172,14 +172,41 @@ def settle(scene) -> None:
             _carry(h, how)
 
 
-def goers(water, things) -> dict:
-    """Of `things` those that float on `water` and make waves, by their ids."""
-    out = {}
+def goers(water, things, scene) -> dict:
+    """Of `things` those that float on `water` and make waves, by their ids. What drifts and is never moved
+    otherwise makes none: it goes with the water, and nothing goes past it."""
+    out, moved = {}, {id(m.node) for it in scene._timeline_items() if not _shows(it) for h in it._handles() for m in h.get_family()}
+    asked = any("_updaters" in vars(h) for h in things)  # a function of the author's own may move whatever it likes
     for h in things:
         how = h.__dict__.get("_rides")
         if how is not None and how.water is water and how.wake > 0 and how.hull is not None and _parts(h):
-            out[id(h)] = how
+            if asked or not how.drifts or not _stays(h, moved):
+                out[id(h)] = how
     return out
+
+
+def _shows(item) -> bool:
+    """Whether an item of the timeline only brings a thing on or takes it off."""
+    from palladion.animation import Add, FadeIn, FadeOut
+    from palladion.animation.remove import Remove
+
+    return type(item) in (Add, Remove) or type(item) in (FadeIn, FadeOut) and item.shift_vector is None and not item.point_target and type(
+        item.scale_factor) in (int, float) and item.scale_factor == 1
+
+
+def _stays(thing, moved: set) -> bool:
+    """Whether no animation and no formula of the script can move `thing` or a part of it, by itself or by what holds it."""
+    seen, nodes = set(), [m.node for m in thing.get_family() if m.node is not None]
+    while nodes:
+        n = nodes.pop()
+        if id(n) in seen:
+            continue
+        seen.add(id(n))
+        if id(n) in moved or n.clips() or n.authored_exprs():
+            return False
+        if n.parent is not None:
+            nodes.append(n.parent)
+    return True
 
 
 def _tops(thing) -> list:
