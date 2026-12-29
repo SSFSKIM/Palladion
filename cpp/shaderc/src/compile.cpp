@@ -973,7 +973,7 @@ class Job {
     }
   }
 
-  /// A surface's shader whose points may be asked at more than one place has a second kernel, for the first answers alone (`alone` of wrapper.cpp's shipped_surface).
+  /// A surface's shader whose points may be asked at more than one place has a second kernel, for the first answers alone (wrapper.cpp, first_surface).
   bool asked_again(const Block& block) const { return block.surface && !(out_->reads & kAskedOnce); }
   /// Whether `reads` may say so: false where every one in its files is 0 or made of the mesh's four names, and of no other, which may stand for anything. What it is, reads() finds out, for which the
   /// examined kernel has to be there.
