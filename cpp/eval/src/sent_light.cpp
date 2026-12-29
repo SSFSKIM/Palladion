@@ -46,7 +46,7 @@ constexpr Mat4 kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 constexpr double kHeld = .003, kSmooth = 1;  // how firmly numbers are held to those of fewer places, and to those of places near by
 constexpr float kWithin = .75f;          // a place's reach, over how far off its points are
 constexpr float kApart = .05f;           // places less near than that, against their reaches, are no neighbours
-constexpr double kSteep = 1.2;           // how much more or less light than evenly comes from the way that has the most or the least
+constexpr double kSteep = 1;             // how much more or less light than evenly comes from the way that has the most or the least
 // Of surfaces that wear a shader, at one moment: rays that find where their colours are asked for, and how often each goes on; points spread over
 // each evenly, for what gives light of its own; and how many cells their answers are kept by.
 constexpr std::uint32_t kAskRays = 1024, kAskDeep = 3, kAskSpread = 512, kAskCells = 512, kAskLeast = 4;
@@ -2678,12 +2678,17 @@ class Fit {
       const float eye = float(ir::kLightWeights[c]);
       each((seen.size() + 255) / 256, threads_, [&](std::size_t batch) {
         for (std::size_t i = batch * 256; i < std::min(seen.size(), (batch + 1) * 256); ++i) {
-          const auto one = counts(seen.toward[i], seen.open[i], seen.matte[i][int(c)]);
+          auto one = counts(seen.toward[i], seen.open[i], seen.matte[i][int(c)]);
           float count = 1;
           if (known) {
-            float is = 0;
+            // Where the surface reads no more than it would with nothing near it (off_by), that is what the point tells of. Told otherwise it
+            // would leave the colours of a contact shadow to chance, each a small difference of large numbers.
+            const float by = one[0] * lifted(seen.open[i], seen.matte[i][int(c)]) / std::max(seen.open[i], 1e-4f);
+            const std::array<float, kNumbers> free{by, by * seen.n[i].x, by * seen.n[i].y, by * seen.n[i].z, 0};
+            float is = 0, most = 0;
             for (std::uint32_t e = there.from[i]; e < there.from[i + 1]; ++e)
-              for (std::size_t x = 0; x < kNumbers; ++x) is += there.weight[e] * one[x] * field[there.place[e]][x];
+              for (std::size_t x = 0; x < kNumbers; ++x) is += there.weight[e] * one[x] * field[there.place[e]][x], most += there.weight[e] * free[x] * field[there.place[e]][x];
+            if (most < is) one = free, is = most;
             const float shade = (seen.matte[i][int(c)] + seen.mirror[i][int(c)]) * seen.exposure[i];
             count = eye * shade * rises(shade * std::max(is, 0.f)), count *= count;
           }
