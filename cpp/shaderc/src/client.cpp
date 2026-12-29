@@ -58,7 +58,7 @@ std::string which(const std::string& path) {
   const auto when = std::filesystem::last_write_time(path, no);
   if (no) return {};
   const auto bytes = std::filesystem::file_size(path, no);
-  return no ? std::string() : std::to_string(when.time_since_epoch().count()) + " " + std::to_string(bytes);
+  return no ? std::string() : std::to_string(static_cast<long long>(when.time_since_epoch().count())) + " " + std::to_string(bytes);
 }
 
 std::unique_ptr<wire::ReplyT> read_reply(const char* bytes, std::size_t n) {
