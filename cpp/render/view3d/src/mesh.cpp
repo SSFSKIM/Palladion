@@ -245,12 +245,7 @@ class SeamLoader final : public loop::ResidentLoader {
   }
   // The search is made here, since it says how long the answer is.
   loop::ResidentLayout measure(const ir::Hash& id) const override {
-    std::vector<MeshCorners> each;
-    for (const ir::Hash& m : pieces_.at(id)) {
-      const auto& mesh = verified(resources_ ? resources_(m) : std::span<const std::uint8_t>{}, "view3d.mesh " + m.hex());
-      each.push_back({{mesh.positions()->data(), mesh.positions()->size()}, {mesh.indices()->data(), mesh.indices()->size()}});
-    }
-    auto found = seams_of(each);
+    auto found = search(id);
     loop::ResidentLayout out;
     out.bytes = found.size() * sizeof(uint32_t);
     std::lock_guard l(m_);
@@ -258,14 +253,26 @@ class SeamLoader final : public loop::ResidentLoader {
     return out;
   }
   void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> dst) const override {
-    std::lock_guard l(m_);
-    const auto& found = found_.at(id);
+    std::vector<uint32_t> found;
+    {
+      std::lock_guard l(m_);
+      if (const auto it = found_.find(id); it != found_.end()) found = it->second;
+    }
+    if (found.empty()) found = search(id);  // another set's loader has measured it, and the store has kept that
     if (dst.size() != layout.bytes || dst.size() != std::as_bytes(std::span(found)).size()) throw std::invalid_argument("view3d.seams " + id.hex() + ": invalid destination");
     std::memcpy(dst.data(), found.data(), dst.size());
   }
   const ResourceFn& resources() const { return resources_; }
 
  private:
+  std::vector<uint32_t> search(const ir::Hash& id) const {
+    std::vector<MeshCorners> each;
+    for (const ir::Hash& m : pieces_.at(id)) {
+      const auto& mesh = verified(resources_ ? resources_(m) : std::span<const std::uint8_t>{}, "view3d.mesh " + m.hex());
+      each.push_back({{mesh.positions()->data(), mesh.positions()->size()}, {mesh.indices()->data(), mesh.indices()->size()}});
+    }
+    return seams_of(each);
+  }
   const ResourceFn resources_;
   std::map<ir::Hash, std::vector<ir::Hash>> pieces_;
   mutable std::mutex m_;
