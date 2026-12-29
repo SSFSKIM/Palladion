@@ -24,6 +24,10 @@ Pipelines, with an empty cache on an L4: the largest takes 6.2 s (`clear.csFollo
 
 Against 1,024 ways a pixel, each followed to its end, in codes of 255, from `pld_render_clear_gpu_test`: a ball −0.04 on the mean and 2.3 at the worst 8 × 8, a diamond −0.03, a bubble −0.08, water in a glass −0.42 and 2.1, a dull ball +0.5 and 18 at its rim, amber +0.12 and 2.3, a stone under water +3.1 and 12.5. A ball's shadow with its bright middle is 2.6 off by 4 × 4 pixels against random rays.
 
+## What was run
+
+On 7f65eb6aad, the head that was offered: it builds whole; 332 of 332 CPU tests; 32,474 Python tests pass and one fails, a generated file that was stale in the landing's own branch and is mended there; 26 GPU suites pass on an L4. `pld_materials_gpu_test` was not checked by itself: the job lacked the shader compiler (`build/release/bin/pld-shaderc`), so its tests failed before they drew anything. The landing's round on 57bfd4a7d2, which has this head in it, runs it. Never run on a Mac.
+
 ## Open
 
 1. **Vulkan only.** On a Mac the kernels that bend light aren't there: a clear solid is a thin film, what lies behind it is seen straight, and the reply says so (`CLEAR_SOLIDS_NOT_BENT`). Nobody has run the head on one yet.
