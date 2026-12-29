@@ -50,17 +50,19 @@ For the 55th, on `c5/glow`. The form, its proof and its numbers: `spikes/glow/GL
 
 **Nothing that glows: no pass, no memory, no field in any key.** All of it hangs on one count in the frame's description.
 
-## Times to hold (L4, 1080p)
+## Times (L4, 1080p, ms)
 
-| | ms |
-|---|---|
-| all changing: pieces to sums | .3 to .8 *(guess; the study didn't time it)* |
-| maps to read and own | 3.5 to 6.6 *(measured in the study)* |
-| wide lobes, where there are any | under 1 *(guess)* |
-| glow, scene and camera at rest | under .5 *(guess: read alone)* |
-| 4K, all changing | 14 to 25 *(guess)*; places at 1 in 4 × 4 would keep most of it near 1080p's: to be tried on pictures |
+| | aim | measured on 2026-12-28 |
+|---|---|---|
+| all changing: pieces to sums (`engine.glow`) | .3 to .8 | .2 to .4 |
+| `engine.glow_light`, camera and glow moving | 3.5 to 6.6 (the study's) | 9.9 a screen, 11.6 a neon sign, 14.8 cracks, 23.4 a swarm, 23.5 a stream of lava |
+| glow at rest, the camera moving | | 8.5 to 8.9 |
+| all at rest | under .5 | the kept picture: nothing |
+| 4K, all changing | 14 to 25 *(guess)* | not measured; places at 1 in 4 × 4 would keep most of it near 1080p's |
 
-**A Mac:** the same kernels on Metal, every pass in parts by rows or list (`rays/parts.h`), since a dispatch may hold the screen for some ms only. Finished files use them; the quick look takes the fill's columns, at no cost. Its times aren't known; the mini will tell.
+The aim stands, and it is the first thing to do next. In the stream, the rays that single pixels ask for themselves (`own`) take 11.4 of the 23.5, the places 5.9, the tiles 2.4. The numbers are the least of thirty rounds on a card that others used too.
+
+**A Mac:** the same kernels on Metal, every pass in parts by rows or list (`rays/parts.h`), since a dispatch may hold the screen for some ms only. Finished files use them; the quick look takes the fill's columns, at no cost. Nothing of it has run on a Mac.
 
 ## Order of work
 
@@ -74,6 +76,7 @@ For the 55th, on `c5/glow`. The form, its proof and its numbers: `spikes/glow/GL
 - What lies behind or inside a clear solid, what an author's own shader paints, mirrored things and cards have the measured light of glows, which has no sharp shadows.
 - Blur asks at the shutter's middle, so the shadow of a glow that itself moves fast has one place in a blurred frame.
 - A tube so thin that a cell is thicker than it is (5 mm in a room) lights as a line of cells: right in sum, coarse close by.
+- A sharp shadow that only a small part of a colour's light throws comes out too soft, since the filter has one width for a colour: in `church_window`, the column's shadow in the light of the farthest pane, a step of 10 codes.
 - Hair, fur and mist aren't lit by cells. Both can ask the same tree: `shaders/cells` knows nothing of who asks.
 - More than about 16 thousand glowing bodies share cells, by where they stand.
 - Solids that carry one of the ready materials (`materials` table) have their glow by their shader's kernel, one compile for each; one kernel over the table would do for all.
