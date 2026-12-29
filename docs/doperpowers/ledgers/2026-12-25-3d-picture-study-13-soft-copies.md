@@ -208,7 +208,7 @@ Branch `c12/soft-copies`, on `c12/one-view-54` (c663ad622d), both on `c1/55-next
 
 The bar was: no further than eight steps, whose own error in the same case is the limit. Of 41 cases 23 are at or below eight steps, and the five of puffs are under one step of 255. The other 13 are above: ten by 1.01 to 1.24 times, all but one of them opaque cards; the two mixed ones by 1.39; and leaves that leap to another place in the shutter by 2.7. So by the letter it isn't kept for opaque cards: a pixel asks for them at 32 moments, but each place of it at eight of its own, and the tests allow 1.2 to 1.5 times there. The mix and the leap are named limits below.
 
-**By eye,** beside 64 steps at 1080p (1,000 lit cards; 1,000 leaves; `films/cards-64-one-eight.png` and `films/leaves-64-one-eight.png`, left 64 steps, middle the copies, right eight steps): rms 1.62 for the cards against 1.54 for eight steps, 1.54 for the leaves against 1.26. What differs: a copy whose dark side is seen near a wall or the floor is a little too light, since the sky's light reaches it unhindered; fast dark cards show a comb slightly stronger than eight steps do.
+**By eye,** beside 64 steps at 1080p (1,000 lit cards; 1,000 leaves; [cards](2026-12-25-3d-picture-study-13-soft-copies/cards-64-one-eight.png) and [leaves](2026-12-25-3d-picture-study-13-soft-copies/leaves-64-one-eight.png), left 64 steps, middle the copies, right eight steps): rms 1.62 for the cards against 1.54 for eight steps, 1.54 for the leaves against 1.26. What differs: a copy whose dark side is seen near a wall or the floor is a little too light, since the sky's light reaches it unhindered; fast dark cards show a comb slightly stronger than eight steps do.
 
 **Times**, palladion-l4-spot3 (an L4), alone, the build of 85ac9b20dc, 24 frames, the median of the warm runs, ms a frame with everything in it, shutter 180 degrees:
 
@@ -234,6 +234,8 @@ That refusal isn't this head's: the build under it (c517ec1372) gives the same o
 
 **Checked.** @@CHECKED@@ An independent review of the whole head returned ten findings, all mended; one more came out of its test: a frame with leaves and a drawing with a line round it was refused, since one view has its cards from their paths; it now keeps its two views. **Nobody ran it on a Mac.** The copies are registered for Vulkan alone, but `finish_light.slang` and `placed.slang` changed, which Metal compiles too.
 
+**To run it again,** the folder [beside this page](2026-12-25-3d-picture-study-13-soft-copies/) has the pool's jobs: `suites.sh` and `gpu.sh` for the suites; `build.sh timing`, `scenes.sh` (of `cards_scene.py`) and `rows.sh` for the times. The head of each says what it takes.
+
 **Next, after the pause, in this order**
 
 1. *Merge it with the 55th*, together with `c12/one-view-54`, as one piece of work. The 55th's trial (`c1/55-trial` a0e78876c3) meets the two branches in 52 files, 37 of them one view's; most of it comes from C5's `c5/copies-on-row` (75d7e161db), where two views draw a moving copy between two moments and blur it by its own motion.
@@ -243,7 +245,7 @@ That refusal isn't this head's: the build under it (c517ec1372) gives the same o
 
 ## Copies that an author's shader paints (stopped 2026-12-28 with the owner's pause)
 
-Branch `c12/painted-copies` (b62acd6174, on `c12/soft-copies`). **It is written and wired, and has never been built as it stands.** C5's bay is what it is for: of its 376 ms a frame at eight steps, 205 are the strokes' shader, asked anew at every step for every fragment (`c12/n6-marks-once`, plan M16).
+Branch `c12/painted-copies` (b62acd6174, on `c12/soft-copies`). **It is written and wired, and has never been built as it stands.** C5's bay is what it is for (its scene: `shot5_placed.py` of 5e8e4790ba): of its 376 ms a frame at eight steps, 205 are the strokes' shader, asked anew at every step for every fragment (`c12/n6-marks-once`, plan M16).
 
 - **How it goes.** `engine.crowd.marks` gives each painted copy that is seen a tile of texels, about one for each pixel that it takes in the middle of the shutter; where all of them don't fit, all are as much coarser. `engine.materials.tiles` (N6's, on `main`) asks the author's shader once for each texel, once a frame. The slabs then read a copy's picture out of its tile, along its way, as they read an image.
 - **Which copies:** see-through ones whose shader is a painted surface's, reads neither colours nor values of the vertices, and either looks at no light or says where its light is asked (`ILitAtPlace`). One that looks at the light of its own points stays with the views, since nothing tells a tile what hides a lamp from them.
