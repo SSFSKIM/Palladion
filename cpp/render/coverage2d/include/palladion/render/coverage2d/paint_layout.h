@@ -79,21 +79,18 @@
 // What is even in lean tiles, laid before them (coverage2d_join.slang). First the indirect dispatches: of the tiles whose even
 // layers are joined, of the others, of the first ones' complex pixels by 32, of the others' (whose tiles are the second list
 // again), and of the first list's as it is and its complex pixels', where the programs had no room for all; then how much they
-// take: rough sets, programs by four words, and groups of complex pixels; and how many tiles are done. At J_LISTS the first two lists,
+// take: programs by four words, and groups of complex pixels; and how many tiles are done. At J_LISTS the first two lists,
 // two words a tile; where in the programs each tile of the first has its own; and the third list, a tile's place in the first |
-// which 32 << 24: J_LISTED words a tile in all. Then the programs: a head of the ops, the sets | those that the group holds << 16,
-// by op which are images, and which sets are rough | the first of those << 16; the ops, eight words each; the sets, 25 values each.
-// Last the rough sets, a value for each pixel of the tile.
+// which 32 << 24: J_LISTED words a tile in all. Then the programs: a head of the ops, the sets that the group holds,
+// and by op which are images; the ops, eight words each; the sets, 25 values each.
 #define J_LEAN 1u  // the lists of tiles that are joined (bin_layout.h, V_LISTS): lean ones, and V_MADE
 #define J_LEAN_MADE 4u
 #define J_LISTS 24
-#define J_ROUGH 18
-#define J_TAKEN 19
-#define J_PARTS 20
-#define J_DONE 21
+#define J_TAKEN 18
+#define J_PARTS 19
+#define J_DONE 20
 #define J_LISTED 16  // 13, and what keeps the programs in fours
 #define J_PROGRAMS(tiles) (640u * (tiles) + 4096u)
-#define J_MOST_ROUGH(tiles) ((tiles) < 8192u ? (tiles) : 8192u)
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
 // A gradient whose light isn't what its colours say, or whose ways between them are broken up in grain: its place then has
 // PLACE_LIGHT and PLACE_STOPS, a linear one's too. What else can have a light has room for it in its row, where the factor

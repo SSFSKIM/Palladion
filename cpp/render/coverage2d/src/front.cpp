@@ -293,7 +293,7 @@ bool fits(const FitContext& c, uint64_t from, bool folds) {
 U made_room(const Sizes& s, const Upload& u) { return u.folds && s.slots[Made] > kNothingMade ? u.bounds.made : 0; }
 // How many of its tiles have room to have what is even in them joined: all, or none.
 constexpr U kMostJoined = 1u << 17;
-uint64_t joined_bytes(U tiles) { return tiles && tiles <= kMostJoined ? 4ull * (J_LISTS + uint64_t(J_LISTED) * tiles + J_PROGRAMS(uint64_t(tiles)) + uint64_t(MADE_WORDS) * J_MOST_ROUGH(tiles)) : kNothingMade; }
+uint64_t joined_bytes(U tiles) { return tiles && tiles <= kMostJoined ? 4ull * (J_LISTS + uint64_t(J_LISTED) * tiles + J_PROGRAMS(uint64_t(tiles))) : kNothingMade; }
 U joined_room(const Sizes& s, const Upload& u) { return u.folds && s.slots[Joined] > kNothingMade ? u.bounds.held : 0; }
 // For a node without those passes. (`folds`: one that doesn't has another slot in that place.)
 void make_nothing(const SizeContext& c, Sizes& s, bool folds) {
