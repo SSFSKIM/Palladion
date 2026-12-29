@@ -20,8 +20,10 @@ two sheets (DIR has the new one), then write the new one with --keep.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import html
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -164,6 +166,18 @@ def check(name, how, out, log, sheet):
     return wrong, row
 
 
+@contextmanager
+def own_daemon():
+    """The daemon that draws the films is this run's alone and ends with it: an idle one keeps a gigabyte of the card for
+    an hour, and what is timed there next waits for a card with nothing on it."""
+    with tempfile.TemporaryDirectory(prefix="pld-films-", dir="/tmp") as at:  # a socket's path is short
+        os.environ["PALLADION_RUNTIME_DIR"] = at
+        try:
+            yield
+        finally:
+            subprocess.run([HERE.parent/"build/release/bin/palladion", "daemon", "stop", "--wait", "30"], stdout=subprocess.DEVNULL)
+
+
 def supported():
     """Each film of SUPPORTED, and how it is made: the words after its name. A line with # is a remark."""
     lines = (HERE/"SUPPORTED").read_text().splitlines()
@@ -200,4 +214,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with own_daemon():
+        main()
