@@ -36,8 +36,11 @@ set_tests_properties(pld_render_forms_frames_gpu_test PROPERTIES TIMEOUT 7200)
 pld_test(pld_render_forms_gpu_test SOURCES tests/forms_gpu_test.cpp DEPS ${_frames} pld_shapes pld_rows pld_exprnodes pld_ir_build pld_eval pld_gpu_testkit pld_loop_output_reference pld_loop_check_shaders pld_motion_composite pld_gpu_trace LABELS gpu)
 target_include_directories(pld_render_forms_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/shapes/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests" "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
 if(APPLE)  # Metal reads its validation switches when the process starts
-  set_tests_properties(pld_render_sky_gpu_test pld_render_sky_frames_gpu_test pld_render_mirror_gpu_test pld_render_copies_frames_gpu_test pld_render_shapes_frames_gpu_test pld_render_forms_frames_gpu_test pld_render_forms_gpu_test PROPERTIES ENVIRONMENT
+  set_tests_properties(pld_render_sky_gpu_test pld_render_mirror_gpu_test pld_render_forms_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+  # The API's checks alone: beside the shader checks they allow a kernel half its group memory, and the lamps' takes more.
+  set_tests_properties(pld_render_sky_frames_gpu_test pld_render_copies_frames_gpu_test pld_render_shapes_frames_gpu_test pld_render_forms_frames_gpu_test PROPERTIES ENVIRONMENT
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=0;MTL_DEBUG_LAYER_ERROR_MODE=assert;PALLADION_GPU_API_VALIDATION_ONLY=1")
 endif()
 # What each pass of a package's frames costs. Run by hand (tests/times_main.cpp).
 add_executable(pld-sky-times tests/times_main.cpp)

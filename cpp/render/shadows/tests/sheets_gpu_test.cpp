@@ -177,6 +177,7 @@ class Sheets : public ::testing::Test {
       if (tk::required()) FAIL() << "no device: " << why;
       GTEST_SKIP() << "no device: " << why;
     }
+    if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "the light on sheets is asked on Vulkan alone (shadows::register_sheets)";
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   }
   void TearDown() override {

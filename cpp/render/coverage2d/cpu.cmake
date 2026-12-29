@@ -6,6 +6,8 @@ pld_library(pld_coverage2d_cpu SOURCES src/cpu.cpp src/fold.cpp src/cpu_flat.cpp
 pld_library(pld_coverage2d_frame SOURCES src/frame_data.cpp src/resident_pictures.cpp src/drawn_layers.cpp src/drawn_soft.cpp PUBLIC_DEPS pld_coverage2d_cpu pld_coverage2d_bin pld_render_context pld_loop_residency)
 pld_test(pld_coverage2d_cpu_test SOURCES tests/cpu_test.cpp tests/cpu_groups_test.cpp tests/soft_test.cpp tests/layers_test.cpp tests/image_test.cpp tests/rest_test.cpp tests/form_test.cpp tests/edge_test.cpp tests/outline_test.cpp tests/streams_test.cpp tests/frame_data_test.cpp tests/plane_draw_test.cpp
   DEPS pld_coverage2d_frame pld_motion_composite)
+# 1,210 s under the sanitizers on a quick runner of GitHub's and 1,040 in release, and most of its runners take 1.6 times as long.
+set_tests_properties(pld_coverage2d_cpu_test PROPERTIES TIMEOUT 3600)
 # Layers in the world drawn plainly, for whoever judges the passes that draw them.
 pld_library(pld_coverage2d_world_reference SOURCES testing/world_reference.cpp PUBLIC_DEPS pld_coverage2d_cpu)
 target_include_directories(pld_coverage2d_world_reference PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/testing")

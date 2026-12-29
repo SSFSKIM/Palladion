@@ -83,5 +83,31 @@ TEST(FilmLooks, TheHeaviestOfEachKindAreAFilmOfTheirOwn) {
   EXPECT_EQ(taken.positions(), 3u);
 }
 
+// Whichever of its frames are chosen: a shot of which none is stands in no film, unless a passage shows it.
+TEST(FilmLooks, AnyOfItsFramesAreAFilm) {
+  const std::vector<W::MixedFrame> into{mix(0, 100, 1, 0)}, back{mix(1, 60, 2, 0)};
+  const std::vector<ChunkSupply::Stretch> film{{0, 0, 1, {}}, {0, 0, 1, into}, {1, 5, 1, {}}, {0, 0, 1, back}, {2, 9, 1, {}}, {3, 0, 1, {}}};
+  const FilmLooks looks = film_looks(film, 10, shot_of);
+  const std::vector<std::string> places{"frame 0 of 0", "a frame of two pictures", "frame 5 of 1", "a frame of two pictures", "frame 9 of 2", "frame 0 of 3"};
+  for (std::uint32_t which = 1; which < 64; ++which) {
+    std::vector<std::uint32_t> at;
+    std::vector<std::string> want;
+    for (std::uint32_t pos = 0; pos < 6; ++pos)
+      if (which >> pos & 1) at.push_back(pos), want.push_back(places[pos]);
+    const Chosen few = only(looks, at, [](std::uint32_t package) { return std::to_string(package); });
+    EXPECT_EQ(few.places, want) << which;
+    for (const source::Passage& p : few.looks.passages) {
+      const source::Mix& m = p.frames.at(0);
+      ASSERT_TRUE(m.first && m.second);
+      const std::uint32_t from = m.second->frame == 0 && m.first->frame == 100 ? 0 : 1;
+      EXPECT_EQ(few.looks.shots.at(m.first->shot).scene, from) << which;
+      EXPECT_EQ(few.looks.shots.at(m.second->shot).scene, from + 1) << which;
+    }
+    source::FilmSource taken{source::FilmSource::With{}};
+    ASSERT_NO_THROW(taken.append(few.looks.shots, few.looks.passages)) << which;
+    EXPECT_EQ(taken.positions(), at.size()) << which;
+  }
+}
+
 }  // namespace
 }  // namespace palladion::daemon::jobs::detail

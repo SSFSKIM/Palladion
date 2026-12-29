@@ -80,6 +80,25 @@ Chosen only(const FilmLooks& of, std::span<const std::uint32_t> positions, const
     }
   }
   those_before(of.shots.size());
+
+  // A film takes no shot of which it shows nothing: those of which none was chosen go, and the others move up.
+  std::vector<source::Shot>& shots = out.looks.shots;
+  std::vector<std::uint32_t> to(shots.size() + 1);  // where each stands then
+  for (std::size_t i = 0; i < shots.size(); ++i) to[i + 1] = shots[i].frames.empty() ? 0 : 1;
+  const auto sides = [&](const auto& each) {
+    for (source::Passage& p : out.looks.passages)
+      for (source::Mix& m : p.frames)
+        for (std::optional<source::Mix::Frame>* side : {&m.first, &m.second})
+          if (*side) each((*side)->shot);
+  };
+  sides([&](std::uint32_t& shot) { to[shot + 1] = 1; });
+  for (std::size_t i = 0; i < shots.size(); ++i) to[i + 1] += to[i];
+  sides([&](std::uint32_t& shot) { shot = to[shot]; });
+  for (source::Passage& p : out.looks.passages) p.before = to[p.before];
+  std::vector<source::Shot> rest;
+  for (std::size_t i = 0; i < shots.size(); ++i)
+    if (to[i + 1] != to[i]) rest.push_back(std::move(shots[i]));
+  shots = std::move(rest);
   return out;
 }
 

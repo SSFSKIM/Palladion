@@ -821,6 +821,7 @@ class LoopChunks final : public ChunkPath {
       if (from.over() || from.make_room()) return;
       files = from.take(50ms);
     }
+    left = files;  // `from` gives each once: where this is refused, tried() draws them
     const LoopRequest::Making by = making.valid() ? making.get() : make();
     try_blur(by, from, brought);
 

@@ -26,10 +26,8 @@ pld_test(pld_render_sheets_gpu_test SOURCES tests/sheets_gpu_test.cpp DEPS pld_r
 target_include_directories(pld_render_sheets_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 set_tests_properties(pld_render_sheets_gpu_test PROPERTIES TIMEOUT 1800)
 if(APPLE)  # Metal reads its validation switches when the process starts
-  set_tests_properties(pld_render_shadows_gpu_test pld_render_shadows_frames_gpu_test PROPERTIES ENVIRONMENT
-    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
-  # Beside the shader checks Metal's API allows a kernel half its group memory, and the clouds' take more.
-  set_tests_properties(pld_render_shadows_clouds_gpu_test PROPERTIES ENVIRONMENT
+  # The API's checks alone: beside the shader checks they allow a kernel half its group memory, and the clouds' and the lamps' take more.
+  set_tests_properties(pld_render_shadows_gpu_test pld_render_shadows_frames_gpu_test pld_render_shadows_clouds_gpu_test pld_render_sheets_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=0;MTL_DEBUG_LAYER_ERROR_MODE=assert;PALLADION_GPU_API_VALIDATION_ONLY=1")
 endif()
 # Once more with no GPU, for what the layer refuses to push.

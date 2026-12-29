@@ -278,7 +278,9 @@ TEST(MarksGpu, ManyAreFoundWhereTheyAre) {
   std::mt19937 rng(7);
   const auto any = [&](double a, double b) { return a + (b - a) * double(rng()) / 4294967296.; };
   std::vector<scene::DrawMark> marks;
-  for (int k = 0; k < 400; ++k) {
+  // Under Metal's shader checks asking each of 400 is longer than a commit may be.
+  const int many = dev->validationState().shader ? 100 : 400;
+  for (int k = 0; k < many; ++k) {
     auto m = over({float(any(0, 1)), float(any(0, 1)), float(any(0, 1))});
     const double size = std::exp(any(std::log(.01), std::log(k % 40 ? .25 : 1.5)));
     m.size = {float(size), float(size * any(.2, 1))}, m.soft = k % 3 ? 0 : m.size[1] / 4, m.opacity = float(any(.3, 1)), m.roughness = float(any(.1, .9));
