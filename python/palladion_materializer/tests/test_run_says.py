@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import stat
 import sys
+from contextlib import closing
 
 import pytest
 from helpers import PROJECT, Env, image, manifest, outcomes, speech
@@ -162,7 +163,7 @@ def test_the_choices_of_two_scenes_are_two_though_their_pictures_are_one(tmp_pat
     env = Env(tmp_path)
     d, run = _film(env)
     assert json.loads(run().stdout)["ok"]
-    with sqlite3.connect(env.home / "ledger.sqlite3") as db:  # two takes of a model may be the same to the byte
+    with closing(sqlite3.connect(env.home / "ledger.sqlite3")) as db, db:  # two takes of a model may be the same to the byte
         db.execute("UPDATE attempts SET blob = (SELECT min(blob) FROM attempts WHERE asset = 'sky') WHERE asset = 'sky'")
     said = [line for line in run().stderr.splitlines() if " approve sky " in line]
     assert len(said) == 2 and {line.split()[-1] for line in said} == {"lesson.intro.lock", "lesson.outro.lock"}
