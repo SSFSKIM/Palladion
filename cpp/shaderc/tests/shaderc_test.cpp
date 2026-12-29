@@ -147,6 +147,17 @@ TEST(Shaderc, AnEffectCompilesForBothTargetsAndTellsItsFields) {
   EXPECT_NE(metal.find("csPackage"), metal.npos);
 }
 
+TEST(Shaderc, MetalIsAskedForNoTanhThatOverflows) {
+  const auto metal = [](const std::string& body) {
+    const auto r = client().ask(compile(effect(body), "E", false, true));
+    EXPECT_TRUE(r->compiled && r->compiled->codes.size() == 2 && said(r->compiled->messages).empty());
+    return r->compiled && r->compiled->codes.size() == 2 ? std::string(r->compiled->codes[1]->code.begin(), r->compiled->codes[1]->code.end()) : "";
+  };
+  const std::string held = metal("return tanh(c * p.x);"), none = metal("return c * p.x;");
+  EXPECT_LT(held.find("#define tanh pld_tanh"), held.find("csPackage"));
+  EXPECT_EQ(none.find("tanh"), none.npos);
+}
+
 TEST(Shaderc, WhatIsShippedIsValid) {
   // Of each kind, and of values that are pushed and values that are not.
   const std::string texel = "import palladion.shader;\nstruct T : IDataTexel { struct Params { bool3 b; float2x3 m[2]; }; typealias Texel = float4; static float4 eval(Params p, uint2 xy, uint2 extent, uint seed) { return float4(p.m[1][1], p.b.y ? 1.0 : 0.0); } };\n";

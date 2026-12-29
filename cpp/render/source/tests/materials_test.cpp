@@ -634,6 +634,7 @@ class Materials : public ::testing::Test {
   }
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
   void SetUp() override {
+    if (!device && gpu::testkit::required()) FAIL() << "no device";
     if (!device) GTEST_SKIP() << "no device";
     if (device->deviceClass() == gpu::DeviceClass::AppleTile && !device->facts().rays.enabled) GTEST_SKIP() << "a Mac's lit view needs rays";
   }
@@ -1493,6 +1494,7 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
       for (std::size_t k = 0; k < inside.size(); ++k) {
         double sum = 0;
         for (std::size_t c = 0; c < std::min(inside.at(k).size(), one->at(k).size()); ++c) sum += std::abs(int(inside.at(k)[c]) - int(one->at(k)[c]));
+        std::printf("[light] %s, frame %zu: %.2f apart, %d at most\n", name, k, sum / double(inside.at(k).size()), int(apart(inside.at(k), one->at(k)).first));
         EXPECT_LT(apart(inside.at(k), one->at(k)).first, 24) << "frame " << k;
         EXPECT_LT(sum / double(inside.at(k).size()), .5) << "frame " << k;
       }

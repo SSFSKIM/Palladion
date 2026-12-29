@@ -35,6 +35,14 @@ using slang::TypeReflection;
 
 constexpr const char* kWrapperFile = "pld_wrapper.slang";
 const std::string kMetalHead = "#pragma METAL fp contract(off)\n";
+/// Metal's text as a package holds it. Metal's tanh overflows and gives no number for what lies far out (50), where Vulkan's is 1 or -1: a
+/// text that asks for one is given it held, as the engine's own formulas have it (shaders/expr/expr_interp.slang).
+std::string metal_text(const std::string& text) {
+  static const std::regex asks("\\btanh\\s*\\(");
+  if (!std::regex_search(text, asks)) return kMetalHead + text;
+  return kMetalHead + "#include <metal_stdlib>\ntemplate <typename T> inline T pld_tanh(T x) { return metal::select(metal::tanh(x), metal::sign(x), metal::abs(x) > T(10)); }\n"
+                      "#define tanh pld_tanh\n" + text;
+}
 /// How often a line of sight asks something in space that is no march: for whole, halves of it 14 times, and 6 more where it has no
 /// end (palladion.space, drawAlong). One whose answer is the same for every part of the ray only once more for each of two.
 constexpr std::uint64_t kAskedRay = 21, kAskedWithoutPlace = 3;
@@ -869,7 +877,7 @@ class Job {
       const std::string& text = x.text->get();
       if (text.empty()) return no_metal();
       auto& c = *x.to.emplace_back(std::make_unique<wire::CodeT>());
-      const std::string code = kMetalHead + text;
+      const std::string code = metal_text(text);
       c.metal = true, c.entry = kEntry, c.kernel = x.kernel, c.code.assign(code.begin(), code.end());
     }
   }
@@ -964,12 +972,12 @@ class Job {
     if (placed_ && m) place(*place_near, *place_plain, place_part);
     if (metal) {
       if (const std::string& text = metal->get(); text.empty()) no_metal();
-      else push(true, kMetalHead + text);
+      else push(true, metal_text(text));
     }
     if (!first.empty()) push(false, first), out_->codes.back()->kernel = out_->kernel + kFirst;
     if (metal_first) {
       if (const std::string& text = metal_first->get(); text.empty()) no_metal();
-      else push(true, kMetalHead + text), out_->codes.back()->kernel = out_->kernel + kFirst;
+      else push(true, metal_text(text)), out_->codes.back()->kernel = out_->kernel + kFirst;
     }
   }
 
@@ -1072,7 +1080,7 @@ class Job {
       else return;
       if (metal) {
         if (const std::string& text = metal->get(); text.empty()) no_metal();
-        else push(true, kMetalHead + text);
+        else push(true, metal_text(text));
       }
     }
   }
@@ -1124,7 +1132,7 @@ class Job {
     out_->examined_place.assign(spirv.begin(), spirv.end());
     if (metal) {
       if (const std::string& text = metal->get(); text.empty()) no_metal();
-      else push(true, kMetalHead + text);
+      else push(true, metal_text(text));
     }
   }
 

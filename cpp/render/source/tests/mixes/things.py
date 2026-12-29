@@ -113,8 +113,7 @@ THINGS = {
     "cone": Thing(lambda: P.LightCone((0, 0, 5), (0, 0, 0), radius=1.6, color="#ffe2b0"), ".air"),
     "halo": Thing(lambda: P.Halo((0, 1, 2), radius=1.2, color="#ffb84e"), ".air"),
     "cloud": Thing(lambda: P.Cloud(at=(0, 3, 3), width=5), "clouds.walk"),
-    "mist by a shader": Thing(lambda: P.ShaderVolume(Path(__file__).with_name("mist.slang"), "Mist", size=1.7, color="#9fc7ff", thick=1 + .5*X.sin(3*T())).move_to((.4, -2.6, 1.2)), "Mist",
-                              refused={"metal": "draws in space (ShaderVolume), which this engine draws on Vulkan alone"}),
+    "mist by a shader": Thing(lambda: P.ShaderVolume(Path(__file__).with_name("mist.slang"), "Mist", size=1.7, color="#9fc7ff", thick=1 + .5*X.sin(3*T())).move_to((.4, -2.6, 1.2)), "Mist"),
     "drawing": Thing(lambda: P.Circle(radius=.8, color="#ffffff").set_fill("#3355aa", .7).shift((2 + X.sin(2*T()), 1, 0)), "coverage2d"),
     "figure": Thing(figure, "coverage2d"),
     "still drawings": Thing(lambda: P.Group(*(P.Circle(radius=2.5, color="#ffffff").set_fill("#aa3377", .3).shift((.01*k - 1, 0, 0)) for k in range(120))), "packLayer"),  # as much as is worth keeping (WorkerOptions::layer_least)
