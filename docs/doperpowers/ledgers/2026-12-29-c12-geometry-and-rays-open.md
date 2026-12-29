@@ -8,13 +8,17 @@ All times are an L4's at 1080p with eight shutter steps, unless said otherwise.
 
 It is refitted each frame, and a refit keeps the tree of the pose that it was built from. The crowd of 40 acting people, clocks held at 1,200 MHz, ms a frame:
 
-| Structure | Frame | Of it, refit or build and the rays |
-|---|---:|---|
-| Refitted from the pose at rest, as before | 44.2 | the farther the pose, the slower the rays |
-| Built anew each frame, quick / slow build | 55.9 / 60.6 | the build costs more than the rays win |
-| Refitted from the film's own pose at the nearest whole second (`c12/n4-refit-keys`) | 40.2 | shadows' own rays 3.0 → 1.75, sky's 2.2 → 1.35 and 1.8 → 1.2 |
+| Structure | Frame |
+|---|---:|
+| Refitted from the pose at rest, as before | 44.2 |
+| Built anew each frame, quick / slow build | 55.9 / 60.6 |
+| Refitted from the film's own pose nearby, a trial | 40.2 |
 
-Those four are one series (pool job 12714). A second series of the engine's own code (job 16365) had a neighbour on the card, so its frames scatter (37.2, 41.0, 46.9 against 40.8 and 42.7). The passes that don't trace rays agree within 0.1 ms; the sum of all passes in the two undisturbed runs is 38.5 and 37.3 against 41.1 and 40.4. So it is about 3 to 4 ms of 41, and **building each frame is answered with no.**
+That is one series (pool job 12714): the build costs more than the rays win, so **building each frame is answered with no.** The farther a pose is from the one that its tree was built from, the slower the rays.
+
+*As it is in the engine* (`c12/n4-refit-keys`, the pose at the nearest whole second; job 18715, alone on a card, three runs each): 36.8, 37.2 and 36.6 ms against 39.3, 39.9 and 39.6 from rest, **7 % less, with the same bytes** in the three frames compared. It is all in the passes that trace rays: the sky's own rays 1.92 → 1.26 and 1.62 → 1.01, the shadows' 1.60 → 1.20.
+
+*A lesson:* the first version took the film's end in frames where Flicks were asked, so every figure rested at the film's first pose. It was faster than rest all the same, by about 3 of 41 ms, so the timing looked right. The test that compares the pose itself said it, once its suite ran to the end.
 
 The pose goes by time alone: a frame is the same whichever were drawn before it. Shapes under 8,192 triangles share one second, since they lie in one product; larger ones go by their rig's node, so that a crowd isn't made anew in one frame.
 
