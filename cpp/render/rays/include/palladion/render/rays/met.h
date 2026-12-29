@@ -1,5 +1,5 @@
 // What a kernel has of a frame's draws to know which thing a ray met, and of what material (shaders/view3d/met.slang): the words at
-// its MET_THINGS, and the rows' products at its MET_ROWS, where the looks are that copies have of their own.
+// its MET_DRAWS, and the rows' products at its MET_ROWS, where the looks are that copies have of their own.
 #pragma once
 #include <cstdint>
 #include <memory>

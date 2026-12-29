@@ -31,7 +31,7 @@ import palladion.gpu.push;
 #include "palladion/light_colour.slang"
 #include "view3d/traced_state.slang"
 #define MET_WORDS ((uint*)g.frame)
-#define MET_THINGS g.frame->things
+#define MET_DRAWS g.frame->perDraw
 #define MET_TAKES g.frame->takes
 #define MET_ROWS g.rows
 #include "view3d/met.slang"
@@ -56,7 +56,7 @@ struct TracedMoment {
 struct TracedFrame {
     uint seed;
     uint lamps;            // how many
-    uint lobes, takes, things;
+    uint lobes, takes, perDraw;
     uint has;              // 1: `casters`, 2: `veils`, 4: something is shown as written, for which the sum has a place
     uint reach;            // which lamps light what, and what is in their way (light/reach.slang); 0: every one all
     uint casting;          // for `casters`, by the first draw of a structure where the others of it are, both counted from here
@@ -110,8 +110,8 @@ bool meets(uint take, Path path, uint instance, uint draw, uint triangle, uint s
 }
 // Which draw a structure's part is of.
 uint drawOf(uint first, uint geometry) {
-    uint* things = MET_WORDS + MET_THINGS;
-    return geometry == 0u ? first : things[metThing(first).parts + geometry - 1u];
+    uint* known = MET_WORDS + MET_DRAWS;
+    return geometry == 0u ? first : known[metThing(first).parts + geometry - 1u];
 }
 // The first thing on a way that is not passed.
 Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint step) {

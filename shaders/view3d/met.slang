@@ -7,7 +7,8 @@
 //
 // The includer has shade.slang and lit.slang, and defines SHADED as for those, and where the frame's words are:
 //   MET_WORDS    a uint*, which the RayImages of rays/let_by.slang are counted from too
-//   MET_THINGS   from there, a MetThing for each draw, and behind them what those say the place of. Read them by metThing alone
+//   MET_DRAWS    from there, a MetThing for each draw, and behind them what those say the place of. Read them by metThing alone:
+//                a reader of its own, which counts the words, hung a graphics card when they became more
 //   MET_TAKES    with GLASS: from there, view3d::Takes
 //   MET_ROWS     if at all: a uint64_t*, the addresses of products of engine.rows. Then after a copied one's Chunk comes an OwnLook, and a
 //                copy met has its own colour, metalness, roughness and glow; without it all have the draw's
@@ -22,7 +23,7 @@ struct MetThing {
     uint parts;   // where the draws of a structure that begins with it are, the second first
     uint stands;  // where the Look is that stands for one that wears a shader, or 0
 };
-MetThing metThing(uint draw) { return ((MetThing*)(MET_WORDS + MET_THINGS))[draw]; }
+MetThing metThing(uint draw) { return ((MetThing*)(MET_WORDS + MET_DRAWS))[draw]; }
 
 struct Hit {
     float through;       // of light from beyond all things
@@ -72,7 +73,7 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
         o.instance = q.CommittedInstanceIndex();
         const uint geometry = q.CommittedGeometryIndex();
         if (geometry != 0u) {
-            o.draw = (MET_WORDS + MET_THINGS)[metThing(o.draw).parts + geometry - 1u];
+            o.draw = (MET_WORDS + MET_DRAWS)[metThing(o.draw).parts + geometry - 1u];
         }
     }
 #ifdef GLASS
@@ -135,16 +136,16 @@ struct MetTriangle {
 };
 Chunk chunkOfHit(Hit h) {
     const MetThing thing = metThing(h.draw);
-    return thing.first != 0u ? chunkOf(SHADED, thing.first) : *(Chunk*)(MET_WORDS + MET_THINGS + thing.chunk);
+    return thing.first != 0u ? chunkOf(SHADED, thing.first) : *(Chunk*)(MET_WORDS + MET_DRAWS + thing.chunk);
 }
 // The look of a thing for who runs no shader.
 Look lookMet(Hit h, Chunk chunk) {
-    uint* things = MET_WORDS + MET_THINGS;
+    uint* known = MET_WORDS + MET_DRAWS;
     const uint stands = metThing(h.draw).stands;
     if (stands == 0u) return lookOf(chunk);
     float4 of[3];  // words, which lie as they come
-    [ForceUnroll] for (uint k = 0u; k < 3u; ++k) of[k] = asfloat(uint4(things[stands + 4u * k], things[stands + 4u * k + 1u], things[stands + 4u * k + 2u], things[stands + 4u * k + 3u]));
-    const uint4 meta = uint4(things[stands + 12u], things[stands + 13u], things[stands + 14u], things[stands + 15u]);
+    [ForceUnroll] for (uint k = 0u; k < 3u; ++k) of[k] = asfloat(uint4(known[stands + 4u * k], known[stands + 4u * k + 1u], known[stands + 4u * k + 2u], known[stands + 4u * k + 3u]));
+    const uint4 meta = uint4(known[stands + 12u], known[stands + 13u], known[stands + 14u], known[stands + 15u]);
     of[1].rgb *= SHADED->step->exposure;
     const Look l = { of[0], of[1], of[2], meta };
     return l;
@@ -182,7 +183,7 @@ Met metAt(Hit h, float3 from, float3 way, float wide, bool holds = false) {
     Look d = lookMet(h, chunk);
 #ifdef MET_ROWS
     const MetThing thing = metThing(h.draw);
-    if (thing.first == 0u) wearOwn(d, (OwnLook*)(MET_WORDS + MET_THINGS + thing.chunk + 7u), h.instance);
+    if (thing.first == 0u) wearOwn(d, (OwnLook*)(MET_WORDS + MET_DRAWS + thing.chunk + 7u), h.instance);
 #endif
     const MetTriangle t = triangleOf(h, chunk);
     const Placed place = t.place;

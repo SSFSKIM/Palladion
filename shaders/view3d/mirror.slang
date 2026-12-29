@@ -37,7 +37,7 @@ import palladion.gpu.push;
 #define MOVED_OF table()->moved
 #include "lit.slang"
 #define MET_WORDS words()
-#define MET_THINGS g.frame->things
+#define MET_DRAWS g.frame->perDraw
 #define MET_TAKES g.frame->takes
 #define MET_ROWS table()->rows
 #include "view3d/met.slang"
@@ -62,7 +62,7 @@ struct MirrorFrame {
     uint2 casts;       // LampShares::where
     uint stands;       // a word a draw, whose bits are the lamps that stand in it: it isn't in their way; 0: none does
     uint takes;        // Takes; 0: nothing is translucent
-    uint things;       // a MetThing a draw (met.slang), and behind them what those say the place of
+    uint perDraw;      // a MetThing a draw (met.slang), and behind them what those say the place of
     float seen;        // codes of 255: a surface that is less certain than this sends more rays
     uint times;        // how often such a one stands in the list at most, by how many times that it is off
     uint set;          // which place in the row of rays' numbers the frame's begin at

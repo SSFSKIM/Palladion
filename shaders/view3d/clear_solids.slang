@@ -9,7 +9,7 @@
 #include "lit.slang"
 #include "light/ways.slang"
 #define MET_WORDS words()
-#define MET_THINGS g.frame->things
+#define MET_DRAWS g.frame->perDraw
 #include "view3d/met.slang"
 
 typedef DescriptorHandle<RaytracingAccelerationStructure> Things;
@@ -20,7 +20,7 @@ struct ClearFrame {
     uint lit, lamps, lights;  // SurfaceCamera; how many lamps; which light what (light/reach.slang), 0: every one all
     uint sky;                 // 1: an AroundLight follows the lamps; 0: the step's even light is all there is
     uint shaped;              // 1: and after it the lobes' table
-    uint things;
+    uint perDraw;
     uint2 casts;              // LampShares::where
     uint of;                  // a word a draw: one more than which solid it is, 0 for none; and kNoShadow
     uint solids, count;       // Solid, so many
@@ -187,7 +187,7 @@ Hit firstOn(float3 from, float3 way, float begin, float end, uint moment) {
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return o;
     o.far = q.CommittedRayT(), o.draw = q.CommittedInstanceID(), o.triangle = q.CommittedPrimitiveIndex(), o.corner = q.CommittedTriangleBarycentrics(), o.placed = q.CommittedObjectToWorld3x4(), o.instance = q.CommittedInstanceIndex();
     const uint geometry = q.CommittedGeometryIndex();
-    if (geometry != 0u) o.draw = (words() + g.frame->things)[metThing(o.draw).parts + geometry - 1u];
+    if (geometry != 0u) o.draw = (words() + g.frame->perDraw)[metThing(o.draw).parts + geometry - 1u];
     return o;
 }
 // A pixel's place may lie a little past the edge of the triangle that the pixel shows. On that one's plane it is under the next face where the two make a
