@@ -415,7 +415,7 @@ void joinedTile<let FLAT : bool>(uint3 group, uint q) {
             else if (kind == P_OWN) c = ownAt(sOps[2u * i + 1u].x, p, (word.x & 256u) != 0u);
             else c = asfloat(sOps[2u * i + 1u]);
             if (hit != 1u) cover = float(w.record[hit] & 0x1FFFFu) * (1.0f / 65536.0f);
-            if (word.y != 0u) c *= kHeld * evenRaw(word.y - 1u, q).x;
+            if (word.y != 0u) c *= clamp(kHeld * evenRaw(word.y - 1u, q).x, 0.0f, 1.0f);  // between its points it may go a little past them
             if (!FLAT) {
                 const float keep = kind == P_PLAIN && word.y == 0u ? asfloat(word.z) : BLEND_KEEPS(mode) ? 1.0f : 1.0f - c.w;
                 const uint bits = hit != 1u ? w.record[hit] >> 17 : 15u;
@@ -591,7 +591,7 @@ void joinedPieces<let FLAT : bool>(uint3 group, uint lane) {
             else if (kind == P_MADE) c = madeAt(own.x, q, (word.x & 256u) != 0u);
             else if (kind == P_OWN) c = ownAt(own.x, p, (word.x & 256u) != 0u);
             else c = asfloat(own);
-            if (word.y != 0u) c *= kHeld * evenThere(word.y - 1u, q).x;
+            if (word.y != 0u) c *= clamp(kHeld * evenThere(word.y - 1u, q).x, 0.0f, 1.0f);
             if (!any2(m) || (kind != P_PLAIN && all(c == 0.0f))) continue;
             if (!FLAT) top.keep *= lets(hit != 1u ? pointBits(m) : 15u, float4(kind == P_PLAIN && word.y == 0u ? asfloat(word.z) : BLEND_KEEPS(mode) ? 1.0f : 1.0f - c.w));
         }
