@@ -10,6 +10,7 @@
 #include "palladion/gpu/gpu.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
+#include "palladion/graph/neighbours.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/clear/clear.h"
 #include "palladion/render/coverage2d/frame_data.h"
@@ -118,8 +119,8 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r, view3d::ViewStorage::Stored, view3d::TileResolve::PerFrame, cards);
     if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
-    // Its kernels are not on Metal yet: there polished things mirror the sky and the lamps alone.
-    if (parts.rays && parts.mirrors && cls == gpu::DeviceClass::VulkanCore) sky::register_mirror(r);
+    if (parts.rays && parts.mirrors) sky::register_mirror(r);
+    // Its kernels are not on Metal yet: there a clear solid is drawn as thin films.
     if (parts.rays && cls == gpu::DeviceClass::VulkanCore) clear::register_clear(r, !parts.mirrors);
     if (parts.rays && parts.traced) traced::register_traced(r);
   }
@@ -238,12 +239,17 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
     throw std::runtime_error("no built-in preset \"" + std::string(name) + "\" (built-in:" + known + ")");
   }
   if (name == "preview" && device.deviceClass() == gpu::DeviceClass::AppleTile)
-    for (auto& line : preset->class_preferences)
+    for (auto& line : preset->class_preferences) {
       for (const auto& [node, group] : {std::pair<std::string_view, std::string>{sky::kKeyLight, sky::group_of(sky::kQuickKeyQuality)},
                                         {sky::kSkyNow, sky::group_of(sky::kQuickNowQuality)},
                                         {sky::kSkyLight, sky::group_of(sky::kQuickQuality)},
-                                        {shadows::kLampSharesKind, shadows::group_of(shadows::kQuickRays)}})
+                                        {sky::kSkyMirror, sky::mirror_group(sky::kQuickMirror)},
+                                        {sky::kMirrorRays, sky::mirror_group(sky::kQuickMirror)},
+                                        {shadows::kLampSharesKind, shadows::group_of(shadows::kQuickRays)},
+                                        {shadows::kManyLampsKind, shadows::group_of(shadows::kQuickRays)}})
         if (line->node == node) line->implementations = {group};
+      if (line->node == graph::kRecord) line->implementations.clear();  // a frame looked at alone has none beside it to share rays with
+    }
   if (name == "master-4k")
     for (auto& line : preset->class_preferences)
       if (const std::vector film{clear::clear_group(clear::kClearQualities[0])}; line->node == clear::kClear && line->implementations == film) line->implementations = {clear::clear_group(clear::kClearQualities[2])};

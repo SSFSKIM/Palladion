@@ -16,7 +16,8 @@ namespace palladion::render::view3d {
 class FormulaHits {
  public:
   /// Whose answers it takes: the interpreter's, or those of the kernels of a package's formulas (exprnodes/place.h).
-  static FormulaHits tape();
+  /// `whole`: with the mean of the normals inside a pixel too, which the interpreter leaves out for a preview and a Mac doesn't.
+  static FormulaHits tape(bool whole = false);
   static FormulaHits kernels(const exprnodes::Package&);
 
   const std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules() const { return modules_; }
@@ -30,7 +31,7 @@ class FormulaHits {
   enum Pass : std::uint32_t { Clear, Tiles, Move };
   /// Its slots, from `slot` on, and its passes: over the node's product, with what id_step's uses read.
   enum Slot : std::uint32_t { Table, Lists, kSlots };
-  void plan(graph::Fragment&, const graph::NodeShape&, std::uint32_t slot) const;
+  void plan(graph::Fragment&, const graph::NodeShape&, std::uint32_t slot, bool apple) const;
   void sizes(const graph::SizeContext&, graph::Sizes&, std::uint32_t slot) const;
   /// The bytes of the product's `moved`, for so many records of its `rest`.
   std::uint64_t moved_bytes(const graph::SizeContext&, std::uint64_t rest) const;

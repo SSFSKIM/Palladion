@@ -687,6 +687,7 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
     i.id = std::string(shapes ? "shutter.given" : "shutter.given.rigid") + (aired ? ".aired" : "");
     i.group = "shutter.given";
     i.classes = {gpu::DeviceClass::VulkanCore};
+    if (!aired) i.classes.push_back(gpu::DeviceClass::AppleTile);  // a frame with something in its air is drawn there in steps (source/package.cpp)
     if (shapes) i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
                            {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
                            {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
@@ -694,7 +695,7 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
     i.exec = lookup_executable(shapes, with, 0, aired);
     require(r.add_implementation(std::move(i), &error));
   }
-  require(r.prefer(kShutterLookup, gpu::DeviceClass::VulkanCore, {"shutter.given"}, &error));
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) require(r.prefer(kShutterLookup, cls, {"shutter.given"}, &error));
   if (r.kind(view3d::kLines)) register_lines_tiles(r), register_air_over(r);
 }
 

@@ -21,8 +21,8 @@ SHADES = ["opaque", "opaque_lamps", "coded", "under", "see", "glass_see", "tile_
 
 # Those that light a surface in light from all round, for frames in which one has something over it or its gloss drawn out
 # (images.slang's SurfaceLayers): CMakeLists.txt and layers_step.cpp list them too.
-LAYERED = ["lit_around", "opaque_lit_around", "lit_left_around", "lit_materials_around", "opaque_lit_materials_around", "lit_left_materials_around", "lit_see",
-           "lit_around_air", "opaque_lit_around_air", "lit_materials_around_air", "opaque_lit_materials_around_air", "lit_see_air"]
+LAYERED = ["lit_around", "opaque_lit_around", "lit_left_around", "lit_materials_around", "opaque_lit_materials_around", "lit_left_materials_around", "lit_see", "lit_see_metal",
+           "lit_around_air", "opaque_lit_around_air", "lit_materials_around_air", "opaque_lit_materials_around_air", "lit_see_air", "lit_see_metal_air"]
 
 
 def replace(text, old, new):
@@ -223,7 +223,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("edge_types", "edges", "edges_plane", "edges_patches", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "sent_light", "around_light", "along", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "marks", "mark_cover", "mark_tree", "cutter", "found_point", "found_points", "find_materials", "mirror", "traced", "clear", "clear_exact", "clear_solids", "thrown", "hidden", "traced_sums", "traced_learn", "traced_show", "asked", "asked_groups", "painted_points", "painted_asks", "through_surface", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "shares"):
+    for name in ("edge_types", "edges", "edges_plane", "edges_patches", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "sent_light", "around_light", "along", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "marks", "mark_cover", "mark_tree", "cutter", "found_point", "found_points", "find_materials", "mirror", "traced", "clear", "clear_exact", "clear_solids", "thrown", "hidden", "traced_sums", "traced_learn", "traced_show", "asked", "asked_groups", "painted_points", "painted_asks", "through_surface", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "formula_hits_whole", "place_check", "place_check_tape", "moved_place", "shares"):
         emit(name, (here / f"{name}.slang").read_text())
     for name in ("tile_copies", "tile_draws", "crowd_tiles.h", "copy_values", "copy_finish", "row_stands.h"):
         emit(name, (here / f"{name}.slang").read_text())
@@ -526,9 +526,9 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
             for images in ("", "_images"):
                 first = "".join(f"#define {on}\n" for at, on in ((materials, "VIEW_MATERIALS"), (glass, "GLASS"), (images, "VIEW_IMAGES")) if at)
                 if first:
-                    emit("mirror" + materials + glass + images, "//! targets spirv\n" + first + '#include "mirror.slang"\n')
+                    emit("mirror" + materials + glass + images, first + '#include "mirror.slang"\n')
                 if images:  # and with coats
-                    emit("mirror" + materials + glass + "_layers", "//! targets spirv\n#define VIEW_LAYERS\n" + first + '#include "mirror.slang"\n')
+                    emit("mirror" + materials + glass + "_layers", "#define VIEW_LAYERS\n" + first + '#include "mirror.slang"\n')
     # All the light of a view (traced.slang), the same two ways.
     for name, first in (("traced_images", "#define VIEW_IMAGES\n"), ("traced_glass", "#define GLASS\n"), ("traced_glass_images", "#define GLASS\n#define VIEW_IMAGES\n"),
                         ("traced_asks", "#define GLASS\n#define ASKS\n"), ("traced_asks_images", "#define GLASS\n#define ASKS\n#define VIEW_IMAGES\n")):
@@ -542,7 +542,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     for name in SHADES:
         put(out / f"view_{name}_images.slang", "#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())
     for name in LAYERED:
-        put(out / f"view_{name}_layers.slang", "//! targets spirv\n#define VIEW_LAYERS\n" + (out / f"view_{name}_images.slang").read_text())
+        put(out / f"view_{name}_layers.slang", "#define VIEW_LAYERS\n" + (out / f"view_{name}_images.slang").read_text())
 
 
 if __name__ == "__main__":

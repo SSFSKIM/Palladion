@@ -1,3 +1,4 @@
+//! targets spirv
 // The places at which the light on the sheets of a frame with a shutter is asked (sheet.slang's SweptSheet), a dispatch for each sheet
 // with a layer of groups for each moment.
 //

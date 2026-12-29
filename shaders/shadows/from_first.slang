@@ -1,4 +1,3 @@
-//! targets spirv
 // The second view of a blurred frame takes the first one's light (cpp/render/shadows): each surface goes to where it stood
 // in the first view and takes what arrives at the up to four pixels about it there that lie on its plane. One that finds
 // none is listed, and csOwn asks for it.
@@ -16,7 +15,9 @@ struct FromFirst {
     uint4* others;       // Surfaces::rest
     uint4* wasOthers;
     uint* wasRest;
-    uint after;          // bytes from `frame` to Was
+    uint* turn;          // kTileHead words: of shared_rays.slang's `tiles` what csOwn takes, kTurn
+    [MayBeNull] uint* copies;  // the product of engine.copies, where copies move
+    uint firstRow;       // of tiles, where the device draws the picture in parts (rays/parts.h)
     uint wasRoom;        // records of `wasRest`
     DescriptorHandle<RWTexture2D<uint>> light;
     DescriptorHandle<Texture2D<uint>> wasLight;
@@ -25,8 +26,6 @@ struct FromFirst {
     DescriptorHandle<Texture2D<uint>> more;
     DescriptorHandle<Texture2D<uint2>> wasK;
     DescriptorHandle<Texture2D<uint>> wasMore;
-    uint* turn;          // kTileHead words: of shared_rays.slang's `tiles` what csOwn takes, kTurn
-    [MayBeNull] uint* copies;  // the product of engine.copies, where copies move
 };
 [[vk::push_constant]] ConstantBuffer<FromFirst> gFrom;
 
@@ -36,8 +35,9 @@ groupshared uint groupRest;
 [numthreads(8, 8, 1)]
 void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     ShadowFrame* f = gFrom.frame;
-    Was* was = (Was*)(uint64_t(f) + uint64_t(gFrom.after));
+    Was* was = (Was*)(uint64_t(f) + uint64_t(asuint(f->point[0][0].pad0)));  // node.cpp's
     uint* chunks = (uint*)((float4*)(was + 1) + 3u * was->draws);
+    id.y += 8u * gFrom.firstRow;
     if (at == 0u) groupRest = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) {

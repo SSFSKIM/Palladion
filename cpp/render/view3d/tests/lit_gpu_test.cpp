@@ -242,10 +242,11 @@ struct Reader {
       std::vector<std::pair<std::string, A>> demands;
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, bytes, nullptr, &demands));
       if (!demands.empty()) {
-        const std::string view3d = view_implementation(d.deviceClass(), CountLinks::Granted), lit = lit_implementation(d.deviceClass()), surfaces = surfaces_implementation(d.deviceClass());
+        const std::string view3d = view_implementation(d.deviceClass(), CountLinks::Granted), lit = lit_implementation(d.deviceClass()), surfaces = surfaces_implementation(d.deviceClass()),
+                          wide = d.deviceClass() == gpu::DeviceClass::AppleTile ? "lit.surfaces.wide.metal" : "lit.surfaces.wide";
         for (const auto& [role, demand] : demands)
-          for (const auto& [kind, id] : {std::pair<std::string, std::string>{kSurfaces, surfaces}, {kDrawnSurfaces, surfaces}, {kWideSurfaces, surfaces}, {kWideLit, "lit.surfaces.wide"}, {kLit, lit}, {kLit, lit + ".opaque"},
-                                         {kLit, "lit.surfaces.air"}, {kLit, "lit.surfaces.opaque.air"}, {kWideLit, "lit.surfaces.wide.air"}, {"engine.view3d", view3d + ".air"}, {"engine.view3d", view3d + ".opaque.air"},
+          for (const auto& [kind, id] : {std::pair<std::string, std::string>{kSurfaces, surfaces}, {kDrawnSurfaces, surfaces}, {kWideSurfaces, surfaces}, {kWideLit, wide}, {kLit, lit}, {kLit, lit + ".opaque"},
+                                         {kLit, lit + ".air"}, {kLit, lit + ".opaque.air"}, {kWideLit, wide + ".air"}, {"engine.view3d", view3d + ".air"}, {"engine.view3d", view3d + ".opaque.air"},
                                          {"engine.view3d", view3d}, {"engine.view3d", view3d + ".opaque"}})
             f.capacities.learn({kind, id, role, f.preset->key}, demand);
         continue;
@@ -296,8 +297,8 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
   const Meshes meshes;
   Reader read(*dev);
   for (const auto& [name, scene, ask] : kCases) {
-    // engine.lit3d.wide is Vulkan's alone, and so is what lies in the air.
-    if ((ask.margin || scene.air) && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
+    // engine.view3d draws what lies in the air on Vulkan alone.
+    if (scene.air && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
     SCOPED_TRACE(name);
     std::vector<Pixel> today, lit;
     const auto desc = describe(meshes, scene, ask.width, ask.height);
@@ -305,7 +306,8 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
     large.lit = false;
     ASSERT_NO_FATAL_FAILURE(read(describe(meshes, plain, large.width, large.height), meshes, large, today));
     ASSERT_NO_FATAL_FAILURE(read(desc, meshes, ask, lit));
-    EXPECT_EQ(read.ran.count((ask.margin ? "lit.surfaces.wide" : lit_implementation(dev->deviceClass()) + (scene.translucent ? "" : ".opaque")) + (scene.air ? ".air" : "")), 1u);
+    const std::string wide = dev->deviceClass() == gpu::DeviceClass::AppleTile ? "lit.surfaces.wide.metal" : "lit.surfaces.wide";
+    EXPECT_EQ(read.ran.count((ask.margin ? wide : lit_implementation(dev->deviceClass()) + (scene.translucent ? "" : ".opaque")) + (scene.air ? ".air" : "")), 1u);
     ASSERT_EQ(lit.size(), today.size());
     const U across = ask.width + 2 * ask.margin;
     // Seen from its side a pixel spans several of an image's texels, and the least difference in its place tells.
@@ -384,8 +386,6 @@ TEST(LitGpu, APanelFarOffIsASun) {
   const Meshes meshes;
   Reader read(*dev);
   for (const auto& [name, scene, ask] : kCases) {
-    // engine.lit3d.wide is Vulkan's alone, and so is what lies in the air.
-    if ((ask.margin || scene.air) && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
     SCOPED_TRACE(name);
     const auto suns = describe(meshes, scene, ask.width, ask.height);
     const auto panels = panels_for(*suns);
@@ -409,7 +409,6 @@ TEST(LitGpu, APanelFarOffIsASun) {
 // they say only where it is seen.
 TEST(LitGpu, AFormulaIsShadedAsItIsAndNotAsItsTrianglesAre) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Reader read(*dev);
   for (const bool images : {false, true}) {
@@ -444,7 +443,6 @@ TEST(LitGpu, AFormulaIsShadedAsItIsAndNotAsItsTrianglesAre) {
 // pixel, as on the same sheet whose hits are not moved.
 TEST(LitGpu, AFlatFormulasImagesStayWhereTheyAre) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Reader read(*dev);
   const Case ask{.width = 800, .height = 450};
@@ -471,7 +469,7 @@ TEST(LitGpu, ALampLightsOnlyWhatItIsFor) {
   const Meshes meshes;
   Reader read(*dev);
   for (const auto& [name, scene, ask] : kCases) {
-    if (scene.air || (ask.margin && dev->deviceClass() != gpu::DeviceClass::VulkanCore)) continue;
+    if (scene.air) continue;
     SCOPED_TRACE(name);
     const auto desc = describe(meshes, scene, ask.width, ask.height);
     const U things = desc->scene3->draw_count + U(desc->scene3->cards.size());
@@ -514,7 +512,7 @@ TEST(LitGpu, APartOfALightIsTakenByItsOwnFactor) {
   const Meshes meshes;
   Reader read(*dev);
   for (const auto& [name, scene, ask] : kCases) {
-    if (scene.air || scene.steps > 1 || (ask.margin && dev->deviceClass() != gpu::DeviceClass::VulkanCore)) continue;
+    if (scene.air || scene.steps > 1) continue;
     for (const bool round : {false, true}) {
       SCOPED_TRACE(std::string(name) + (round ? ", from all round" : ", a lamp"));
       const auto desc = describe(meshes, scene, ask.width, ask.height);
@@ -579,7 +577,6 @@ double farthest(const std::vector<Pixel>& a, const std::vector<Pixel>& b, U* dif
 // A coat, a sheen and a gloss drawn out by nothing leave the picture that it is without them, in the kernels for them too.
 TEST(LitGpu, LayersOfNothingChangeNothing) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Reader plain(*dev), read(*dev, true);
   for (const auto& [name, scene, ask] : kCases) {
@@ -642,7 +639,6 @@ TEST(LitGpu, ACoatLiesWhereItIsPainted) {
 
 TEST(LitGpu, AnImageOfALayerIsItsNumbers) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   Meshes meshes;
   const auto image = [&](std::array<std::uint8_t, 4> texel) {
     std::vector<std::uint8_t> px;
@@ -758,8 +754,6 @@ TEST(LitGpu, EachLampIsTakenByItsShareAtEachSurface) {
   Reader read(*dev);
   double red[2]{}, blue[2]{};
   for (const auto& [name, scene, ask] : kCases) {
-    // engine.lit3d.wide is Vulkan's alone, and so is what lies in the air.
-    if ((ask.margin || scene.air) && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
     if (scene.translucent && !ask.margin) continue;  // what lies over it keeps its own light
     SCOPED_TRACE(name);
     const auto desc = describe(meshes, scene, ask.width, ask.height);

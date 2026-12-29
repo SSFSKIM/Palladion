@@ -211,6 +211,10 @@ bool loop_draws_materials();
 bool loop_bends_light();
 /// And one where a surface has a plain look in the place of its shader's, and one where a clear solid is a film.
 void tell_looks(const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
+/// Whether the loop's device is a Mac's. Opens it.
+bool loop_on_metal();
+/// And one for each thing in 3D that a Mac draws in a simpler way than a render host does.
+void tell_simpler(const PackageFacts&, const W::RenderSettings*, bool by_the_loop, ir::Diagnostics&);
 void require_frames(const dl::PackageFrames& pkg, const char* job);
 
 // ------------------------------------------------------------------ frames into a sink

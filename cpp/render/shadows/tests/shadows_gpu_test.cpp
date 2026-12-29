@@ -17,7 +17,7 @@ namespace tk = gpu::testkit;
   PLD_GPU_OPEN(dev, dev##Options);                  \
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts()); \
   if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
-// What serves the shaders that a package's surfaces wear, which a Mac draws none of, and the second view of a shutter.
+// What serves the shaders that a package's surfaces wear, which a Mac draws none of.
 #define PLD_VULKAN_ALONE(dev) \
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
 
@@ -878,7 +878,6 @@ TEST(ShadowsGpu, AShapeThatChangesDoesNotShadeItself) {
   const auto d = above({box(kFloor), sheet}, {sun({.1f, 0, 1}, .02f)});
   const auto packages = exprnodes::Package::open(from, exprnodes::surfaces_of({&d, 1}));
   for (const auto first : {std::optional<U>{}, std::optional<U>{6}}) {
-    if (first && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;  // a shutter of two views is Vulkan's alone
     w.ask->from = first;
     ASSERT_NO_FATAL_FAILURE(w.frame(d, from, packages));
     U on = 0, shaded = 0;
@@ -980,7 +979,7 @@ TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
   for (const U steps : {1u, 4u}) {
     std::vector<std::vector<std::array<float, 8>>> alone;
     std::vector<std::shared_ptr<const scene::FrameDescription>> frames;
-    for (U k = 0; k < 4; ++k) frames.push_back(heap(k, steps, k == 2 && view3d::kManyDrawn ? 30 : k % 2 ? 5 : 3));
+    for (U k = 0; k < 4; ++k) frames.push_back(heap(k, steps, k == 2 ? 30 : k % 2 ? 5 : 3));
     U retried = 0;
     for (const auto& d : frames) {
       World w(*dev);
@@ -1088,7 +1087,6 @@ TEST(ShadowsGpu, LampsForSomeThingsAreNearWhatManyRaysFind) {
 // Thirty lamps of all kinds over the heap: each surface's light of all of them, beside the same with many rays a lamp. What one
 // lamp's share is off by counts as it shows beside the others' light.
 TEST(ShadowsGpu, ManyLampsGiveWhatManyRaysFind) {
-  if (!view3d::kManyDrawn) GTEST_SKIP() << "a Mac draws eight";
   PLD_SHADOWS_OPEN(dev);
   World w(*dev);
   w.ask->width = 640, w.ask->height = 360, w.ask->exact = 256;
@@ -1119,8 +1117,8 @@ TEST(ShadowsGpu, ManyLampsGiveWhatManyRaysFind) {
 // The second view of a shutter takes it from the first, of a camera and things that move between the two: it is as near what many rays
 // find as the first is, and few of its surfaces ask for themselves. And it is the same whatever room its lists were given.
 TEST(ShadowsGpu, ASecondViewTakesManyLampsFromTheFirst) {
-  if (!view3d::kManyDrawn) GTEST_SKIP() << "a Mac draws eight";
   PLD_SHADOWS_OPEN(dev);
+  if (dev->deviceClass() == gpu::DeviceClass::AppleTile) GTEST_SKIP() << "a Mac's second view asks for itself";
   auto d = std::make_shared<scene::FrameDescription>(*heap(11, 4, 30));
   auto view = std::make_shared<scene::View>(*d->view);
   view->steps.resize(4, view->steps.at(0));
@@ -1171,7 +1169,6 @@ TEST(ShadowsGpu, ASecondViewTakesManyLampsFromTheFirst) {
 // The same where twenty more stand below the floor, and every surface is a painted one that names none of them: they give it
 // nothing, and take no rays of those that do.
 TEST(ShadowsGpu, LampsBehindAPaintedSurfaceTakeNoRaysOfOthers) {
-  if (!view3d::kManyDrawn) GTEST_SKIP() << "a Mac draws eight";
   PLD_SHADOWS_OPEN(dev);
   World w(*dev);
   w.ask->width = 640, w.ask->height = 360, w.ask->exact = 64;
@@ -1247,7 +1244,6 @@ TEST(ShadowsGpu, PanelsThatStandMoveAndCutAreNearWhatManyRaysFind) {
 // surfaces ask for themselves.
 TEST(ShadowsGpu, ASecondViewTakesTheFirstOnesLight) {
   PLD_SHADOWS_OPEN(dev);
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "a frame has one view here";
   World w(*dev);
   w.ask->width = 960, w.ask->height = 540, w.ask->exact = 256, w.ask->whole = true, w.ask->step = 3;
   ASSERT_NO_FATAL_FAILURE(w.open(4));

@@ -265,6 +265,14 @@ Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scen
   });
 }
 
+// Whether a preset's nodes draw a moving shutter from two views: engine.shutter, or on a Mac engine.shutter.lookup alone, which is given
+// views that others drew.
+static bool by_two_views(const graph::ResolvedPreset& preset) { return !preset.group(view3d::kShutter).empty() || !preset.group(view3d::kShutterLookup).empty(); }
+static bool given_alone(const graph::ResolvedPreset& preset) { return preset.group(view3d::kShutter).empty(); }
+// What is not laid over two views there yet: such a frame is drawn at every step while it moves.
+static bool at_steps_there(const scene::FrameDescription& d) { return scene::cutters_slide(d) || (view3d::asks_air(d) && scene::moving_steps(d) > 1); }
+static const InSteps::Why kThere{"lines, light or mist in the air, or a cut that moves are drawn at every step on a Mac so far", "Such a frame is quick on Vulkan.", {}};
+
 Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, bool only_3d, Kept kept, bool two_views) {
   const auto& settings = *preset.table.settings;
   Blur out{eval::Shutter::of(settings), only_3d, kept};
@@ -273,9 +281,10 @@ Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot&
   out.cell = settings.expr_evaluator == schema::ExprEvaluator::Kernel ? 4 : 8;
   out.beside = !preset.group(graph::kRecord).empty();
   out.cards = !preset.group(coverage2d::kCardsKind).empty();
-  if (!two_views || preset.group(view3d::kShutter).empty()) return out;
+  if (!two_views || !by_two_views(preset)) return out;
   out.size = {settings.output_width, settings.output_height};
   out.lit = registry.kind(view3d::kShutterLookup) != nullptr;
+  out.given = given_alone(preset);
   return out;
 }
 
@@ -393,6 +402,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   if (!still && !blur.middle && !long_turn(*two, blur.size[0], blur.size[1], resources_of(scene_), *spreads_).why.empty()) return nullptr;
   // The rows of what is copied are worked out at the steps of the description alone (scene::with_middle).
   if (blur.middle && !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
+  if (blur.given && at_steps_there(*two)) return nullptr;
   if (!still && !blur.lit && (view3d::has_lines(*two) || !two->scene3->densities.empty())) return nullptr;  // engine.shutter alone draws neither
   const bool changes = !still && scene::light_steps(*two->scene3).value_or(2) > 1;  // the light
   if (!still && !blur.lit && view3d::needs_lit(*two->scene3)) return nullptr;
@@ -1036,13 +1046,14 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // Only the wide views carry the tiles of newly uncovered surfaces, even when no visible point moves.
   const bool sliding = scene::cutters_slide(*description);
   const bool cut_steps = sliding && (description->scene3->cut_steps != scene::Scene3::CutSteps::None || !registry_->kind(view3d::kShutterLookup));
+  const bool stepped = given_alone(*preset_) && at_steps_there(*description);
   const InSteps::Why turn = roots.two_views && !layers_only && scene::moving_steps(*description) > 3
       ? long_turn(*description, settings.output_width, settings.output_height, resources, *spreads_) : InSteps::Why{};
-  const bool by_two = turn.why.empty() && view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !cut_steps;
-  roots.two_views = roots.two_views && !layers_only && by_two && !preset_->group(view3d::kShutter).empty();
+  const bool by_two = turn.why.empty() && view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !cut_steps && !stepped;
+  roots.two_views = roots.two_views && !layers_only && by_two && by_two_views(*preset_);
   const bool airy = description->scene3 && !description->scene3->densities.empty();
   if ((airy || view3d::has_lines(*description)) && !registry_->kind(view3d::kShutterLookup)) roots.two_views = false;  // engine.shutter alone draws neither
-  roots.one_walk = airy && scene::moving_steps(*description) == 1 && view3d::one_walk(*description);
+  roots.one_walk = airy && !given_alone(*preset_) && scene::moving_steps(*description) == 1 && view3d::one_walk(*description);
   const bool two = by_two && looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup);
   std::string wrong;  // what a shader asks for and is not made
   const graph::PassesOf passes = [&](const scene::ShaderCall& call) {
@@ -1135,7 +1146,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         std::vector<graph::NodeRef> out;
         if (!casters.empty()) {
           const auto& in_way = add_casters(b);
-          out = first ? shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, unclouded(first->shares), first->step, in_way, opacity)
+          // On a Mac the second view asks for many lamps itself: what takes the first one's light is not there yet.
+          out = first && !(apple && view3d::many_lamps(*description->scene3)) ? shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, unclouded(first->shares), first->step, in_way, opacity)
                       : shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity);
         }
         if (!clouds) return out;
@@ -1261,7 +1273,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return refuse("LAYER_UNSUPPORTED: a layer lies on a plane beside things in 3D, which no pass draws yet");
   // How far a moving frame's two views reach past it is known before they are nodes. Those of a scene with a finish are nodes
   // in all its frames: its glow reads one. And those of a frame with lines, which are laid against what two such views show.
-  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows || airy || sliding || view3d::has_lines(*description));
+  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows || airy || sliding || view3d::has_lines(*description) || given_alone(*preset_));
   view3d::CardFrames pictures;
   std::vector<graph::Params> card_parts;
   std::vector<graph::Params> drawn;
@@ -1412,7 +1424,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     roots.wide = {};
   }
   if (in_steps_ && frame && !layers_only && description->scene3 && (has_3d(*description) || scene::lit(*description->scene3)) && !roots_.ids && !roots_.sums && scene::scene3_steps(*description) > 2 && graph::views_of(*description, roots) == graph::Views::Each)
-    if (const InSteps::Why why = roots_.two_views ? why_in_steps(*description, settings.output_width, settings.output_height, turn) : in_steps_->plain(); !why.why.empty())
+    if (const InSteps::Why why = !roots_.two_views || !by_two_views(*preset_) ? in_steps_->plain() : stepped ? kThere : why_in_steps(*description, settings.output_width, settings.output_height, turn); !why.why.empty())
       in_steps_->add(why, scene::scene3_steps(*description), *frame);
   // How far past the picture's edges its views reach: known where it was asked above, else the most.
   const std::uint32_t margin = data.shutter ? data.shutter->margin : scene::moving_steps(*description) > 1 ? view3d::most_margin(settings.output_height) : 0;

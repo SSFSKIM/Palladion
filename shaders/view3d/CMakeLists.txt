@@ -33,8 +33,8 @@ foreach(name opaque opaque_lamps coded under see glass_see tile_draw tile_draw_l
   list(APPEND _modules "${_gen}/view_${name}_images.slang")
 endforeach()
 set(_layered "")
-foreach(name lit_around opaque_lit_around lit_left_around lit_materials_around opaque_lit_materials_around lit_left_materials_around lit_see
-             lit_around_air opaque_lit_around_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air)  # bind.py's LAYERED
+foreach(name lit_around opaque_lit_around lit_left_around lit_materials_around opaque_lit_materials_around lit_left_materials_around lit_see lit_see_metal
+             lit_around_air opaque_lit_around_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air lit_see_metal_air)  # bind.py's LAYERED
   list(APPEND _layered "${_gen}/view_${name}_layers.slang")
 endforeach()
 list(APPEND _modules "${_gen}/find_surfaces.slang" "${_gen}/sheet_places.slang" "${_gen}/sheet_moments.slang" "${_gen}/sheet_light.slang" "${_gen}/sort_cards.slang" "${_gen}/card_moments.slang" "${_gen}/find_materials.slang" "${_gen}/find_painted.slang" "${_gen}/find_through.slang" "${_gen}/gather_painted.slang" "${_gen}/gather_through.slang" "${_gen}/bends.slang" "${_gen}/merge_places.slang" "${_gen}/merge_through.slang" "${_gen}/worn_through.slang" "${_gen}/asked_groups.slang")
@@ -80,7 +80,7 @@ foreach(name palladion/mirrored palladion/light_colour palladion/looks scene_typ
   list(APPEND _shared "${_gen}/${name}.slang")
 endforeach()
 # What moves hits onto formulas (cpp/render/view3d/src/formula_hits.h).
-set(_formula "${_gen}/formula_tiles.slang" "${_gen}/formula_hits.slang" "${_gen}/formula_hits_tape.slang")
+set(_formula "${_gen}/formula_tiles.slang" "${_gen}/formula_hits.slang" "${_gen}/formula_hits_tape.slang" "${_gen}/formula_hits_whole.slang")
 set(_place_check "${_gen}/place_check.slang" "${_gen}/place_check_tape.slang")
 set(_written ${_modules} ${_layered} ${_edges} ${_mirror} ${_layered_mirror} ${_traced} ${_clear} ${_clear_check} ${_exact} ${_formula} ${_place_check} "${_poison}" "${_poison_shade}" "${_gen}/found_points.slang")  # the last for cpp/shaderc
 list(JOIN _written "\n" _lines)
@@ -98,7 +98,7 @@ add_custom_command(OUTPUT ${_written}
           edge_types.slang edges.slang edges_plane.slang edges_patches.slang edges_pick.slang edges_name.slang edges_areas.slang edges_store.slang finished.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/sample_layout.h
           open.slang tile_draw.slang tile_fold.slang tile_draw.metal tile_fold.metal glass_pixel.slang glass_samples.slang shape.slang fragments.slang place_build.slang see_through.slang seen.slang ../regions/distinct.slang ../regions/overlay_record.slang ../regions/alike.slang
-          shares.slang surface_place.slang formula_table.slang formula_tiles.slang formula_hits.slang formula_hits_tape.slang formula_place.slang place_check.slang place_check_tape.slang moved_place.slang way_of.slang VERBATIM)
+          shares.slang surface_place.slang formula_table.slang formula_tiles.slang formula_hits.slang formula_hits_tape.slang formula_hits_whole.slang formula_place.slang place_check.slang place_check_tape.slang moved_place.slang way_of.slang VERBATIM)
 # NO_CONTRACT, as every module whose numbers reach a picture (tools/shaders/CMakeLists.txt says why).
 pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_modules} tail_args.slang copies.slang copy_rungs.slang copied_materials.slang lines.slang lines_draw.slang lines_tiles.slang lines_lay.slang lines_lay_veils.slang lines_lay_cards.slang lines_lay_veils_cards.slang lines_halo.slang lines_halo_splats.slang lines_halo_asks.slang lines_glow.slang lines_glow_cards.slang
   air_before.slang bodies.slang bodies_lie.slang cloud_shape.slang cloud_noise.slang cloud_light.slang cloud_shade.slang addresses.slang sent_grid.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common" "${CMAKE_SOURCE_DIR}/shaders/tier1" "${CMAKE_SOURCE_DIR}/shaders/coverage2d")

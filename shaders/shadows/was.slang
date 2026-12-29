@@ -9,6 +9,7 @@ struct Was {
     uint pad0, pad1;
     CopiedPlaces copies;   // `then`: the first view's
 };
+CopiedPlaces* placesOf(Was* w) { return (CopiedPlaces*)(uint64_t(w) + 128u); }  // Metal takes no field's address
 float3 pointOf(SurfaceCamera c, float2 px, float depth) {
     return c.origin + sight(c, px) * depth + (c.perspective == 0.0 ? c.across * px.x + c.down * px.y : 0.0);
 }
@@ -21,7 +22,7 @@ void carriedBack(Was* was, uint* copies, uint* chunks, Surface s, inout float3 a
     if (draw < was->draws) rows[0] = carry[3u * draw], rows[1] = carry[3u * draw + 1u], rows[2] = carry[3u * draw + 2u];
     else if (copies != nullptr) {
         float4 back[3];
-        if (copyCarried(copies, &was->copies, copyOf(copies, &was->copies, s.triangle), 0u, back)) rows = back;
+        if (copyCarried(copies, placesOf(was), copyOf(copies, placesOf(was), s.triangle), 0u, back)) rows = back;
     }
     at = turned(rows, at) + float3(rows[0].w, rows[1].w, rows[2].w);
     // Its plane by two ways along it, which any matrix takes with it.

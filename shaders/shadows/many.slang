@@ -3,8 +3,11 @@
 #include "many_arrives.slang"
 
 static const uint kManySets = 8u;  // of things in lamps' way
-// The things in each set's way, by a pass's table: they have handles only as it is recorded.
-struct ManyScenes { DescriptorHandle<RaytracingAccelerationStructure> solid[kManySets], glass[kManySets]; uint* copied; };
+// The things in each set's way, by a pass's table, for they have handles only as it is recorded: eight bytes each, first where a
+// surface of a copy was (engine.copies), then what is solid by set, then what is glass.
+uint* copiedIn(uint64_t* scenes) { return (uint*)scenes[0]; }
+CastScene solidIn(uint64_t* scenes, uint set) { return ((CastScene*)(scenes + 1))[set]; }
+CastScene glassIn(uint64_t* scenes, uint set) { return ((CastScene*)(scenes + 1 + kManySets))[set]; }
 // ShadowFrame::reach leads here; frame.h's Many. The lamps follow, as CastLamps, at every moment where they turn.
 struct ManyLamps {
     uint solids;        // of which of them there is one, a bit each
