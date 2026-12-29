@@ -506,12 +506,15 @@ std::string Client::log_tail() const {
 std::string Client::lost_the_gpu() const {
   static constexpr std::string_view kDrawsWith = "palladiond: drawing with the package's shaders ";
   std::stringstream all(log_tail());
-  std::string with, lost;
+  std::string with, lost, stalled;
   for (std::string line; std::getline(all, line);) {
-    if (line.find(": serving build ") != line.npos) with.clear(), lost.clear();
+    if (line.find(": serving build ") != line.npos) with.clear(), lost.clear(), stalled.clear();
     if (line.starts_with(kDrawsWith)) with = " while it drew with the shaders " + line.substr(kDrawsWith.size());
     if (line.starts_with("[gpu] device lost: ")) lost = line;
+    if (line.starts_with("[gpu][") && (line.find("] watchdog: ") != line.npos || line.find("] the machine is short of memory") != line.npos))
+      stalled += (stalled.empty() ? "" : " ") + line;
   }
+  if (lost.empty() && !stalled.empty()) return "; its work on the GPU stood still" + with + " (" + stalled + ")";
   return lost.empty() ? "" : "; it lost the GPU" + with + " (" + lost + ")";
 }
 

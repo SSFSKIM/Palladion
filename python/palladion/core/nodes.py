@@ -245,6 +245,9 @@ class Tracked:
     def __int__(self): self._raise("int()")
 
 
+SAID_PLACES = [False]  # whether this process has made a live read of a place in the scene (`mobject.inside`)
+
+
 @dataclass(frozen=True, eq=False)
 class ReadTarget:
     """What a Read leaf reads (C3 AD6; package.fbs Read): `node` by identity, a
@@ -626,7 +629,7 @@ class Node:
             else:
                 parent.children.append(c)
             made[id(n)] = c
-            if c.NAMES or c.order_by or c.cut_by or any(entry.on is not None for entry in c.world):
+            if c.NAMES or c.order_by or c.cut_by or isinstance(c, WideLight) or any(entry.on is not None for entry in c.world):
                 naming.append(c)
             if c.READS:
                 readers.append(c)
@@ -648,6 +651,10 @@ class Node:
                 c.casters = tuple(replace(by, node=made.get(id(by.node), by.node), form=made.get(id(by.form), by.form), picture=made.get(id(by.picture), by.picture),
                                                   lamp=made.get(id(by.lamp), by.lamp), stands=made.get(id(by.stands), by.stands),
                                                   softer=tuple(made.get(id(p), p) for p in by.softer)) for by in c.casters)
+            if isinstance(c, WideLight):
+                its = lambda them: tuple(made.get(id(m), m) for m in them)  # noqa: E731
+                c.gives = tuple(replace(by, nodes=its(by.nodes), within=its(by.within), stands=made.get(id(by.stands), by.stands)) for by in c.gives)
+                c.stoppers = tuple(replace(by, nodes=its(by.nodes), stands=made.get(id(by.stands), by.stands)) for by in c.stoppers)
             if c.order_by:  # beside the copy of a node copied with it
                 c.order_by = tuple((made.get(id(o), o), behind) for o, behind in c.order_by)
             if c.cut_by:  # by the copy of a cutter copied with it
@@ -1011,6 +1018,7 @@ class Node:
         the local transforms below `frame` down to this node (package.fbs Read.frame)."""
         if not 0 <= element < 16:
             raise ValueError("a world transform has 16 elements")
+        SAID_PLACES[0] |= frame is None and not captured
         return read(ReadTarget(self, "world", P.Translation, int(element), bool(captured), frame))
 
     def read_box(self, which: str, component: int, *, captured: bool = False, frame: Node | None = None,
@@ -1021,6 +1029,7 @@ class Node:
         value of its `choice` shows, and of the node alone."""
         if which not in ("anchor", "points") or not 0 <= component < 6:
             raise ValueError('read_box("anchor" | "points", component 0-5)')
+        SAID_PLACES[0] |= frame is None and not captured
         return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured), frame, drawing))
 
     def read_seen(self, component: int, *, captured: bool = False, through: Node | None = None) -> Expr:
@@ -1314,11 +1323,15 @@ class RadialGradient(_Gradient):
 
 class SoftPicture(_Paint):
     """The picture of what `source` and its subtree draw, blurred by `blur_sigma`, as a paint (package.fbs SoftPicture).
-    Its translation, angle and scale move it from where its source lies, in the coordinates of what it paints."""
+    Its translation, angle and scale move it from where its source lies, in the coordinates of what it paints.
+    `blur_growth` (a, gx, gy) and `blur_horizon` (hx, hy) make the blur grow: at a place of the source's own space it is
+    `blur_sigma` times (a + gx x + gy y) / (1 + hx x + hy y)."""
 
     KIND = fb.NodeKind.SoftPicture
     NAMES = ("source",)
     blur_sigma = Prop(P.BlurSigma, 2)
+    blur_growth = Prop(P.BlurGrowth, 3)
+    blur_horizon = Prop(P.BlurHorizon, 2)
 
     def __init__(self, source: Node, *children: Node, tinted: bool = False, inverse: bool = False, mix: str = "srgb",
                  **kw):
@@ -1442,19 +1455,21 @@ class FormPaint(_Paint):
     use of a gradient, an ImagePaint or a FieldPaint that lies there in place of `fill_color`. Where no light is, `shade` and a
     sheen of `shade_sheen` are what is left of its colour. `casters` take of its lights what each has `shadowed`; `shadow`: how
     far that reaches (0: without an end), how soft its edge is, and how far above the form it is read, lengths of the form's, and
-    what its softness gains by each unit it has gone; `ground`: a Form that a caster lies on, None for `form`."""
+    what its softness gains by each unit it has gone; `ground`: a Form that a caster lies on, None for `form`. `wide`: the light that comes to it from
+    what is drawn, which its shade is made of."""
 
     KIND = fb.NodeKind.FormPaint
-    NAMES = ("form", "strokes", "base_paint", "ground", "stands")
+    NAMES = ("form", "strokes", "base_paint", "ground", "stands", "wide")
     fill_color = Prop(P.FillColor, 3)
     shade = Prop(P.Shade, 3)
+    gain = Prop(P.LightGain, 1)  # how much of what `wide` brings reaches it
 
     def __init__(self, form: Form, *children: Node, strokes: PaintUse | None = None, reach: float = 0.0, share: float = 0.0,
                  base: PaintUse | None = None, shade_sheen: float = 0.0, casters: Iterable[FormCaster] = (),
                  shadow: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0), ground: Form | None = None, torn: float = 0.0,
-                 stands: Form | None = None, **kw):
+                 stands: Form | None = None, wide: WideLight | None = None, **kw):
         super().__init__(*children, **kw)
-        self.casters, self.shadow, self.ground, self.stands = tuple(casters), shadow, ground, stands
+        self.casters, self.shadow, self.ground, self.stands, self.wide = tuple(casters), shadow, ground, stands, wide
         self.form, self.strokes, self.reach, self.share, self.torn = form, strokes, float(reach), float(share), float(torn)
         self.base_paint, self.shade_sheen = base, float(shade_sheen)
 
@@ -1487,6 +1502,45 @@ class FormLight(Node):
 
     def stop_list(self) -> StopList:
         return self.stops if self.stops is not None else next(c for c in self.children if isinstance(c, StopList))
+
+
+@dataclass(frozen=True)
+class WideGiver:
+    """What gives light in a WideLight (package.fbs WideGiver): a "surface", a "picture" that shines or a "sky", its `kind`. The `nodes` that draw it, as one
+    drawing, lie in the sheet `stands`, a Form of one Plane; a sky has neither. `at`: where the light's numbers have what is said of it, for each node of
+    a surface how much it gives, for a picture its strength, and for each way of a sky the first of six, the way and its colour. `within`: of a surface, the
+    nodes of it that are drawn only in pictures that some of `nodes` are painted with, and `within_at` how much each of these gives."""
+
+    kind: str
+    at: tuple[int, ...]
+    nodes: tuple[Node, ...] = ()
+    stands: Form | None = None
+    within: tuple[Node, ...] = ()
+    within_at: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class WideStopper:
+    """What stands in the way of a WideLight (package.fbs WideStopper): the `nodes` that draw it, in the sheet `stands`."""
+
+    nodes: tuple[Node, ...]
+    stands: Form
+
+
+class WideLight(_Paint):
+    """The light in a room that comes from what is drawn there and from the sky, for the FormPaints that name it as `wide` (package.fbs WideLight).
+    `components`: its numbers, each a number or an Expr, which `gives` and `factor`, how many times the light drawn on a surface that is given back,
+    count in. `closed`: how much of the ways where nothing stands is walls that aren't drawn."""
+
+    KIND = fb.NodeKind.WideLight
+
+    def __init__(self, numbers, gives: Iterable[WideGiver], stoppers: Iterable[WideStopper] = (), *children: Node, factor: int = 0, closed: float = 0.0, **kw):
+        super().__init__(*children, **kw)
+        self.components, self.gives, self.stoppers = tuple(map(lift, numbers)), tuple(gives), tuple(stoppers)
+        self.factor, self.closed = factor, float(closed)
+
+    def named(self) -> list[Node]:
+        return [n for by in (*self.gives, *self.stoppers) for n in (*by.nodes, *getattr(by, "within", ()), by.stands) if n is not None]
 
 
 class Edge(_Paint):

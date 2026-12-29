@@ -7,7 +7,7 @@
 //   PLD_N5_VIDEOS  the directory of packages.py's packages: the frames of
 //                  video_frames.h at 1080p and 4K, and three at eight steps
 //   PLD_N5_DRAWS   lists of draws (draws_file.h), by ':', at 1080p
-//   PLD_N5_WIRES   packages that aren't built (wire_file.h), by ':', their first frames at 1080p and 4K
+//   PLD_N5_WIRES   packages that aren't built, by ':', their first frames or those said as `file@frame` (wire_file.h), at 1080p and 4K
 //   PLD_N5_ONLY    of the made frames those with one of these, by '|', in their names
 //   PLD_N5_SCALES  of the captures: 1 is 1080p (default "1,2")
 //   PLD_N5_FRAMES  most frames of a capture, spread over it (default 2)
@@ -29,8 +29,10 @@
 #include "node_fixture.h"
 #include "paint_scenes.h"
 #include "palladion/gpu/testkit.h"
+#include "palladion/render/coverage2d/plane_draw.h"
 #include "palladion/shaders/pld_coverage2d_control_shaders.h"
 #include "palladion/shaders/pld_overlay2d_control_shaders.h"
+#include "rest_scenes.h"
 #include "video_frames.h"
 #include "wire_file.h"
 
@@ -65,6 +67,32 @@ std::vector<Input> made() {
     b.overlay_step(std::move(draws));
     out.push_back({name, b.finish(), 1, size, std::cref(paths)});
   };
+  for (bool tinted : {false, true}) {
+    auto d = star(140, .2f, 0, 0, {1, 1, 1, 1}, 4);
+    auto content = scene::make_picture_content({star(18, .5f, 0, 0, {1, .2f, .3f, .8f}, 1), star(10, .2f, -5, 2, {0, 0, 1, 1}, 2)});
+    scene::paint_with(d, scene::make_soft_picture(content, {}, schema::Interpolation::Encoded, tinted),
+                      {1, 0, 0, 1, 0, 0}, tinted ? std::optional(scene::Vec4{.2f, .9f, .6f, 1.f}) : std::nullopt, .9f, false);
+    d.rest = testing::grid(8, 30, [](const testing::Point& p) {
+      return testing::Point{p[0] * (1.7 + .035 * p[0]) + .2 * p[1], p[1] * (.9 + .01 * p[0])};
+    });
+    one(tinted ? "sharp sheet, tinted" : "sharp sheet, coloured", {d}, {106, 76});
+    // Folded over itself both ways: squeezed to nothing along the folds, and up to three parts in a pixel.
+    d.rest = testing::grid(6, 60, [](const testing::Point& p) { return testing::Point{24 * std::sin(.07 * p[0]) + .3 * p[1], .8 * p[1] + .25 * p[0]}; });
+    one(tinted ? "folded sheet, tinted" : "folded sheet, coloured", {d}, {106, 76});
+  }
+  // Blurred along one axis of the picture alone or more along one than along the other, evenly and so that it grows, on a net that bends.
+  for (const auto& [sx, sy, grows] : {std::tuple{3., 0., false}, {0., 3., false}, {4., .7, false}, {.7, 4., false}, {2., 0., true}, {0., 2., true}, {3., .6, true}})
+    for (bool tinted : {false, true}) {
+      auto d = star(140, .2f, 0, 0, {1, 1, 1, 1}, 4);
+      auto content = scene::make_picture_content({star(18, .5f, 0, 0, {1, .2f, .3f, .8f}, 1), star(10, .2f, -5, 2, {0, 0, 1, 1}, 2)});
+      const ir::Growth growth = grows ? ir::Growth{{1, .02, .01}, {0, 0}} : ir::Growth{};
+      scene::paint_with(d, scene::make_soft_picture(content, {sx, sy}, schema::Interpolation::Encoded, tinted, false, false, growth), {1, 0, 0, 1, 0, 0},
+                        tinted ? std::optional(scene::Vec4{.2f, .9f, .6f, 1.f}) : std::nullopt, .9f, false);
+      d.rest = testing::grid(8, 30, [](const testing::Point& p) { return testing::Point{p[0] * (1.7 + .035 * p[0]) + .2 * p[1], p[1] * (.9 + .01 * p[0])}; });
+      std::ostringstream name;
+      name << "sheet blurred " << sx << " by " << sy << (grows ? " and growing" : "") << (tinted ? ", tinted" : ", coloured");
+      one(name.str().c_str(), {d}, {106, 76});
+    }
   std::vector<scene::Draw2> crowd;
   for (uint32_t i = 0; i < 48; ++i) {
     const float t = float(i);
@@ -416,6 +444,7 @@ struct Bench {
     ASSERT_TRUE(pipelines) << error;
     NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, ids, LightSteps::Cpu, store ? &*store : nullptr, {}, alone, soft);
     ASSERT_TRUE(f.error.empty()) << in.name << ": " << f.error;
+    if (f.data->fields()) f.share_fields();
     auto made = graph::instantiate(f.ic);
     ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
     std::string why;
@@ -433,6 +462,15 @@ struct Bench {
       got = run(f, *made.instance, why);
     }
     ASSERT_TRUE(why.empty()) << in.name << ": " << why;
+    if (f.data->fields()) {
+      auto next=graph::instantiate(f.ic);
+      ASSERT_TRUE(next.instance) << next.error;
+      ASSERT_EQ(next.instance->units.size(),1u);
+      EXPECT_TRUE(node_passes(next.instance->units[0],"coverage2d.gather").empty());
+      const auto repeat=run(f,*next.instance,why);
+      ASSERT_TRUE(why.empty()) << why;
+      EXPECT_TRUE(repeat==got) << in.name << ": reading a kept field changed the frame";
+    }
     after(f, *made.instance, got);
   }
 };
@@ -501,8 +539,9 @@ TEST(CoverageCompose, ListsDrawnInPartsGiveTheSameBytes) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
-// Without Options::exact a paint that is even in a tile is taken from 25 of its points: what that changes no eye sees, no
-// alpha at a point, and no id but where such a paint begins, a few pixels off; and it is the same to the bit whether ids are asked for or not.
+// Without Options::exact a paint that is even in a tile is taken from 25 of its points, and what is dear is made before its tile
+// is laid, in sixteen bits a channel (paint_layout.h, MADE_BY). What that changes no eye sees, no alpha at a point, and no id but
+// where such a paint begins, a few pixels off; and it is the same to the bit whether ids are asked for or not.
 TEST(CoverageCompose, PaintsFromAFewPointsAreTheSamePicture) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
@@ -518,11 +557,13 @@ TEST(CoverageCompose, PaintsFromAFewPointsAreTheSamePicture) {
     arm.ids = false;
     Bench without(*d, arm);
     size_t differ = 0, all = 0;
+    uint64_t dear = 0;
     double most = 0;
     for (const Input& in : made())
       bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) {
         const auto want = finished(f);
         ASSERT_EQ(got.y5.size(), want.y5.size()) << in.name;
+        dear += got.dear;
         double off = 0;
         for (size_t i = 0; i < got.y5.size(); ++i)
           for (const uint32_t at : {0u, 16u}) {
@@ -533,11 +574,12 @@ TEST(CoverageCompose, PaintsFromAFewPointsAreTheSamePicture) {
         most = std::max(most, off);
         size_t others = 0;
         for (size_t i = 0; i < got.ids.size(); ++i) others += got.ids[i] != want.ids[i];
-        EXPECT_LE(others, in.name == "groups, pools of light" ? got.ids.size() / 50 : 0) << in.name;
+        EXPECT_LE(others, got.ids.size() / (in.name == "groups, pools of light" ? 50 : 500)) << in.name;
         without.frame(in, [&](const NodeFrame&, const graph::Instance&, const Pixels& other) { EXPECT_TRUE(other.y5 == got.y5) << in.name << ", without ids"; });
       });
-    std::printf("{\"arm\": \"%s\", \"values\": %zu, \"differ\": %zu, \"most\": %.6f}\n", options.members == Options::Members::Both ? "front" : "records", all, differ, most);
+    std::printf("{\"arm\": \"%s\", \"values\": %zu, \"differ\": %zu, \"most\": %.6f, \"made\": %llu}\n", options.members == Options::Members::Both ? "front" : "records", all, differ, most, (unsigned long long)dear);
     if (!std::getenv("PLD_N5_ONLY")) EXPECT_GT(differ, 1000u);  // it was tried
+    if (!std::getenv("PLD_N5_ONLY") && options.members == Options::Members::Both && d->deviceClass() == gpu::DeviceClass::VulkanCore) EXPECT_GT(dear, 1000u);
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }
@@ -624,7 +666,7 @@ TEST(CoverageCompose, TheBlurredPicturesDrawnHereAreTheCpus) {
     arm.resident = arm.soft = true;
     Bench bench(*d, arm);
     Differences diff;
-    size_t frames = 0, pictures = 0, colours = 0, alphas = 0, inside = 0;
+    size_t frames = 0, pictures = 0, colours = 0, alphas = 0, inside = 0, narrow = 0, uneven = 0, shared = 0, halved = 0, softened = 0;
     for (const Input& in : made())
       if (std::ranges::any_of(in.frame->overlay, [](const auto& o) { return o && std::ranges::any_of(o->draws, [](const auto& x) { return scene::needs_pictures(*x); }); }))
         bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) {
@@ -632,17 +674,91 @@ TEST(CoverageCompose, TheBlurredPicturesDrawnHereAreTheCpus) {
           if (const auto& soft = f.data->soft()) {
             ++frames, pictures += soft->pictures().size();
             for (const auto& m : soft->makers()) inside += m.reads ? m.pictures.size() : 0;
-            for (const auto& p : soft->pictures()) ++(p.of->job.mean.colour ? colours : alphas);
+            for (const auto& p : soft->pictures())
+              for (const auto& made : p.made) {
+                const CellsJob& job = made.of->job;
+                ++(job.mean.colour ? colours : alphas), softened += job.sharper != nullptr, narrow += !job.kept;
+                uneven += job.kept && job.along.size() != job.across.size(), shared += p.made.size() > 1, halved += job.drawn && job.drawn->halvings;
+              }
           }
         });
-    std::cout << pictures << " pictures in " << frames << " frames, " << colours << " in colour, " << inside << " painted by others\n";
+    std::cout << pictures << " pictures in " << frames << " frames, " << colours << " in colour, " << inside << " that read others, " << narrow << " on the frame's pixels, " << uneven << " blurred more along one axis, " << shared << " that share a drawing, "
+              << halved << " of means of its cells, " << softened << " softened from a sharper one\n";
     EXPECT_GT(frames, 20u);
     EXPECT_GT(colours, 20u);
     EXPECT_GT(alphas, 20u);
     EXPECT_GT(inside, 5u);
+    EXPECT_GT(softened, 5u);
+    EXPECT_GT(narrow, 20u);
+    EXPECT_GE(uneven, 4u);
+    EXPECT_GT(shared, 20u);
+    EXPECT_GT(halved, 5u);
     EXPECT_EQ(diff.all(), 0u) << diff.first;
   }
   EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// A window's hard light that fills a frame at 4K: a picture larger than a node takes of others.
+TEST(CoverageCompose, AHardLightAt4KIsTheCpus) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no front passes here";
+  const Size size{3840, 2160};
+  const auto shape = [](std::vector<std::array<float, 2>> p) {
+    scene::Draw2 one;
+    one.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, std::move(p)));
+    one.transform = {1, 0, 0, 1, 0, 0}, one.color = {.8f, .7f, .5f, 1}, one.opacity = 1, one.entity = 1;
+    return one;
+  };
+  std::vector<scene::Draw2> slats;
+  for (int i = -10; i < 10; ++i) slats.push_back(shape({{-1900, 100.f * i}, {1900, 100.f * i + 30}, {1900, 100.f * i + 91}, {-1900, 100.f * i + 61}}));
+  auto pic = std::make_shared<scene::PictureUse>();
+  pic->soft = scene::make_soft_picture(scene::make_picture_content(std::move(slats)), {0, 0}, schema::Interpolation::Encoded, true).picture, pic->tinted = true;
+  scene::FormUse f;
+  scene::FormPiece wall;
+  wall.shape = scene::FormPiece::Shape::Plane, wall.from = {0, 0, 1, 0};
+  f.form = scene::make_form(0, {wall}), f.base = {.1f, .1f, .2f, 1};
+  scene::FormCaster c;
+  c.picture = pic, c.rise = 20, c.lamp = 0, c.inverse = true;
+  f.casters = {c};
+  scene::FormLight l;
+  l.stops = scene::make_stop_list({{0, {1, .8f, .5f, 1}}, {1, {.4f, .2f, .1f, 1}}}, schema::Interpolation::Encoded, false);
+  l.far = true, l.lamp = {.3, .2, .93}, l.softness = 1;
+  f.lights = {l};
+  scene::Draw2 page = shape({{-1920, -1080}, {1920, -1080}, {1920, 1080}, {-1920, 1080}});
+  page.paint = scene::PaintKind::Form, page.form = scene::make_form_use(std::move(f));
+  scene::DescriptionBuilder b;
+  b.view(overlay2d::test::view(float(size.width), float(size.height)));
+  b.overlay_step({page});
+  Arm arm;
+  arm.options = fronted();
+  arm.resident = arm.soft = true;
+  Bench bench(*d, arm);
+  Differences diff;
+  uint64_t cells = 0;
+  bench.frame({"hard light", b.finish(), 1, size, testing::scene_images}, [&](const NodeFrame& of, const graph::Instance&, const Pixels& got) {
+    compare("hard light", got, finished(of), diff);
+    if (const auto& soft = of.data->soft())
+      for (const auto& p : soft->pictures()) cells += uint64_t(p.width) * p.height;
+  });
+  EXPECT_GT(cells, 1u << 23);  // it was drawn there
+  EXPECT_EQ(diff.all(), 0u) << diff.first;
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// A drawing on a plane is a card's, whose kernels alone know what a pixel covers there. The others would take the plane's numbers for a net's
+// counts and addresses, and a card not come back: no node is made of such a step.
+TEST(CoverageCompose, ADrawingOnAPlaneIsRefusedInAFlatStep) {
+  static PathStore paths;
+  auto d = overlay2d::test::fill(overlay2d::test::star(70), {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1, 4, schema::FillRule::NonZero);
+  scene::paint_with(d, scene::make_soft_picture(scene::make_picture_content({d}), {1, 0}, schema::Interpolation::Encoded, false), {1, 0, 0, 1, 0, 0}, {}, 1, false);
+  const double f = 130, c = std::cos(.9), s = std::sin(.9);
+  const auto on = plane_drawing(*scene::make_picture_content({d}), {{f, 0, 0}, {0, f * c, 0}, {0, s, f}, {{0, s, f - 1}}}, {-60, -45, 60, 45}, std::cref(paths));
+  ASSERT_TRUE(on);
+  scene::DescriptionBuilder b;
+  b.view(overlay2d::test::view(106, 76));
+  b.overlay_step(on->content->draws);
+  EXPECT_THROW(FrameData::make(b.finish()), std::invalid_argument);
 }
 
 // Many pictures of many sizes by one node, each as the CPU draws it alone: by the front passes, where they take all of the
@@ -652,8 +768,8 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
   std::vector<Input> all = made();
   std::erase_if(all, [](const Input& in) { return in.steps != 1 || in.frame->overlay.size() != 1 || !in.frame->overlay[0] || in.size.width > 1920; });
-  // Lit ones have draws of every brightness up to 40 times white, and of every blend.
-  const auto lit = [](const Input& in) {
+  // Lit ones have draws of every brightness up to 40 times white, and of every blend; the first of those drawn together one over white.
+  const auto lit = [](const Input& in, bool first) {
     const scene::OverlayStep& s = *in.frame->overlay[0];
     auto draws = std::make_shared<std::vector<scene::Draw2>>();
     draws->reserve(s.draws.size());
@@ -663,6 +779,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
       scene::Draw2& to = draws->emplace_back(*from);
       order.push_back(&to);
       if (rng() % 3 == 0) to.brightness = std::array{.3f, 1.5f, 4.f, 40.f}[rng() % 4];
+      if (first && order.size() == 1) to.brightness = 4.f;
       if (rng() % 3 == 0) to.blend = schema::BlendMode(rng() % 19);
     }
     auto step = scene::make_overlay_step(std::move(order), {draws, in.frame}, s.header);
@@ -672,12 +789,12 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
   for (const auto [front, bright] : {std::pair{true, false}, {false, false}, {true, true}, {false, true}}) {
     test::PicturesWorld world(*d, front ? fronted() : records());
     std::map<std::string, size_t> by;
-    size_t pictures = 0, parts = 0, wrong = 0;
+    size_t pictures = 0, parts = 0, wrong = 0, above = 0;
     std::string first;
     for (size_t at = 0; at < all.size(); at += 7) {
       const std::span<const Input> some = std::span(all).subspan(at, std::min<size_t>(7, all.size() - at));
       std::vector<LayerPicture> list;
-      for (const Input& in : some) list.push_back({bright ? lit(in) : in.frame->overlay[0], in.size.width, in.size.height, float(in.size.width) / in.frame->view->frame_size[0]});
+      for (const Input& in : some) list.push_back({bright ? lit(in, &in == &some.front()) : in.frame->overlay[0], in.size.width, in.size.height, float(in.size.width) / in.frame->view->frame_size[0]});
       const regions::ResourceFn any = [&](const ir::Hash& h) {
         for (const Input& in : some)
           try {
@@ -688,7 +805,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
       };
       const auto store = std::make_shared<LayerStore>();
       const auto drawn = DrawnLayers::make(list, any, store->cells());
-      if (bright) EXPECT_TRUE(drawn->above());
+      above += drawn->above();
       const auto got = test::run_pictures(world, drawn, any, store);
       ASSERT_EQ(got.error, "") << some[0].name;
       ++by[got.member], parts += drawn->names().size();
@@ -713,6 +830,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
     for (const auto& [name, n] : by) std::printf(", \"%s\": %zu", name.c_str(), n);
     std::printf("}\n");
     EXPECT_EQ(wrong, 0u) << first;
+    if (bright) EXPECT_GT(above, 30u);  // a run whose frames have one draw each may have none past white
     EXPECT_GT(pictures, 60u);
     EXPECT_GT(parts, 0u);
     if (!front) EXPECT_GT(by["coverage2d.layers.records"], 0u);
@@ -730,6 +848,32 @@ TEST(CoverageCompose, OneTileADispatchGivesTheSameBytes) {
   EXPECT_EQ(against_cpu(*d, "finest", arm, false).all(), 0u);
   arm.options = everywhere(finest());  // 64 lanes a dispatch
   EXPECT_EQ(against_cpu(*d, "finest front", arm, false).all(), 0u);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+TEST(CoverageCompose, ChunksOfAnyLengthGiveTheSameBytes) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  Arm arm;
+  arm.tuning = {{"dispatch_ns", d->deviceClass() == gpu::DeviceClass::VulkanCore ? 14'000 : 160'000}};  // several tiles by the class's prices
+  Bench bench(*d, arm);
+  Differences diff;
+  uint64_t uneven = 0;  // works whose chunks have three lengths and more
+  for (const Input& in : made()) {
+    // The light a room gives is cut between its probes, and one of them alone is longer than so short a dispatch.
+    bench.tuning = in.name.starts_with("forms wide") ? Tuning{{"dispatch_ns", 160'000}} : arm.tuning;
+    bench.frame(in, [&](const NodeFrame& f, const graph::Instance& instance, const Pixels& got) {
+      compare(in.name, got, finished(f), diff);
+      for (const graph::Work& w : instance.works)
+        for (size_t p = 0; w.implementation == kRecords && p < w.cuts.size(); ++p) {
+          std::set<uint64_t> lengths;
+          for (uint64_t k = 0; w.fragment->passes[p].name == kComposePass && k < w.cuts[p].chunks(); ++k) lengths.insert(w.cuts[p].chunk(k).end - w.cuts[p].chunk(k).begin);
+          uneven += lengths.size() > 2;
+        }
+    });
+  }
+  EXPECT_GT(uneven, 5u);
+  EXPECT_EQ(diff.all(), 0u) << diff.first;
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
@@ -822,9 +966,10 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
         c.total += n, c.worst = std::max(*c.worst, n);
       };
       std::set<uint32_t> leveled;  // drawn by the kernels of levels: with some, or with a rare paint
-      for (const TileList* l : {&s.lists.few, &s.lists.many, &s.lists.drawn, &s.lists.lit, &s.lists.brush})
+      for (const TileList* l : {&s.lists.few, &s.lists.many, &s.lists.drawn, &s.lists.lit, &s.lists.brush, &s.lists.creased})
         for (uint32_t k = 0; k < l->count; ++k) leveled.insert(s.lists.tiles[l->first + 2 * k]);
       const uint32_t* w = got.found[0].data();
+      uint64_t walk = 0;  // a lane's longest in a complex tile, whose batches have a group each; only the check build's have one for all
       for (size_t t = 0; t < got.found[0].size() / kFoundWords; ++t, w += kFoundWords) {
         const TileWork e = edged_work(*s.drawn, t), x = complex_work(*s.drawn, t);
         const TileCounts& c = s.drawn->counts()[t];
@@ -842,11 +987,10 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
         if (c.complex) add(kComplexTiles, 1);
         if (leveled.contains(uint32_t(t))) add(kLevelEntries, std::max(uint32_t(c.levels), kFewLevels) * (e.entries + x.batch_entries));
         add(kEdgedEntries, c.complex == 256 ? e.entries : w[0]), add(kEdgedPayload, w[1]);
-        if (w[7]) add(kComplexEntries, w[4]), add(kComplexMasks, w[5]);
+        if (w[7]) add(kComplexEntries, w[4]), add(kComplexMasks, w[5]), walk = std::max<uint64_t>(walk, w[4] / w[7]);
       }
-      for (const auto& [name, depth] : {std::pair{kEdgedEntries, kEdgedDepth}, {kComplexEntries, kComplexDepth}})
-        if (const auto at = counts.find(name); at != counts.end())
-          counts[depth] = {depth, *at->second.worst, *at->second.worst, true};
+      if (const auto at = counts.find(kEdgedEntries); at != counts.end()) counts[kEdgedDepth] = {kEdgedDepth, *at->second.worst, *at->second.worst, true};
+      if (walk) counts[kComplexDepth] = {kComplexDepth, walk, walk, true};
       for (const auto& [name, c] : counts)
         if (auto& g = greatest[name]; c.total > g.total) g = c;
       const CostRow* row = nullptr;

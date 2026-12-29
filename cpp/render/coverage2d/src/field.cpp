@@ -159,6 +159,8 @@ Paint paint_draw(const scene::Draw2& draw, const Affine2d& picture, int wide, in
   if (plane) {
     if (!at) flat.frame = px, flat.box = {0, 0, double(width), double(height)};
     flat.leans = true, flat.within = at, flat.fine = plane->fine, flat.covers = plane->covers / std::fabs(picture[0] * picture[3] - picture[1] * picture[2]), net = &flat, points = false;
+    if (d.form)
+      if (auto words = plane_words(*plane, picture)) flat.words = std::move(*words);  // by which its light knows what is seen where
   }
   const Affine2d& map = net ? net->frame : px;
   if (d.edge) points = false;  // its share is the same at the four
@@ -187,7 +189,7 @@ Paint paint_draw(const scene::Draw2& draw, const Affine2d& picture, int wide, in
     }
   if (d.edge && !(p.color[3] > 0 && paint_edge(d, px, width, height, resources, store, to, p, net))) return {{}, d.entity, BLEND_PLUS << 4};
   if (plane && p.kind() != PAINT_SOLID) {
-    at = to.nets.lean(*plane, picture, at);
+    at = to.nets.lean(*plane, picture, wide, high, at);
     if (!at) return {{}, d.entity, BLEND_PLUS << 4};
   }
   if (net && p.kind() != PAINT_SOLID) p.what |= PAINT_BENT | PAINT_RARE, p.net = at;

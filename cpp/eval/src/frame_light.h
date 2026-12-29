@@ -176,6 +176,15 @@ class LightSteps {
     }
   }
 
+  /// Before the steps of a frame, whose instants lie from `from` to `to`: Impl::sent_goes_on.
+  bool within(std::int64_t from, std::int64_t to) {
+    held_.reset();
+    if (!sent_on_ || !e_.sent_changes(from, to)) return false;
+    if (e_.sent_goes_on(from, to)) return true;
+    held_ = e_.grid.frame_start(e_.grid.frame_at(from));
+    return false;
+  }
+
   /// The next step, at `time`: `node(i)` is the EvaluatedNode of i at it, `world(i)` its world transform, `origin` the view's.
   template <class NodeOf, class WorldOf>
   void add(std::int64_t time, const std::array<double, 3>& origin, NodeOf&& node, WorldOf&& world) {
@@ -267,7 +276,7 @@ class LightSteps {
     given[lamp] = matte.even, given[lamp + 1] = matte.horizon, given[lamp + 2] = matte.ground, given[lamp + 3] = {1, 1, 1};
     if (automatic_ && alone_)
       for (std::size_t k = 0; k < 3; ++k) given[lamp + 4][k] = kDaylight * suns / std::numbers::pi * ir::to_light(kDaylightColor)[k];
-    if (sent_on_) send(time, given, scale);
+    if (sent_on_) send(held_.value_or(time), given, scale);
     else  // nothing was seen that sends any on or darkens
       for (Round* of : {&matte, &glints})
         for (std::size_t k = 0; k < 3; ++k) of->fill[k] += scale * given[lamp + 4][k];
@@ -298,7 +307,11 @@ class LightSteps {
     out.sent.light = ir::Within<ir::SentValue>::of(sent_);
     if (out.sent.light.dark()) return out;
     out.sent.reaches = e_.sent->reaches, out.sent.near = float(e_.sent->near);
-    for (const auto& p : e_.sent->places) out.sent.places.push_back({float(p[0] - origin_[0]), float(p[1] - origin_[1]), float(p[2] - origin_[2])});
+    const double step = ir::sent_step(out.sent.reaches);
+    for (const auto& p : e_.sent->places) {
+      auto& at = out.sent.places.emplace_back();
+      for (std::size_t k = 0; k < 3; ++k) at[k] = float(std::nearbyint(p[k] / step) * step - origin_[k]);
+    }
     return out;
   }
 
@@ -361,6 +374,7 @@ class LightSteps {
   };
   const SceneEvaluator::Impl& e_;
   const bool sent_on_;      // what surfaces send on is asked of what was measured
+  std::optional<std::int64_t> held_;  // and when, for all of the frame's steps
   std::vector<Lamp> lamps_;
   std::vector<std::uint32_t> around_;  // skies, environments and fills
   bool alone_ = true;       // they are all automatic fills

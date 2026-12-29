@@ -934,6 +934,7 @@ struct NodePrep : SourcePrep {
   /// A SoftPicture names it; it is a Source or lies under one, so no frame paints it; it is a path without a source,
   /// filled with a whole SoftPicture.
   bool pictured = false, sourced = false, whole = false;
+  bool gives_light = false;  // a WideSurface needs both the original colour and the lit one
   bool layered = false;   // it has entries in Node.world (LayerPrep)
   bool in_layer = false;  // it or a node above it has
   bool stood_for = false;  // it lies under a point of light that is drawn as a density: never visible
@@ -1102,9 +1103,8 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
     if (use.base) each_taken(nodes, user, *use.base, values, points, place);
     return;
   }
-  constexpr S::PropertyId blur[] = {S::PropertyId::BlurSigma};
   values(use.node, use.image || use.soft ? Ids(kImageProps) : use.field ? Ids(kFieldProps) : Ids(kGradientProps));
-  if (use.soft) values(use.node, Ids(blur));
+  if (use.soft) values(use.node, Ids(kBlurProps));
   if (use.footage != 0xFFFFFFFFu) values(use.footage, Ids(kFootageProps));
   for (const std::uint32_t s : use.sets) values(s, Ids(kSetProps));
 }
@@ -1424,6 +1424,7 @@ struct SceneEvaluator::Impl {
   std::vector<std::uint32_t> roots;
   std::vector<TrackEval> tracks;
   std::int32_t camera = -1;  // the scene's Camera node (scene_camera)
+  bool seen_by_several = false;  // a view shows it through another camera, or it is such a view's scene: all count from few places (counted_from)
   std::uint32_t view_group = kWorldFrame;  // Composition.view_group: the 2D camera's, or none
   std::array<double, 3> background{};
   std::uint32_t background_of = kWorldFrame;  // Composition.background_of: the node whose FillColor it is, or none
@@ -1567,14 +1568,16 @@ struct SceneEvaluator::Impl {
   bool holds_density(std::size_t i) const { return nodes[i].kind == schema::NodeKind::Density && (nodes[i].density.kind != schema::DensityKind::Point || (camera >= 0 && !in_world)); }
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;  // or a surface's formula reads a field of its own
-  /// A mesh whose points are given over time, which none holds either.
+  /// A mesh whose points are given over time, or worked out by a rig, which none holds either.
   bool shapes = false;
   /// It has a ColorScale, whose colours on a surface none holds either; and one of which some value has no colour, so that a
   /// colour that is no number is one that nothing is painted in.
   bool scales = false, colourless = false;
   /// A surface states its Specular or what lies over it, which none holds either.
   bool glosses = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !rows && !densities && !cutters && !scales && !glosses && !planes && sky_picture < 0; }
+  /// First mesh drawn with colours at its vertices, or -1. A snapshot has no such colours.
+  std::int32_t vertex_paint = -1;
+  bool has_snapshots() const { return vertex_paint < 0 && !pictures && !effects && !materials && !shapes && !rows && !densities && !cutters && !scales && !glosses && !planes && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;
@@ -1887,11 +1890,21 @@ struct SceneEvaluator::Impl {
   /// The steps of `order` whose values change between instants t0 and t1 of one
   /// frame (ascending): those whose own inputs change, and those that wait on one. With `first`, the scene at t0, a node
   /// that chooses is asked of what it draws there; else of every drawing it has.
-  std::vector<std::uint32_t> varying_steps(std::int64_t t0, std::int64_t t1, const EvaluatedScene* first = nullptr) const;
+  std::vector<std::uint32_t> varying_steps(std::int64_t t0, std::int64_t t1, const EvaluatedScene* first = nullptr, bool frames = false) const;
+  /// Whether what surfaces send on is another at instant `to` than as the frame that `from` lies in opens; and whether that frame, whose
+  /// instants lie between the two, shows it change. Where nothing of the scene varies among them, shown or hidden, it doesn't: it goes on
+  /// to what is there from the next frame on.
+  bool sent_changes(std::int64_t from, std::int64_t to) const;
+  bool sent_goes_on(std::int64_t from, std::int64_t to) const { return sent_changes(from, to) && !varying_steps(from, to).empty(); }
   /// The scene at each of a frame's shutter step `times` (FrameSteps): the first in full, each
   /// later one owning only the nodes of the varying steps, which it runs again over the
   /// first's; the first alone when no step varies (the others would equal it).
   void evaluate_steps(std::span<const std::int64_t> times, FrameSteps& out) const;
+  /// The scene at each of `times` (ascending, of any frames): the first in full, and each later one with what varies among them run
+  /// again. Of the nodes that `asked` leaves out, and that no other may read, a later one has the first's values. `begin` is told
+  /// before the first which nodes any later one writes.
+  void evaluate_stretch(std::span<const std::int64_t> times, std::span<const char> asked, const std::function<void(std::span<const char> written)>& begin,
+                        const std::function<void(std::size_t k, const EvaluatedScene&)>& each) const;
   /// `steps`, evaluated for a frame that opens at `t`, with the opening's values (FrameSteps::opened): a scene of its own
   /// only where a step read there varies between it and the first step's instant.
   void evaluate_opening(std::int64_t t, FrameSteps& steps) const;

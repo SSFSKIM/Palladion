@@ -25,6 +25,7 @@ inline constexpr char kCardsKind[] = "engine.cards2d";
 inline constexpr char kCardsRoom[] = "room";
 
 struct KeepPictures;
+class DrawnSoft;
 
 struct DrawnCard {
   std::shared_ptr<const scene::PictureContent> content;
@@ -74,8 +75,8 @@ class DrawnCards {
   const Maker* find(const ir::Hash& hash) const;
   std::vector<graph::Params> params() const;  // by maker
   // Has the pictures that paint a frame's cards lie in the device's resident memory, all in one set: as those of an overlay, each that
-  // stands is written once and not with every frame.
-  static void keep(std::span<std::shared_ptr<const DrawnCards>> of, const KeepPictures& with);
+  // stands is written once and not with every frame. `drawn`: of cards whose nodes read the blurred pictures that the frame draws, those.
+  static void keep(std::span<std::shared_ptr<const DrawnCards>> of, const KeepPictures& with, const DrawnSoft* drawn = nullptr);
   const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }  // null: none
 
  private:

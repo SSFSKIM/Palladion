@@ -6,8 +6,11 @@
 #include "palladion/render/coverage2d/bin_layout.h"
 #include "palladion/render/coverage2d/cpu.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
+#include <cmath>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -20,7 +23,8 @@ namespace palladion::render::coverage2d::bin {
 // points (middle and half its size, no smaller), the largest diagonal of one
 // curve's own, how many they are, how many of those are not lines, and over these the second difference that sets a
 // curve's chords (squared px of deviation for a map of scale 1, times 1/tol
-// under the root): its sum, its most, and the sum of its roots.
+// under the root): its sum, its most, and the sum of its roots. A side of a
+// stroke counts as so many as it has chords, none of them bent, each no longer than `reach`, and its box is that of the side.
 struct PathWords {
   static constexpr size_t kLanes = 8;
   // Eight curves: each control point's coordinate in a row, the
@@ -29,6 +33,7 @@ struct PathWords {
   struct alignas(32) Curves {
     float x[4][kLanes], y[4][kLanes];
     int32_t lines[kLanes], quads[kLanes];  // -1 or 0
+    int32_t chords[kLanes];                // of a side (G2_SIDE), whose points are its cubic's; else 0
   };
   struct alignas(32) Groups {
     float x[kLanes], y[kLanes], w[kLanes], h[kLanes], reach[kLanes], count[kLanes], bent[kLanes], sum[kLanes], most[kLanes], roots[kLanes];
@@ -39,8 +44,15 @@ struct PathWords {
   // with groups bounds its edges' pixels by it.
   float across = 0, down = 0;
   uint32_t lines = 0;
+  uint32_t sides = 0, chords = 0;  // of a stroke, how many sides are cut from a cubic, and the most chords of one
   uint32_t blocks() const { return (words[0]+kLanes-1)/kLanes; }
   bool curves(size_t block, Curves&) const;  // whether they are all lines
+  // How far a point of an outline lies from where it should: it was rounded to binary32 before the last map.
+  float rounding() const {
+    float most = 0;
+    for (size_t i = 2; i < 6; ++i) most = std::max(most, std::abs(std::bit_cast<float>(words[i])));
+    return 0x1p-22f*most;
+  }
 };
 
 // Paths' words kept across frames, shared by every worker of a render.
@@ -104,8 +116,8 @@ struct Push {
 };
 
 // How many times as long as a solid or a gradient a picture or a paint with PAINT_RARE is composited (Bounds::steps_weight), and
-// one of PAINT_DRAWN.
-inline constexpr uint32_t kRareWeight = 2, kDrawnWeight = 4;
+// one of PAINT_DRAWN; and what one counts for more in a tile that it is creased in (CREASES_*).
+inline constexpr uint32_t kRareWeight = 2, kDrawnWeight = 4, kCreasedWeight = 16;
 
 // All units of work are before the opaque cut. The groups, padding included,
 // are of P0, P1, P2's two halves (a lane a verb, then a chord), P3, P4 and P5
@@ -130,6 +142,9 @@ struct Bounds {
   // The steps of the tiles that can be held, each counted as often as compositing it takes longer than a solid's or a
   // gradient's, of all of them and of the one with the most.
   uint64_t steps_weight{}, max_steps_weight{};
+  // By tile, the paints that a pass can make before it (paint_layout.h, MADE_BY), and for how many of them there is room: a step
+  // with more has none of them made, whose tiles are drawn by the kernels that know all paints.
+  uint32_t dear{}, made{};
   uint32_t deep_tiles{}, room_words{};  // the tiles that `foldAny` folds, and what it lays them out in
 };
 using TileWindow = std::array<uint32_t, 4>;  // C_WINDOW
@@ -145,6 +160,7 @@ struct Upload {
   bool folds = false;  // groups that clip or set draws apart, a draw that isn't solid and normal, or a base
   uint32_t lit = 0;  // which DIRECT_FORM kinds can cover a tile by themselves
   bool further = false;  // a blend that only the kernels of drawn paints know (BLEND_FURTHER)
+  bool creased = false;  // a bent draw may show more than one place at rest in a pixel (CREASES_*)
   uint32_t rows = 0;   // paints, the further ones included
   std::vector<Path> paths;  // those a draw names, by offset
   std::vector<std::shared_ptr<const void>> held;  // what the paths lie in

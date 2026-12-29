@@ -3,17 +3,22 @@
 #include <algorithm>
 #include <map>
 #include <mutex>
+#include <numeric>
 #include <set>
 #include <thread>
 
 #include "../../view3d/tests/store.h"
 #include "../src/front_cost.h"
+#include "../src/wide.h"
+#include "chunk_work.h"
 #include "palladion/render/coverage2d/drawn_cards.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "groups_fixture.h"
+#include "palladion/scene/rest.h"
 #include "kept_scenes.h"
 #include "layers2d_fixture.h"
 #include "node_fixture.h"
+#include "paint_scenes.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/render/regions/counters.h"
@@ -44,6 +49,115 @@ Frame frame(std::vector<std::vector<scene::Draw2>> steps, float w = 160, float h
 }
 regions::ResourceFn nothing() {
   return [](const ir::Hash&) { return std::span<const uint8_t>{}; };
+}
+
+
+TEST(CoverageNode, TheGatherBudgetCountsBothTheWalkAndItsDepth) {
+  // A packed room with 32x32 opaque leaves per wall and one sky. No
+  // shader or CPU integral runs for the case that would trip the watchdog.
+  auto budget=[](uint32_t walls, uint32_t sites, uint64_t ps, uint64_t groups=65535) {
+    auto field=std::make_shared<WideField>();
+    auto rows=std::make_shared<std::vector<WideRow>>(1+6*walls);
+    rows->front()={float(walls),float(rows->size()),float(rows->size()+4),0};
+    for(uint32_t i=0;i<walls;++i) (*rows)[6*(i+1)]={0,6*1024,0,0};
+    field->room=rows;
+    field->most.assign(walls,1024);
+    field->header={0,0,0,0,0,0,4,sites};
+    field->input.resize(13+sites+walls);
+    field->input[1].w=float(13+sites);
+    PaintTable table;
+    table.wide_words=1;
+    table.wide.push_back({field,0,0,0,sites});
+    graph::Sizes s;
+    parts::gather_counts(s.counts,table);
+    graph::Fragment fragment;
+    return parts::size_gathers({.nodes={},.fragment=fragment,.dispatch_limit=groups,.dispatch_bound_ps=ps},std::move(s));
+  };
+  auto many=budget(100,1,0);
+  EXPECT_NE(many.error.find("one light probe"),std::string::npos) << many.error;
+  auto one=budget(1,1,0), several=budget(1,12000,0);
+  ASSERT_TRUE(one.error.empty()) << one.error;
+  ASSERT_TRUE(several.error.empty()) << several.error;
+  EXPECT_EQ(one.tiles,1u);
+  EXPECT_GT(several.tiles,1u);
+  auto shorter=budget(1,12000,4'000'000'000);
+  EXPECT_TRUE(shorter.error.empty()) << shorter.error;
+  EXPECT_GT(shorter.tiles,several.tiles);
+  EXPECT_GE(budget(1,4097,0,1).tiles,129u);
+  EXPECT_FALSE(budget(1,1,1000).error.empty());
+}
+
+TEST(CoverageNode, MovingOneReceiverLeavesTheOtherOnTheCard) {
+  auto dev=gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  const auto reg=registry();
+  graph::LocalResolver store(*dev,dev->derivedBudget());
+  store.policy=[](const auto& ask){return ask.label.starts_with("coverage2d.field.") ? graph::Answer::Publish : graph::Answer::Keep;};
+  store.own_unit=[](const auto&){return false;};
+  const auto make=[&](float at, double intensity) {
+    auto room=std::make_shared<scene::WideRoom>();
+    room->skies.push_back({{0,1,0,intensity,.2,.4}});
+    scene::FormPiece plane;
+    plane.shape=scene::FormPiece::Shape::Plane;
+    plane.from={0.,0.,1.,0.};
+    scene::FormUse f;
+    f.form=scene::make_form(0,{plane});
+    f.surface=std::make_shared<const scene::FormSurface>(scene::FormSurface{scene::PaintKind::Solid,{1,1,1,1}});
+    f.wide=std::make_shared<const scene::WideUse>(scene::WideUse{room,{1,0,0,1,0,0},{0,0,0,1},{}});
+    auto a=square(10,{1,0,0,1,-25,0},{1,1,1,1},1);
+    a.paint=scene::PaintKind::Form;
+    a.form=scene::make_form_use(std::move(f));
+    auto b=a;
+    b.transform[4]=at;
+    b.entity=2;
+    return frame({{a,b}});
+  };
+  // Force more than one range on both paths, including a cut in the
+  // middle of the second inline field. The trace checks accumulations
+  // and the pass declaration's dispatch cap without running a kernel.
+  for (const bool shared : {false, true}) {
+    NodeFrame f(*dev,reg,make(25,.1),nothing(),{160,96},1,Tuning{{"dispatch_limit",4}},
+                nullptr,{},true,LightSteps::Cpu,nullptr,{},false,false,shared);
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const auto in=graph::instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    ASSERT_EQ(in.instance->units.size(),1u);
+    EXPECT_GT(node_passes(in.instance->units[0],shared ? "coverage2d.gather" : "coverage2d.places").size(),2u);
+    const auto recorded=record_unit(f,*in.instance,0);
+    EXPECT_TRUE(recorded.error.empty()) << recorded.error;
+  }
+  for (auto [x,power,expected]:std::array<std::tuple<float,double,size_t>,4>{{{25,.1,2},{25,.1,0},{26,.1,1},{26,.2,2}}}) {
+    NodeFrame f(*dev,reg,make(x,power),nothing(),{160,96});
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    // Check the bytes consumed by the front passes, not the host table
+    // from which they were copied. Two distinct products require two
+    // live offsets in the places allocation, even on a full cache hit.
+    const auto& upload=f.data->front(f.d->overlay[0]->hash,*f.context)->upload;
+    ASSERT_TRUE(upload) << upload.refusal;
+    const auto& paint=upload.paints;
+    ASSERT_EQ(paint.wide.size(),2u);
+    ASSERT_EQ(paint.forms.size(),2u);
+    for (size_t k=0;k<2;++k) {
+      const auto word=paint.forms[k]+FORM_WIDE-upload.draws.size()*sizeof(bin::Draw)/4;
+      const auto offset=upload.tables.at(word);
+      ASSERT_EQ(offset,1+paint.wide[k].output);
+      ASSERT_LE(size_t(offset-1)+8,paint.places.size()*PICTURE_WORDS+paint.probe_words);
+    }
+    f.ic.resolver=&store;
+    const auto in=graph::instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    ASSERT_EQ(in.instance->units.size(),1u);
+    EXPECT_EQ(node_passes(in.instance->units[0],"coverage2d.gather").size(),expected);
+    auto done=record_unit(f,*in.instance,0);
+    ASSERT_TRUE(done.error.empty()) << done.error;
+    gpu::Serial last=0;
+    for (uint32_t i=0;i<in.instance->units[0].graph.segments.size();++i) {
+      const gpu::SegmentRef segment{done.recording,i};
+      last=dev->submit({&segment,1});
+      ASSERT_NE(last,0u);
+    }
+    ASSERT_EQ(dev->wait(last).outcome,gpu::Outcome::Completed);
+    done.frame->release();
+  }
 }
 
 TEST(CoverageNode, OneMemberOfAGroupNoPresetNames) {
@@ -180,6 +294,145 @@ TEST(CoverageNode, AChunkMayRunFromOneListIntoTheNext) {
     for (uint32_t i = 0; i < n; ++i) all[i] = i;
     EXPECT_EQ(seen.tiles[list], all) << list;
   }
+}
+
+// An opaque form that covers whole tiles by itself, with strokes or without.
+scene::Draw2 form(float x, float y, float half, bool strokes, uint32_t entity) {
+  scene::Draw2 d;
+  d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{x - half, y - half}, {x + half, y - half}, {x + half, y + half}, {x - half, y + half}}));
+  d.transform = {1, 0, 0, 1, 0, 0};
+  d.color = {.2f, .3f, .7f, 1}, d.opacity = 1, d.entity = entity;
+  scene::FormPiece ball;
+  ball.from = ball.to = {x, y, 5, 25};
+  scene::FormUse f;
+  f.form = scene::make_form(4, {ball}), f.base = {.3f, .2f, .5f, 1};
+  scene::FormLight l;
+  l.stops = scene::make_stop_list({{.4f, {1, .8f, .5f, 1}}, {.6f, {1, .8f, .5f, 0}}}, schema::Interpolation::Encoded, false);
+  l.lamp = {x + 40, y + 50, 60}, l.at = .3, l.softness = .2;
+  if (strokes) f.strokes = coverage2d::testing::scene_image(2), f.stroke_reach = 7, f.strokes_place = {1.7, 0, .2, -1.5, -100, 45}, l.grain = .7;
+  f.lights = {l};
+  d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
+  return d;
+}
+// Tiles for each of the ten lists: draws with and without complex pixels, in groups below one another, some with soft
+// edges, most of them in one place, some striped, and two forms.
+Frame leveled(int width, int height) {
+  std::vector<scene::Draw2> draws;
+  for (uint32_t i = 0; i < 90; ++i) {
+    const float t = float(i), near = i < 60 ? 6.f : 60.f;
+    draws.push_back(square(i % 3 ? 4.f : 11.f, {.8f, .6f, -.6f, .8f, near * std::sin(2.4f * t), near * .6f * std::cos(1.7f * t)}, {1, .5f, 0, .5f}, i + 1));
+    if (i > 80) draws.back().edge = scene::make_edge({.softness = 2});
+  }
+  scene::Gradient stripes;  // which repeat, so that no kernel for the common paints draws them
+  stripes.stops = scene::make_stop_list({{0, {1, 1, 1, .2f}}, {.5f, {.2f, .5f, 1, .9f}}, {1, {1, 1, 1, .2f}}}, schema::Interpolation::Encoded, true);
+  stripes.spread = schema::Spread::Repeat, stripes.from = {0, 0}, stripes.to = {5, 2};
+  for (uint32_t i = 0; i < 6; ++i) {  // above the others, over one another
+    draws.push_back(square(9, {.8f, .6f, -.6f, .8f, 4 * float(i) - 10, .5f * float(height) - 14 + float(i % 2)}, {0, 0, 0, 1}, 100 + i));
+    draws.back().paint = scene::PaintKind::Linear, draws.back().gradient = std::make_shared<scene::Gradient>(stripes);
+  }
+  for (const bool strokes : {false, true}) draws.push_back(form((strokes ? 1.f : -1.f) * (.5f * float(width) - 24), 0, 22, strokes, 200 + strokes));  // beside the draws, in a wide frame
+  return testing::KeptScenes::frame(std::move(draws), width, height, {{.first = 5, .last = 40, .opacity = .5f}, {.first = 10, .last = 30, .opacity = .5f}, {.first = 12, .last = 20, .opacity = .5f}});
+}
+// The composite's cut in the one work of `member` that the instance has, and its template.
+std::pair<const graph::PassTemplate*, const graph::PassCut*> compose_cut(const graph::Instance& in, std::string_view member) {
+  for (const graph::Work& w : in.works)
+    if (w.implementation == member)
+      for (size_t p = 0; p < w.cuts.size(); ++p)
+        if (w.fragment->passes[p].name == kComposePass) return {&w.fragment->passes[p], &w.cuts[p]};
+  throw std::logic_error("no composite in the instance");
+}
+
+// Every chunk is charged what the tiles hold that it dispatches, to the unit: every tile's record lies first on the axis,
+// then each list as it is dispatched, a tile with complex pixels in two of them, and one picture behind the other.
+TEST(CoverageNode, AChunkIsChargedWhatItsOwnTilesHold) {
+  const Frame d = leveled(256, 160);
+  for (const DeviceClass cls : kClasses)
+    for (const uint64_t bound : {101'000, 130'000, 400'000, 25'000'000}) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + ", " + std::to_string(bound));
+      auto dev = gpu::trace::TraceDevice::running(cls);
+      Seen seen;
+      NodeFrame f(*dev, registry(watched(records(), seen)), d, coverage2d::testing::scene_images, {256, 160}, 1, {{"dispatch_ns", bound}});
+      ASSERT_TRUE(f.error.empty()) << f.error;
+      const auto in = graph::instantiate(f.ic);
+      ASSERT_TRUE(in.instance) << in.error;
+      const StepData* step = f.data->find(d->overlay[0]->hash);
+      const TileLists& l = step->lists;
+      const std::map<std::string, uint32_t> lists{{"edged", l.edged.count}, {"few", l.few.count}, {"many", l.many.count}, {"drawn", l.drawn.count}, {"lit", l.lit.count}, {"brush", l.brush.count},
+                                                  {"complex", l.complex.count}, {"few complex", l.few_complex.count}, {"many complex", l.many_complex.count},
+                                                  {"drawn complex", l.drawn_complex.count}};
+      for (const auto& [name, count] : lists) EXPECT_GT(count, 0u) << name;
+      const auto [pass, cut] = compose_cut(*in.instance, kRecords);
+      ChunkWork held;
+      add_chunk_work(held, *pass, *cut, axis_work({&step, 1}), bound * 1000, !cut->ends.empty());
+      EXPECT_EQ(held.wrong, "");
+      if (cls == DeviceClass::AppleTile && bound < 200'000) EXPECT_GT(cut->chunks(), 1u);
+      EXPECT_EQ(cut->ends.empty(), cut->single(cut->extent) <= bound * 1000);
+      Recorded r = record_unit(f, *in.instance, 0);
+      ASSERT_TRUE(r.error.empty()) << r.error;
+      r.frame->release();
+      std::map<uint32_t, uint64_t> units;  // by chunk
+      for (const auto& c : seen.calls) units[c.chunk.index] += c.list == "flat ids" ? 0 : c.push.count;  // of units that "records" has
+      EXPECT_EQ(units.size(), cut->chunks());
+      for (const auto& [k, n] : units) EXPECT_EQ(n, cut->chunk(k).end - cut->chunk(k).begin) << k;
+      for (const auto& [name, count] : lists) {
+        std::vector<uint32_t> every(count);
+        std::iota(every.begin(), every.end(), 0);
+        EXPECT_EQ(seen.tiles[name], every) << name;
+      }
+    }
+  const std::vector<LayerPicture> list{{d->overlay[0], 256, 160, 1}, {leveled(48, 80)->overlay[0], 48, 80, 1}, {d->overlay[0], 256, 160, 1}};
+  const auto drawn = DrawnLayers::make(list, coverage2d::testing::scene_images, nullptr);
+  size_t looked = 0;
+  for (const uint64_t bound : {101'000, 130'000, 400'000, 25'000'000}) {
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
+    PicturesWorld world(*dev, records(), false, {{"dispatch_ns", bound}});
+    world.look = [&](const graph::Instance& in, const FrameData& data) {
+      ++looked;
+      const std::array steps{data.find_picture(0), data.find_picture(1), data.find_picture(2)};
+      const auto [pass, cut] = compose_cut(in, "coverage2d.layers.records");
+      ChunkWork held;
+      add_chunk_work(held, *pass, *cut, axis_work(steps), bound * 1000, !cut->ends.empty());
+      EXPECT_EQ(held.wrong, "") << bound;
+      if (bound < 200'000) EXPECT_GT(cut->chunks(), 1u) << bound;
+      EXPECT_EQ(cut->ends.empty(), cut->single(cut->extent) <= bound * 1000) << bound;
+    };
+    EXPECT_EQ(run_pictures(world, drawn, coverage2d::testing::scene_images, {}, false).error, "");
+  }
+  EXPECT_EQ(looked, 4u);
+}
+
+// A frame whose work lies in one place is cut there and hardly elsewhere. Without a bound nothing is cut or counted.
+TEST(CoverageNode, ADenseSpotShortensNoChunkBesideIt) {
+  uint64_t chunks = 0, before = 0;
+  for (const auto& [d, size] : {std::pair{knots(3000, 3), Size{1920, 1080}}, {leveled(320, 180), Size{320, 180}}})
+    for (const DeviceClass cls : kClasses) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + ", " + std::to_string(size.width));
+      auto dev = gpu::trace::TraceDevice::running(cls);
+      uint64_t least = 0, whole = 0;  // the estimate of the worst tile, and of the pass
+      const auto check = [&](uint64_t bound_ns) {
+        SCOPED_TRACE(bound_ns);
+        NodeFrame f(*dev, registry(records()), d, coverage2d::testing::scene_images, size, 1, {{"dispatch_ns", bound_ns}});
+        ASSERT_TRUE(f.error.empty()) << f.error;
+        const auto in = graph::instantiate(f.ic);
+        ASSERT_TRUE(in.instance) << in.error;
+        const StepData* step = f.data->find(d->overlay[0]->hash);
+        const auto [pass, cut] = compose_cut(*in.instance, kRecords);
+        least = cut->single(1), whole = cut->single(cut->extent);
+        ChunkWork held;
+        add_chunk_work(held, *pass, *cut, axis_work({&step, 1}), bound_ns * 1000, !cut->ends.empty());
+        EXPECT_EQ(held.wrong, "");
+        EXPECT_EQ(held.over, 0u);
+        EXPECT_EQ(cut->ends.empty(), !bound_ns || whole <= bound_ns * 1000);
+        if (cut->ends.empty()) return;
+        uint64_t equal = 1;  // the longest chunk that is within the bound anywhere
+        while (cut->single(equal + 1) <= bound_ns * 1000) ++equal;
+        chunks += held.chunks, before += (cut->extent - 1) / equal + 1;
+      };
+      if (cls == DeviceClass::VulkanCore) check(0);  // Metal always holds one
+      check(25'000'000);
+      for (const uint64_t part : {2, 5, 20}) check((least + (whole - least) / part) / 1000 + 1);
+    }
+  EXPECT_GT(before, 3 * chunks);
 }
 
 TEST(CoverageNode, TheStreamsHoldWhatTheCpuHalfWrites) {

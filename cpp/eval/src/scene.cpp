@@ -41,6 +41,7 @@
 #include "frame_light.h"
 #include "own_time.h"
 #include "scene_impl.h"
+#include "palladion/eval/wide_selection.h"
 #include "time_changes.h"
 
 namespace palladion::eval {
@@ -489,6 +490,7 @@ class Preparer {
   std::vector<char> flat_copies_;                           // copies.h's
   std::map<std::uint32_t, std::uint32_t> copied_children_;  // of a Copies: how many of its children that are content were met
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
+  std::map<const S::RigPart*, RigPartOf> rig_parts_;  // in their resources' bytes
   std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart or TrimEnd track holding a clip
   std::set<std::uint32_t> warped_;            // nodes with a Geometry track (WarpClips)
   std::set<std::int32_t> glyph_parents_;      // nodes with a Glyph child
@@ -558,6 +560,9 @@ bool Preparer::run() {
     e_.shines = may_shine(*comp_), e_.above_white = e_.shines || may_pass_white(*comp_), e_.grain = may_have_grain(*comp_);
   }
   if (const S::Vec2* fs = comp_->frame_size()) e_.frame_size = {fs->x(), fs->y()};
+  e_.seen_by_several = comp_->laid_for() != nullptr;
+  for (std::uint32_t i = 0; comp_->nodes() && !e_.seen_by_several && i < comp_->nodes()->size(); ++i)
+    if (const S::Footage* f = comp_->nodes()->Get(i)->kind_as_Footage()) e_.seen_by_several = f->view() && !f->view()->shot();
   e_.view_group = comp_->view_group();  // a node, or none (validate_expressions' check_view_group)
   // Curves are flattened to 2^-16 of the frame's height, in frame units (0.033 px at
   // 2160 lines; Manim's 8-unit frame where none is set), carried into each curve's
@@ -642,6 +647,17 @@ bool Preparer::run() {
     if (!error.empty()) return invalid(error);
   }
   e_.nodes.resize(count);
+  for (const auto* n : *comp_->nodes())
+    if (const auto* room = n->kind_as_WideLight())
+      for (const auto* giver : *room->gives())
+        if (const auto* surface = giver->kind_as_WideSurface()) {
+          for (const auto* list : {surface->nodes(), surface->within()})
+            if (list) {
+              const WideSelection selected(*comp_, *list);
+              for (std::uint32_t i = 0; i < count; ++i)
+                if (selected.of[i] >= 0) e_.nodes[i].gives_light = true;
+            }
+        }
   if (const auto* entities = pkg.entities())
     for (std::uint32_t k = entities->size(); k-- > 1;) {  // entry 0 is the null entity
       const S::Entity* en = entities->Get(k);
@@ -666,8 +682,10 @@ bool Preparer::run() {
   if (!ok) return false;
   e_.ordered = ordered_nodes(*comp_);
   for (const Ordered& o : e_.ordered) e_.nodes[o.node].ordered = &o;
-  for (std::uint32_t i = 0; i < count; ++i)
+  for (std::uint32_t i = 0; i < count; ++i) {
     if (!paints(i)) return false;
+    if (e_.vertex_paint < 0 && e_.nodes[i].vertex_colors) e_.vertex_paint = std::int32_t(i);
+  }
   if (baked && baked->layout()) {
     for (const S::LayoutBox* box : *baked->layout()) {
       if (box->node() >= count) return invalid("a layout box names a node out of range");
@@ -879,6 +897,7 @@ bool Preparer::run() {
         e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.stops.begin(), use.stops.end());
         e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.sets.begin(), use.sets.end());
         if (use.form < count) e_.snapshot_nodes.push_back(use.form);
+        if (use.lit.wide < count) e_.snapshot_nodes.push_back(use.lit.wide);
         if (use.stands) e_.snapshot_nodes.push_back(use.stands->node);
         if (use.ground) e_.snapshot_nodes.push_back(use.ground->form);
         for (const auto& c : use.casters) {
@@ -1260,9 +1279,10 @@ bool Preparer::node(std::uint32_t i) {
       e_.space_lines = true;
       return true;
     }
-    case S::NodeKind::Form: {  // its marks, as an ExprPath's points
+    case S::NodeKind::WideLight:
+    case S::NodeKind::Form: {  // the numbers of a room or a form, as an ExprPath's points
       ExprPathPrep& x = p.expr_path;
-      const auto* values = n.kind_as_Form()->values();
+      const auto* values = n.kind_as_Form() ? n.kind_as_Form()->values() : n.kind_as_WideLight()->values();
       if (const auto* o = values ? values->outputs() : nullptr) x.points.assign(o->begin(), o->end());
       x.program = compile(x.points, 0, [&] { return node_name(i) + "'s marks"; }, std::int32_t(i));
       if (!x.program) return false;
@@ -1491,6 +1511,8 @@ bool Preparer::paints(std::uint32_t i) {
       };
       if (g->stands() != kNone) out->stands = sheet(g->stands());
       out->form = g->form();
+      out->lit.wide = g->wide();
+      if (g->wide() != kNone) e_.nodes[g->wide()].pictured = true;
       std::vector<const S::ImageData*> heights;  // of the pieces that are pictures
       const auto pieces_of = [&](std::uint32_t form) -> std::shared_ptr<const std::vector<EvaluatedPaint::FormPiece>> {
         auto pieces = std::make_shared<std::vector<EvaluatedPaint::FormPiece>>();
@@ -3754,9 +3776,13 @@ EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPr
     g.place[k] = a[0] * m[k] + a[2] * m[k + 1] + (k == 4 ? a[4] : 0);
     g.place[k + 1] = a[1] * m[k] + a[3] * m[k + 1] + (k == 4 ? a[5] : 0);
   }
+  // At rest the source's own axes are the net's. Its pose still matters to lights and shadows inside it.
+  if (use.rest != 0xFFFFFFFFu) g.place = a;
   if (g.place[0] * g.place[3] - g.place[1] * g.place[2] == 0) return g;
   const auto& sigma = definition.node(use.node)[S::PropertyId::BlurSigma];
   g.sigma = {sigma[0] < 0 ? 0 : sigma[0], sigma[1] < 0 ? 0 : sigma[1]};
+  const auto &by = definition.node(use.node)[S::PropertyId::BlurGrowth], &horizon = definition.node(use.node)[S::PropertyId::BlurHorizon];
+  g.growth = {{by[0], by[1], by[2]}, {horizon[0], horizon[1]}};
   g.kind = EvaluatedPaint::Kind::Soft;
   return g;
 }
@@ -4158,7 +4184,14 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
     f.shadow_reach = f.shadow_softness = f.shadow_lift = f.shadow_spread = 0;
   }
   const bool any = std::any_of(f.lights.begin(), f.lights.end(), [](const auto& l) { return l.on_base; });
-  if (!f.base && any && g.color[3] != 1) {  // such a light keeps to what the colour covers
+  if (f.wide != kNone) {
+    f.wide_gain = unit_value(def[P::LightGain][0]);
+    finite = finite && std::isfinite(f.wide_gain);
+    f.standing = {body.offset[0], body.offset[1], body.offset[2], body.scale};
+  }
+  // A giver needs its surface too, even when it does not take the
+  // room's light: without a lamp the shade is not emitted light.
+  if (!f.base && (f.wide != kNone || e.nodes[user].gives_light || (any && g.color[3] != 1))) {
     f.base = std::make_shared<const EvaluatedPaint>(EvaluatedPaint{.kind = EvaluatedPaint::Kind::Solid, .color = {g.color[0], g.color[1], g.color[2], 1}});
   } else if (!f.base && (any || f.shade != std::array<double, 3>{1, 1, 1} || f.shade_sheen != 0)) {  // one colour: all of them now
     const auto b = lights(g.color);
@@ -4176,7 +4209,7 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
   if (!finite) {
     if (!f.base) return g;
     f.marks = std::make_shared<const EvaluatedPath>(), f.pieces = std::make_shared<const std::vector<EvaluatedPaint::FormPiece>>();
-    f.melt = 0, f.lights.clear(), f.casters.clear();
+    f.melt = 0, f.lights.clear(), f.casters.clear(), f.wide = kNone;
     f.shadow_reach = f.shadow_softness = f.shadow_lift = f.shadow_spread = 0;
   }
   g.kind = EvaluatedPaint::Kind::Form;
@@ -4554,11 +4587,23 @@ bool Preparer::rig(std::uint32_t i) {
   if (from->outputs()) out->outputs.assign(from->outputs()->begin(), from->outputs()->end());
   std::vector<std::uint32_t> outputs;
   if (s.values() && s.values()->outputs()) outputs.assign(s.values()->outputs()->begin(), s.values()->outputs()->end());
-  if (!outputs.empty()) {
-    out->values = compile(outputs, 0, [&] { return node_name(i) + "'s inputs"; }, std::int32_t(i));
-    if (!out->values) return false;
-    out->timed = timed(outputs);
-    if (!column_reads_of(e_.graph, outputs).empty()) out->rows = e_.rows;
+  // Together those that go by the same of the numbers that rigs give: these are there one after another.
+  std::map<std::vector<std::uint32_t>, std::vector<std::uint32_t>> together;
+  for (std::uint32_t k = 0; k < outputs.size(); ++k) {
+    std::vector<std::uint32_t> rigs = reads_of(e_.graph, std::span(outputs).subspan(k, 1));
+    std::erase_if(rigs, [&](std::uint32_t r) { return comp_->reads()->Get(r)->channel() != S::ReadChannel::RigNumber; });
+    together[std::move(rigs)].push_back(k);
+  }
+  for (auto& [_, of] : together) {
+    std::vector<std::uint32_t> some;
+    for (const std::uint32_t k : of) some.push_back(outputs[k]);
+    RigPrep::Told told;
+    told.values = compile(some, 0, [&] { return node_name(i) + "'s inputs"; }, std::int32_t(i));
+    if (!told.values) return false;
+    told.of = std::move(of), told.timed = timed(some), out->timed = out->timed || told.timed;
+    if (!column_reads_of(e_.graph, some).empty()) told.rows = e_.rows;
+    told.reads = reads_of(e_.graph, some);
+    out->values.push_back(std::move(told));
   }
   // A reading waits for all the inputs that reach it, or it would be taken before what it goes by.
   std::size_t at = 0;
@@ -4653,11 +4698,14 @@ bool Preparer::skin(std::uint32_t i, const S::SkinnedMesh& s, std::uint32_t read
   std::vector<std::uint32_t> places = out.numbers;
   for (const std::uint32_t at : out.joints)
     for (std::uint32_t k = 0; k < 12; ++k) places.push_back(at + k);
-  out.part = rig_part(out.rig->program, places);
+  const auto [of, unknown] = rig_parts_.try_emplace(&part);  // a crowd has few programs
+  if (unknown) of->second = rig_part(out.rig->program, places);
+  out.part = of->second;
   out.points = mesh->points(), out.triangles = mesh->indices()->size() / 3;
   out.vertices = mesh->vertices() && mesh->vertices()->size() ? mesh->vertices()->size() : out.points;
   p.vertex_colors = surface.shader() == 0xFFFFFFFFu && mesh->colors() && mesh->colors()->size();
   p.geometry = {NodeGeometry::Kind::Shape, hash};
+  e_.shapes = true;
   // At rest, for who asks before an instant is worked out.
   std::vector<double> row(out.rig->program.size);
   std::ranges::copy(out.rig->program.numbers, row.begin());
@@ -4699,7 +4747,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, EvaluatedNode& n
   n.domain = p.domain;
   n.geometry = p.geometry;
   Bounds local_bounds = p.local_bounds;
-  if (p.kind == S::NodeKind::Form) {  // its marks, which are no outline and have no box
+  if (p.kind == S::NodeKind::Form || p.kind == S::NodeKind::WideLight) {  // numbers, not an outline: no box
     if (p.expr_path.per_instant) n.geometry.path = points ? *points : realize_expr_path(p.expr_path, seconds, scene.reads);
     n.bounds = n.local_bounds = Bounds{};
     return;
@@ -5041,16 +5089,14 @@ bool SceneEvaluator::bakes_available(std::span<const std::uint32_t> nodes, ir::D
 const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 bool SceneEvaluator::draws_3d() const { return impl_->draws_3d(); }
+bool SceneEvaluator::has_world() const { return impl_->in_world; }
 bool SceneEvaluator::Impl::draws_3d() const {
   if (sees_sky()) return true;
   for (std::size_t i = 0; i < nodes.size(); ++i)
     if (const NodePrep& p = nodes[i]; !p.beside && (p.kind == schema::NodeKind::Surface || holds_density(i) || p.space_lines || p.card == std::int32_t(i))) return true;
   return false;
 }
-std::int32_t SceneEvaluator::colored_by_vertices() const {
-  const auto at = std::ranges::find_if(impl_->nodes, [](const NodePrep& p) { return p.vertex_colors; });
-  return at == impl_->nodes.end() ? -1 : std::int32_t(at - impl_->nodes.begin());
-}
+std::int32_t SceneEvaluator::colored_by_vertices() const { return impl_->vertex_paint; }
 std::uint32_t SceneEvaluator::entity(std::uint32_t node) const {
   return node < impl_->nodes.size() ? impl_->nodes[node].entity : 0;
 }

@@ -85,6 +85,7 @@
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/schema.h"
+#include "palladion/ir/soft_reach.h"
 
 namespace palladion::eval {
 
@@ -322,6 +323,9 @@ struct EvaluatedPaint {
   /// How much of the way to a stroke's middle its light and its shadows are read at (package.fbs FormPaint).
   static double share_of_way(double stroke_share, double torn) { return stroke_share + torn * (1 - stroke_share); }
   struct Form {
+    double wide_gain = 1;
+    std::uint32_t wide = kNone;  // the room; its pictures are made only once the frame is evaluated
+    std::array<double, 4> standing{0, 0, 0, 1};  // offset and scale of the sheet holding this figure
     std::shared_ptr<const std::vector<FormPiece>> pieces;
     std::shared_ptr<const EvaluatedPath> marks;
     double melt = 0;
@@ -365,6 +369,7 @@ struct EvaluatedPaint {
   /// and is followed by that node's Content step and not by its source's. Its source may be none, which shows nothing.
   std::uint32_t shades = kNone;
   std::array<double, 2> sigma{};
+  ir::Growth growth;  // of it over a Soft
   double alpha = 1;  // what its source's fades leave of it
   double brightness = 1;  // of a Soft that is not tinted: its source's, as EvaluatedNode::brightness has it
   bool tinted = false, inverse = false, pixelated = false;
@@ -616,6 +621,8 @@ class SceneEvaluator {
   std::int64_t duration() const;
   /// Whether it has a node that is drawn in the 3D pass: a surface, or a card.
   bool draws_3d() const;
+  /// Whether a layer of it stands in the world.
+  bool has_world() const;
   /// The first node whose mesh has a colour at each vertex, which the package's own table does not say; -1: none.
   std::int32_t colored_by_vertices() const;
 

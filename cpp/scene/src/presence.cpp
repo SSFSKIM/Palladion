@@ -11,9 +11,10 @@
 //    Any other Visible step shows at every instant.
 // 2. Present: the node's own Visible and every ancestor's can be nonzero. That is the evaluator's inherited visibility
 //    (scene.cpp's paint step), so where a node is not present it is hidden, at every instant of every frame not present.
-// 3. What a frame reads directly: every step of a node that is not a Screen 2D node outside cards (3D, lights, cards, the
-//    camera, a shader and its values, the view group and its ancestors), and the fill colour of the one that gives the
-//    background, at every frame; of a Screen 2D node, what the
+// 3. What a frame reads directly: every step of the lights, the cutters, the camera, a shader and its values, the view group
+//    and its ancestors, and the fill colour of the node that gives the background, at every frame; of all else that is not a
+//    Screen 2D node outside cards (what stands in space, and cards), its paint step's visibility at every frame and every
+//    other step where it is present: the 3D scene is gathered from what shows as the frame opens; of a Screen 2D node, what the
 //    paint walk reads where it is present (its Visible, its paint step's visibility, its LayerOpacity, the opacity of one
 //    that fades as one picture, and its ZIndex, PaintRank and Order, these three where a node that may be ordered by it is
 //    too), and, for one that draws, every step where it is present. Where a node is not present the walk takes it as
@@ -36,6 +37,7 @@
 //
 // Where a step's reads cannot be followed (a read N1 has no rule for, one of a step not yet reached), presence is off:
 // every step is needed at every frame, as before it.
+#include "palladion/eval/wide_selection.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -125,10 +127,12 @@ bool constant_tween(const eval::ClipEval& c, const eval::TrackEval& tr) {
 
 }  // namespace
 
-void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
+void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts, bool in_space) {
   one_epoch();
-  if (parts)
+  if (parts) {
+    parts->changes.clear();
     for (Parts3::Part& p : parts->parts) p.always = every_step_;
+  }
   // Until they are known below: a part with a node that varies.
   const auto unknown = [&] {
     if (parts)
@@ -143,7 +147,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
   if (ever_.empty()) return off("nothing varies");
   for (std::uint32_t s : ever_)
     for (std::uint32_t r : e_.order[s].reads) {
-      if (r >= reads_.size() || reads_[r].always) return off("read " + std::to_string(r) + " has no rule in N1 (D3)");
+      if (r >= reads_.size() || (reads_[r].always && !reads_[r].followed)) return off("read " + std::to_string(r) + " has no rule in N1 (D3)");
       for (std::uint32_t d : reads_[r].steps)
         if (d >= s) return off("read " + std::to_string(r) + " is of a step not yet reached");
     }
@@ -495,9 +499,14 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
                         p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera && p.kind != S::NodeKind::Cutter && p.kind != S::NodeKind::Density &&
                         !eval::is_shader(p.kind) && (!p.copies || p.flat_copies()) && p.kind != S::NodeKind::FrameFinish && p.kind != S::NodeKind::Footage && p.kind != S::NodeKind::Lines && !above[n] &&
                         std::int32_t(n) != e_.camera;
+    const bool places = step.kind == Kind::Property &&
+                        (step.property == P::ZIndex || step.property == P::PaintRank || step.property == P::Order);
     if (!screen) {
-      need[j] = all;
-      if (opacity_of[j] >= 0) need[std::size_t(opacity_of[j])] = all;
+      // Whether it shows is asked of all that stands in space or on a card. The rest of what does nothing hidden waits until it may.
+      const bool hides = in_space && p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera && p.kind != S::NodeKind::Cutter && !eval::is_shader(p.kind) &&
+                         p.kind != S::NodeKind::FrameFinish && p.kind != S::NodeKind::Footage && !above[n] && !p.layered && !p.sourced && n != e_.background_of;
+      need[j] = !hides || step.kind == Kind::Paint ? all : places ? placed(n) : present_[n];
+      if (opacity_of[j] >= 0) need[std::size_t(opacity_of[j])] = hides ? present_[n] : all;
       continue;
     }
     if (n == e_.background_of && step.kind == Kind::Property && step.property == P::FillColor) {
@@ -505,8 +514,6 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
       continue;
     }
     if (p.sourced) continue;  // no frame paints it: what the pictures that show it need alone
-    const bool places = step.kind == Kind::Property &&
-                        (step.property == P::ZIndex || step.property == P::PaintRank || step.property == P::Order);
     if (p.layered) {  // how it stands, and what its picture shows, which its Content step follows
       const bool stands = step.kind == Kind::Property && (step.property == P::WorldChoice || step.property == P::Distance || step.property == P::PlaneTurn);
       need[j] = places || stands ? placed(n) : present_[n];
@@ -540,7 +547,32 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
       if (const EvalStep& step = e_.order[s]; step.kind == Kind::Gradient && e_.nodes[step.node].any_paint([](const auto& use) { return use.form != eval::kNone; })) lights[step.node] = std::int32_t(s);
     for (std::uint32_t j = 0; j < slots; ++j) {
       const std::uint32_t n = e_.order[ever_[j]].node;
-      if (e_.order[ever_[j]].kind != Kind::Content || e_.nodes[n].kind != S::NodeKind::SoftPicture) continue;
+      if (e_.order[ever_[j]].kind != Kind::Content) continue;
+      if (e_.nodes[n].kind == S::NodeKind::WideLight) {
+        // Its read graph follows the *inputs* of the pictures' paints to avoid a cycle. At writing
+        // time the paints themselves must exist too, even those of a Source the film never shows.
+        if (lit_in.empty()) lit_in.resize(count);
+        const auto& comp = *e_.pkg->composition();
+        const auto& w = *comp.nodes()->Get(n)->kind_as_WideLight();
+        std::vector<char> shown(count);
+        const auto include = [&](const auto* list) {
+          const eval::WideSelection selected(comp, *list);
+          for (std::uint32_t i = 0; i < count; ++i)
+            if (selected.of[i] >= eval::WideSelection::mask) shown[i] = 1;
+        };
+        for (const auto* g : *w.gives()) {
+          if (const auto* p = g->kind_as_WideSurface()) {
+            include(p->nodes());
+            if (p->within()) include(p->within());
+          }
+          if (const auto* p = g->kind_as_WidePicture()) include(p->nodes());
+        }
+        if (w.stoppers()) for (const auto* p : *w.stoppers()) include(p->nodes());
+        for (std::uint32_t s = 0; s < e_.order.size(); ++s)
+          if (e_.order[s].kind == Kind::Gradient && shown[e_.order[s].node]) lit_in[n].push_back(s);
+        continue;
+      }
+      if (e_.nodes[n].kind != S::NodeKind::SoftPicture) continue;
       if (below.empty()) {
         below.resize(count), lit_in.resize(count);
         for (std::uint32_t i = 0; i < count; ++i)
@@ -872,6 +904,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
       }
     }
     emit(frame);
+    if (in_space && ranges.size() > kMostRanges / 4) return index_presence(resident, parts, false);  // many things that come and go, each at its own time
     if (ranges.size() > kMostRanges) {
       tagged_.clear();
       present_.clear();

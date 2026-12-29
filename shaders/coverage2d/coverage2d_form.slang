@@ -2,6 +2,7 @@
 // its order. `coverage2d_paint.slang` includes it, after the other paints.
 #pragma once
 #include "../../cpp/render/coverage2d/src/ground.h"
+#include "../../cpp/render/coverage2d/src/wide_read.h"
 
 struct Bump {  // a height, its slope and what that gains along x and y
     float h;
@@ -242,8 +243,8 @@ struct FormReader {
     }
 
     // How much of a light from `lamp`, or along that where it is `far`, what stands before the place takes: what takes every lamp, and
-    // the `own.y` flat things from `own.x` on that take this one alone (package.fbs FormPaint, FormCaster).
-    Shades shadow(uint2 cell, GroundPoint seen, float3 lamp, bool far, uint2 own) {
+    // the flat things that take this one alone (package.fbs FormPaint, FormCaster). `cell`: those that can reach the place.
+    Shades shadow(uint2 cell, GroundPoint seen, float3 lamp, bool far) {
         const float3 p = seen.p;
         const float softness_per = asfloat(w[FORM_CAST]) * hard;
         const float end = far ? 1.0e30f : 1.0f;
@@ -251,8 +252,9 @@ struct FormReader {
         const float across = lengthOf(v.xy);
         uint* names = w + (w[FORM_CAST_LIST] + cell.x);
         uint4* all = (uint4*)(w + w[FORM_CASTERS]);
+        const uint limbs = cell.y & 0xFFFFu, flats = cell.y >> 16, joint = w[FORM_FLAT_COUNT];
         Behind behind = { 1.0f, 0.0f, 0.0f, float3(1.0f) }, alone = { 1.0f, 0.0f, 0.0f, float3(1.0f) };
-        [loop] for (uint k = 0u; k < cell.y; ++k) {
+        [loop] for (uint k = 0u; k < limbs; ++k) {
             uint4* c = all + (CAST_WORDS / 4u) * names[k];
             const float4 turn = asfloat(c[0]), from_ = asfloat(c[CAST_FROM / 4]), by = asfloat(c[CAST_BY / 4]), rest = asfloat(c[CAST_PER / 4]);
             const float high = rest[CAST_HIGH % 4], spread = rest[CAST_SPREAD % 4] * hard;
@@ -271,16 +273,15 @@ struct FormReader {
             }
             behind.take(rest[CAST_ALPHA % 4] * much, rest[CAST_ALPHA % 4]);
         }
-        const uint flats = w[FORM_FLAT_COUNT];
-        [loop] for (uint j = 0u; j < flats + own.y; ++j) {
-            const uint k = j < flats ? j : own.x + (j - flats);
+        [loop] for (uint j = 0u; j < flats; ++j) {
+            const uint k = names[limbs + j];
             uint4* c = (uint4*)(w + w[FORM_FLATS]) + (FLAT_WORDS / 4u) * k;
             const uint which = c[FLAT_ALPHA / 4][FLAT_PICTURE % 4];
-            const bool joined = j < flats || (which & FLAT_SHADOW) != 0u;
+            const bool joined = k < joint || (which & FLAT_SHADOW) != 0u;
             Behind to = behind;
             if (!joined) to = alone;
             [branch] if ((which & FLAT_SHEET) != 0u) sheet(c, seen, v, far, to);
-            else flat(k, j < flats ? 0.0f : 1.0f, seen, v, across, far, to);
+            else flat(k, k < joint ? 0.0f : 1.0f, seen, v, across, far, to);
             if (joined) behind = to;
             else alone = to;
         }
@@ -444,7 +445,10 @@ uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, PixelPlace 
     // What the own normal gains along the form's axes, less its part along itself.
     const float2 self = ((own.g.x * own.c.xy + own.g.y * own.c.yz) * per) * per;
     Surface surface = { float3(0.0f), 0.0f, 0.0f };
-    if (DIRECT == 0u && w[FORM_UNDER] != 0u) surface = surfaceOf(under);
+    if (w[FORM_UNDER] != 0u) {
+        // A direct tile has either no underpaint, or a solid one.
+        surface = surfaceOf(DIRECT == 0u ? under : ((uint4*)w)[FORM_ROW / 4]);
+    }
     float4 shown = float4(0.0f);
     [loop] for (uint i = 0u; i < many; ++i) {
         float3 n = n0;
@@ -475,8 +479,15 @@ uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, PixelPlace 
             }
         }
         float4 sum = asfloat(((uint4*)w)[FORM_BASE / 4]);
-        if (DIRECT == 0u && w[FORM_UNDER] != 0u) {
-            sum = float4(surface.times(asfloat(((uint4*)w)[FORM_SHADE / 4])) * surface.alpha, surface.alpha);
+        if (w[FORM_UNDER] != 0u) {
+            const float4 shade = asfloat(((uint4*)w)[FORM_SHADE / 4]);
+            [branch] if (w[FORM_WIDE] != 0u) {
+                uint* field = (uint*)places + (w[FORM_WIDE] - 1u);
+                if (field[7]==0u) field=(uint*)(((uint64_t*)field)[2]);
+                const float3 light = wideRead(field, out_, n);
+                const float3 glow = min(shade.xyz * (surface.b + shade.w * surface.s) + surface.b * light, float3(1.0f));
+                sum = float4(float3(codeOf(glow.x), codeOf(glow.y), codeOf(glow.z)) * surface.alpha, surface.alpha);
+            } else sum = float4(surface.times(shade) * surface.alpha, surface.alpha);
         }
         uint4* lights = (uint4*)(w + w[FORM_LIGHTS]);
         const uint count = w[FORM_COUNT];
@@ -504,14 +515,16 @@ uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, PixelPlace 
             float3 glass = float3(1.0f);
             if (DIRECT != FORM_BRUSH && (what & LIGHT_SHADED) != 0u && share > 0.0f) {
                 const uint4 fifth = l[LIGHT_SHADOWED / 4];
-                const uint2 alone = uint2(fifth[LIGHT_OWN % 4], fifth[LIGHT_OWN_COUNT % 4]);
                 if (fifth[LIGHT_CAST % 4] != cast) {
                     cast = fifth[LIGHT_CAST % 4];
-                    shades = reader.shadow(*(uint2*)(w + (cast + in_cells)), seen, lamp.xyz, (what & LIGHT_FAR) != 0u, alone);
+                    const uint2 near_ = *(uint2*)(w + (cast + in_cells));
+                    const Shades none = { float2(0.0f, 1.0f), float2(0.0f, 1.0f), float3(1.0f) };
+                    shades = none;
+                    [branch] if (near_.y != 0u) shades = reader.shadow(near_, seen, lamp.xyz, (what & LIGHT_FAR) != 0u);
                 }
                 const Tear tear = { torn, torn_per, edge_[LIGHT_GRAIN % 4], edge_pixel * apart, mixed, grain };
                 share = share * (1.0f - asfloat(fifth[LIGHT_SHADOWED % 4]) * tear.takes(shades.every));
-                if (alone.y != 0u) {
+                if (fifth[LIGHT_OWN_COUNT % 4] != 0u) {
                     share = share * (1.0f - tear.takes(shades.alone));
                     glass = shades.through;
                 }
@@ -537,7 +550,7 @@ uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, PixelPlace 
                 one = edgeColour(List(table + third[LIGHT_LIST % 4], what >> 8), ends, t, wide, rough);
             }
             // On the paint under it: as far as what it lies on covers, whose alpha stays.
-            if (DIRECT == 0u && (what & LIGHT_ON_BASE) != 0u) one.xyz = surface.times(asfloat(l[LIGHT_FACTOR / 4])) * (one.w * sum.w);
+            if ((what & LIGHT_ON_BASE) != 0u) one.xyz = surface.times(asfloat(l[LIGHT_FACTOR / 4])) * (one.w * sum.w);
             const float much = share * kWhole;  // through glass each colour has its own
             const float3 of = much * glass, less = (what & LIGHT_ADD) != 0u ? float3(1.0f) : 1.0f - of * one.w;
             sum.xyz = of * one.xyz + less * sum.xyz;

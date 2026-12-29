@@ -25,6 +25,7 @@ from collections.abc import Callable
 from palladion import expr as X
 from palladion.expr import Expr, Graph, Op
 
+from . import lighting
 from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
@@ -109,6 +110,7 @@ def of_frame(core, at) -> Reached | None:
     shown, spare = reached.shown()
     if spare * 4 < shown:
         return None
+    reached.light()
     if core._view_group is not None:  # the camera's group: whether it moves is read from its clips
         reached.need(core._view_group, ALL)
     if core.background_of is not None:
@@ -212,6 +214,19 @@ class Reached:
         if blends:
             self._mixing(blends)
         return shown, spare
+
+    def light(self) -> None:
+        """Needs, where the scene's surfaces send light on, all that this light is measured from, at every instant. It is measured
+        from the whole film: how things move in it says at which moments and how finely. A frame whose package leaves a movement out,
+        for it is over by then or comes later, would be lit by another measuring, a little otherwise than in the film."""
+        core = self.core
+        order = lighting.preorder(core.root)
+        if self._eye is None and core.default_camera is None or not any(
+                lighting.sends_on(room, core.fill_light, core.light, core.film_light, core.clean, core.default_lights) for _, room in lighting.rooms(order)):
+            return
+        for n, _ in order:
+            if isinstance(n, (N.Surface, N.Light, N.Camera, N.Cutter)):
+                self._need_seen(None, n, ALL)
 
     def _mixing(self, off: list) -> None:
         """Needs, of what blends and is `off`, one for each group that isolates for it alone: a group does so only where
@@ -428,9 +443,9 @@ class Reached:
         if isinstance(n, N.Camera) and n.upright is not None:  # the build finds it by where the camera comes from and goes
             for x in n.upright.nodes()[:-1]:
                 self.need(x, ALL)
-        if n.NAMES:  # what paints it; of a picture, all that its source draws
+        if n.NAMES or isinstance(n, N.WideLight):  # what paints it; of a picture, all that its source draws, and of a room's light all that it is of
             for c in n.named():
-                self._need_seen(n, c, t, inside=isinstance(n, N.SoftPicture))
+                self._need_seen(n, c, t, inside=isinstance(n, (N.SoftPicture, N.WideLight)))
         if isinstance(n, N._Path2D):
             self._lights(n, t)
         tracks = self._track(n)

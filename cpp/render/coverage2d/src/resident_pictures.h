@@ -4,6 +4,8 @@
 #include <memory>
 #include <vector>
 
+#include "palladion/render/coverage2d/drawn_cards.h"
+#include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/paint.h"
 #include "palladion/render/loop/residency.h"
 
@@ -19,5 +21,7 @@ struct ResidentPictures {
 };
 // Each of them once, in this order, in at most `room` bytes: one without a place there goes with the frame.
 ResidentPictures keep_pictures(loop::ResidentStore& store, const std::vector<PaintsWith>& pictures, uint64_t room);
+// What paints a frame's cards, by the names that a PictureHistory knows them by.
+void add_pictures(const DrawnCards& of, uint32_t step, std::vector<std::pair<PictureHistory::Draw, ir::Hash>>& names, std::vector<PaintsWith>& all);
 
 }  // namespace palladion::render::coverage2d

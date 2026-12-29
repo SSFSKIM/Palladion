@@ -77,6 +77,8 @@ struct UnitPlan {
   bool judged = true;  // a verdict of its own can still end or repeat what it wrote (graph::Unit::judged); `overflow` needs it
   std::uint32_t overflowAt = ~0u;  // the segment that overflows; else the last
   std::uint32_t readsFrom = 0;     // the first segment that binds what the unit reads
+  std::uint32_t further = 0;       // so many of its retries overflow too, each by one byte more
+  bool anew = false;               // each overflow is of a size that no round before found too small (Event::anew)
 };
 
 struct PositionPlan {
@@ -188,6 +190,7 @@ struct WorldConfig {
   std::map<Key, std::vector<Key>> productInputs;  // inputs visited only when their consumer misses
   bool unitReads = false;  // a producer's unit binds those inputs, after the units that make them; else the frame's unit alone does
   std::map<Key, std::uint64_t> retrySizes;  // ... as a retry asks for it: what no first round learns
+  bool retriesInVain = false;               // a job has to end by its retry limit
   bool overflowsAnew = false;               // a cold attempt's first round overflows as a warm one's
   bool waitsBesideOwn = false;  // a layer that answers "wait" for ever to an admission beside a frame of the same attempt
   // A description names the products of `reads`, and what they are made of (Event::wants). False: it names none, so
@@ -202,6 +205,9 @@ struct WorldConfig {
   bool delayFreeCallback = false;  // publish a return immediately before the snapshot, callback still queued
   bool requireKeptRetry = false;   // that return suffices: the warm placement must not be judged final
   std::uint64_t foreignBytes = 0;  // held on the device by nobody the core knows of, for good
+  // ... or by other programs, as the system tells, which may give it back at any point (othersReturn) or don't.
+  std::uint64_t othersBytes = 0;
+  bool othersReturn = false;
   bool checkReplayOrder = false, checkDeviceTurn = false;
   bool countRevocations = false;  // count, by winner's job, the revocations each position met on the device
   // Another source keeps a make or a free outstanding at every snapshot. A maker gives no wake;
@@ -263,6 +269,8 @@ struct Action {
     SchedOutgrown,  // an admission finds that its instance's sizes have been outgrown (WorldConfig::resizes)
     Extend,  // an open stream of a job (index: the job's place << 8 | the stream) gets one position more
     Close,   // ... will get no more
+    OthersReturn,  // the other programs give back what they hold on the device (WorldConfig::othersBytes)
+    AskAgain,      // the time comes at which the core asks again for what they hold (Core::dueNs)
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -464,6 +472,7 @@ class World {
     std::vector<Generation> writes;
     std::vector<Generation> reads;  // ... of what it does not write itself
     bool overflow = false;
+    bool anew = false;
     std::uint32_t overflowAt = 0, readsFrom = 0;
     std::uint64_t demand = 0;
     std::uint64_t holdChunk = 0;
@@ -668,6 +677,8 @@ class World {
   std::set<std::pair<RangeId, std::uint32_t>> failedRanges;  // by generation
   std::set<Core::PositionKey> described;  // the core has heard of them
   std::uint64_t foreignResident = 0;
+  std::uint64_t others = 0;  // what other programs hold on the device now
+  std::uint64_t outside() const { return cfg.foreignBytes + others; }
   std::set<Req> triedBesideFree;  // device tickets sampled beside a free on its way back
   std::uint64_t residentUsed = 0;
   std::vector<Req> queuedCopies;

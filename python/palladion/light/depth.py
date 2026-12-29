@@ -365,6 +365,9 @@ def _take(core, way: _Way, node, throwers: list, begun) -> None:
         raise SceneInvalid(f"{_paint._named(node)} is lit on a ground as it is painted, by its painter's eye, and what `casts=` names stands in another layer: light doesn't go "
                            "between the two. Give the painted floor its own place, `floor.at_distance(below=1.6)`, without form=, or draw both in one group and give that the distance", node.site)
     own, shadow, lamps, casters = bool(paint.casters), lit.said.shadow.value, lit.lamps, []
+    if not lamps:
+        raise SceneInvalid(f"casts=: {_paint._named(node)} is lit by a sky or a picture alone, and what stands in another layer of the world takes nothing from that yet: give it a lamp "
+                           "at a place or far away too, `P.Lamp(direction=(.3, .8, .4))`, or draw both in one group and give that the distance", node.site)
     for t in throwers:
         if t.shadow is None or not t.shadow.parts:
             continue

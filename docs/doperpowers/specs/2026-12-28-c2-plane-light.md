@@ -56,19 +56,41 @@ A lamp over a whole layered scene (`scene.set_light(lamp, ...)`, `C4`) lights dr
 - *Whole:* a drawing without a light of its own is given one as the compile begins, a FormPaint over its own colours whose form is the plane it is on, with the scene's casters in `Lit.named`; `light/depth.py` does the rest. The spread of its stops and how much a near one takes more are the word's to say.
 - *As a pass over a layer's finished picture* (text, images, whole groups): the question "how much of this lamp reaches this place" is `lamp_in` and `caster_of` for a node whose form is the plane `z = 0`, then `onSheet` and the sheet's read (`ground.h`, `FormReader.sheet`), which need a place, a way and the casters' table. What is missing is that table written for a layer instead of for a draw.
 
+## How a shadow is made fast
+
+A sheet between a lamp and what it lights is read through a row of blurred pictures of it. Three things about that row follow from where the lamp, the sheet and what is lit stand, and the frame now knows them before it draws. The first two leave out what gives nothing, so they change no bit. The third changes a shadow by less than a step of 8 bits: over random scenes with several shadows on one another at most .46 of a step, and against a blur worked out in closed form it is off by at most .53 where a picture drawn for itself is off by .72.
+
+- **What a shadow can reach** (`reach.h`). From a pixel through the plane it shows, along the way to the lamp, to the sheet and into its picture is one projective map, so a cell of pixels goes to the hull of where its corners go; the blur there lies between two bounds of the same kind. With the picture's own bounds, its blur's reach and a pixel's footprint, a quadtree over what the draw covers gives for each lamp the cells where the sheet can be read at all, and the least and the largest blur that any of them asks for. A cell's list names its sheets as it names the capsules (`LIGHT_CAST`: capsules in the lower half of the count, flat things in the upper), so where no shadow can fall a pixel is lit and nothing more; and of the row only the pictures between those two blurs are made. A shadow that falls outside the frame makes none.
+- **A plane's drawing is like another.** A layer on a plane of the world was drawn by the general kernel as soon as a shadow fell on it, and carried its casters' pictures to the card with every frame, made by the processor where the figure moves. It is now lit by the kernel that lights a flat wall, whose place is found through the plane; and its pictures lie where all others do: `DrawnCards::keep` puts those that stand into the card's memory once, and those that change are drawn there (`engine.cards2d` reads `engine.soft2d`).
+- **A softer picture is made from a sharper one** (`CellsJob::sharper`, `engine.soften2d`). A Gaussian of a Gaussian is one, so what the sharper one's blur leaves to do is all there is: no content is drawn again, and no path is binned. Its cells are 2, 4 or 8 of the sharper one's along each side, on the same grid; the sharper one is so smooth over a cell (its blur is three of them wide) that the mean over every third cell is the whole integral to 5 parts in 10 million. The first with cells of its own space is the root for the next three octaves, those are for the three after them, so a row of twelve takes two rounds. Integers all through and one rule for processor and card, so the two agree to the bit.
+
+What it opens beside shadows: any picture that is blurred by several widths, a glow in rings, depth of field over a kept layer, a mist, can name a sharper one of the same content; and what a cell can reach is asked of the map alone, so light through a window or a stained glass, and any later thing that is looked up through a plane, is left out by the same few lines.
+
+**Where it caps reach, and the next gains.**
+
+- **A lit figure between two poses** (`Transform(as_one=True)`) is the dearest thing left: about 10 ms a frame as a film at 1080p and 15 to 18 at 4K. Frame by frame from the package, a figure of some ninety lit shapes takes 77 ms at 1080p and 245 at 4K while it changes, 2.5 and 8.3 while it stands, and 2.3 and 9.0 while it changes unlit. Nearly all of that is the pictures that its light is read from: each lit part has its own row of them, and every row is made anew in every frame (4.8 ms of the card for the levels, 1.8 for the covers and 1.1 for each blur's pass at 4K, and most of the processor's time). What it would take: the light's pictures of a moving body asked for once for the body and not for each part; then the softer ones from the sharper, as for shadows; and the outline of a part that only moves with the body kept as a picture and moved. Expected: a third of the time or less. Not built, and why a part that only moves counts as changed was not looked into.
+- What is lit must be a plane, or the page: on a figure's own round form a sheet is still read by every pixel, for its places aren't one projective map. Bounds of the form's height would do, with a cell's hull grown by it.
+- The sharpest picture of a row is always drawn from its content, since its cells follow the frame's pixels.
+- Colours that are blurred in linear light are drawn anew for each width.
+- `DrawnCards::keep` copies the lists of a layer's draws when its pictures move into the card's memory, in each frame that draws it.
+
 ## What it costs
 
-Measured on an L4 with nothing beside it: a film of 300 frames by the frame loop, from the package to the finished video, sharp, warm, the median of three. The camera travels; a floor from above and a wall fill the frame, and two figures stand in it. Milliseconds a frame:
+Measured on an L4 with nothing beside it: films of 300 frames by the frame loop, from the package to the finished video, sharp, warm. The camera travels; a floor from above and a wall fill the frame, and the figures stand in it. Milliseconds a frame, the median of six runs in three processes, before shadows were made fast and after, by turns on the same card:
 
-| | 1080p | 4K |
-|---|---:|---:|
-| nothing is lit | 1.2 | 3.3 |
-| floor and wall lit by a near lamp | 1.6 | 4.9 |
-| and one figure's shadow on both | 2.2 | 6.8 |
-| and both figures' | 2.3 | 7.1 |
-| and both figures' drawings change in every frame | 5.4 | 11.1 |
+| | 1080p before | after | 4K before | after |
+|---|---:|---:|---:|---:|
+| nothing is lit | 1.24 | 1.25 | 3.66 | 3.66 |
+| floor and wall lit by a near lamp | 1.57 | 1.62 | 5.29 | 5.28 |
+| and one figure's shadow on both | 2.04 | 1.70 | 7.15 | 5.58 |
+| and both figures' | 2.15 | 1.79 | 7.54 | 5.94 |
+| and both figures' drawings change in every frame | 9.06 | 3.12 | 16.7 | 8.04 |
+| four figures round a lamp, themselves lit, and all change in every frame | 13.5 | 4.37 | 27.8 | 9.78 |
+| light through a window over a painted room, and one who walks in it | 2.56 | 2.61 | 6.15 | 5.57 |
 
-The last is what rows of blurred pictures cost to make: six for each figure, the first at most 1024 cells along its longer side and each half as fine as the one before, about 1.6 ms for a figure at 1080p, processor and card together. A figure that walks, a lamp that moves and a camera that travels make none. By the same film with the first picture of each figure alone (3.8 ms), the first two pictures take about 1.4 ms and the ten others 1.9, though those have only a third as many cells. So the larger half is not the blur but that each picture is drawn anew: worked out from the two, about .15 ms for each picture drawn, .9 for a figure, and .7 for a figure's blurs. **The later gain is there:** each softer picture made from the one before, whose blur has what it needs, would take about half of the time; and a shadow that is as soft everywhere as the third picture never reads the first two, which a frame could know from where the lamp is.
+So a shadow on floor and wall costs a tenth of a millisecond at 1080p and .3 at 4K, where it cost .5 and 1.9; and a figure whose drawing changes about .7 at 1080p and 1 at 4K, where it cost 3.5 and 4.6. What is left of 4K is mostly the light of the ground itself, 1.6 ms.
+
+The pictures by the two, still by still (five scenes and a window's light, three moments each, both sizes): no channel of any pixel is off by more than one of 255, and in the most crowded frame one pixel in 2700 is off at all; under the window's soft light one in 200.
 
 A layered film without light costs what it did: 1.21 ms before and after at 1080p and 3.45 at 4K, by turns on the same card, each engine in a process of its own. (A process of either engine is by chance one that takes .8 ms more for every frame, before this change as after.)
 
@@ -87,12 +109,12 @@ A layered film without light costs what it did: 1.21 ms before and after at 1080
 - `through=` and `behind=` of a lamp are of the picture, and refused where it lights a plane, what stands on a ground of the world or what takes a shadow from another layer: cut the opening into the wall.
 - A painted room (`P.Ground(y, horizon=...)`) is one layer with all in it. What stands in another layer and it don't light one another.
 - Cards of a 3D scene (`P.InWorld`) get light and shadow from its lamps as surfaces do ([drawings in the light](2026-12-26-c12-drawings-in-the-light.md)), so nothing is built for them here.
-- No light is thrown back by what is lit.
+- No light is thrown back by what is lit in the world. A painted room at a distance keeps [the light that its surfaces, its screens and its sky give](2026-12-27-c2-given-light.md), within its one layer; a picture that shines at another distance, and a picture or a sky over what lies on a plane, are refused by name. **The next gain** is one WideLight for the whole layered world. The engine's sum asks no more of a sheet than its plane, where its places are drawn and its picture, and `space_between` has these for any two layers already; so what it takes is the room's space in the world, its sheets named by their layers (`WideGiver.on_layer` and `WideStopper.on_layer`, reserved in the package), a field that is kept while only the camera moves, and in the SDK rooms that go by a ground of the world. A sky over a floor there comes first: its light is one colour but for what stands on it.
 
 ## What must be true at the end
 
 - Each script draws, on both GPUs and on the CPU alike, and each frame alone is the film's.
-- Against rays traced in numpy through the same planes, the borders of light on a floor, a wall and a painted road are within a pixel, as the camera moves and as a figure walks. (Drawn at 960 x 540 for a floor from above and one painted as seen, with a lamp far away and one near, at three moments each: no place of a border is a pixel off in ten of the twelve, and in the two where a near lamp enlarges a man two and a half times on the wall it is under two, within the softness of that edge.)
+- Against rays traced in numpy through the same planes, the borders of light on a floor, a wall and a painted road are within a pixel, as the camera moves and as a figure walks. (Drawn at 960 x 540 for a floor from above and one painted as seen, with a lamp far away and one near, at three moments each: no place of a border is a pixel off in ten of the twelve, and in the two where a near lamp enlarges a man two and a half times on the wall it is under two, within the softness of that edge. The thrower was a flat outline without its round limbs, which would give it a thickness, and the traced one goes as far into its ground as the engine's does; its own pixels and two round them were left out. Drawn before the review's changes and the merges with the landing, none of which touch that arithmetic.)
 - A shadow begins at the feet, and has no step where the floor meets the wall.
 - Nothing jumps as a figure passes a lamp or the camera passes a layer.
 - A film without light between layers has the bytes it had.

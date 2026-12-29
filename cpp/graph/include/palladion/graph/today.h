@@ -105,8 +105,12 @@ struct TodayRoots {
   };
   std::function<Placed(GraphBuilder&, std::uint32_t step, bool whole)> placed{};
   /// Of the light that `around` said it of, what a surface mirrors, by rays along its lobe (cpp/render/sky/mirror.h), for the
-  /// opaque surfaces of a view alone. `formulas`: the scene's surfaces given as a formula; `shares`: what `shares` gave; `light`: the step whose light it is.
-  std::function<std::optional<NodeRef>(GraphBuilder&, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, std::uint32_t step, std::uint32_t light, bool whole)> mirrored{};
+  /// opaque surfaces of a view alone. `formulas`: the scene's surfaces given as a formula; `shares`: what `shares` gave; `light`: the step whose light it is, and `sent` what
+  /// `sent` below made of that.
+  std::function<std::optional<NodeRef>(GraphBuilder&, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& sent, const std::vector<Input>& materials, std::uint32_t step, std::uint32_t light, bool whole)> mirrored{};
+  /// Of a scene that says what its surfaces send on: adds what those that light its surfaces read that by, of the light of a step or, past
+  /// them, of their mean (view3d::kSentGrid). It is the last of every port `around` of theirs, whatever else is in that.
+  std::function<NodeRef(GraphBuilder&, std::uint32_t light)> sent{};
   /// Where either is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
   /// of those that fade and one of those of glass, where the step has them.
   /// The edges of a sharp frame's 3D, which is one view, are cleaned: by the kinds of cpp/render/view3d that have .clean at
@@ -221,6 +225,7 @@ struct ShaderPaint {
   std::uint32_t width = 0, height = 0;
 };
 
+inline constexpr char kField2d[] = "engine.field2d";
 /// What an overlay step reads: its engine.layer2d nodes, in the order that its paints name them, or the engine.parts2d that
 /// make all of them for this frame alone (coverage2d::StepLayers::makers), and the runs that it is cut
 /// into, each a step of draws with layers of its own (coverage2d::layered_steps).
@@ -233,8 +238,10 @@ struct LayeredStep {
     std::vector<Params> layers;
     std::vector<ShaderPaint> paints;
     bool views = false;  // shows_views
+    std::vector<ir::Hash> fields;
   };
   std::vector<Run> runs;
+  std::vector<ir::Hash> fields;  // after the package's paints on the same port
 };
 
 /// How many of a description's 3D steps the graph draws: one where nothing varies in the shutter, or only light, for
@@ -271,10 +278,11 @@ struct WorldInputs {
   std::optional<Params> cards;
 };
 
-/// An engine.soft2d, and how many of those before it in their list it reads, from the first on.
+/// An engine.soft2d, or an engine.soften2d, and how many of those before it in their list it reads, from the first on.
 struct BlurredNode {
   Params params;
   std::uint32_t reads = 0;
+  bool softens = false;
 };
 /// Those nodes in a graph, which has each once however often this is asked.
 std::vector<Input> blurred_nodes(GraphBuilder& b, std::span<const BlurredNode> soft);
@@ -287,7 +295,7 @@ std::vector<Input> blurred_nodes(GraphBuilder& b, std::span<const BlurredNode> s
 /// else in 3D, and one overlay for the whole shutter. Such a frame has no engine.composite: engine.world2d takes the background's
 /// place, and engine.over2d the composite's, where the overlay draws anything. Without `passes` every shader runs once,
 /// which changes no hash. `soft`: the engine.soft2d nodes that draw the frame's blurred pictures, which every overlay step
-/// then reads (coverage2d/drawn_soft.h); they are in no hash either. `finish`: for a description that has one or may pass white.
+/// and the layers on planes then read (coverage2d/drawn_soft.h); they are in no hash either. `finish`: for a description that has one or may pass white.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
                         std::span<const LayeredStep> layered = {}, std::span<const Params> pictures = {},
                         std::span<const Params> drawn = {}, const PassesOf& passes = {}, const WorldInputs* world = nullptr, const FinishBy& finish = {},

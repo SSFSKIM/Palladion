@@ -6,11 +6,29 @@
 #include "form.h"
 #include "palladion/render/coverage2d/image.h"
 #include "reads.h"
+#include "wide.h"
 
 namespace palladion::render::coverage2d {
+namespace wide {
+#include "wide_gather.h"
+}
+
+const uint32_t* WideField::read() const {
+  std::call_once(once_, [&] {
+    data_.resize(words());
+    std::copy(header.begin(),header.end(),data_.begin());
+    for (uint32_t i=0; i<sites(); ++i) {
+      WideRow rows[10];
+      wide::wgProbe(room->data(),input.data(),rows,i);
+      std::memcpy(data_.data()+8+i*header[6],rows,header[6]*sizeof(uint32_t));
+    }
+  });
+  return data_.data();
+}
 namespace {
 using namespace reads;
 #include "ground.h"
+#include "wide_read.h"
 
 struct Bump {  // a height, its slope and what that gains along x and y
   float h, x, y, xx, xy, yy;
@@ -157,19 +175,21 @@ struct Reader {
     }
   }
 
-  // Of the one from (lx, ly, lz), or along that where it is `far`: by what takes every lamp, and by the `own_count` flat things from
-  // `own` on that take this one alone (package.fbs FormPaint, FormCaster), and what colours these leave of it.
+  // Of the one from (lx, ly, lz), or along that where it is `far`: by what takes every lamp, and by the flat things that take this one
+  // alone (package.fbs FormPaint, FormCaster), and what colours these leave of it. `cell`: those of them that can reach the place.
   struct Shades {
     Shade every, alone;
     std::array<float, 3> through{1, 1, 1};
   };
-  Shades shadow(const uint32_t* cell, GroundPoint p, float lx, float ly, float lz, bool far, uint32_t own, uint32_t own_count) const {
+  Shades shadow(const uint32_t* cell, GroundPoint p, float lx, float ly, float lz, bool far) const {
     const auto [x, y, z] = p.p;
     const float per = real(FORM_CAST) * hard, left = real(FORM_CAST + 1), less = real(FORM_CAST + 2), end = far ? 1.0e30f : 1.f;
     const float vx = far ? lx : lx - x, vy = far ? ly : ly - y, vz = far ? lz : lz - z, across = length(vx, vy);
     std::array<Behind, 2> behind;
-    for (uint32_t k = 0; k < cell[1]; ++k) {
-      const uint32_t* c = w + w[FORM_CASTERS] + size_t(CAST_WORDS) * w[w[FORM_CAST_LIST] + cell[0] + k];
+    const uint32_t* names = w + w[FORM_CAST_LIST] + cell[0];
+    const uint32_t limbs = cell[1] & 0xFFFF, flats = cell[1] >> 16;
+    for (uint32_t k = 0; k < limbs; ++k) {
+      const uint32_t* c = w + w[FORM_CASTERS] + size_t(CAST_WORDS) * names[k];
       const auto v = [&](size_t at) { return std::bit_cast<float>(c[at]); };
       const float high = v(CAST_HIGH);
       const float ux = v(CAST_TURN) * vx + v(CAST_TURN + 2) * vy, uy = v(CAST_TURN + 1) * vx + v(CAST_TURN + 3) * vy, uz = vz * high;
@@ -230,8 +250,11 @@ struct Reader {
         for (size_t i = 0; i < 3; ++i) to.through[i] = to.through[i] * (1.f - share * (1.f - std::min(has[i] * per_shows, 1.f)));
       }
     };
-    for (uint32_t k = 0; k < w[FORM_FLAT_COUNT]; ++k) flat(k, 0, behind[0]);
-    for (uint32_t k = own; k < own + own_count; ++k) flat(k, 1, behind[1]);
+    for (uint32_t k = 0; k < flats; ++k) {
+      const uint32_t i = names[limbs + k];
+      const bool alone = i >= w[FORM_FLAT_COUNT];
+      flat(i, alone, behind[alone]);
+    }
     return {behind[0].shade(), behind[1].shade(), behind[1].through};
   }
 
@@ -373,6 +396,15 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       sum[3] = own_colour.alpha;
       for (size_t i = 0; i < 3; ++i) sum[i] = own_colour.times(real(FORM_SHADE + i), real(FORM_SHADE + 3), i) * own_colour.alpha;
     }
+    if (form.wide) {
+      const auto* field = form.wide->read();
+      for (uint32_t k = 0; k < 3; ++k) {
+        const float light = wideAt(field, px, py, {nx,ny,nz}, k);
+        const float shade = real(FORM_SHADE+k)*(own_colour.b[k] + real(FORM_SHADE+3)*own_colour.s);
+        sum[k] = code_of(std::min(shade + own_colour.b[k]*light, 1.f))*own_colour.alpha;
+      }
+    }
+    const F4 unlit = sum;
     const float turns = torn_per != 0.f ? 1.f : kept;  // what is torn has the form's own slope between its strokes
     GroundPoint seen = here;
     if (w[FORM_STROKES]) {
@@ -399,7 +431,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       if ((l[LIGHT_WHAT] & LIGHT_SHADED) && share > 0.f) {
         if (l[LIGHT_CAST] != cast) {
           cast = l[LIGHT_CAST];
-          shade = reader.shadow(w + cast + (c - (w + FORM_HEADER)), seen, v(LIGHT_LAMP), v(LIGHT_LAMP + 1), v(LIGHT_LAMP + 2), (l[LIGHT_WHAT] & LIGHT_FAR) != 0, l[LIGHT_OWN], l[LIGHT_OWN_COUNT]);
+          shade = reader.shadow(w + cast + (c - (w + FORM_HEADER)), seen, v(LIGHT_LAMP), v(LIGHT_LAMP + 1), v(LIGHT_LAMP + 2), (l[LIGHT_WHAT] & LIGHT_FAR) != 0);
         }
         const auto takes = [&](const Reader::Shade& of) {
           if (torn_per == 0.f) return of.taken;
@@ -434,6 +466,13 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
         sum[i] = of * one[i] + less * sum[i];
       }
       if (!(l[LIGHT_WHAT] & (LIGHT_ADD | LIGHT_ON_BASE))) sum[3] = much * one[3] + (1.f - much * one[3]) * sum[3];
+    }
+    if (form.returning != scene::FormUse::Return::None && sum[3] > 0) {
+      for (size_t k = 0; k < 3; ++k) {
+        const float given = light_of(std::clamp(sum[k] / sum[3], 0.f, 1.f)) - light_of(unlit[k] / std::max(unlit[3], 1.e-20f));
+        const float x = form.returning == scene::FormUse::Return::Emission ? std::max(0.f, given) : own_colour.b[k];
+        sum[k] = code_of(std::min(1.f, form.gives*x)) * sum[3];
+      }
     }
     const float alpha = what & PAINT_OPAQUE ? 1.f : std::clamp(sum[3], 0.f, 1.f), counts = i ? 1.f - first : first;
     for (size_t k = 0; k < 4; ++k) {

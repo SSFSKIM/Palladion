@@ -1,12 +1,16 @@
 #include "palladion/daemon/jobs/jobs.h"
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <future>
 #include <map>
@@ -168,6 +172,7 @@ std::string preset_name(const W::RenderSettings* s) {
   return s && s->preset() && s->preset()->size() ? s->preset()->str() : "preview";
 }
 bool finished(const W::RenderSettings* s) { return preset_name(s).starts_with("master-"); }
+bool blurred_unasked(const W::RenderSettings* s) { return finished(s) && !all_light(s) && !(s && (s->shutter_steps() || s->shutter_angle())); }
 
 std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() ? s->overlay()->str() : ""; }
 render::traced::Enough all_light(const W::RenderSettings* s) { return s ? render::traced::Enough{s->light_grain(), s->light_samples()} : render::traced::Enough{}; }
@@ -799,7 +804,17 @@ JobReply build_job(const JobRequest& q) {
   }
   const auto opened = detail::opened_packages().built(std::move(built->file));
   const auto write_start = std::chrono::steady_clock::now();
-  write_in_order(q, out, opened->container().file);
+  publish_in_order(q.arrival, out, [&] {
+    const fs::path staged = staging_path(out);
+    write(staged, opened->container().file);
+    const auto put = detail::OpenedPackages::file_at(staged);
+    if (!ir::move_over(staged, out)) {
+      const std::string why = std::strerror(errno);
+      ::unlink(staged.c_str());
+      throw JobError("writing " + out.string() + ": cannot rename " + staged.string() + " to it: " + why);
+    }
+    detail::opened_packages().written(out, put, opened);
+  });
   const double write_seconds = seconds_since(write_start);
   std::int64_t frames = 0, num = 0, den = 1;
   const schema::ScenePackage& package = *opened->container().package();

@@ -9,6 +9,7 @@
 #include "palladion/render/coverage2d/maps.h"
 #include "node_parts.h"
 #include "resident_pictures.h"
+#include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/tier0/strips.h"
@@ -138,23 +139,29 @@ DrawnCards::DrawnCards(std::vector<DrawnCard> cards, std::vector<Input> laid) : 
   for (size_t m = 0; m < named.size(); ++m) makers_[m].hash = ir::blake3({named[m].data(), named[m].size()});
 }
 
-void DrawnCards::keep(std::span<std::shared_ptr<const DrawnCards>> of, const KeepPictures& with) {
+void add_pictures(const DrawnCards& of, uint32_t step, std::vector<std::pair<PictureHistory::Draw, ir::Hash>>& names, std::vector<PaintsWith>& all) {
+  for (uint32_t i = 0; i < of.laid().size(); ++i) {
+    const DrawnCards::Input& in = of.laid()[i];
+    const auto look = [&](uint32_t row, const bin::Upload& u) {
+      for (uint32_t k = 0; const auto& s : u.paints.sources) names.push_back({{step, i, row, k++}, s.of->name}), all.push_back({s.of});
+    };
+    look(0, in.upload);
+    for (uint32_t row = 0; row < in.rows.size(); ++row) look(row + 1, in.rows[row]);
+  }
+}
+
+void DrawnCards::keep(std::span<std::shared_ptr<const DrawnCards>> of, const KeepPictures& with, const DrawnSoft* drawn) {
   std::vector<std::pair<PictureHistory::Draw, ir::Hash>> names;
   std::vector<PaintsWith> all, standing;
-  for (uint32_t step = 0; step < of.size(); ++step)
-    for (uint32_t i = 0; i < of[step]->laid_.size(); ++i) {
-      const Input& in = of[step]->laid_[i];
-      const auto look = [&](uint32_t row, const bin::Upload& u) {
-        for (uint32_t k = 0; const auto& s : u.paints.sources) names.push_back({{step, i, row, k++}, s.of->name}), all.push_back({s.of});
-      };
-      look(0, in.upload);
-      for (uint32_t row = 0; row < in.rows.size(); ++row) look(row + 1, in.rows[row]);
-    }
+  for (uint32_t step = 0; step < of.size(); ++step) add_pictures(*of[step], step, names, all);
   const auto stands = with.history.standing(names);
+  ResidentPlaces here;
+  if (drawn) drawn->places(0, here);
   for (size_t i = 0; i < all.size(); ++i)
-    if (stands[i]) standing.push_back(all[i]);
-  const auto lie = keep_pictures(with.store, standing, with.room);
-  if (!lie.set) return;
+    if (stands[i] && !here.contains(all[i].words->name)) standing.push_back(all[i]);
+  auto lie = keep_pictures(with.store, standing, with.room);
+  if (drawn) drawn->places(lie.set ? uint32_t(lie.set->size()) : 0, lie.places);  // behind the set's ranges, as a node reads them
+  if (lie.places.empty()) return;
   for (auto& cards : of) {
     auto out = std::make_shared<DrawnCards>(*cards);
     for (Input& in : out->laid_) {
@@ -163,27 +170,6 @@ void DrawnCards::keep(std::span<std::shared_ptr<const DrawnCards>> of, const Kee
     }
     out->residents_ = lie.set, cards = std::move(out);
   }
-}
-
-void register_cards2d(graph::Registry& r, const Options& options) {
-  using namespace graph;
-  std::string error;
-  const auto require = [&](bool ok) {
-    if (!ok) throw std::logic_error("coverage2d: " + error);
-  };
-  NodeKind k;
-  k.id = kCardsKind;
-  k.stage = Stage::Data;
-  ParamDecl p;
-  p.name = "cards", p.type = ParamType::Hash;
-  k.params = {p};
-  p.name = kCardsRoom, p.type = ParamType::U32, p.shape = true;
-  k.params.push_back(p);
-  k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
-  k.reuse = Reuse::Frame;
-  require(r.add_kind(std::move(k), &error));
-  ensure_layer_form(r);
-  for (const bool folds : {false, true}) require(r.add_implementation(parts::cards_member(options, folds), &error));
 }
 
 }  // namespace palladion::render::coverage2d

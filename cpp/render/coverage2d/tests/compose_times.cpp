@@ -17,6 +17,9 @@
 // paint:NAME is one of kPaints: gradients and blends over whole frames, beside
 // the same frame in solid colours.
 //
+// :repeat publishes each receiver field in warmup, :alternate=other.wire draws
+// alternating lamp positions without reusing either, :inline keeps the old
+// single places pass for comparison. PLD_N5_ARM picks one arm.
 // FILE.wire may end in :1080 or :2160 for that height alone, and in :gradients or :pictures for a frame that has plain
 // colours in their place, or in :shaded for one whose forms are shaded by a limb before each,
 // and :torn for one whose borders of light run along its strokes.
@@ -65,6 +68,69 @@ double at(std::vector<uint64_t> v, double q) {
   return v.empty() ? -1 : double(v[size_t(q * double(v.size() - 1) + .5)]) / 1000;
 }
 
+// What the tiles of each list hold, and how much of it one affine change of what lies below could stand for: a run is
+// entries after one another that cover the tile, each a colour, a gradient or a blurred picture laid by a blend that is
+// linear in what is below it, or a group of such entries alone, without a mask.
+void what_tiles_hold(const std::string& name, test::Size size, const TileLists& l, const CpuStep& step, const StreamBytes& n) {
+  const auto view = step.view();
+  const auto draws = step.paints();
+  std::vector<uint32_t> list(n.tiles / 4), w(n.words / 4), p(n.paints / 4);
+  write_streams(l, step, std::as_writable_bytes(std::span(list)), std::as_writable_bytes(std::span(w)), std::as_writable_bytes(std::span(p)));
+  for (const auto& [which, of] : {std::pair{"edged", &l.edged}, {"few", &l.few}, {"many", &l.many}, {"drawn", &l.drawn}}) {
+    if (!of->count) continue;
+    std::map<std::string, double> kinds;
+    double runs = 0, in_runs = 0, others = 0, marks = 0, complex = 0, one = 0;
+    for (uint32_t i = 0; i < of->count; ++i) {
+      const uint32_t* r = view.words.data() + list[of->first + 2 * i + 1];
+      const uint32_t* e = r + (r[1] & 1 ? 10 : 2);
+      if (r[1] & 1) for (int k = 0; k < 8; ++k) complex += std::popcount(r[2 + k]);
+      struct Level {
+        bool all = true, mask = false;  // all of it so far is of runs
+        double own = 0, runs = 0, others = 0;
+        bool open = false;
+      };
+      std::vector<Level> at(1);
+      const auto smooth = [&](Level& a, double much) { a.runs += !a.open, a.open = true, a.own += much; };
+      const auto rough = [&](Level& a) { a.open = false, a.all = false, a.others += 1; };
+      for (uint32_t j = 0; j < r[0]; ++j) {
+        if (e[j] >> 30 == 3) {
+          ++marks;
+          const uint32_t kind = (e[j] >> 28) & 3;
+          if (kind != 2) {
+            at.push_back({}), at.back().mask = kind == 1;
+            continue;
+          }
+          Level done = at.back();
+          at.pop_back();
+          if (done.mask) {
+            const Level in = at.back();
+            at.pop_back();
+            done.all = done.all && in.all, done.own += in.own, done.runs += in.runs, done.others += in.others;
+          }
+          const bool linear = BLEND_LINEAR(draws.groups->ends[e[j] & 0xfffffffu].blend) || draws.groups->ends[e[j] & 0xfffffffu].blend == BLEND_PLUS;
+          if (done.all && linear) smooth(at.back(), done.own + 1);
+          else rough(at.back()), at.back().own += done.own, at.back().runs += done.runs, at.back().others += done.others;
+          continue;
+        }
+        const Paint& d = draws[e[j] & 0x3fffffffu];
+        const bool edge = e[j] >> 31, linear = BLEND_LINEAR(d.blend()) || d.blend() == BLEND_PLUS;
+        const bool even = d.kind() == PAINT_SOLID || (!PAINT_DRAWN(d.what) && (d.kind() == PAINT_LINEAR || d.kind() == PAINT_RADIAL || (d.kind() == PAINT_PICTURE && !(d.what & PICTURE_OWN))));
+        ++kinds[std::to_string(d.kind()) + (d.what & PAINT_RARE ? "r" : "") + (d.what & PAINT_BENT ? "n" : "") + (d.what & PAINT_EDGE ? "s" : "") + (d.what & PAINT_PLACED ? "p" : "") +
+                (linear ? "" : "b" + std::to_string(d.blend())) + (edge ? "|" : "")];
+        if (edge || !linear || !even) rough(at.back());
+        else smooth(at.back(), 1);
+      }
+      runs += at[0].runs, in_runs += at[0].own, others += at[0].others, one += at[0].runs == 1 && !at[0].others;
+    }
+    const double t = of->count;
+    std::printf("{\"file\": \"%s\", \"height\": %u, \"list\": \"%s\", \"tiles\": %.0f, \"complex_pixels\": %.1f, \"marks\": %.2f, \"runs\": %.2f, \"in_runs\": %.2f, \"others\": %.2f, \"one_run\": %.0f, \"kinds\": {",
+                name.c_str(), size.height, which, t, complex / t, marks / t, runs / t, in_runs / t, others / t, one);
+    const char* sep = "";
+    for (const auto& [k, v] : kinds) std::printf("%s\"%s\": %.2f", sep, k.c_str(), v / t), sep = ", ";
+    std::printf("}}\n");
+  }
+}
+
 std::vector<std::pair<const char*, parts::Timed>> prices(const bin::Upload& u) {
   using namespace parts;
   std::vector<std::pair<const char*, Timed>> out;
@@ -89,7 +155,11 @@ int main(int argc, char** argv) try {
 
   palladion::render::view3d::TestStore resident(*device);
   palladion::render::loop::ResidentStore* const store = std::getenv("PLD_N5_UPLOAD") ? nullptr : &resident;
-  const std::vector<Arm> arms{{"records"}, {"front", Options::Members::Both, bin::See::Never}, {"seen", Options::Members::Both, bin::See::Always}};
+  std::vector<Arm> arms{{"records"}, {"front", Options::Members::Both, bin::See::Never}, {"seen", Options::Members::Both, bin::See::Always}};
+  if (const char* arm=std::getenv("PLD_N5_ARM")) {
+    std::erase_if(arms,[&](const Arm& a){return std::string_view(a.name)!=arm;});
+    if (arms.empty()) throw std::invalid_argument("unknown PLD_N5_ARM");
+  }
   struct Warm {
     std::shared_ptr<const graph::RegistrySnapshot> reg;
     std::shared_ptr<const graph::Pipelines> pipelines;
@@ -107,33 +177,53 @@ int main(int argc, char** argv) try {
 
   const auto measure = [&](const std::string& name, const test::Frame& frame, test::Size size,
                            const palladion::render::regions::ResourceFn& resources) {
+    std::optional<palladion::render::coverage2d::testing::WireFrame> alternate;
+    if (auto at=name.find(":alternate=");at!=std::string::npos)
+      alternate=palladion::render::coverage2d::testing::read_wire(name.substr(at+11));
+    const bool repeat=name.find(":repeat")!=std::string::npos;
+    const bool products=name.find(":inline")==std::string::npos;
     // Two setups an arm: the node in one bracket, and each pass in its own.
     std::vector<std::array<std::unique_ptr<test::NodeFrame>, 2>> frames;
     std::vector<std::map<std::string, std::vector<uint64_t>>> times(arms.size());
-    for (size_t i = 0; i < arms.size(); ++i) {
+    for (int turn=0;turn<=(alternate ? 1 : 0);++turn) for (size_t i = 0; i < arms.size(); ++i) {
       auto& pair = frames.emplace_back();
       bin::see_as = arms[i].see;
       for (int each = 0; each < 2; ++each) {
         pair[size_t(each)] = std::make_unique<test::NodeFrame>(
-            *device, warm[i].reg, frame, resources, size, 1,
-            test::Tuning{{"timed", 1}}, nullptr, warm[i].pipelines, std::getenv("PLD_N5_IDS") != nullptr, LightSteps::Cpu, store);
-        pair[size_t(each)]->ic.time_each_pass = each == 1;
+            *device, warm[i].reg, turn ? alternate->frame : frame, turn ? alternate->resources() : resources, size, 1,
+            test::Tuning{{"timed", 1}}, nullptr, warm[i].pipelines, std::getenv("PLD_N5_IDS") != nullptr, LightSteps::Cpu, store, nullptr, false, false, products);
+        auto& made=*pair[size_t(each)];
+        made.ic.time_each_pass = each == 1;
+        if (!each && made.data->fields()) {
+          // Independent field products have no barriers between them. A
+          // timestamp at each product would serialize the very work being timed.
+          made.ic.empty_bracket=true;
+          made.ic.bracket_only=[](const graph::Work& w){return w.implementation!="coverage2d.gather";};
+        }
+        if (repeat) made.share_fields();
       }
     }
-    for (int lap = -1; lap < laps; ++lap)
+    for (int lap = alternate ? -2 : -1; lap < laps; ++lap)
       for (size_t k = 0; k < arms.size(); ++k) {
         const size_t i = lap % 2 ? arms.size() - 1 - k : k;
         bin::see_as = arms[i].see;
         for (int each = 0; each < 2; ++each) {
           std::string error;
-          const auto p = test::run(*frames[i][size_t(each)], error);
+          const auto p = test::run(*frames[i+(alternate && lap%2 ? arms.size() : 0)][size_t(each)], error);
           if (!error.empty()) throw std::runtime_error(name + ", " + arms[i].name + ": " + error);
           if (lap < 0) continue;
+          std::map<std::string,uint64_t> lap_times;
+          int field=0;
           for (const auto& [label, ns] : p.times) {
-            if (label.find("capture") != std::string::npos) continue;
+            if (label.find("capture") != std::string::npos || label=="empty") continue;
+            if (label=="coverage2d.field_group") lap_times[label]+=ns;
             const auto from = label.find("coverage2d.");
-            times[i][each ? label.substr(from == std::string::npos ? 0 : from) : "node"].push_back(ns);
+            const auto key=each ? label.substr(from == std::string::npos ? 0 : from) : "node";
+            if (key=="coverage2d.gather") lap_times[key+"."+std::to_string(field++)]=ns;
+            if (key=="coverage2d.gather" || key=="node") lap_times[key]+=ns;
+            else times[i][key].push_back(ns);
           }
+          for(const auto& [label,ns]:lap_times) times[i][label].push_back(ns);
         }
       }
     // What a frame costs the host before anything is recorded: the least of
@@ -169,13 +259,14 @@ int main(int argc, char** argv) try {
       }
       std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\", \"front_host_us\": %.0f, \"describe_us\": %.0f}\n", name.c_str(), size.height, how, least, named);
     }
-    const StepData* s = frames[0][0]->data->find(frame->overlay[0]->hash);
+    const StepData* s = frames[0][0]->data->build(frame->overlay[0]->hash,*frames[0][0]->context);
+    if (!s || !s->error.empty()) throw std::runtime_error(s ? s->error : "missing step for host counts");
     const TileLists& l = s->lists;
     const StreamBytes n = stream_bytes(l, *s->drawn);
-    std::printf("{\"file\": \"%s\", \"width\": %u, \"height\": %u, \"empty\": %u, \"flat\": %u, \"edged\": %u, \"complex\": %u, "
+    std::printf("{\"file\": \"%s\", \"width\": %u, \"height\": %u, \"empty\": %u, \"flat\": %u, \"edged\": %u, \"few\": %u, \"many\": %u, \"drawn\": %u, \"lit\": %u, \"brush\": %u, \"creased\": %u, \"complex\": %u, "
                 "\"entries\": %llu, \"deepest\": %u, \"payload\": %llu, \"batches\": %llu, \"batch_entries\": %llu, "
                 "\"masks\": %llu, \"stream_bytes\": %zu}\n",
-                name.c_str(), size.width, size.height, l.empty.count, l.flat.count, l.edged.count, l.complex.count,
+                name.c_str(), size.width, size.height, l.empty.count, l.flat.count, l.edged.count, l.few.count, l.many.count, l.drawn.count, l.lit.count, l.brush.count, l.creased.count, l.complex.count,
                 (unsigned long long)l.edged_work.entries, l.edged_work.worst.entries, (unsigned long long)l.edged_work.payload,
                 (unsigned long long)l.complex_work.batches, (unsigned long long)l.complex_work.batch_entries,
                 (unsigned long long)l.complex_work.payload, n.tiles + n.words + n.paints);
@@ -191,7 +282,7 @@ int main(int argc, char** argv) try {
         write_streams(l, *s->drawn, std::as_writable_bytes(std::span(t)), std::as_writable_bytes(std::span(w)), std::as_writable_bytes(std::span(p)));
         return t;
       }();
-      for (const TileList* of : {&l.edged, &l.few, &l.many, &l.drawn, &l.lit, &l.brush})
+      for (const TileList* of : {&l.edged, &l.few, &l.many, &l.drawn, &l.lit, &l.brush, &l.creased})
         for (uint32_t i = 0; i < of->count; ++i) {
           const uint32_t* r = view.words.data() + list[of->first + 2 * i + 1];
           const uint32_t* e = r + (r[1] & 1 ? 10 : 2);
@@ -217,6 +308,7 @@ int main(int argc, char** argv) try {
                   name.c_str(), size.height, tiles, ends / tiles, deep[0] / tiles, deep[1] / tiles, deep[2] / tiles, deep[3] / tiles, deep[4] / tiles,
                   deep[5] / tiles, deep[6] / tiles, deep[7] / tiles, rare[4], rare[0], rare[1], rare[2], rare[3]);
     }
+    what_tiles_hold(name, size, l, *s->drawn, n);
     for (size_t i = 0; i < arms.size(); ++i) {
       std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\"", name.c_str(), size.height, arms[i].name);
       for (const auto& [label, v] : times[i])
@@ -307,7 +399,7 @@ int main(int argc, char** argv) try {
       if (has(":torn")) frame = palladion::render::coverage2d::testing::torn(*frame);
       for (const auto size : kSizes)
         if ((!has(":1080") && !has(":2160")) || has((":" + std::to_string(size.height)).c_str()))
-          measure(file.substr(file.rfind('/') + 1), frame, {uint32_t(wire.width(int(size.height))), size.height}, wire.resources());
+          measure(file.substr(file.rfind('/', end) + 1), frame, {uint32_t(wire.width(int(size.height))), size.height}, wire.resources());
       continue;
     }
     const corpus::Corpus input(file);

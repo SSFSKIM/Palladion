@@ -72,7 +72,7 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
   if (layers) coverage2d::register_parts2d(r, n5);
   if (soft) coverage2d::register_soft2d(r, n5);
   if (cards) coverage2d::register_cards2d(r, n5);
-  const std::pair<const char*, bool> kinds[] = {{coverage2d::kKind, true}, {coverage2d::kLayerKind, layers || cards}, {coverage2d::kPartsKind, layers}, {coverage2d::kSoftKind, soft}, {coverage2d::kCardsKind, cards}};
+  const std::pair<const char*, bool> kinds[] = {{coverage2d::kKind, true}, {coverage2d::kLayerKind, layers || cards}, {coverage2d::kPartsKind, layers}, {coverage2d::kSoftKind, soft}, {coverage2d::kSoftenKind, soft}, {coverage2d::kCardsKind, cards}};
   for (const auto& [kind, there] : kinds)
     if (there) prefer_coverage(r, kind);
 }
@@ -202,10 +202,10 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
   return r.freeze();
 }
 
-std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot& base) {
+std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot& base, bool quick) {
   graph::Registry r(base);
   if (!base.kind(coverage2d::kCardsKind)) coverage2d::register_cards2d(r), prefer_coverage(r, coverage2d::kCardsKind);
-  world2d::register_planes2d(r);
+  world2d::register_planes2d(r, {.quick = quick});
   return r.freeze();
 }
 
