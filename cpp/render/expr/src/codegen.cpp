@@ -40,6 +40,7 @@ struct Walker {
   V texture_base;                                              // of the step
   std::map<std::array<std::uint32_t, 4>, std::uint32_t> texels;  // by scope, the texture, the two places
   std::map<std::array<std::uint32_t, 3>, Place> places;  // by scope, the table's first column, the argument
+  std::span<const V> arguments{};  // of a formula of a place
 
   V zero() { return T.flit(0.0f); }
   V or_zero(V x) { return x ? x : zero(); }
@@ -104,6 +105,17 @@ struct Walker {
     const V r = T.sel(x0, on_y_axis,
                       T.sel(y0, on_x_axis, T.sel(both_inf, diagonal, T.call(ExprOp::Atan2, y, x))));
     return T.sel(T.bin(Bin::Or, T.un(Un::IsNan, y), T.un(Un::IsNan, x)), nan, r);
+  }
+
+  /// sin, tan and sinh, by the first two terms of their series where |x| < 2^-5, which are right to f32's last bit or two there.
+  /// The card's own may not be: an L4's are 0 below 4e-7 and off by 7e-6 of their value at 1e-2, so `sin(r) / r` had a hole at a
+  /// ripple's middle and a slope that is wrong around it. Only where that is divided again (Lowered::divided); the
+  /// interpreter's oddValue is the same.
+  V odd_value(ExprOp op, V x, bool divided) {
+    if (!divided) return T.call(op, x);
+    const V third = T.flit(op == ExprOp::Sin ? -1.0f / 6.0f : op == ExprOp::Tan ? 1.0f / 3.0f : 1.0f / 6.0f);
+    const V small = T.bin(Bin::FMul, x, T.bin(Bin::FAdd, T.flit(1.0f), T.bin(Bin::FMul, T.bin(Bin::FMul, x, x), third)));
+    return T.sel(T.bin(Bin::FLt, T.un(Un::FAbs, x), T.flit(0x1p-5f)), small, T.call(op, x));
   }
 
   /// tanh saturated where f32's tanh is 1 (|x| >= 10), so a backend's overflowing form
@@ -262,6 +274,10 @@ struct Walker {
           r.v = T.load(Buf::Leaves, T.bin(Bin::IAdd, leaf_base, T.ulit(L.leaf_slot[x])));
           break;
         case ExprOp::Param:
+          if (L.arguments) {
+            r.v = arguments[n.index];
+            break;
+          }
           r.v = n.index == 0 ? u : v;
           r.t[n.index] = T.flit(1.0f);
           break;
@@ -312,7 +328,9 @@ struct Walker {
         case ExprOp::Exp:
         case ExprOp::Log:
         case ExprOp::Sqrt: {
-          const V value = n.op == ExprOp::Tanh ? tanh_value(A->v) : T.call(n.op, A->v);
+          const V value = n.op == ExprOp::Tanh                                                       ? tanh_value(A->v)
+                          : n.op == ExprOp::Sin || n.op == ExprOp::Tan || n.op == ExprOp::Sinh ? odd_value(n.op, A->v, L.divided[x])
+                                                                                               : T.call(n.op, A->v);
           if (!any(*A)) {
             r.v = value;
             break;
@@ -321,7 +339,7 @@ struct Walker {
           const V one = T.flit(1.0f);
           switch (n.op) {
             case ExprOp::Sin: f = T.call(ExprOp::Cos, A->v); break;
-            case ExprOp::Cos: f = T.un(Un::FNeg, T.call(ExprOp::Sin, A->v)); break;
+            case ExprOp::Cos: f = T.un(Un::FNeg, odd_value(ExprOp::Sin, A->v, L.divided[x])); break;
             case ExprOp::Tan: f = T.bin(Bin::FAdd, one, T.bin(Bin::FMul, value, value)); break;
             case ExprOp::Asin:
             case ExprOp::Acos: {
@@ -330,7 +348,7 @@ struct Walker {
             } break;
             case ExprOp::Atan: f = T.bin(Bin::FDiv, one, T.bin(Bin::FAdd, one, T.bin(Bin::FMul, A->v, A->v))); break;
             case ExprOp::Sinh: f = T.call(ExprOp::Cosh, A->v); break;
-            case ExprOp::Cosh: f = T.call(ExprOp::Sinh, A->v); break;
+            case ExprOp::Cosh: f = odd_value(ExprOp::Sinh, A->v, L.divided[x]); break;
             case ExprOp::Tanh: f = T.bin(Bin::FSub, one, T.bin(Bin::FMul, value, value)); break;
             case ExprOp::Exp: f = value; break;
             case ExprOp::Log: f = T.bin(Bin::FDiv, one, A->v); break;
@@ -565,6 +583,16 @@ void walk_kernel(const Lowered& L, const EmitOptions& o, Target& T) {
     put(b, 3 + k, T.sel(finite(D[1][k]), D[1][k], w.zero()));
   }
   T.store(f, flags);
+}
+
+std::vector<V> walk_place(const Lowered& L, std::span<const V> arguments, Target& T) {
+  const EmitOptions none;
+  Walker w = walker(L, none, T);
+  w.arguments = arguments;
+  w.scope(0);
+  std::vector<V> out;
+  for (std::uint32_t k = 0; k < L.outputs.size(); ++k) out.push_back(w.operand(0, kNone, k, L.outputs[k]).v);
+  return out;
 }
 
 }  // namespace palladion::render::expr::detail

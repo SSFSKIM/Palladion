@@ -748,6 +748,10 @@ struct Tap {
           " " + std::to_string(count) + " " + std::to_string(i));
       in->drawIndexed(p, push, n, src, count, i);
     }
+    void cull(gpu::CullFaces faces) override {
+      put("cull " + std::to_string(int(faces)));
+      in->cull(faces);
+    }
     void tile(gpu::Pipeline* p, const void* push, std::uint32_t n) override {
       put("tile " + std::to_string(std::uintptr_t(p)) + " " + bytes(push, n));
       in->tile(p, push, n);
@@ -4300,7 +4304,7 @@ TEST(Beside, WhatALaterFrameWillUseIsMadeBesideWhatOneWaitsFor) {
   EXPECT_EQ(came.get_future().get(), "");
   device.let({all[0]->label(), all[1]->label()});
   EXPECT_EQ(there.get_future().get(), "");
-  while (device.made().size() < 3) std::this_thread::yield();
+  while (device.made().size() < 3 || device.created < 3) std::this_thread::yield();  // one is counted after it is made
   EXPECT_EQ(device.created, 3u);
   device.let_all();
 }

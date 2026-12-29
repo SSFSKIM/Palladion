@@ -20,11 +20,11 @@ constexpr char kMslChunkEntry[] =
     "    uint pld_at = pld_push->first;\n"
     "    for (uint pld_n = pld_push->count; pld_n > 1u;) {\n"
     "        uint pld_half = pld_n / 2u;\n"
-    "        if (pld_push->job[(pld_at + pld_half) * 24u + 19u] <= pld_unit) { pld_at += pld_half; pld_n -= pld_half; }\n"
+    "        if (pld_push->job[(pld_at + pld_half) * 26u + 19u] <= pld_unit) { pld_at += pld_half; pld_n -= pld_half; }\n"
     "        else pld_n = pld_half;\n"
     "    }\n"
     "    PldExprGroup pld_own = *pld_push;\n"
-    "    pld_own.job += pld_at * 24u;\n"
+    "    pld_own.job += pld_at * 26u;\n"
     "    pld_own.leaves += pld_own.job[16];\n"
     "    pld_own.aux += pld_own.job[17];\n"
     "    pld_own.uv += pld_own.job[18];\n"
@@ -34,9 +34,10 @@ constexpr char kMslChunkEntry[] =
 // Where the kernel reads textures: those of its own surface (Record::textures).
 constexpr char kMslTextures[] =
     "    texture2d<float, access::sample> device* g_textures = (texture2d<float, access::sample> device*)(pld_push->textures) + g->job[23];\n";
-static_assert(kFold == 32768 && expr::abi::kGroupSize == 64 && sizeof(Record) == 24 * 4 && offsetof(Record, leaves) == 16 * 4 &&
+static_assert(kFold == 32768 && expr::abi::kGroupSize == 64 && sizeof(Record) == 26 * 4 && offsetof(Record, leaves) == 16 * 4 &&
                   offsetof(Record, aux) == 17 * 4 && offsetof(Record, uv) == 18 * 4 && offsetof(Record, first) == 19 * 4 &&
-                  offsetof(Record, main) == 21 * 4 && offsetof(Record, seam) == 22 * 4 && offsetof(Record, textures) == 23 * 4,
+                  offsetof(Record, main) == 21 * 4 && offsetof(Record, seam) == 22 * 4 && offsetof(Record, textures) == 23 * 4 &&
+                  offsetof(Record, first_folds) == 24 * 4 && offsetof(Record, folds) == 25 * 4,
               "kMslChunkEntry's literals, and bind.py's");
 
 std::string replace_once(std::string text, const std::string& old, const std::string& with) {

@@ -24,7 +24,7 @@ TRUNK = "origin/main"
 # The documents: a name that ends in a slash with all under it, or a file of the root. main may move by these alone while a
 # landing is tested (tools/land), and a push of nothing else starts no hosted run (gate.py, WORKFLOW_ON). A few tests read
 # some of them, which [reads] names.
-DOCUMENTS = ("docs/", "CLAUDE.md")
+DOCUMENTS = ("docs/", ".doperpowers/", "CLAUDE.md")
 
 
 def under(path: str, name: str) -> bool:
@@ -38,7 +38,11 @@ def is_document(path: str) -> bool:
 
 def load(root: Path) -> dict:
     p = root / CONFIG
-    cfg = tomllib.loads(p.read_text()) if p.is_file() else {}
+    return parse(p.read_text() if p.is_file() else "")
+
+
+def parse(text: str) -> dict:
+    cfg = tomllib.loads(text)
     areas = cfg.get("area", {})
     unknown = {a for labels in cfg.get("tests", {}).values() for of in labels.values() for a in of} - set(areas)
     if unknown or set(cfg) - {"area", "tests", "never", "reads"} or any(" " in a for a in areas):
@@ -65,7 +69,8 @@ def readers(cfg: dict, path: str) -> set[str] | None:
 
 def between(root: Path, was: str, now: str) -> list[str] | None:
     """The paths that differ from commit `was` to commit `now`, a moved one by both its names; None where git can't say."""
-    r = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", was, now, "--"], cwd=root, capture_output=True, text=True)
+    r = subprocess.run(["git", "diff-tree", "-r", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", was, now, "--"],
+                       cwd=root, capture_output=True, text=True)
     return None if r.returncode else [p for p in r.stdout.split("\0") if p]
 
 

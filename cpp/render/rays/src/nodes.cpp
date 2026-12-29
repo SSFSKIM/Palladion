@@ -66,6 +66,9 @@ gpu::StructureSizes measured(const gpu::Device* device, const gpu::StructureDesc
   return z;
 }
 
+// Every node here is one of works that go abreast (Fragment::abreast): a device builds many structures in little more than
+// the time of the longest where nothing waits between them, and one by one in the sum of all.
+
 // `f` as sizes: what it throws refuses the frame, by name.
 template <class F>
 Sizes sized(F&& f) {
@@ -142,6 +145,7 @@ Fragment plan(bool published) {
   f.slots = {scratch()};
   const auto out = SlotRef::output();
   if (!published) {
+    f.abreast = true;
     f.passes = {pass("mesh_rays.build", kBuild, {use(SlotRef::own(Scratch), Write), use(out, Write)}, gpu::kPassBuildPinned)};
     return f;
   }
@@ -303,10 +307,10 @@ Way way(const gpu::Device* device, const FrameData& data, const Node& n, bool re
     Way::Set& set = w.sets.emplace_back();
     set.first = w.parts.size(), set.count = sheets.size(), set.scratch = w.scratch;
     for (const Sheet& s : sheets) {
-      const Way::Part& p = w.parts.emplace_back(s, exprnodes::streams_layout(s.u, s.v, of_leaves), w.corners);
+      const Way::Part& p = w.parts.emplace_back(s, exprnodes::streams_layout(s.u, s.v, of_leaves, false, s.folds), w.corners);
       gpu::TriangleDesc t;
       t.triangles = 2 * p.streams.cells;
-      t.vertices = many ? 3 * t.triangles : p.streams.count;
+      t.vertices = many ? 3 * t.triangles : p.streams.reach();
       t.stride = many ? 12 : 24;
       t.indexed = !many;
       t.opaque = n.params[3].u != 0;
@@ -329,6 +333,7 @@ Fragment plan(const NodeShape& n, const PlanContext& pc, bool refitted) {
   const std::size_t steps = moment_steps(n.param("leaf_steps")->u, n.param("moments")->u).size();
   const auto in = SlotRef::input(0), out = SlotRef::output();
   Fragment f;
+  f.abreast = true;
   f.slots = {scratch()};
   const bool sheet = refitted && !n.inputs[1].empty();
   if (!refitted || (steps == 1 && !sheet)) {
@@ -449,6 +454,7 @@ gpu::StructureDesc description(const Node& n) {
 }
 Fragment plan(const PlanContext& pc) {
   Fragment f;
+  f.abreast = true;
   f.slots = {scratch(), {"corners"}};
   f.passes = {pass("sheet_rays.flat", gpu::PassKind::Compute, {use(SlotRef::own(Corners), Write, gpu::kStageCompute)}),
               pass("sheet_rays.build", kBuild, {use(SlotRef::own(Scratch), Write), use(SlotRef::own(Corners), Read), use(SlotRef::output(), Write)})};
@@ -487,7 +493,8 @@ void record(RecordContext& c) {
 // ---- Meshes whose points are data over time ---------------------------------------------------------------------------
 //
 // Their triangles name the same vertices at every moment, so a structure is built from the posed points and the mesh's
-// indices as they lie, and a refit may take it from any other moment's.
+// indices as they lie, and a refit may take it from any other moment's, in much less time than a build: from the one of its
+// shape at rest, which is kept, or where it has none, at every step from the one in the middle of the shutter, which is built.
 
 namespace posed {
 
@@ -497,13 +504,32 @@ gpu::TriangleDesc triangles_of(const Posed& p, bool opaque) {
   t.stride = std::uint32_t(shapes::PosedLayout::kVertex), t.opaque = opaque;
   return t;
 }
-gpu::StructureDesc at_rest(std::uint32_t vertices, std::uint32_t triangles, bool opaque) {
+gpu::StructureDesc described(std::span<const Posed> set, bool opaque) {
   gpu::StructureDesc d;
-  Posed p;
-  p.layout.vertices = vertices, p.corners = 3 * triangles;
-  d.triangles.push_back(triangles_of(p, opaque));
-  d.refit = true;
+  for (const Posed& p : set) d.triangles.push_back(triangles_of(p, opaque));
   return d;
+}
+
+// The structures of shapes at rest, one behind another.
+struct AtRest {
+  struct Set {
+    gpu::StructureDesc desc;
+    std::uint64_t at = 0, bytes = 0, scratch = 0;  // `scratch`: the bytes before its own
+  };
+  std::vector<Set> sets;
+  std::uint64_t bytes = 0, scratch = 0;
+};
+AtRest at_rest(const gpu::Device* device, const Casters::Rest& rest, bool opaque) {
+  AtRest out;
+  for (const std::vector<Posed>& of : rest.sets) {
+    AtRest::Set& set = out.sets.emplace_back(described(of, opaque), out.bytes, 0, out.scratch);
+    // Built as each frame's own would be: on an L4 a refit of that takes half the time of one built for tracing, and rays go
+    // through either as fast (docs/doperpowers/ledgers/2026-12-27-c12-places-from-cells.md).
+    set.desc.fastBuild = set.desc.refit = true;
+    const gpu::StructureSizes z = measured(device, set.desc);
+    out.bytes += set.bytes = up(z.structure, 256), out.scratch += up(z.build, 256);
+  }
+  return out;
 }
 
 struct Way {
@@ -514,35 +540,46 @@ struct Way {
   };
   std::vector<Set> sets;
   std::vector<std::uint32_t> steps;
-  bool refits = false;
+  std::optional<AtRest> rest;         // what they are refitted from
+  std::vector<std::uint32_t> of;      // by set, which of those
+  std::optional<std::uint32_t> from;  // else, of several steps, the one that is built, and the others refitted from it
   std::uint64_t each = 0, scratch = 0;
 };
 Way way(const gpu::Device* device, const FrameData& data, const Node& n) {
   Way w;
   w.steps = moment_steps(n.params[1].u, n.params[2].u);
-  w.refits = !n.inputs[1].empty();  // of one mesh
   const bool opaque = n.params[3].u != 0;
+  if (!n.inputs[1].empty()) {
+    const Casters::Rest& rest = data.rest(n.params[0].hash);
+    w.rest = at_rest(device, rest, opaque), w.of = rest.of;
+  } else if (w.steps.size() > 1) {
+    w.from = std::uint32_t(w.steps.size() / 2);
+  }
   for (const std::vector<Posed>& all : data.posed(n.params[0].hash)) {
+    const std::size_t j = w.sets.size();
     Way::Set& set = w.sets.emplace_back();
     set.of = all, set.scratch = w.scratch;
-    if (w.refits) {
-      set.desc = at_rest(all[0].layout.vertices, all[0].corners / 3, opaque);
+    if (w.rest) {
+      set.desc = w.rest->sets[w.of.at(j)].desc;
     } else {
-      for (const Posed& p : all) set.desc.triangles.push_back(triangles_of(p, opaque));
-      set.desc.fastBuild = true;
+      set.desc = described(all, opaque);
+      set.desc.fastBuild = true, set.desc.refit = w.from.has_value();
     }
     const gpu::StructureSizes z = measured(device, set.desc);
     w.each = std::max(w.each, up(z.structure, 256));
-    w.scratch += up(w.refits ? z.refit : z.build, 256);
+    w.scratch += up(w.rest ? z.refit : w.from ? std::max(z.build, z.refit) : z.build, 256);
   }
   return w;
 }
 
 Fragment plan(const NodeShape& n) {
   Fragment f;
+  f.abreast = true;
   f.slots = {scratch()};
   f.passes = {pass("posed_rays.build", kBuild, {use(SlotRef::own(0), Write), use(SlotRef::input(0), Read), use(SlotRef::output(), Write)}, gpu::kPassBuildPinned)};
   if (!n.inputs[1].empty()) f.passes[0].name = "posed_rays.refit", f.passes[0].uses.push_back(use(SlotRef::input(1, 0), Read));
+  else if (moment_steps(n.param("steps")->u, n.param("moments")->u).size() > 1)
+    f.passes.push_back(pass("posed_rays.steps", kBuild, {use(SlotRef::own(0), Write), use(SlotRef::input(0), Read), use(SlotRef::output(), ReadWrite)}, gpu::kPassBuildPinned));
   return f;
 }
 Sizes sizes(const SizeContext& c) {
@@ -566,9 +603,11 @@ void record(RecordContext& c) {
   std::vector<std::vector<gpu::TriangleData>> triangles;
   std::vector<gpu::BottomBuild> builds;
   bool ok = true;
+  const auto here = [&](std::uint32_t k) { return !w.from || (k == *w.from) == (c.template_index == 0); };
   for (std::size_t j = 0; j < w.sets.size(); ++j)
     for (std::uint32_t k = 0; k < w.steps.size(); ++k) {
       auto& own = triangles.emplace_back();
+      if (!here(k)) continue;
       for (const Posed& p : w.sets[j].of) {
         const gpu::Pin faces = data.residents->pin(c, data.faces(p.faces));
         ok = ok && faces.ok();
@@ -579,11 +618,14 @@ void record(RecordContext& c) {
     }
   for (std::size_t j = 0; j < w.sets.size(); ++j)
     for (std::uint32_t k = 0; k < w.steps.size(); ++k) {
+      if (!here(k)) continue;
+      const auto place = [&](std::uint32_t step) { return gpu::StructurePlace{at(2), (j * w.steps.size() + step) * w.each, w.each}; };
       gpu::BottomBuild b;
       b.desc = &w.sets[j].desc;
       b.triangles = triangles[j * w.steps.size() + k];
-      b.into = {at(2), (j * w.steps.size() + k) * w.each, w.each};
-      if (w.refits) b.from = gpu::StructurePlace{at(3), 0, w.each};
+      b.into = place(k);
+      if (w.rest) b.from = gpu::StructurePlace{at(3), w.rest->sets[w.of[j]].at, w.rest->sets[w.of[j]].bytes};
+      else if (w.from && k != *w.from) b.from = place(*w.from);
       b.scratch = at(0), b.scratchOffset = k * w.scratch + w.sets[j].scratch;
       builds.push_back(b);
     }
@@ -592,30 +634,43 @@ void record(RecordContext& c) {
 }
 
 namespace rest {
-gpu::StructureDesc description(const Node& n) { return at_rest(n.params[1].u, n.params[2].u, n.params[3].u != 0); }
-Fragment plan() {
+AtRest way(const gpu::Device* device, const FrameData& data, const Node& n) { return at_rest(device, data.rest(n.params[0].hash), n.params[1].u != 0); }
+Fragment plan(const NodeShape& n) {
   Fragment f;
+  f.abreast = true;
   f.slots = {scratch()};
-  f.passes = {pass("rest_rays.build", kBuild, {use(SlotRef::own(0), Write), use(SlotRef::input(0), Read), use(SlotRef::output(), Write)}, gpu::kPassBuildPinned)};
+  f.passes = {pass("rest_rays.build", kBuild, {use(SlotRef::own(0), Write), use(SlotRef::output(), Write)}, gpu::kPassBuildPinned)};
+  for (std::uint32_t k = 0; k < n.inputs[0].size(); ++k) f.passes[0].uses.push_back(use(SlotRef::input(0, k), Read));
   return f;
 }
 Sizes sizes(const SizeContext& c) {
-  return sized([&](Sizes& s) { s.slots = {up(measured(c.device, description(*c.nodes[0])).build, 256)}; });
+  return sized([&](Sizes& s) { s.slots = {way(c.device, data_of(c.frame), *c.nodes[0]).scratch}; });
 }
 std::vector<std::vector<std::uint64_t>> outputs(const SizeContext& c) {
-  return laid_out([&] { return up(measured(c.device, description(*c.nodes[0])).structure, 256); });
+  return laid_out([&] { return way(c.device, data_of(c.frame), *c.nodes[0]).bytes; });
 }
 void record(RecordContext& c) {
   const FrameData& data = data_of(c.frame);
-  const gpu::StructureDesc d = description(*c.nodes[0]);
+  const Casters::Rest& rest = data.rest(c.nodes[0]->params[0].hash);
+  const AtRest w = way(&c.device, data, *c.nodes[0]);
   gpu::PassEncoder* e = c.open();
   if (!e) return;
-  const gpu::Pin faces = data.residents->pin(c, data.faces(c.nodes[0]->params[0].hash));
-  gpu::TriangleData t;
-  t.vertices = gpu::BuildSource::slot(c.uses[1].at(0)), t.indices = gpu::BuildSource::pinned(faces);
-  gpu::BottomBuild b;
-  b.desc = &d, b.triangles = {&t, 1}, b.into = {c.uses[2].at(0), 0, c.sizes.output_bytes[0][0]}, b.scratch = c.uses[0].at(0);
-  if (faces.ok()) e->buildBottom({&b, 1});
+  std::vector<std::vector<gpu::TriangleData>> triangles(w.sets.size());
+  std::vector<gpu::BottomBuild> builds;
+  bool ok = true;
+  for (std::size_t j = 0; j < w.sets.size(); ++j) {
+    for (const Posed& p : rest.sets[j]) {
+      const gpu::Pin faces = data.residents->pin(c, data.faces(p.faces));
+      ok = ok && faces.ok();
+      gpu::TriangleData& t = triangles[j].emplace_back();
+      t.vertices = gpu::BuildSource::slot(c.uses[2 + p.offset].at(0)), t.indices = gpu::BuildSource::pinned(faces);
+    }
+    gpu::BottomBuild& b = builds.emplace_back();
+    b.desc = &w.sets[j].desc, b.triangles = triangles[j];
+    b.into = {c.uses[1].at(0), w.sets[j].at, w.sets[j].bytes};
+    b.scratch = c.uses[0].at(0), b.scratchOffset = w.sets[j].scratch;
+  }
+  if (ok) e->buildBottom(builds);
   e->end();
 }
 }  // namespace rest
@@ -639,6 +694,7 @@ gpu::StructureDesc description(const Node& n) {
 Fragment plan(const NodeShape& n, const PlanContext& pc) {
   Fragment f;
   f.cpu = true;
+  f.abreast = true;
   f.slots = {{"placed", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"named", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"records"}, scratch()};
   f.slots[Named].recorded = true;  // PassEncoder::references writes it
   constexpr std::uint32_t kernel = gpu::kStageCompute;
@@ -807,7 +863,7 @@ void register_rays(Registry& r) {
     Implementation i;
     i.kind = kRestRays, i.id = "rest_rays";
     i.forms = {kPartForm, "", {{shapes::kForm}}};
-    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) { return posed::rest::plan(); };
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) { return posed::rest::plan(s[0]); };
     i.exec.sizes = posed::rest::sizes, i.exec.outputs = posed::rest::outputs, i.exec.record = posed::rest::record;
     add(r, std::move(i));
   }

@@ -29,6 +29,7 @@ from test_daemon import rt  # noqa: E402,F401  the fixture: a private directory,
 
 from palladion.client import build_id_of, protocol  # noqa: E402
 from palladion.client import wire_fb as w  # noqa: E402
+from palladion.runner import jobs_fb as J  # noqa: E402
 
 PROBE = os.environ["PLD_CLIENT_PROBE"]
 DAEMON, WAIT = k3.DAEMON, k3.WAIT
@@ -964,8 +965,16 @@ def test_the_two_clients_remember_build_ids_by_one_rule_in_one_format(rt, monkey
     monkeypatch.setenv("PALLADION_RUNTIME_DIR", str(runtime))
     the_id = "c" * 64
     exe, calls = rt.dir / "fake palladiond", rt.dir / "calls"  # a space: the path ends the entry's line
-    exe.write_text(f'#!/bin/sh\necho run >> "{calls}"\nprintf "%s\\n" {the_id}\n')
-    exe.chmod(0o755)
+
+    def install() -> None:
+        exe.write_text(f'#!/bin/sh\necho run >> "{calls}"\nprintf "%s\\n" {the_id}\n')
+        exe.chmod(0o755)
+
+    def rebuild() -> None:
+        with open(exe, "ab") as f:
+            f.write(b"# rebuilt\n")
+
+    install()
     entry = py._entry_path(exe.resolve(), runtime)
 
     def runs() -> int:
@@ -976,44 +985,56 @@ def test_the_two_clients_remember_build_ids_by_one_rule_in_one_format(rt, monkey
                              env={**os.environ, "PALLADION_RUNTIME_DIR": str(runtime)}, timeout=WAIT)
         return out.stdout.strip()
 
-    def settle() -> None:
+    def settled() -> bool:
         probe = rt.dir / "now"
-        while True:
-            probe.write_bytes(b"")
-            st = exe.stat()
-            if probe.stat().st_ctime_ns > max(st.st_mtime_ns, st.st_ctime_ns) + py.RACY_MARGIN_NS:
+        probe.write_bytes(b"")
+        st = exe.stat()
+        return probe.stat().st_ctime_ns > max(st.st_mtime_ns, st.st_ctime_ns) + py.RACY_MARGIN_NS
+
+    def kept() -> bytes | None:
+        return entry.read_bytes() if entry.exists() else None
+
+    def changed(write) -> None:
+        """Neither client remembers a binary that `write` has just changed. Only a try that ended within the margin says so:
+        a full machine can take longer over the two, and then remembering it is right."""
+        before = kept()
+        for _ in range(10):
+            write()
+            calls.unlink(missing_ok=True)
+            assert native() == the_id and build_id_of(exe) == the_id
+            if not settled():
+                assert runs() == 2 and kept() == before
+                calls.unlink()
                 return
-            time.sleep(0.05)
+            entry.unlink(missing_ok=True) if before is None else entry.write_bytes(before)
+        pytest.fail("ten times the two clients took longer than the margin")
 
     def corrupt() -> None:
         entry.write_text(entry.read_text().replace(the_id, the_id.upper()))
 
     # just written: neither remembers it
-    assert native() == the_id and build_id_of(exe) == the_id and runs() == 2
+    changed(install)
     assert not entry.exists()
-    settle()
+    while not settled():
+        time.sleep(0.05)
     # Python writes, C++ reads
-    assert build_id_of(exe) == the_id and runs() == 3
+    assert build_id_of(exe) == the_id and runs() == 1
     written_by_python = entry.read_bytes()
-    assert native() == the_id and runs() == 3
+    assert native() == the_id and runs() == 1
     # C++ writes the same bytes, Python reads
     entry.unlink()
-    assert native() == the_id and runs() == 4
+    assert native() == the_id and runs() == 2
     assert entry.read_bytes() == written_by_python
-    assert build_id_of(exe) == the_id and runs() == 4
+    assert build_id_of(exe) == the_id and runs() == 2
     # a miss in either rewrites an entry the other accepts
     corrupt()
-    assert native() == the_id and runs() == 5
-    assert build_id_of(exe) == the_id and runs() == 5
+    assert native() == the_id and runs() == 3
+    assert build_id_of(exe) == the_id and runs() == 3
     corrupt()
-    assert build_id_of(exe) == the_id and runs() == 6
-    assert native() == the_id and runs() == 6
-    # a rebuild in place: each hashes again, and neither remembers the fresh binary
-    with open(exe, "ab") as f:
-        f.write(b"# rebuilt\n")
-    assert native() == the_id and runs() == 7
-    assert build_id_of(exe) == the_id and runs() == 8
-    assert entry.read_bytes() == written_by_python  # the stale entry stays, refused by its key
+    assert build_id_of(exe) == the_id and runs() == 4
+    assert native() == the_id and runs() == 4
+    # a rebuild in place: each hashes again, and neither remembers the fresh binary; the stale entry stays, refused by its key
+    changed(rebuild)
 
 
 # ------------------------------------------------------------- palladion storyboard
@@ -1117,3 +1138,37 @@ def test_a_sheet_of_a_run_of_frames_or_of_a_list(rt, given, asked):
     done()
     assert ran.returncode == 0, ran.stderr
     assert got == [asked]
+
+
+# --------------------------------------------------------------------------- the command line
+
+
+@pytest.mark.parametrize("command", ["frame", "chunks"])
+@pytest.mark.parametrize("said, name, grain, samples", [
+    ([], "", 0, 0),
+    (["--light", "quick"], "quick", 0, 0),
+    (["--light", "all"], "", 2, 0),
+    (["--light", "all", "--light-grain", "3", "--light-samples", "64"], "", 3, 64),
+])
+def test_a_picture_and_a_video_are_asked_for_with_the_light_that_was_said(rt, command, said, name, grain, samples):
+    """A video's request is written elsewhere than a picture's, and a light that is left out there makes an ordinary video without a word."""
+    package = rt.dir / "scene.pldn"
+    package.write_bytes(b"PLDN" + bytes(4) + b"\1" + bytes(119))  # the header of a built one, which the hash is read from
+    asked = []
+
+    def script(conn):
+        greet(conn)
+        submit = w.Message.GetRootAs(k3.read_frame(conn), 0)
+        of = w.Submit()
+        of.Init(submit.Body().Bytes, submit.Body().Pos)
+        asked.append((of.Job().decode(), of.PayloadAsNumpy().tobytes()))
+
+    done = k3.fake_daemon(rt.socket, script)
+    out = ["--frame", '{"v": 1, "frame": 0}', "--png", rt.dir / "a.png"] if command == "frame" else ["--out", rt.dir / "chunks"]
+    subprocess.run([Path(DAEMON).with_name("palladion"), command, package, "--preset", "preview", *out, *said],
+                   env={**os.environ, "PALLADION_RUNTIME_DIR": str(rt.dir), "PALLADION_DAEMON": str(DAEMON)}, capture_output=True, timeout=WAIT)
+    done()
+    job, payload = asked[0]
+    kinds = {"frame": J.FrameRequest, "chunk_plan": J.ChunkPlanRequest}
+    settings = kinds[job].GetRootAs(payload, 0).Settings()
+    assert ((settings.Light() or b"").decode(), settings.LightGrain(), settings.LightSamples()) == (name, grain, samples)

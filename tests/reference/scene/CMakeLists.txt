@@ -2,8 +2,8 @@
 # It takes a package and its evaluated values and nothing of the engine's renderer. Its authors never read cpp/render,
 # cpp/scene, cpp/curve, cpp/rhi, cpp/gpu or shaders: what those approximate, this draws from the documents.
 pld_library(pld_reference_scene
-  SOURCES tree.cpp skin.cpp moving.cpp formulas.cpp clear.cpp lobe.cpp look.cpp finish.cpp air.cpp lines.cpp written.cpp effects.cpp world.cpp frame.cpp package.cpp
-  DEPS OpenColorIO::OpenColorIO pld_eval pld_reference_paint_scene PUBLIC_DEPS pld_ir)
+  SOURCES tree.cpp skin.cpp moving.cpp formulas.cpp clear.cpp lobe.cpp look.cpp finish.cpp air.cpp lines.cpp written.cpp effects.cpp paints.cpp clips.cpp world.cpp frame.cpp package.cpp
+  DEPS OpenColorIO::OpenColorIO pld_eval PUBLIC_DEPS pld_ir pld_reference_paint_scene)
 target_include_directories(pld_reference_scene PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # A package's shaders are made into code for the processor as they are met, by this slangc or by SLANG_DIR's.
 set_source_files_properties(written.cpp PROPERTIES COMPILE_DEFINITIONS PALLADION_SLANG_DIR="${PALLADION_ENV_SLANG_DIR}")
@@ -24,11 +24,14 @@ set_target_properties(pld-exact-frame PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMA
 # 190 to 1,450 and at most 0.9 GB; each draws with eight threads. The limit is eight times what the longest takes alone on a
 # hosted runner's four processors. Deal and measure anew where one grows past 2,000. The label `exact`: ci/areas.toml says when a
 # gate run has them.
-add_executable(pld_reference_scene_test tests/scene_test.cpp tests/lobes_test.cpp tests/lines_test.cpp tests/finish_test.cpp tests/look_test.cpp tests/schema_test.cpp tests/skin_test.cpp tests/clear_test.cpp tests/moving_test.cpp tests/formulas_test.cpp)
+add_executable(pld_reference_scene_test tests/scene_test.cpp tests/lobes_test.cpp tests/lines_test.cpp tests/finish_test.cpp tests/look_test.cpp tests/schema_test.cpp tests/skin_test.cpp tests/clear_test.cpp tests/moving_test.cpp tests/formulas_test.cpp tests/clips_test.cpp tests/sparing_main.cpp)
 target_compile_options(pld_reference_scene_test PRIVATE -Wall -Wextra)
-target_link_libraries(pld_reference_scene_test PRIVATE pld_reference_scene pld_eval pld_eval_depth pld_ir_build GTest::gtest_main)
+target_link_libraries(pld_reference_scene_test PRIVATE pld_reference_scene pld_eval pld_eval_depth pld_ir_build GTest::gtest)
 set_target_properties(pld_reference_scene_test PROPERTIES PLD_SHARED_RUST ON BUILD_RPATH_USE_ORIGIN ON)  # as pld_test's
 target_compile_definitions(pld_reference_scene_test PRIVATE PALLADION_AGX_OCIO="${CMAKE_SOURCE_DIR}/cpp/render/frame/colour/agx.ocio")
+if(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE)
+  target_compile_definitions(pld_reference_scene_test PRIVATE PLD_SANITIZED=1)  # tests/sparing_main.cpp
+endif()
 set(_pld_reference_scene_costs 1331 547 728 187 281 1451 1408 767 1157 741 737 822)  # processor seconds in release
 list(LENGTH _pld_reference_scene_costs _pld_reference_scene_shards)
 math(EXPR _pld_reference_scene_last "${_pld_reference_scene_shards} - 1")
@@ -57,10 +60,19 @@ target_compile_definitions(pld_reference_scene_test PRIVATE PALLADION_PACKAGE_MO
 add_test(NAME pld_reference_scene_schema COMMAND pld_reference_scene_test --gtest_filter=ExactSceneSchema.*)
 set_tests_properties(pld_reference_scene_schema PROPERTIES LABELS "reference;exact-reads")
 math(EXPR _pld_places "(${_pld_places} + 1) / 2")  # it draws with a thread for every two processors
+# Under a sanitizer each test walks its way once with few points, and its figures are left to the release build (tests/conftest.py).
+set(_judged)
+set(_plain)
+set(_sanitized 0)
+if(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE)
+  set(_judged -O)
+  set(_plain --assert=plain)
+  set(_sanitized 1)
+endif()
 add_test(NAME pld_exact_frame_python
-  COMMAND "${PALLADION_PYTHON3}" -m pytest -q "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+  COMMAND "${PALLADION_PYTHON3}" ${_judged} -m pytest -q ${_plain} --durations=10 "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 set_tests_properties(pld_exact_frame_python PROPERTIES LABELS "reference;exact-reads" TIMEOUT 4800 PROCESSORS ${_pld_places}  # 1,150 processor seconds, about two at once; the solids cut open and the air 250 of its 670 s
-  ENVIRONMENT "PLD_IR=$<TARGET_FILE:pld-ir>;PLD_EXACT_FRAME=$<TARGET_FILE:pld-exact-frame>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python:${CMAKE_SOURCE_DIR}/python/palladion_materializer/src")
+  ENVIRONMENT "PLD_IR=$<TARGET_FILE:pld-ir>;PALLADION_PLD_IR=$<TARGET_FILE:pld-ir>;PLD_EXACT_FRAME=$<TARGET_FILE:pld-exact-frame>;PLD_SANITIZED=${_sanitized};PALLADION_BUILD=${CMAKE_BINARY_DIR};PYTHONPATH=${CMAKE_SOURCE_DIR}/python:${CMAKE_SOURCE_DIR}/python/palladion_materializer/src")
 # It takes nothing of the engine's renderer: neither a header nor a library.
 add_test(NAME pld_exact_frame_apart
   COMMAND "${PALLADION_PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/apart.py" "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}")

@@ -19,13 +19,15 @@ range at all.
 | From | To | Does it carry? |
 |---|---|---|
 | a video | the same video again, host and tree unchanged | Within 4% one right after the other, but for one pair 7% apart. Between passes ten of twelve shots agree within a tenth and [two were 38 and 40% apart](unseen-1.md#how-it-was-read), so a figure that a decision hangs on is read twice |
-| a later video of a scene | the first one, which is what somebody gets | Nearly, since the fiftieth: [mathematics 13 s, then 11; 3D 389, then 371](unseen-2.md). Before it no. [Why](unseen-1-48.md#the-first-time-takes-longer-and-it-is-what-one-gets) |
+| a later video of a scene | the first one, which is what somebody gets | Nearly, since the fiftieth: [mathematics 12 s, then 10; 3D 371, then 353](unseen-51.md). Before it no. [Why](unseen-1-48.md#the-first-time-takes-longer-and-it-is-what-one-gets) |
 | a shot | the same shot after all the others, in one daemon | Ten of thirteen within a tenth, [two are 12 and 14% slower](unseen-1-48.md#shot-by-shot). A shot in 3D right after a heavier one takes [half as long again](used-daemon.md) |
 | shots we tuned on | shots we didn't | Mostly: [4.2 times as fast against 3.3](renderer-transfer.md) |
 | our library | a new author's scene | No: [2 to 16 times off](unseen-1.md) |
 | shots known here for three landings | shots that nobody here has seen | [Flat lessons yes](unseen-2.md), 12 s and 13. 3D no: with lamps the same topics take two to five times as long as with baked light |
 | 1080p | 4K | No fixed ratio: 1.0 to 3.9 times among the thirteen |
 | a shot | a film of eleven | [From nothing yes, after an edit no](film.md) |
+| a landing's figures | the next landing's | Not by themselves: twelve films by new authors took 11 s on the fifty-first and [29 on the fifty-second](wide-2.md#how-long-they-take), in the middle, one of them six times as long. So [whole films](landed.md) are made by both before one lands |
+| the time of each pass on the card | the film's | Only while the card is busy. On the fifty-second it stood idle for up to three quarters of a film, and every pass's own time looked right |
 | the daemon's own clock | what the user waits | No: [15 to 94% too fast](#how-much-faster-does-an-inner-clock-look) |
 | the GPU's time for a frame | which way is quicker | [Wrong in six of nine choices](trials.md#how-much-can-a-repeatable-measurement-mislead) |
 | a small picture | the best way to draw it at 4K | [Wrong at 15 of 53 places from 180 lines, at 5 from 1080](grid-transfer.md) |

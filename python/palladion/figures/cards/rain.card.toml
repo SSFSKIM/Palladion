@@ -39,6 +39,7 @@ thumb = ["FK-Thumb1.*", "FK-Thumb2.*", "FK-Thumb3.*"]
 mouth = ["FK-Head", 0.0, -0.175, 1.39]
 chin = ["FK-Head", 0.0, -0.16, 1.335]
 forehead = ["FK-Head", 0.0, -0.165, 1.565]
+nape = ["FK-Head", 0.0, 0.085, 1.37]
 "left cheek" = ["FK-Head", 0.085, -0.13, 1.41]
 "right cheek" = ["FK-Head", -0.085, -0.13, 1.41]
 chest = ["MSTR-Chest_Parent", 0.0, -0.15, 1.18]
@@ -49,7 +50,7 @@ belly = ["MSTR-Hips", 0.0, -0.14, 1.0]
 [hangs]                                        # what hangs from her: by how much of what it is short of the ground each bone of it gives, how much of that at rest,
                                                # how often a second it swings and how soon it stands still, and the round places that it hangs before,
                                                # or what it lies on, and then sinks in no deeper than at rest
-ponytail = { bones = ["FK-Hair_Ponytail1", "FK-Hair_Ponytail2", "FK-Hair_Ponytail3", "FK-Hair_Ponytail4"], gives = [0.22, 0.42, 0.42, 0.42], swings = [1.7, 0.26, 0.8], before = [["FK-Head", 0.0, -0.01, 1.52, 0.14], ["FK-Neck", 0.0, 0.0, 1.36, 0.10], ["MSTR-Chest_Parent", 0.0, -0.04, 1.2, 0.16]] }
+ponytail = { bones = ["FK-Hair_Ponytail1", "FK-Hair_Ponytail2", "FK-Hair_Ponytail3", "FK-Hair_Ponytail4"], gives = [0.55, 0.65, 0.65, 0.65], swings = [1.7, 0.26, 0.8], before = [["FK-Head", 0.0, -0.01, 1.52, 0.14], ["FK-Neck", 0.0, 0.0, 1.36, 0.10], ["MSTR-Chest_Parent", 0.0, -0.04, 1.2, 0.16]] }
 strand = { bones = ["FK-Hair_Strand1", "FK-Hair_Strand2"], gives = [0.10, 0.20], falls = 0.0, swings = [3.4, 0.30, 0.6] }
 scarf = { bones = ["FK-Scarf1", "FK-Scarf2", "FK-Scarf3"], gives = [0.25, 0.5, 0.5], falls = 0.0, swings = [2.2, 0.45, 0.8], on = "MSTR-Chest_Parent" }
 
@@ -101,3 +102,7 @@ mouthRollOut = ["ACT-Lip_Roll_Upper turn.x -.4", "ACT-Lip_Roll_Lower turn.x -.5"
 mouthShrugLower = ["MSTR-LowerLip move.y .007", "MSTR-Mouth move.y .003"]
 mouthShrugUpper = ["MSTR-UpperLip move.y .005"]
 pupil = ["BB-Eye.* scale.x .35", "BB-Eye.* scale.y .35", "BB-Eye.* scale.z .35"]
+
+[flesh]   # whose skin lets light in, all of it one body: her head and what her clothes leave of her
+meshes = ["GEO-rain-head", "GEO-rain-body"]
+size = 1.33   # as wide a face as so many of 0.145 m: how far light goes into it

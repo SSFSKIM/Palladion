@@ -65,10 +65,15 @@ def main(argv):
         if head_of(s, pr) != want:
             sys.exit("head moved")
         subject = argv[argv.index("--subject") + 1]
+        s.setdefault("bodies", []).append(argv[argv.index("--body") + 1])
         with tempfile.TemporaryDirectory() as tmp:
             git("clone", "-q", s["origin"], tmp)
             git("config", "user.email", "m@example.invalid", cwd=tmp)
             git("config", "user.name", "m", cwd=tmp)
+            if s.get("between"):  # a writer that pushes just before the merge
+                with open(os.path.join(tmp, s["between"]), "a") as f:
+                    f.write("theirs\n")
+                git("commit", "-q", "-a", "-m", "between", cwd=tmp)
             git("fetch", "-q", "origin", f"refs/pull/{pr['number']}/head", cwd=tmp)
             git("merge", "-q", "--no-ff", "-m", subject, want, cwd=tmp)
             git("push", "-q", "origin", "main", cwd=tmp)

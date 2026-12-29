@@ -19,6 +19,10 @@ entry's keys:
   run       a bash command, run from the checkout root inside tools/env
   hosts     hosts (ci/hosts.toml) the entry runs on
   needs     jobs that run first on the same host           (optional)
+  ahead_of  jobs of the same host that, in a run that has both, wait for this
+            one and are skipped where it fails: a check of minutes before those
+            that its faults would stop one by one. A run of such a job by its
+            name goes without it, unlike `needs` (optional)
   consumes  [{job = "...", hosts = [...]}]: that job's artifacts from those
             hosts, under $PALLADION_GATE_INPUTS/<job>/<host>/  (optional)
   groups    groups the job belongs to, e.g. "premerge", "xbackend" (optional)
@@ -107,7 +111,7 @@ import shard as shards_lib
 ROOT = Path(__file__).resolve().parents[2]
 RUNS_ROOT = Path.home() / ".local/share/palladion-gate/runs"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", "blobs", "timed"}
+ENTRY_KEYS = {"name", "run", "hosts", "needs", "ahead_of", "consumes", "groups", "timeout", "blobs", "timed"}
 # A role's keys (ci/hosts.toml [host.*]), and a machine's ([machine.*]); see the file's header. `ci_pull_requests` says
 # nothing any more: tools/land reads the trunk's file with it until the landing that takes it out.
 HOST_KEYS = {"description", "machine", "prefer", "standby", "others", "local_platform", "ci", "status", "gpu", "bootstrap_extras",
@@ -157,6 +161,7 @@ class Entry:
     blobs: str | None = None  # the manifest's path
     manifest: list[dict] | None = None  # its blobs (read when the configuration comes from disk)
     timed: bool = False  # a timed measurement: never below normal priority
+    ahead_of: list[str] = field(default_factory=list)  # jobs that wait for it in a run that has both
 
 
 @dataclass
@@ -345,6 +350,7 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
             if type(raw.get("timed", False)) is not bool:
                 raise GateError(f"{path}: job {raw['name']!r}: timed is true or false")
             entry.timed = raw.get("timed", False)
+            entry.ahead_of = list(raw.get("ahead_of", []))
             if "blobs" in raw:
                 try:
                     entry.blobs = gate_blobs.check_path(raw["blobs"])
@@ -387,6 +393,9 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
             for h in e.hosts:
                 if h not in cfg.job_hosts(n):
                     raise GateError(f"{e.source}: job {e.name!r} on {h} needs {n!r}, which does not run on {h}")
+        for n in e.ahead_of:
+            if n not in cfg.jobs or not set(e.hosts) & set(cfg.job_hosts(n)):
+                raise GateError(f"{e.source}: job {e.name!r} is ahead of {n!r}, no job of its hosts")
         for c in e.consumes:
             if c["job"] not in cfg.jobs:
                 raise GateError(f"{e.source}: job {e.name!r} consumes unknown job {c['job']!r}")
@@ -635,6 +644,10 @@ def plan(cfg: Config, names: list[str], hosts: list[str]) -> dict[tuple[str, str
                         node.inputs.append((c["job"], ch))
     for k, why in skipped.items():
         nodes[k].status, nodes[k].reason = "skip", why
+    for (job, host), node in nodes.items():
+        for n in dict.fromkeys(n for e in node.entries for n in e.ahead_of):
+            if (n, host) in nodes and (job, host) not in nodes[(n, host)].deps:
+                nodes[(n, host)].deps.append((job, host))
     # cycle check
     state: dict[tuple[str, str], int] = {}
 
@@ -687,9 +700,10 @@ def write_status(d: Path, status: dict) -> None:
     os.replace(tmp, d / "status.json")
 
 
-# A line of a job's output that says a test of it did not pass: ctest's, a gtest case's, pytest's, a check
-# script's. The driver prints it as it comes (Faults); the node's verdict comes at its end, an hour later for some.
-FAULT_RE = re.compile(r"^\s*\d+/\d+ Test\s+#\d+: .*\*\*\*|^\[  FAILED  \] \S+ \(\d+ ms\)|^FAILED \S|^FAIL\b|^ERROR \S+::")
+# A line of a job's output that says a test of it did not pass (ctest's, a gtest case's, pytest's, a check
+# script's) or a step of its build (the compiler's, ninja's). The driver prints it as it comes (Faults); the node's verdict comes at its end, an hour later for some.
+FAULT_RE = re.compile(r"^\s*\d+/\d+ Test\s+#\d+: .*\*\*\*|^\[  FAILED  \] \S+ \(\d+ ms\)|^FAILED \S|^FAIL\b|^ERROR \S+::"
+                      r"|^FAILED: |^\S+:\d+:\d+: (?:fatal )?error: ")
 FAULTS_SHOWN = 20  # of one node
 
 
@@ -2092,8 +2106,9 @@ def reap_pass(root: Path, run_id: str, before: dict[int, str] | None, grace: flo
 
     def running(pid: int) -> bool:
         h = held[pid]
-        if h is None:
-            return alive(pid)
+        if h is None:  # one that ended counts as ended here too, though its parent has yet to collect it
+            return alive(pid) and not subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True,
+                                                     text=True).stdout.startswith("Z")
         p = select.poll()
         p.register(h, select.POLLIN)
         return not p.poll(0)  # a pidfd is readable once its process has ended
@@ -4678,6 +4693,8 @@ def cmd_list(a) -> int:
             extra = []
             if e.needs:
                 extra.append("needs " + ",".join(e.needs))
+            if e.ahead_of:
+                extra.append("ahead of " + ",".join(e.ahead_of))
             if e.consumes:
                 extra.append("consumes " + ",".join(f"{c['job']}@{'+'.join(c['hosts'])}" for c in e.consumes))
             if e.blobs:
@@ -4762,7 +4779,7 @@ STORE_MB = {"build": 500, "build-sanitize": 1050, "release": 700, "sanitize": 12
 # A step's limit ends the step, and the steps after it still save; a job's limit ends the job. So a job's limit is above
 # its steps' together, with half an hour for the rest. The gate's is above the longest limit of a build job (ci/jobs.d).
 BOOTSTRAP_MINUTES = 40
-GATE_MINUTES = 170
+GATE_MINUTES = 220
 LANE_MINUTES = BOOTSTRAP_MINUTES + GATE_MINUTES + 30
 # Every step about a cache. The two that restore what the bootstrap and the setup install from have no limit: cut off
 # midway, they would leave a package that looks whole.

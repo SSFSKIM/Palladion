@@ -290,6 +290,18 @@ while [ ! -e ~/go ]; do sleep .1; done; exit 1'''
                       "FAILED python/t.py::test_a"], "".join(said)
 
 
+@pytest.mark.parametrize("line, is_one", [
+    ("FAILED: [code=1] tests/reference/scene/CMakeFiles/pld_reference_scene.dir/world.cpp.o ", True),
+    ("../../tests/reference/scene/world.cpp:696:24: error: variable has incomplete type 'std::exception_ptr'", True),
+    ("a.cpp:1:10: fatal error: 'b.h' file not found", True),
+    ("../../tests/reference/scene/tree.h:108:130: warning: missing field 'on' initializer", False),
+    ("[1642/2677] Building CXX object cpp/render/loop/CMakeFiles/pld_loop_engine.dir/src/engine.cpp.o", False),
+])
+def test_a_build_s_faults_are_said_as_they_come(line, is_one):
+    """A build goes on past the first, so its end is an hour after it on some machines."""
+    assert bool(gate_lib().FAULT_RE.search(line)) is is_one
+
+
 @pytest.mark.parametrize("workers", [[], ["-n", "2"]])
 def test_pytest_names_a_failure_as_it_comes_in_a_gate_job(tmp_path, workers):
     """The root conftest's line, in a copy of it beside a few tests, is one the gate says at once."""
@@ -305,6 +317,35 @@ def test_pytest_names_a_failure_as_it_comes_in_a_gate_job(tmp_path, workers):
         said = [i for i, x in enumerate(r.stdout.splitlines()) if gate_lib().FAULT_RE.search(x)]
         assert len(said) == times, r.stdout + r.stderr
     assert said[0] < next(i for i, x in enumerate(r.stdout.splitlines()) if "FAILURES" in x)
+
+
+def test_of_the_tests_that_hold_much_memory_one_runs_at_a_time(tmp_path):
+    """The root conftest's rule for `memory`, whichever workers have them; and nothing of a run that passed is left."""
+    root = tmp_path / "proj"
+    root.mkdir()
+    shutil.copy(REPO / "conftest.py", root / "conftest.py")
+    shutil.copy(REPO / "pytest.ini", root / "pytest.ini")
+    (root / "test_x.py").write_text(f"""
+import pathlib, time, pytest
+LOG = pathlib.Path({str(tmp_path / "log")!r})
+def said(word):
+    with LOG.open("a") as f:
+        f.write(word)
+@pytest.mark.memory
+@pytest.mark.parametrize("k", range(6))
+def test_large(k, tmp_path):
+    (tmp_path / "x").write_text("much")
+    said("(")
+    time.sleep(.2)
+    said(")")
+""")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_") and k != "PYTEST_XDIST_WORKER"}
+    (tmp_path / "tmp").mkdir()
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "3", "test_x.py"], cwd=root, capture_output=True, text=True,
+                       env={**env, "TMPDIR": str(tmp_path / "tmp")})
+    assert r.returncode == 0 and "6 passed" in r.stdout, r.stdout + r.stderr
+    assert (tmp_path / "log").read_text() == "()" * 6
+    assert not [x for x in (tmp_path / "tmp").rglob("*") if x.is_file()]
 
 
 # ------------------------------------------------------------------ the gate goes on from the precheck
@@ -381,8 +422,8 @@ def test_the_real_configuration_halves_gpu_smoke_and_orders_every_role():
     order = lib.run_order(cfg, ns)
     mac = [j for j, h in order if h == "mac"]
     assert set(mac[:mac.index("unit-sanitize")]) >= {"build", "unit", "gpu-smoke", "loop-check", "replay"}
-    for h in ("mac", "l4"):  # pictures before any suite
-        assert next(j for j, x in order if x == h) == "first-pictures"
+    # pictures before any suite, and on the mini the making of every pipeline before them
+    assert mac[:2] == ["pipelines", "first-pictures"] and next(j for j, h in order if h == "l4") == "first-pictures"
     # every GPU program is of one half, and neither has much more than the other to do
     w, default = shard.ctest_weights("release")
     gpu = [k for k in w if k.endswith("_gpu_test")]

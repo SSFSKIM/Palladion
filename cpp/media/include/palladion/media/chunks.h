@@ -18,11 +18,12 @@ struct ChunkRange {
 };
 
 // In frames. Two seconds and eight: a chunk's costs beside a longer one's are one key frame, and at most one frame
-// drawn again where it starts inside a hold; an edit encodes again the chunks it touches.
+// drawn again where it starts inside a hold; an edit encodes again the chunks it touches. Where a frame takes seconds to
+// draw (`dear`), half a second and one: the frames of a chunk that an edit or a stop costs are then far more than a key frame.
 struct CutRule {
     int64_t window = 120;   // no two cuts are this near, nor a cut to either end
     int64_t longest = 480;  // a stretch without a cut is divided every so many frames; what is left may be half longer
-    static CutRule at(Rate);
+    static CutRule at(Rate, bool dear = false);
 };
 
 // Cuts frames 0 .. frameKeys.size() - 1 into chunks, in order. `boundaries` are the frames where a beat starts or ends,

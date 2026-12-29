@@ -2,16 +2,17 @@
 
 C11's record: what was timed and compared, on which scenes, and how far it carries.
 
-**What somebody gets on one NVIDIA L4 at 1080p.** On the fiftieth landing (2026-12-25), unless a row says another:
+**What somebody gets on one NVIDIA L4 at 1080p.** On the fifty-first landing (2026-12-26), unless a row says another:
 
 | | Seconds | Measured on |
 |---|---:|---|
-| Five minutes of a new author's mathematics | 13, made again 11 | [four shots that nobody here had seen](unseen-2.md) |
-| of their science | 20, again 19 | four |
-| of their 3D, under lamps | 389, again 371 | four, with real shadows and motion blur |
-| of their illustrated film | 145, again 151 | one film |
-| at 4K, mathematics, science, 3D and film | 27, 128, 385 and 1,144 | [the first set's shots](unseen-1-50.md), which are known here, with baked light |
-| Eight seconds of a new author's best film, on any subject | 3.6 to 86, half of them under 12 | [twelve films](wide-1.md) |
+| Five minutes of a new author's mathematics | 12, made again 10 | [four shots](unseen-51.md) that nobody here had seen [the day before](unseen-2.md) |
+| of their science | 20, again 20 | four |
+| of their 3D, under lamps | 371, again 353 | four, with real shadows and motion blur |
+| of their illustrated film | 151, again 149 | one film |
+| at 4K, mathematics, science, 3D and film, on the fiftieth | 27, 128, 385 and 1,144 | [the first set's shots](unseen-1-50.md), which are known here, with baked light; the film's cards take a quarter of the time since, at 1080p |
+| Eight seconds of a new author's best film, on any subject | 3.4 to 75, half of them under 11 | [twelve films by lot](wide-1.md) |
+| the same by the next twelve authors, who saw their pictures drawn on a card, on the way to the fifty-second | 22 to 614, half of them over 158, one refused; by the fifty-fourth 24 to 800, half of them over 135 | [twelve more](wide-2.md); by the fifty-second eight of the first twelve take 1.7 to 6 times as long too, and [the fifty-fourth](landed.md#what-the-fifty-second-took-and-what-the-fifty-fourth-gives-back) mends the waiting in it, not the light |
 | Five minutes of our own library's mathematics, science, 3D and film | 7.5, 10.3, 16 to 31, 28 | [its shots](library/README.md) on the forty-seventh, whose 3D had neither blur nor lamps |
 | An edit, until its picture is there, on the forty-seventh | 0.1 to 0.3 | [three scenes](edit-during-master.md), medians |
 | the same while a film is being made | 0.1 to 0.5, the slowest of 120 0.9 | the same, beside three films |
@@ -31,7 +32,7 @@ authors' shots and an example), and in [every one of 264 pictures](renderer-qual
 3D is held against exact pictures since 2026-12-24, [as a viewer sees it](stretch.md): on the fiftieth two of four lit scenes differ at thin edges only, and two still in polished metal.
 
 **What it can show.** Twelve new authors made the best eight seconds they could of twelve films that people watch. Beside [the best eight seconds of free films](wide-1.md) in the same fields, three judges would rather have made ours in seven: they beat good television and institute work and lose to feature-level films,
-with people, animals and fruit whose shape and surface give them away. [In motion](wide-1.md#whether-they-move-well) another judge would let six of the twelve go out: fine things such as fences and stalks break into dots in five, a fault of the default blur and of four samples a pixel. The authors asked first for depth of field in 3D, their own surfaces on many copies, haze, and bodies that bend. A figure holds for the picture that its shots hold: the first set's 3D bakes its light into thousands of
+with people, animals and fruit whose shape and surface give them away. [In motion](wide-1.md#whether-they-move-well) another judge would let six of the twelve go out: fine things such as fences and stalks break into dots in five, mostly because eight moments of the shutter are too few for them. The authors asked first for depth of field in 3D, their own surfaces on many copies, haze, and bodies that bend. A figure holds for the picture that its shots hold: the first set's 3D bakes its light into thousands of
 coloured meshes, and the second set's has the shadows of one to three lamps. [Each aim names its level](../../docs/doperpowers/specs/2026-12-11-below-package-design.md), and from the second set on each figure does. And [how many things of a kind](counts.md) can move while a video is still made within its aim: thousands of shapes, letters or solid objects, but not four see-through films.
 
 ## How far to trust it
@@ -46,8 +47,9 @@ kind of figure carries](confidence.md) has the rest, and what nothing here cover
 |---|---|---|
 | **Scenes by new authors** | What does somebody get whose scene nobody here has seen? | [the second set, on the fiftieth](unseen-2.md), [the first, on the forty-seventh](unseen-1.md), [how such a set is drawn, written and read](unseen.md) |
 | | What do light from all round and lamps' shadows cost them? | [nine films on the fiftieth](unseen-1-light.md) |
-| | What did a landing change for them, once they were known? | [the fiftieth](unseen-1-50.md), [the forty-ninth](unseen-1-49.md), [the forty-eighth](unseen-1-48.md) |
-| | Is it as good as the films people watch, in any field, and what holds it back? | [twelve films on the fiftieth](wide-1.md), [the rules](wide.md) |
+| | What did a landing change for them, once they were known? | [the fifty-first](unseen-51.md), [the fiftieth](unseen-1-50.md), [the forty-ninth](unseen-1-49.md), [the forty-eighth](unseen-1-48.md) |
+| | Is it as good as the films people watch, in any field, and what holds it back? | [twelve films on the way to the fifty-second](wide-2.md), [twelve on the fiftieth](wide-1.md), [the rules](wide.md) |
+| | Has a landing made anybody's film slower? | [four whole films, before each landing](landed.md) |
 | **Our own scenes** | What is in the library, and what does each shot ask of a renderer? | [library](library/README.md) |
 | | Does the present renderer's lead hold on shots it wasn't tuned on? | [43 shots](renderer-transfer.md) |
 | | Are its pictures as good, before and after encoding? | [22 shots against the exact area](renderer-quality.md) |

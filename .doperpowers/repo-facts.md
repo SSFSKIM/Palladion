@@ -87,6 +87,10 @@ requirements and never relaxes a plan.
     encoders' surfaces. `PALLADION_GPU_ADAPTER` picks its device
     by a part of the name; Mesa's CPU driver is taken only so (`llvmpipe`, with
     `VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD`).
+  - `tools/env python3 cpp/gpu/testkit/run_on_processor.py [-R SUITES] [-T CASES]` runs a build's GPU tests on Mesa's processor
+    driver, each case in a process of its own, on any pool machine (`devcloud run --cores 32 …`): no card, no queue for one. Use it
+    before a kernel's first run on a card: a read by a bad address, which hangs a card, ends one process there. It judges what
+    is drawn, not NVIDIA's compiler or its times.
   - `PALLADION_REQUIRE_GPU=1` on every GPU suite run by hand: without it a suite whose device doesn't open skips all of its
     tests and exits 0. On Metal validation is asked for unless told otherwise, and then needs `MTL_DEBUG_LAYER=1` and
     `MTL_SHADER_VALIDATION=1`; with `PALLADION_GPU_API_VALIDATION_ONLY=1` the first alone, which the lit view needs, since
@@ -97,6 +101,9 @@ requirements and never relaxes a plan.
     set it for a diagnosis, never for a timed run. `cpp/gpu/src/watchdog.h` (`marksAsked`) says more.
   - `PALLADION_GPU_FIGURES=1`, for a slow kernel on Vulkan: a line for each pipeline built, with its registers
     and what the driver spilled. `docs/gpu-figures.md` says how to read them and what to try.
+  - A pointer that a kernel moves by a wrong index reads 0 and writes nothing on an NVIDIA GPU, and nobody is told
+    (`DeviceFacts::strayReach`), so something missing in a picture may be one. The guard (`DeviceOptions::guard`) on the
+    software driver names it. `PALLADION_GPU_MOAT=0` makes it lose the device again, and hold the card for all who share it.
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
   sanitizer builds have it always): every snapshot is checked in full where it is produced,
   and every canonical encoding the frame key's plan writes is compared with the reflective
@@ -287,7 +294,7 @@ requirements and never relaxes a plan.
     On a pull request it runs only for a landing's branch, or while the pull request carries the label `hosted`, which counts
     from the next push. Any other pull request's jobs are skipped and take none of the runners that all of the owner's
     projects share. For one run on any branch: `gh workflow run gate --ref <branch>`; its result stands on the commit, where
-    `tools/land` reads it. A push to `main` of documents alone (`docs/`, the root's `CLAUDE.md`) starts none.
+    `tools/land` reads it. A push to `main` of documents alone (`docs/`, `.doperpowers/`, the root's `CLAUDE.md`) starts none.
     A landing's pull request keeps what its runs compile, on both hosted platforms and also when a run fails or is
     superseded, so its next run compiles only what changed; its branch is known by its name, `c1/<nn>-landing`.
     Rerun one lane locally with `tools/gate run premerge --host linux --as linux --skip-consumers
@@ -470,6 +477,8 @@ first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a 
    - run `tools/gate run landing-frames` and read its two reports: which frames of its set changed since the landing on `main`,
      and whether towards the exact picture. A change that no row declares is traced first
      (`python3 tests/landing/frames.py --before REF|CHECKOUT --after REF|CHECKOUT SCENE` compares any two trees);
+   - on every joined state, beside the processor suites, run each GPU test on Mesa's processor driver in the pool (Test:
+     `run_on_processor.py`): it needs no card, and a kernel that would hang one ends a process there;
    - on the closed head, run `tools/gate run precheck --landing`: `first-pictures`, then every GPU program over two L4s, the loop's
      checks on both backends, and the mini's and the CPU machine's `unit`, side by side, each fault printed as it
      comes. A fault found here costs half an hour, in the gate three. When it passes it prints the command that goes
@@ -494,17 +503,27 @@ first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a 
 3. Land: `tools/land <branch> --message "<body, ending with your session line>"`. It refuses:
    - a main checkout with changes, or a local `main` ahead of `origin/main`;
    - a head missing any green premerge context;
-   - a head that lacks a commit of `origin/main` touching anything outside `docs/` and the root's `CLAUDE.md`.
+   - a head that lacks a commit of `origin/main` touching anything but documents (`docs/`, `.doperpowers/`, the root's `CLAUDE.md`), unless
+     merging `origin/main` changes nothing in the head but documents that nobody reads (`ci/areas.toml` `[reads]`). So a
+     head that contains the landing before it needs no second run once that one is on `main`.
    It merges with a merge commit pinned to the tested head.
    If `tools/land` stops at `ci/hosts.toml: bad host … or keys ['announce_file']`,
    the checkout predates the gate's announcement on the mini. Merge `main`, which landing needs
    anyway.
 4. When palladion-l4 cannot be brought up (no capacity), the pick hands the `l4` and `cross` roles
    to their standby, palladion-l4-spot2 (`ci/hosts.toml`), and that run posts both contexts: nothing
-   is owed. Only when neither can be brought up does `--owe l4` land without those contexts; the
-   debt is written on the pull request and must be cleared before the child closes. A timed node
-   never falls back to the standby on its own: timings are kept on palladion-l4, and a series on the
-   standby is one named with `--machine`.
+   is owed. A timed node never falls back to the standby on its own: timings are kept on
+   palladion-l4, and a series on the standby is one named with `--machine`.
+   A landing may owe the contexts of one machine, and nothing else may be waived:
+   - `--owe mac` lands while the Mac's checks are late (the owner allowed it on 2026-12-28, knowing that `main` may be
+     broken on a Mac meanwhile). It excuses `premerge (mac)` alone; `premerge (cross)`, which reads the
+     Mac's pictures and the L4's, must be green. `--owe l4` lands without `premerge (l4)` and `premerge (cross)` when neither
+     L4 can be brought up. Never both: Linux and one GPU backend are green on the head.
+   - Give the gate's run at that head with `--run-dir <its directory>`: the pull request's comment and the merge commit
+     then name the jobs that had passed there, those that were red, with their tests, and those that hadn't run.
+   - The debt is paid within 24 hours: by the next landing's gate on that machine, or by a run at `main`
+     (`tools/gate run premerge --host mac` on a clean worktree of it). A red found by it is mended before anything else.
+     The head of landings writes on the same pull request what paid it: the run, its commit and its result.
 5. Documents go to `main` directly under the same lock, always with `-k` (without it the
    lock file is unlinked on exit and the next two writers lock different files):
    `lockf -k -t 300 "$(git rev-parse --path-format=absolute --git-common-dir)/palladion-land.lock" <command>`;

@@ -60,11 +60,9 @@ class Package {
   };
   static std::shared_ptr<const Package> open(std::span<const std::shared_ptr<const eval::RowAsk>> asks);
   static std::shared_ptr<const Package> join(std::span<const std::shared_ptr<const Package>> packages);
-  const Kernel* find(const ir::Hash& graph) const;
+  const Kernel* find(const ir::Hash& formula) const;  // RowPlan::Value::name
   const std::vector<std::shared_ptr<const expr::Lowered>>& structures() const { return structures_; }
   std::uint32_t levels() const { return levels_; }  // how many formulas stand one behind the other at most
-  /// What a formula's kernel is found by.
-  static ir::Hash name(const eval::RowPlan::Value& formula);
 
  private:
   std::map<ir::Hash, Kernel> kernels_;

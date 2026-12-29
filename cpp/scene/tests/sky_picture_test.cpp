@@ -102,7 +102,7 @@ TEST(SceneSkyPicture, TheCameraSeesItOnABoxThatGoesWithIt) {
   EXPECT_EQ(sky.maps[0].image, s.picture->image);
   EXPECT_EQ(sky.material.emission, s.picture->value.at(0).color);
   for (std::size_t k = 0; k < 2; ++k) {
-    EXPECT_EQ(sky.model[k].at, s.origin);
+    for (std::size_t a = 0; a < 3; ++a) EXPECT_EQ(sky.model[k].at[a], s.origin[a] - d->view->steps[0].view_from_world[12 + a]) << "where the camera is, which isn't turned";
     const auto& turn = s.picture->value.at(k).turn;
     const float reach = d->view->steps[0].far / 2;
     for (std::size_t c = 0; c < 3; ++c)
