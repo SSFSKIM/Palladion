@@ -198,7 +198,7 @@ def sends_on(order: list[tuple[N.Node, int]], fill: float | None = None, named: 
         return True
     if not defaults:
         return False
-    if stated - LAMPS and fill is not None:
+    if stated - LAMPS and fill:
         return True
     if named is None and stated:
         return not stated - LAMPS and _fills(order, fill)

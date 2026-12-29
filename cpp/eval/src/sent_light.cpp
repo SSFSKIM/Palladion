@@ -3190,7 +3190,7 @@ bool alike(const Eye& a, const Eye& b) { return bytes_of(a).bytes == bytes_of(b)
 namespace {
 /// What of a package has to do with whether it is measured.
 struct Asks {
-  bool camera = false, around = false;  // a camera; an automatic fill, or a sky or an environment that casts shadows
+  bool camera = false, around = false;  // a camera; an automatic fill of any strength, or a sky or an environment that casts shadows
   bool lit = false, casts = false;      // any light is stated; one that casts shadows
   std::optional<std::uint32_t> glows;   // the first surface that shines and lights others
   bool may_glow = false;                // or there is one whose shader can say so, here or there
@@ -3215,6 +3215,15 @@ struct Asks {
         if (const auto* by = nodes->Get(std::uint32_t(n))->cut_by(); by && by->size()) return true;
       return false;
     };
+    // Whether a light's strength is 0 at every moment. An automatic fill's then takes away all that is sent on of what lights the scene.
+    const auto none = [&](std::uint32_t i) {
+      if (const auto* tracks = package.composition()->tracks(); tracks && std::ranges::any_of(*tracks, [&](const S::Track* t) { return t->node() == i && t->property() == P::Illuminance; })) return false;
+      const auto* properties = nodes->Get(i)->properties();
+      return properties && std::ranges::any_of(*properties, [](const S::Property* p) {
+        const S::Constant* v = p->id() == P::Illuminance ? p->value_as_Constant() : nullptr;
+        return v && v->values() && v->values()->size() == 1 && v->values()->Get(0) == 0;
+      });
+    };
     for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
       const S::Node& n = *nodes->Get(i);
       camera = camera || n.kind_type() == S::NodeKind::Camera;
@@ -3228,7 +3237,7 @@ struct Asks {
       if (const S::Light* l = n.kind_as_Light()) {
         const bool all_round = l->kind() == S::LightKind::Sky || l->kind() == S::LightKind::Environment, fill = l->kind() == S::LightKind::Fill;
         lit = true, casts = casts || (!fill && l->casts_shadows());
-        around = around || (fill ? l->automatic() : all_round && l->casts_shadows());
+        around = around || (fill ? l->automatic() && !none(i) : all_round && l->casts_shadows());
       }
     }
   }

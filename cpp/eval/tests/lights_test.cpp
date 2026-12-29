@@ -1593,6 +1593,33 @@ TEST(SentLight, WhatShinesInsideABodyThatIsCutHasTheLightMeasured) {
   EXPECT_FALSE(wanted(true, true, 0));
 }
 
+// An automatic fill of 0 leaves out what surfaces send on, so nothing is measured for it beside a sky that nothing keeps off; one that grows
+// from 0 has it measured, and a sky that casts shadows does by itself.
+TEST(SentLight, AFillOfNothingHasNothingMeasured) {
+  const auto wanted = [](double fill, bool grows, bool casts) {
+    Package s;
+    s.camera(), s.mesh(0);
+    const auto sky = s.light(0, K::Environment);
+    light_of(s, sky).casts_shadows = casts;
+    light_of(s, s.light(0, K::Directional)).casts_shadows = true;
+    const auto n = s.light(0, K::Fill);
+    auto& l = light_of(s, n);
+    l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(0, 0, 0), l.area = 20, l.middle = std::make_unique<S::Vec3>(0, 0, 0), l.reach = 1;
+    if (grows) s.base(n, P::Illuminance, expr({s.b.time().id}));
+    else s.base(n, P::Illuminance, constant({fill}));
+    s.t().root = s.frames(2);
+    const auto b = build(s);
+    ir::Diagnostics d;
+    const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    EXPECT_TRUE(open) << messages(d);
+    return open && wants_sent_light(*open->package());
+  };
+  EXPECT_FALSE(wanted(0, false, false));
+  EXPECT_TRUE(wanted(.5, false, false));
+  EXPECT_TRUE(wanted(0, true, false));
+  EXPECT_TRUE(wanted(0, false, true));
+}
+
 // A body whose points are data over time sends light on, and is in its way, as the plain mesh that has the same points then; where it
 // moves, more than one moment is measured. Without its blobs it is left out, and the build goes on.
 TEST(SentLight, ABodyWhosePointsAreDataSendsOnAsAPlainMesh) {
