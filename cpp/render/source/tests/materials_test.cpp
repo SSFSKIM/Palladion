@@ -1273,8 +1273,15 @@ TEST_F(Materials, AnAnswerOfLightIsLight) {
   const auto none = [](eval::test::Package&) -> std::vector<U> { return {}; };
   const Values light = {{"light", {0.8, 0.2, 0.05}}};
   Pictures glows, shines, brighter;
-  ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Glows", light, +none)}, glows));
-  ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Shines", light, +none)}, shines));
+  // Seen alone: what a material gives lights the floor by engine.glow_light, and what a painted surface answers by the measured light.
+  const auto seen = [&](const char* type) {
+    return [=, more = kPaint(type, light, +none)](eval::test::Package& s, U hills, U card) {
+      more(s, hills, card);
+      for (const U n : {hills, card}) s.pkg->composition->nodes[n]->kind.AsSurface()->lights_others = 0;
+    };
+  };
+  ASSERT_NO_FATAL_FAILURE(draw({.more = seen("Glows")}, glows));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = seen("Shines")}, shines));
   ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Glows", light, +none, -1.0)}, brighter));
   expect_alike(glows, shines);
   EXPECT_GT(apart(glows.at(0), brighter.at(0)).second, 1000u);
