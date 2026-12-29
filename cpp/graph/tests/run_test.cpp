@@ -529,16 +529,18 @@ void register_run_kinds(Registry& r) {
   // `flagged`), declaring `declared` dispatches (Cost::dispatches); its record call makes that many.
   {
     NodeKind k = reaching("t.depth");
-    ParamDecl fixed = u32("fixed_us"), declared = u32("declared");
-    fixed.shape = declared.shape = true;
-    k.params = {fixed, declared, u32("depth"), u32("flagged")};
+    ParamDecl fixed = u32("fixed_us"), declared = u32("declared"), twice = u32("twice");  // the terms that claim it: 1 fixed, 2 depth
+    fixed.shape = declared.shape = twice.shape = true;
+    k.params = {fixed, declared, u32("depth"), u32("flagged"), twice};
     k.reach = nullptr;
     r.add_kind(k);
     Implementation i = impl("t.depth", "t.depth", "", rgba, [](std::span<const NodeShape> s, const PlanContext&) {
       Fragment f;
       f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = Cost{Cost::Fs::fs(std::uint64_t(s[0].param("fixed_us")->u) * 1'000'000'000), {},
-                              {{"depth", Cost::Fs::fs(1'000'000)}}};
+      const auto price = [&](std::uint32_t bit, std::uint64_t fs) {
+        return s[0].param("twice")->u & bit ? Cost::Fs::covering_twice(fs) : Cost::Fs::fs(fs);
+      };
+      f.passes[0].cost = Cost{price(1, std::uint64_t(s[0].param("fixed_us")->u) * 1'000'000'000), {}, {{"depth", price(2, 1'000'000)}}};
       f.passes[0].cost->dispatches = s[0].param("declared")->u;
       return f;
     });
@@ -2545,8 +2547,8 @@ TEST(DispatchBound, APassDeclaringSeveralDispatchesIsCutAgainstOneOfThem) {
       << over.instance->reports[0];
 }
 
-Params depth(std::uint32_t fixed_us, std::uint32_t declared, std::uint32_t units, bool flagged) {
-  return {Value::u32(fixed_us), Value::u32(declared), Value::u32(units), Value::u32(flagged ? 1 : 0)};
+Params depth(std::uint32_t fixed_us, std::uint32_t declared, std::uint32_t units, bool flagged, std::uint32_t twice = 0) {
+  return {Value::u32(fixed_us), Value::u32(declared), Value::u32(units), Value::u32(flagged ? 1 : 0), Value::u32(twice)};
 }
 
 /// t.depth instantiated on apple_tile under `bound_ns`: the instance, or the refusal.
@@ -2602,6 +2604,50 @@ TEST(DispatchBound, ASingleDispatchOverTheBoundIsOneOverBoundChunkAndAboveTheHar
   EXPECT_EQ(refused.refusal->bound_ps, us(25'000)) << "the hard ceiling it is above";
   for (const char* want : {"t.depth", "'main'", "estimated at 26000000 ns", "hard ceiling of 25000000 ns", "finer cut axis"})
     EXPECT_NE(refused.error.find(want), std::string::npos) << want << ": " << refused.error;
+}
+
+// A price that covers twice the time is held to 150 ms on apple_tile and any other to 25, by the graph and by a fit check
+// alike; one term without the claim takes it from the whole price, and a price worked out from a claimed one has none.
+TEST(DispatchBound, OnlyAPriceWhoseEveryTermCoversTwiceTheTimeHasTheLongerCeiling) {
+  Runs apple(DeviceClass::AppleTile);
+  const auto at = [&](std::uint32_t fixed_us, std::uint32_t twice) { return depth_at(apple, depth(fixed_us, 1, 1'000, false, twice), 8'000'000); };
+  const Instantiated plain = at(24'999, 0), claimed = at(149'999, 3);
+  ASSERT_TRUE(plain.instance) << plain.error;
+  ASSERT_TRUE(claimed.instance) << "at the longer ceiling, not above it: " << claimed.error;
+  EXPECT_EQ(claimed.instance->over_bound_chunks, 1u) << "the bound that passes are cut by is the same";
+  for (const std::uint32_t twice : {0u, 1u, 2u, 3u}) {
+    const Instantiated in = at(twice == 3 ? 150'000 : 25'000, twice);
+    ASSERT_TRUE(in.refusal) << twice << ": " << in.error;
+    EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound);
+    EXPECT_EQ(in.refusal->bound_ps, twice == 3 ? us(150'000) : us(25'000)) << twice;
+    EXPECT_NE(in.error.find(twice == 3 ? "of a price that covers twice the time" : "doesn't claim to cover twice the time"), std::string::npos) << in.error;
+  }
+
+  using Fs = Cost::Fs;
+  const auto cost = [](Fs fixed, Fs unit, Fs count) { return Cost{fixed, unit, {{"n", count}}}; };
+  const Fs yes = Fs::covering_twice(30'000'000'000'000), no = Fs::fs(30'000'000'000'000);  // 30 ms
+  EXPECT_TRUE(cost(yes, {}, yes).covers_twice()) << "a term that charges nothing asks nothing";
+  EXPECT_FALSE(cost({}, {}, {}).covers_twice());
+  EXPECT_FALSE(cost(yes, Fs::fs(yes.value() + 1), yes).covers_twice());
+  Cost outside = cost(yes, yes, yes);
+  outside.provisional = Cost::Terms{no, yes, {{"n", yes}}};
+  EXPECT_FALSE(outside.covers_twice()) << "what it charges outside of the swept ranges counts too";
+
+  Fragment f;
+  f.passes = {pass("first", gpu::PassKind::Compute, {}), pass("second", gpu::PassKind::Compute, {})};
+  for (const auto& [a, b, misfit] : {std::tuple{yes, yes, ~0u}, std::tuple{yes, no, 1u}, std::tuple{no, yes, 0u}}) {
+    f.passes[0].cost = Cost{a, {}, {}}, f.passes[1].cost = Cost{b, {}, {}};
+    const FitContext c{.nodes = {}, .fragment = f, .width = 64, .height = 64, .hard_ceiling_ps = us(25'000), .twice_ceiling_ps = us(150'000)};
+    EXPECT_EQ(c.within(std::span<const Count>{}), misfit == ~0u) << misfit;
+    EXPECT_EQ(c.misfit.pass, misfit) << "each pass by its own price";
+  }
+
+  // The plan says so, and only where it is so: no other plan's text or hash moves.
+  for (const std::uint32_t twice : {0u, 1u, 3u}) {
+    const Planned p = plan_of(chain(*apple.snapshot(), {{"t.depth", depth(9'000, 1, 1'000, false, twice)}}), apple.preset(), apple.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    EXPECT_EQ(p.plan->print().find("covering twice the time") != std::string::npos, twice == 3) << p.plan->print();
+  }
 }
 
 // Count::per_dispatch: with three declared dispatches, a flagged count is charged three times in the total and once

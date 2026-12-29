@@ -61,6 +61,12 @@ std::shared_ptr<gpu::Product> LocalResolver::find(const ir::Hash& key) const {
 static bool same_extent(const gpu::ComponentDesc& a, const gpu::ComponentDesc& b) {
   return a.kind == gpu::SlotKind::Texture ? a.texture == b.texture : a.bytes == b.bytes;
 }
+/// The hard ceiling a price is held to, for a refusal: whoever reads it has to know whether to price anew or to cut finer.
+static std::string ceiling_text(const Cost& cost, std::uint64_t held, std::uint64_t hard, std::uint64_t twice) {
+  const std::string at = "hard ceiling of " + std::to_string(held / 1000) + " ns (";
+  if (held != hard) return at + "hard_dispatch_twice_ns, of a price that covers twice the time)";
+  return at + "hard_dispatch_ns" + (twice > hard && !cost.covers_twice() ? "; the price doesn't claim to cover twice the time, Cost::Fs::covering_twice)" : ")");
+}
 static const char* kind_text(gpu::SlotKind k) {
   return k == gpu::SlotKind::Texture ? "a texture" : k == gpu::SlotKind::Structure ? "structures" : "bytes";
 }
@@ -782,6 +788,7 @@ class Build {
       return std::min<std::uint64_t>(ns, std::numeric_limits<std::uint64_t>::max() / 1000) * 1000;
     };
     ceiling_ps_ = ps(ceiling_ns);
+    twice_ceiling_ps_ = ps(hard_dispatch_twice_ns(cls_));
     bound_ps_ = ps(held_dispatch_ns(bound_ns, ceiling_ns));
     I_.dispatch_bound_ps = bound_ps_;
     caps_on_ = pc.tuning_value("capacities", 1) != 0;
@@ -1140,11 +1147,11 @@ class Build {
                                  ", above dispatch_ns " + std::to_string(bound_ps_ / 1000);
         // Above the hard ceiling no dispatch of the class may run: refused. Below it, one over-bound chunk per finest
         // unit, counted where emitted (Instance::over_bound_chunks).
-        if (finest.compute && ceiling_ps_ && finest.ps > ceiling_ps_) {
+        if (const std::uint64_t ceiling = hard_ceiling_ps(*pt.cost, ceiling_ps_, twice_ceiling_ps_); finest.compute && ceiling && finest.ps > ceiling) {
           if (!refusal_)
-            refusal_ = Refusal{past_limit(w), w.node, std::uint32_t(t), finest.ps, ceiling_ps_};
-          return what + ", and above " + gpu::className(cls_) + "'s hard ceiling of " +
-                 std::to_string(ceiling_ps_ / 1000) + " ns (hard_dispatch_ns), which no dispatch there may pass: " +
+            refusal_ = Refusal{past_limit(w), w.node, std::uint32_t(t), finest.ps, ceiling};
+          return what + ", and above " + gpu::className(cls_) + "'s " + ceiling_text(*pt.cost, ceiling, ceiling_ps_, twice_ceiling_ps_) +
+                 ", which no such dispatch there may pass: " +
                  (w.exec->fits ? kSaidItFits : "give the kind a finer cut axis (CutAxis)");
         }
       } else {
@@ -1344,7 +1351,7 @@ class Build {
     const void* frame = data_of(node);
     for (const Fragment* f : {&plain, with_ids, published}) {
       if (!f) continue;
-      const FitContext c{nodes, *f, w, h, frame, bound_ps_, ceiling_ps_, by_rows(x, node)};
+      const FitContext c{nodes, *f, w, h, frame, bound_ps_, ceiling_ps_, by_rows(x, node), twice_ceiling_ps_};
       if (x.fits(c) && !c.misfit.defect) continue;
       if (c.misfit.text.empty())
         c.misfit = {"its fit check (Executable::fits) says it does not fit and names no figure and limit (FitContext::within), "
@@ -4454,6 +4461,7 @@ class Build {
   std::uint64_t lists_ = 1, limit_ = 0, dispatch_ = 0;
   std::uint64_t bound_ps_ = 0;    // the bound the cut holds, in picoseconds (held_dispatch_ns); 0: no bound
   std::uint64_t ceiling_ps_ = 0;  // the device's hard ceiling (hard_dispatch_ns); 0: none
+  std::uint64_t twice_ceiling_ps_ = 0;  // of a price that covers twice the time (hard_dispatch_twice_ns)
   std::optional<Refusal> refusal_;  // the first typed refusal (refuse), which ends the run
   bool timed_ = false, no_reuse_ = false, caps_on_ = true;
   std::uint32_t width_ = 0, height_ = 0;  // the preset's output size: every frame's extent
@@ -4650,6 +4658,10 @@ FinestDispatches finest_dispatches(const Fragment& f, std::span<const Count> cou
   return out;
 }
 
+std::uint64_t hard_ceiling_ps(const Cost& cost, std::uint64_t hard, std::uint64_t twice) {
+  return hard && twice > hard && cost.covers_twice() ? twice : hard;
+}
+
 bool FitContext::within(std::span<const Count> promised, std::span<const std::uint32_t> absent) const {
   const FinestDispatches x = finest(promised, absent);
   if (!x.error.empty()) {
@@ -4658,7 +4670,10 @@ bool FitContext::within(std::span<const Count> promised, std::span<const std::ui
   }
   for (std::size_t t = 0; hard_ceiling_ps && t < x.passes.size(); ++t) {
     const FinestDispatch& d = x.passes[t];
-    if (!d.compute || d.ps <= hard_ceiling_ps) continue;
+    if (!d.compute || !d.estimated) continue;
+    const Cost& cost = *fragment.passes[t].cost;
+    const std::uint64_t ceiling = graph::hard_ceiling_ps(cost, hard_ceiling_ps, twice_ceiling_ps);
+    if (d.ps <= ceiling) continue;
     std::string counts;
     for (const Count& c : promised)
       counts += (counts.empty() ? " for " : ", ") + c.name + " " + std::to_string(c.total) +
@@ -4666,8 +4681,8 @@ bool FitContext::within(std::span<const Count> promised, std::span<const std::ui
     if (!misfit.defect)
       misfit = {"pass " + std::to_string(t) + " '" + fragment.passes[t].name + "' is promised at " +
                     std::to_string(d.ps / 1000) + " ns in its finest chunk of " + std::to_string(d.units) + counts +
-                    ", above the hard ceiling of " + std::to_string(hard_ceiling_ps / 1000) + " ns (hard_dispatch_ns)",
-                std::uint32_t(t), d.ps, hard_ceiling_ps, false};
+                    ", above the " + ceiling_text(cost, ceiling, hard_ceiling_ps, twice_ceiling_ps),
+                std::uint32_t(t), d.ps, ceiling, false};
     return false;
   }
   return true;
