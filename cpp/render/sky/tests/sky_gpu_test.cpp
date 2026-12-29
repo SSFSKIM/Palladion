@@ -835,12 +835,12 @@ void register_sent_reader(Registry& r) {
   i.forms = {"check.sent", "", {{view3d::kSentGridForm}}};
   i.exec.modules = {check::read_sent()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csReadSent", "check.read_sent"}};
-  i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+  i.exec.plan = [](std::span<const NodeShape>, const PlanContext& pc) {
     Fragment f;
     f.cpu = true;
     f.slots = {{"points", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
     PassTemplate p;
-    p.name = "read sent";
+    p.name = "read sent", p.cost = loop::test::fixture_cost(pc);
     p.uses = {{SlotRef::own(0), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::input(0, 0, 0), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::output(Port::Main, 0), gpu::Access::Write, gpu::kStageCompute}};
     f.passes.push_back(std::move(p));
     return f;

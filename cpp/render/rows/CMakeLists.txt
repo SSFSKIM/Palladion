@@ -14,3 +14,6 @@ pld_test(pld_rows_gpu_test SOURCES tests/rows_gpu_test.cpp
 target_compile_options(pld_rows_gpu_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 target_include_directories(pld_rows_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests"
                                                      "${CMAKE_SOURCE_DIR}/cpp/render/exprnodes/tests")
+if(APPLE)  # Metal reads its validation switches when the process starts
+  set_tests_properties(pld_rows_gpu_test PROPERTIES ENVIRONMENT "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+endif()

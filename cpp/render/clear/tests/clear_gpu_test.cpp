@@ -27,6 +27,7 @@ using U = std::uint32_t;
   gpu::DeviceOptions dev##Options = tk::options();  \
   dev##Options.rays = true;                         \
   PLD_GPU_OPEN(dev, dev##Options);                  \
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone"; \
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts()); \
   if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
 

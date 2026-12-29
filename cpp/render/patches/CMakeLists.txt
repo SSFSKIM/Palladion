@@ -8,3 +8,6 @@ target_include_directories(pld_patches_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eva
 pld_test(pld_patches_gpu_test SOURCES tests/patches_gpu_test.cpp
   DEPS pld_patches pld_eval_testing pld_exprnodes pld_exprnodes_shaders pld_motion_composite pld_gpu_testkit LABELS gpu)
 target_include_directories(pld_patches_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render")
+if(APPLE)  # Metal reads its validation switches when the process starts
+  set_tests_properties(pld_patches_gpu_test PROPERTIES ENVIRONMENT "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+endif()
