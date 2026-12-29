@@ -3,13 +3,15 @@
 #include "wide.h"
 
 #include <algorithm>
-#include <atomic>
 #include <bit>
 #include <climits>
 #include <cmath>
+#include <future>
 #include <list>
 #include <mutex>
 #include <numbers>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/scene/pictures.h"
@@ -66,6 +68,7 @@ struct Sheet {
   int w, h;
   std::vector<Cell> cells;
   CellsJob direct;
+  std::size_t direct_bytes = 0;  // of its content, what was made for this sheet alone
   double power, crisp;
   double side(V p) const { return dot(n,p)+r; }
   V project(V p) const { return V{dot(map[0],p),dot(map[1],p),dot(map[2],p)} + origin; }
@@ -157,6 +160,20 @@ std::shared_ptr<const scene::PictureContent> returned(const scene::PictureConten
   return lit ? scene::make_picture_content(std::move(draws),of.groups,{},true) : nullptr;
 }
 
+template <class T> std::size_t taken_by(const std::vector<T>& v) { return sizeof(T)*v.capacity(); }
+// What `made` takes beside `of`, which it was made from: a content of `returned`, draw by draw.
+std::size_t beside(const scene::PictureContent& made, const scene::PictureContent& of) {
+  if (&made == &of) return 0;
+  std::size_t n = sizeof made + taken_by(made.draws) + taken_by(made.groups) + taken_by(made.loose) + taken_by(made.by);
+  for (std::size_t j=0; j<made.draws.size(); ++j) {
+    const auto& a = made.draws[j];
+    const auto& b = of.draws[j];
+    if (a.form != b.form) n += sizeof *a.form + taken_by(a.form->lights) + taken_by(a.form->casters);
+    if (a.picture != b.picture) n += sizeof *a.picture + sizeof *a.picture->soft + beside(*a.picture->soft->content,*b.picture->soft->content);
+  }
+  return n;
+}
+
 std::optional<Sheet> raster(const scene::WideSheet& source, double factor, const CpuResources& resources, SoftStore& store) {
   const auto box = store.box(*source.picture, resources);
   if (!box) return {};
@@ -218,7 +235,7 @@ std::optional<Sheet> raster(const scene::WideSheet& source, double factor, const
     }
     CellsJob job{content,{co/s.dx,-sn/s.dy,-sn/s.dx,-co/s.dy,-x0/s.dx,top/s.dy},uint32_t(s.w),uint32_t(s.h),{true,true}};
     job.keep_linear=true;
-    if (mode!=Return::Material) s.direct=job;
+    if (mode!=Return::Material) s.direct=job, s.direct_bytes=beside(*job.content,*source.picture);
     return store.get(job,resources);
   };
   const bool surface = s.kind == Kind::Surface;
@@ -446,8 +463,9 @@ struct Transport {
   };
   Packed packed;
   std::size_t bytes() const {
-    std::size_t n = sizeof(Transport)+sizeof(WideRow)*packed.rows->size();
-    for (const auto& s:sheets) n += sizeof(Sheet)+sizeof(Cell)*s.cells.size();
+    std::size_t n = sizeof(Transport)+taken_by(*packed.rows)+taken_by(packed.most)+taken_by(sheets)+taken_by(sky)+taken_by(skies);
+    for (const auto& s:sheets) n += taken_by(s.cells)+s.direct_bytes;
+    for (const auto& points:skies) n += taken_by(points);
     return n;
   }
   V origin{};  // that packed places count from, amid what is drawn: a small drawing far from the room's own has floats to spare
@@ -737,44 +755,125 @@ struct Transport {
 template <class T>
 struct Recent {
   struct One {
-    std::shared_ptr<T> of;
-    std::size_t bytes = 0;
+    T of;
+    std::size_t bytes;
     std::list<ir::Hash>::iterator used;
   };
-  std::unordered_map<ir::Hash,One,NameHash> all;
-  std::list<ir::Hash> order;  // the last asked for first
-  std::size_t held = 0;
-  std::shared_ptr<T> find(const ir::Hash& name) {
+  std::size_t limit, held = 0;
+  std::unordered_map<ir::Hash,One,NameHash> all = {};
+  std::list<ir::Hash> order = {};  // the last asked for first
+  T* find(const ir::Hash& name) {
     const auto it = all.find(name);
     if (it == all.end()) return nullptr;
     order.splice(order.begin(),order,it->second.used);
-    return it->second.of;
+    return &it->second.of;
   }
-  void add(const ir::Hash& name,std::shared_ptr<T> of) {
-    if (const auto [it,fresh] = all.try_emplace(name); fresh) order.push_front(name), it->second = {std::move(of),0,order.begin()};
+  void add(const ir::Hash& name,T of,std::size_t bytes) {  // one that isn't in it
+    order.push_front(name);
+    all.emplace(name,One{std::move(of),bytes,order.begin()}), held += bytes;
   }
-  void weighs(const ir::Hash& name,const std::shared_ptr<T>& of,std::size_t bytes,std::size_t limit) {
+  T take(const ir::Hash& name) {
     const auto it = all.find(name);
-    if (it == all.end() || it->second.of != of || it->second.bytes) return;
-    held += it->second.bytes = bytes;
-    while (held>limit && order.back()!=name) {
-      const auto old = all.find(order.back());
-      held -= old->second.bytes, all.erase(old), order.pop_back();
+    T of = std::move(it->second.of);
+    held -= it->second.bytes, order.erase(it->second.used), all.erase(it);
+    return of;
+  }
+  bool over() const { return held>limit && all.size()>1; }  // the last asked for stays, whatever it takes
+};
+// A room is in `working` until it is solved, and only then has a size and an age. Its fields hold its rows, which are counted with
+// the room, so they go when it goes: what the two stores hold is what they count.
+struct WideCache {
+  struct Room {
+    std::shared_ptr<const Transport> light;
+    std::unordered_set<ir::Hash,NameHash> fields = {};
+  };
+  struct Field {
+    std::shared_ptr<const WideField> of;
+    ir::Hash room;
+  };
+  using Gone = std::vector<std::shared_ptr<const void>>;  // to be freed outside the lock
+
+  GeometryCache geometry;
+  std::mutex lock;
+  std::unordered_map<ir::Hash,std::shared_future<std::shared_ptr<const Transport>>,NameHash> working;
+  Recent<Room> solved{std::size_t(256)<<20};
+  Recent<Field> fields{std::size_t(128)<<20};
+  uint64_t solves = 0;
+
+  std::shared_ptr<const WideField> known(const ir::Hash& name) {
+    const Field* field = fields.find(name);
+    if (!field) return nullptr;
+    solved.find(field->room);  // is in use too
+    return field->of;
+  }
+  void keep(const ir::Hash& name,std::shared_ptr<const Transport> light,Gone& gone) {
+    const auto bytes = light->bytes();
+    solved.add(name,{std::move(light)},bytes), ++solves;
+    while (solved.over()) {
+      Room old = solved.take(ir::Hash(solved.order.back()));
+      for (const auto& field:old.fields) gone.push_back(fields.take(field).of);
+      gone.push_back(std::move(old.light));
+    }
+  }
+  void keep(const ir::Hash& name,std::shared_ptr<const WideField> field,const ir::Hash& of,const Transport& light,Gone& gone) {
+    Room* room = solved.find(of);
+    if (!room || room->light.get()!=&light || !room->fields.insert(name).second) return;  // its room went meanwhile, or another made it too
+    std::size_t bytes = sizeof(WideField)+4*field->words()+taken_by(field->input)+taken_by(field->most);
+    if (field->room!=light.packed.rows) bytes += taken_by(*field->room);
+    fields.add(name,{std::move(field),of},bytes);
+    while (fields.over()) {
+      const ir::Hash last = fields.order.back();
+      Field old = fields.take(last);
+      solved.all.at(old.room).of.fields.erase(last);
+      gone.push_back(std::move(old.of));
     }
   }
 };
-struct Solving {
-  std::once_flag once;  // by who asks first; the others of its receivers wait for it
+// The first that asks for a room solves it, and the others wait. Where that fails it is his failure, and one of them tries.
+std::shared_ptr<const Transport> solved_room(const scene::WideRoom& room, const CpuResources& resources, SoftStore& store, WideCache& cache) {
+  const auto solve = [&] { return std::make_shared<const Transport>(room,resources,store,cache.geometry); };
+  if (room.hash.is_zero()) return solve();
+  std::promise<std::shared_ptr<const Transport>> made;
+  for (;;) {
+    std::shared_future<std::shared_ptr<const Transport>> other;
+    {
+      std::lock_guard lock(cache.lock);
+      if (const auto* known = cache.solved.find(room.hash)) return known->light;
+      if (const auto it = cache.working.find(room.hash); it != cache.working.end()) other = it->second;
+      else cache.working.emplace(room.hash,made.get_future().share());
+    }
+    if (!other.valid()) break;
+    if (auto light = other.get()) return light;
+  }
   std::shared_ptr<const Transport> light;
-};
-struct WideCache {
-  GeometryCache geometry;
-  std::mutex lock;
-  Recent<Solving> solved;
-  Recent<const WideField> fields;
-  std::atomic<uint64_t> solves{0};
-};
-uint64_t rooms_solved(SoftStore& store) { return store.wide().solves; }
+  const auto end = [&](bool keep) {
+    WideCache::Gone gone;
+    {
+      std::lock_guard lock(cache.lock);
+      if (keep) cache.keep(room.hash,light,gone);
+      cache.working.erase(room.hash);
+    }
+    made.set_value(light);
+  };
+  try {
+    light = solve();
+  } catch (...) {
+    end(false);
+    throw;
+  }
+  end(true);
+  return light;
+}
+WideKept wide_kept(SoftStore& store) {
+  WideCache& cache = store.wide();
+  std::lock_guard lock(cache.lock);
+  return {cache.solves,cache.working.size(),cache.solved.all.size(),cache.solved.held,cache.fields.all.size(),cache.fields.held};
+}
+void wide_limits(SoftStore& store, std::size_t rooms, std::size_t fields) {
+  WideCache& cache = store.wide();
+  std::lock_guard lock(cache.lock);
+  cache.solved.limit = rooms, cache.fields.limit = fields;
+}
 std::shared_ptr<WideCache> make_wide_cache() { return std::make_shared<WideCache>(); }
 
 std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene::Affine2d& back, const std::array<double,4>& box,
@@ -802,20 +901,12 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
   key.count(u.omit).raw(u.omit.data(),u.omit.size()*sizeof(uint32_t));
   const auto name = key.done();
   const bool keep = !u.room->hash.is_zero();
-  auto solving = std::make_shared<Solving>();
   if (keep) {
     std::lock_guard lock(cache.lock);
-    if (auto known = cache.fields.find(name)) return known;
-    if (auto known = cache.solved.find(u.room->hash)) solving = std::move(known);
-    else cache.solved.add(u.room->hash,solving);
+    if (auto known = cache.known(name)) return known;
   }
-  std::call_once(solving->once,[&] {
-    solving->light = std::make_shared<Transport>(*u.room,resources,store,cache.geometry), ++cache.solves;
-    if (!keep) return;
-    std::lock_guard lock(cache.lock);
-    cache.solved.weighs(u.room->hash,solving,solving->light->bytes(),std::size_t(256)<<20);
-  });
-  const Transport& light = *solving->light;
+  const auto solved = solved_room(*u.room,resources,store,cache);
+  const Transport& light = *solved;
   const double left=box[0], top=box[1];
   const double width=std::max(.01,box[2]-left), height=std::max(.01,box[3]-top);
   const double step=std::max(1.,std::max(width,height)/(plane ? 112 : 24));
@@ -1041,10 +1132,9 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
   for (const auto& sheet:light.sheets)
     input.push_back({float(std::ranges::find(u.omit,sheet.index)!=u.omit.end()),0,0,0});
   if (keep) {
+    WideCache::Gone gone;
     std::lock_guard lock(cache.lock);
-    cache.fields.add(name,field);
-    const bool own = field->room!=light.packed.rows;  // else the solved room's
-    cache.fields.weighs(name,field,4*field->words()+sizeof(WideRow)*(field->input.size()+(own ? field->room->size() : 0)),std::size_t(128)<<20);
+    cache.keep(name,field,u.room->hash,light,gone);
   }
   return field;
 }
