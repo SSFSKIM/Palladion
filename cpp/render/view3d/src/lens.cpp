@@ -222,7 +222,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         break;
       default: throw std::logic_error("lens: no such pass");
     }
-    p.cost = Cost{Cost::Fs::fs(8'000'000'000ull), {}, {{"pixels", Cost::Fs::fs(pixel)}}, 1};
+    // What is asked for under something transparent has tiles, and a dispatch, of its own.
+    p.cost = Cost{Cost::Fs::fs(8'000'000'000ull), {}, {{"pixels", Cost::Fs::fs(pixel)}}, panes && step.pass >= Pass::Each && step.pass <= Pass::Quarter ? 2u : 1u};
     f.passes.push_back(std::move(p));
   }
   return f;
