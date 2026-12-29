@@ -228,7 +228,7 @@ std::shared_ptr<const Walked> walked_with(const std::shared_ptr<const OpenedScen
   change(*s), d->scene3 = std::move(s);
   std::vector<double> times;
   for (std::uint32_t k = 0; k < steps; ++k) times.push_back(double(frame) + (k + .5) / steps);
-  return detail::walked_of(*d, frame, 32, times, [&](std::int64_t k) { return detail::only_clouds(*described(o, k)); });
+  return detail::walked_of(*d, frame, 32, times, [&](std::int64_t k) { return detail::only_clouds(*described(o, k)); }, detail::Shapes{});
 }
 void flashes(Scene3& s, std::size_t steps, std::size_t at) {
   auto& v = s.lamps.at(0).value;

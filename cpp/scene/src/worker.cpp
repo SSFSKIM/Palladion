@@ -1159,7 +1159,7 @@ std::shared_ptr<const Walked> Worker::State::walked_at(const FrameDescription& d
     keys->halfway = false;
     return seen ? o.walked->keep(of, detail::only_clouds(*seen)) : nullptr;
   };
-  return detail::walked_of(d, first, std::max<std::int64_t>(o.evaluator->duration(), 1), at, clouds_at);
+  return detail::walked_of(d, first, std::max<std::int64_t>(o.evaluator->duration(), 1), at, clouds_at, o.walked->shapes);
 }
 
 bool Worker::shading_varies(std::int64_t frame, const eval::Shutter& shutter) {

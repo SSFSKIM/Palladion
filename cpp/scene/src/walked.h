@@ -19,6 +19,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -44,14 +45,27 @@ struct WalkRules {
 /// A frame that has only what a walk through its clouds follows from: the view, the clouds and what lights them.
 std::shared_ptr<const FrameDescription> only_clouds(const FrameDescription&);
 
+/// What clouds may fill, by their forms: the same in all frames of a scene, which has a thousand clouds of a dozen forms.
+struct Shape;
+class Shapes {
+ public:
+  std::shared_ptr<const Shape> of(const Cloud&) const;
+
+ private:
+  static constexpr std::size_t kKept = 256;
+  mutable std::mutex m_;
+  mutable std::map<Hash, std::shared_ptr<const Shape>> kept_;
+};
+
 /// Null: the frame is walked through itself. `times`: of its steps, in frames, the first of the frame `frame` on; `frames`: how many
 /// the scene has. `at`: the clouds in the middle of a frame (only_clouds), or null for one that can't be described.
 std::shared_ptr<const Walked> walked_of(const FrameDescription&, std::int64_t frame, std::int64_t frames, std::span<const double> times,
-                                        const std::function<std::shared_ptr<const FrameDescription>(std::int64_t)>& at, const WalkRules& = {});
+                                        const std::function<std::shared_ptr<const FrameDescription>(std::int64_t)>& at, const Shapes&, const WalkRules& = {});
 
-/// The last moments that a scene was described at.
+/// The last moments that a scene was described at, and its clouds' shapes.
 class WalkCache {
  public:
+  const Shapes shapes{};
   std::shared_ptr<const FrameDescription> find(std::int64_t frame) const;
   std::shared_ptr<const FrameDescription> keep(std::int64_t frame, std::shared_ptr<const FrameDescription> made) const;
 
