@@ -247,7 +247,10 @@ TEST(GlowGpu, TheAirDimsWhatGlowsAndGlowsItself) {
       {"a halo goes by behind a post", {{post, wall}, false, {}, {{Kind::Halo, {1, .8f, .6f}, .5f, 1.5f, {-1.5f, .5f, 0}, {.2f, 0, 0}}}}},
       {"it crosses far from a small light in the air", {{lamp}, false, {}, {{Kind::Halo, {1, .8f, .6f}, .3f, .4f, {4, -2, 0}}}}},
       {"it crosses behind a pane, in haze", {{lamp, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}, false, {}, {{Kind::Haze, {.1f, .1f, .1f}, .08f}}}},
+      {"a small bright halo crosses in bright haze, half before a wall", {{wall}, false, {}, {{Kind::Haze, {.3f, .28f, .25f}, .08f}, {Kind::Halo, {40, 30, 20}, .5f, .4f, {-3, .5f, -.9f}, {5, 0, 0}}}}},
   }, kMoments, .15);
+  // Where it is seldom there two lights stand for all of its instants, and are right to a third of its glow; the mean alone missed nine tenths.
+  as_its_moments(draw, bloom, {{"a small bright halo crosses the dark", {{}, false, {}, {{Kind::Halo, {40, 30, 20}, .5f, .4f, {-3, .5f, 0}, {5, 0, 0}}}}}}, kMoments, .35);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
