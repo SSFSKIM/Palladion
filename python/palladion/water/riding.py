@@ -202,7 +202,7 @@ def _stays(thing, moved: set) -> bool:
         if id(n) in seen:
             continue
         seen.add(id(n))
-        if id(n) in moved or n._clips or n.authored_exprs():
+        if id(n) in moved or n.clips() or n.authored_exprs():
             return False
         if n.parent is not None:
             nodes.append(n.parent)
