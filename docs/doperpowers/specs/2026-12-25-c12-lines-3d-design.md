@@ -122,6 +122,7 @@ The rain's own passes take 1.2 ms: 1.0 to lay the pieces, .2 to set, file and or
 
 Known there, each rare or a pixel wide:
 
+- A line that goes through a clear thing's face at a grazing angle cuts it in teeth some 3 px long, still pictures too: each of its pieces goes through by itself (`3d-light`, a spring that touches a pane's back face).
 - What is transparent at a pixel lies wholly before a line or wholly behind it, and has one depth a pixel, so at its edge it dims a line up to a pixel early. At a solid thing's edge the pixel's places share one line, which a wide dark line behind a bright wall shows as a pixel a little too dark.
 - Two different lines that pass within the same quarter of the shutter are laid over one another as if there together, which makes the middle of a dense, fast fan a little dim. Of the three pictures (lines that are light, lines that are shown, strands) each lies over the farther ones by its mean of the shutter. In a tile that moves as one together with what is transparent before it a line hides by its mean too.
 - A piece that is behind the camera in the middle of the shutter is not drawn for the part in which it was before it.
