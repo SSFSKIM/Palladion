@@ -2,7 +2,9 @@
 // every element of an emitter, not through the renderer's pictures, tables or basis.
 #include <gtest/gtest.h>
 #include <cmath>
+#include <algorithm>
 #include <chrono>
+#include <future>
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/scene/compose.h"
@@ -13,6 +15,7 @@
 #include "palladion/render/coverage2d/cpu.h"
 #include "palladion/render/coverage2d/transfer.h"
 #include "palladion/scene/frame_program.h"
+#include "palladion/scene/pictures.h"
 #include "palladion/scene/rest.h"
 #include "scene_build.h"
 
@@ -607,6 +610,136 @@ TEST(WideReview, AHandMadeRoomHasAnIdentity) {
   };
   EXPECT_EQ(make(.5),make(.5));
   EXPECT_NE(make(.5),make(.6));
+}
+
+// Of a room by hand, under a sky of `points`, a plane that it lights.
+scene::FormUse in_a_room(int k, size_t points = 1, std::shared_ptr<const scene::PictureContent> picture = nullptr) {
+  auto room = std::make_shared<scene::WideRoom>();
+  room->skies.emplace_back(points, std::array<double, 6>{0, 1, 0, .005 * (k + 1), 0, 0});
+  if (picture) {
+    room->sheets.push_back({scene::WideSheet::Kind::Picture});
+    room->sheets.back().picture = std::move(picture);
+  }
+  room->hash = ir::blake3({reinterpret_cast<const uint8_t*>(&k), sizeof k});
+  auto shape = std::make_shared<scene::Form>();
+  shape->pieces.push_back({.shape = scene::FormPiece::Shape::Plane, .from = {0, 0, 1, 0}, .to = {0, 0, 0, 1}});
+  scene::FormUse f;
+  f.form = std::move(shape), f.wide = std::make_shared<const scene::WideUse>(scene::WideUse{room, {1, 0, 0, 1, 0, 0}, {0, 0, 0, 1}});
+  return f;
+}
+std::shared_ptr<const WideField> part_of(const scene::FormUse& f, int part, SoftStore& store, const CpuResources& resources = {}) {
+  return wide_field(f, {.01, 0, 0, .01, 0, 0}, {10. * part, 0, 10. * part + 8, 8}, resources, store);
+}
+// A content whose size takes a resource, so that a room with it is solved as `resources` has it.
+std::shared_ptr<const scene::PictureContent> that_asks() {
+  scene::Draw2 d;
+  d.geometry = scene::GeometryRef::resource(ir::blake3({}));
+  d.color = {1, 1, 1, 1}, d.opacity = 1;
+  return scene::make_picture_content({d});
+}
+
+// A body that moves is another room at each step of an open shutter, and frames are laid out a dozen at once: what lights its parts is
+// asked for from all those rooms by turns, and more than once for each part.
+TEST(WideReview, ManyRoomsInUseTogetherAreEachSolvedOnce) {
+  SoftStore store;
+  constexpr int kRooms = 96, kParts = 6;
+  std::vector<scene::FormUse> parts;
+  for (int k = 0; k < kRooms; ++k) parts.push_back(in_a_room(k));
+  std::vector<std::shared_ptr<const WideField>> first;
+  for (int asked = 0; asked < 3; ++asked)
+    for (int part = 0; part < kParts; ++part)
+      for (int k = 0; k < kRooms; ++k) {
+        const auto field = part_of(parts[size_t(k)], part, store);
+        ASSERT_TRUE(field);
+        if (!asked) first.push_back(field);
+        else EXPECT_EQ(field, first[size_t(part * kRooms + k)]);
+      }
+  EXPECT_EQ(wide_kept(store).solves, uint64_t(kRooms));
+}
+
+// A room's rows are in the fields that it lights too. They are let go with it, and what is kept is counted whole.
+TEST(WideReview, ARoomThatIsLetGoLeavesNoRowsBehind) {
+  SoftStore store;
+  constexpr size_t kLimit = 1 << 20, kPoints = 500;
+  wide_limits(store, kLimit, size_t(128) << 20);
+  std::vector<std::weak_ptr<const std::vector<WideRow>>> rows;
+  for (int k = 0; k < 100; ++k) {
+    const auto f = in_a_room(k, kPoints);
+    for (int part = 0; part < 3; ++part) {
+      const auto field = part_of(f, part, store);
+      if (!part) rows.push_back(field->room);
+      else EXPECT_EQ(field->room, rows.back().lock());
+    }
+    const auto kept = wide_kept(store);
+    size_t rooms = 0, bytes = 0;
+    for (const auto& r : rows)
+      if (const auto held = r.lock()) ++rooms, bytes += held->size() * sizeof(WideRow) + kPoints * 6 * sizeof(double) + 192 * 6 * sizeof(double);
+    ASSERT_EQ(rooms, kept.rooms);
+    ASSERT_EQ(3 * rooms, kept.fields);
+    ASSERT_LE(bytes, kept.room_bytes);  // its rows, its sky, and what that gives from 192 sides
+    ASSERT_LE(kept.room_bytes, kLimit);
+  }
+  EXPECT_LT(wide_kept(store).rooms, 100u);
+}
+
+TEST(WideReview, FieldsAreLetGoByTheirOwnLimit) {
+  SoftStore store;
+  constexpr size_t kLimit = 1 << 18;
+  wide_limits(store, size_t(256) << 20, kLimit);
+  const auto f = in_a_room(0);
+  std::vector<std::weak_ptr<const WideField>> made;
+  for (int part = 0; part < 200; ++part) made.push_back(part_of(f, part, store));
+  const auto kept = wide_kept(store);
+  EXPECT_LE(kept.field_bytes, kLimit);
+  EXPECT_GT(kept.fields, 1u);
+  EXPECT_LT(kept.fields, made.size());
+  EXPECT_EQ(size_t(std::ranges::count_if(made, [](const auto& m) { return !m.expired(); })), kept.fields);
+  EXPECT_EQ(part_of(f, 199, store), made.back().lock());
+  EXPECT_TRUE(part_of(f, 0, store));
+  EXPECT_EQ(wide_kept(store).solves, 1u);
+}
+
+// However many are solved beside it, a room in work is no part of what a limit lets go: who asks for it waits for the one that solves it.
+TEST(WideReview, ARoomInWorkIsNotSolvedASecondTime) {
+  SoftStore store;
+  wide_limits(store, 1, 1);
+  const auto slow = in_a_room(0, 1, that_asks());
+  std::future<std::shared_ptr<const WideField>> second;
+  const CpuResources resources = [&](const ir::Hash&) -> std::span<const uint8_t> {
+    if (second.valid()) return {};
+    EXPECT_EQ(wide_kept(store).working, 1u);
+    for (int k = 1; k < 5; ++k) EXPECT_TRUE(part_of(in_a_room(k), 0, store));
+    EXPECT_EQ(wide_kept(store).rooms, 1u);
+    second = std::async(std::launch::async, [&] { return part_of(slow, 0, store, [](const ir::Hash&) { return std::span<const uint8_t>{}; }); });
+    EXPECT_EQ(second.wait_for(std::chrono::milliseconds(300)), std::future_status::timeout);
+    return {};
+  };
+  EXPECT_TRUE(part_of(slow, 0, store, resources));
+  EXPECT_TRUE(second.get());
+  const auto kept = wide_kept(store);
+  EXPECT_EQ(kept.solves, 5u);
+  EXPECT_EQ(kept.working, 0u);
+}
+
+TEST(WideReview, ARoomThatCannotBeSolvedLeavesNothing) {
+  SoftStore store;
+  const auto f = in_a_room(0, 1, that_asks());
+  std::future<std::shared_ptr<const WideField>> second;
+  const CpuResources fails = [&](const ir::Hash&) -> std::span<const uint8_t> {
+    // Who waits meanwhile solves it with what he has.
+    second = std::async(std::launch::async, [&] { return part_of(f, 0, store, [](const ir::Hash&) { return std::span<const uint8_t>{}; }); });
+    second.wait_for(std::chrono::milliseconds(100));
+    throw std::runtime_error("it can't be read");
+  };
+  EXPECT_THROW(part_of(f, 0, store, fails), std::runtime_error);
+  EXPECT_TRUE(second.get());
+  auto kept = wide_kept(store);
+  EXPECT_EQ(kept.solves, 1u);
+  EXPECT_EQ(kept.working, 0u);
+  SoftStore other;
+  EXPECT_THROW(part_of(f, 0, other, [](const ir::Hash&) -> std::span<const uint8_t> { throw std::runtime_error("nor here"); }), std::runtime_error);
+  kept = wide_kept(other);
+  EXPECT_EQ(kept.working + kept.rooms + kept.fields + kept.room_bytes, 0u);
 }
 
 TEST(WideReview, AFlatParentDoesNotCollapseItsRoom) {

@@ -23,4 +23,12 @@ struct WideField {
 };
 std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene::Affine2d& back, const std::array<double,4>& box,
                 const CpuResources& resources, SoftStore& store);
+// For tests. `solves`: so far, a room once for all that it lights; `working`: rooms being solved, which no limit reaches; the others
+// are kept now, and `room_bytes` has the rows that a room's fields share with it.
+struct WideKept {
+  uint64_t solves;
+  std::size_t working, rooms, room_bytes, fields, field_bytes;
+};
+WideKept wide_kept(SoftStore& store);
+void wide_limits(SoftStore& store, std::size_t rooms, std::size_t fields);  // in bytes
 }  // namespace palladion::render::coverage2d

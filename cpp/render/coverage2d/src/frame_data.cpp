@@ -21,13 +21,13 @@
 #include "palladion/scene/compose.h"
 
 namespace palladion::render::coverage2d {
-std::vector<bool> PictureHistory::standing(const std::vector<std::pair<Draw, ir::Hash>>& now) {
+std::vector<bool> PictureHistory::standing(const std::vector<std::pair<Draw, ir::Hash>>& now, bool unknown) {
   std::vector<bool> out;
   std::map<Draw, ir::Hash> next(now.begin(), now.end());
   std::lock_guard lock(mutex_);
   for (const auto& [draw, name] : now) {
     const auto was = last_.find(draw);
-    out.push_back(was == last_.end() || was->second == name);
+    out.push_back(was == last_.end() ? unknown : was->second == name);
   }
   last_ = std::move(next);
   return out;
@@ -169,7 +169,9 @@ std::shared_ptr<FrameData> FrameData::open(std::shared_ptr<const scene::FrameDes
       const DrawnLayers::Picture& p = *out->picture_slots_[i]->picture;
       look(1u << 31 | i, i + 1, pictures_of(*p.frame, 0, int(p.width), int(p.height), keep->resources, *out->soft_, p.read()));
     }
-    const auto stands = keep->history.standing(names);
+    // One that no frame before showed is as likely the first of many. Of a lit body that moves that is one for every part and step of the
+    // shutter, whose cells take the processor seconds each and the card nothing: so it is only kept once it has stood.
+    const auto stands = keep->history.standing(names, !device);
     std::unordered_set<ir::Hash, NameHash> known;
     for (size_t i = 0; i < words.size(); ++i)
       if ((stands[i] || words[i].words->drawing) && known.insert(words[i].words->name).second) out->standing_.push_back(words[i]);
@@ -182,6 +184,11 @@ std::shared_ptr<FrameData> FrameData::open(std::shared_ptr<const scene::FrameDes
         ResidentPlaces drawn;
         out->drawn_soft_->places(0, drawn);
         std::erase_if(out->standing_, [&](const auto& p) { return drawn.contains(p.words->name); });
+        // An image that paints their contents stands however they change. The parts of a body may all read one, a megabyte and more, in each
+        // step, and every frame under way would hold a copy for each.
+        for (const DrawnSoft::Picture& p : out->drawn_soft_->pictures())
+          for (const auto& s : p.upload.paints.sources)
+            if (!s.resident && s.of->drawing && known.insert(s.of->name).second) out->standing_.push_back({s.of});
       }
     }
     out->going_ = std::move(words);
@@ -199,7 +206,10 @@ void FrameData::settle(LightSteps light, const KeepPictures* keep) {
     residents_ = std::move(lie.set), resident_ = std::move(lie.places);
   }
   standing_.clear();
-  if (drawn_soft_) drawn_soft_->places(residents_ ? uint32_t(residents_->size()) : 0, resident_);
+  if (drawn_soft_) {
+    drawn_soft_->places(residents_ ? uint32_t(residents_->size()) : 0, resident_);
+    if (residents_) drawn_soft_->reside(resident_);
+  }
   // The others go with the frame. Blurred ones are drawn here, and the store has them for the one thread that writes all
   // frames, which would draw them else; where the frames under way together take little of what it holds (soft.h).
   std::map<ir::Hash, const PictureWords*> blurred;

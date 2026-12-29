@@ -62,15 +62,15 @@ enum class LightSteps : uint8_t { Cpu, Gpu };
 class PictureHistory {
  public:
   using Draw = std::array<uint32_t, 4>;  // the step, the entity, which of its pictures, and which of that one's words
-  // Whether each stands still: its draw isn't known to have had another. They are the last from here on.
-  std::vector<bool> standing(const std::vector<std::pair<Draw, ir::Hash>>& now);
+  // Whether each stands still: its draw had the same before; of one that is not known, `unknown`. They are the last from here on.
+  std::vector<bool> standing(const std::vector<std::pair<Draw, ir::Hash>>& now, bool unknown = true);
 
  private:
   std::mutex mutex_;
   std::map<Draw, ir::Hash> last_;
 };
 // To keep a frame's standing pictures in the device's resident memory, where each is written once and not with every
-// frame. One that has just changed goes with the frame, as all do without this, unless it is a drawing (PictureWords::drawing):
+// frame. One that has just changed goes with the frame, or is drawn there, as all do without this, unless it is a drawing (PictureWords::drawing):
 // a figure shows each of its drawings for some frames, and again when its walk comes round. The pixels are the same. The loop
 // lets go of what was read longest ago.
 struct KeepPictures {
@@ -165,7 +165,7 @@ class FrameData {
   // The pictures that the frame reads from resident memory; null: none.
   const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }
   // The blurred pictures that the frame draws for itself; null: none.
-  const std::shared_ptr<const DrawnSoft>& soft() const { return drawn_soft_; }
+  std::shared_ptr<const DrawnSoft> soft() const { return drawn_soft_; }
   size_t steps() const;
   size_t bytes() const;  // host memory held now
 
@@ -190,7 +190,7 @@ class FrameData {
   ResidentPlaces resident_;
   uint64_t serial_ = next_serial();
   static uint64_t next_serial();
-  std::shared_ptr<const DrawnSoft> drawn_soft_;
+  std::shared_ptr<DrawnSoft> drawn_soft_;
   std::vector<PaintsWith> standing_, going_;  // the pictures that stand, and all of the frame's; until `settle`
   LightSteps light_ = LightSteps::Cpu;
   mutable std::once_flag once_, points_once_;
