@@ -144,9 +144,34 @@ TEST(SceneAround, WhatIsOnlyMirroredHasNoSayInWhatSurfacesSendOn) {
   EXPECT_FALSE(sends->scene3->sent.places.empty());
   EXPECT_TRUE(mirrored->scene3->sent.places.empty());
   ASSERT_FALSE(alone->scene3->sent.places.empty());
-  const ir::SentValue &one = alone->scene3->sent.light.at(0), &other = beside->scene3->sent.light.at(0);
-  // The daylight is most of what is there; what the floor sends on of the sun is told by chance rays, not the same ones in both.
-  for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(other.at[0][c][0], one.at[0][c][0], .02);
+  // What the floor reads where the camera sees it. The one place that lies under the thing is told by nothing that is seen, and lies otherwise in both.
+  const auto read = [](const ir::SentAround& sent, double x, double y, std::size_t c) {
+    const ir::SentValue& v = sent.light.at(0);
+    double all = 0, sum = 0, floor = 0;
+    for (const auto& at : sent.places) floor = std::min(floor, double(at[2]));
+    for (std::size_t k = 0; k < sent.places.size(); ++k) {
+      const auto& at = sent.places[k];
+      const double far = 4.5 * double(sent.reaches[k]), p = 1 / (far * far), w = p * std::pow(std::max(1 - (std::pow(double(at[0]) - x, 2) + std::pow(double(at[1]) - y, 2) + std::pow(double(at[2]) - floor, 2)) * p, 0.), 3);
+      all += w, sum += w * double(v.at[k][c][0] + v.at[k][c][3]);
+    }
+    EXPECT_GT(all, 0) << x << " " << y;
+    return sum / all;
+  };
+  // The daylight is most of what is there; what the floor sends on of the sun is told by chance rays at places that chance takes, not the same
+  // ones in both: here and there by a twentieth, and in the mean by next to nothing.
+  for (std::size_t c = 0; c < 3; ++c) {
+    double sum = 0;
+    int many = 0;
+    for (double x = -3; x <= 3; x += .5)
+      for (double y = -3; y <= 3; y += .5)
+        if (y < -1.2 || std::abs(x) > (y < 1.2 ? 1.3 - (y + 1) / 2 : -1)) {  // past the thing
+          const double with = read(beside->scene3->sent, x, y, c), without = read(alone->scene3->sent, x, y, c);
+          EXPECT_NEAR(with, without, .04) << x << " " << y;
+          sum += with - without, ++many;
+        }
+    EXPECT_LT(std::abs(sum) / many, .004);
+    for (const auto* sent : {&beside->scene3->sent, &alone->scene3->sent}) EXPECT_GT(read(*sent, 0, -1.25, c), 1.2 * read(*sent, 3, -3, c)) << "the sunlit floor lights the thing, and that the floor beside it";
+  }
 }
 
 // What a light's own factors make of it: of a lamp the two stand beside its light, and its matte part is what an automatic fill
