@@ -3513,7 +3513,7 @@ struct RecordsWorld {
   std::string error;  // the first registration refused
   explicit RecordsWorld(std::string make_form = "t.records", std::vector<std::string> use_table = {},
                         bool unsized = false, std::uint32_t reach = 0, std::uint32_t row_bytes = 16,
-                        std::uint32_t use_reach = 0) {
+                        std::uint32_t use_reach = 0, DeviceClass cls = DeviceClass::VulkanCore) : w(false, cls) {
     Component rows;
     rows.name = "rows";
     rows.kind = gpu::SlotKind::Bytes;
@@ -3562,6 +3562,113 @@ struct RecordsWorld {
     return b.build();
   }
 };
+
+// Five independent tables, each read only by its own judged draw. Hoisting the unjudged writes ahead of
+// every judged pass, or starting all the draws abreast, holds all five tables at once. Count actual live
+// slots (not just the order of the draws); one draw may need two tables together.
+TEST(MemoryOrder, WideTablesLastOnlyUntilTheirDraw) {
+  for (const auto cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const auto& [abreast, pair, recycle] :
+         {std::tuple{false, false, false}, {true, false, false}, {false, true, false}, {true, false, true}}) {
+      SCOPED_TRACE(::testing::Message() << gpu::className(cls) << " abreast=" << abreast << " pair=" << pair << " recycle=" << recycle);
+      RecordsWorld rw("t.records", {}, false, 0, 16, 0, cls);
+      World& w = rw.w;
+      NodeKind draw;
+      draw.id = "t.rec.draw";
+      draw.stage = Stage::Frame;
+      draw.inputs = {port("in", display()), port("tables", records())};
+      draw.inputs[1].list = true;
+      draw.output = as_port(0);
+      w.r.add_kind(std::move(draw));
+      Implementation i = impl("t.rec.draw", "t.rec.draw", "", {"t.rgba16", "", {}},
+                              [=](std::span<const NodeShape> s, const PlanContext& c) {
+        Fragment f = generic(s, c);
+        f.slots = {bytes("report", gpu::Memory::Readback)};
+        f.passes.push_back(pass("report", gpu::PassKind::Compute,
+                                {use(SlotRef::output(), gpu::Access::Read, kC), use(SlotRef::own(0), gpu::Access::Write, kC)}));
+        f.judged = {{"draw", {0}}};
+        f.abreast = abreast;
+        f.recyclable = recycle;
+        return f;
+      });
+      i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) { return Judgement{}; };
+      add(w.r, std::move(i));
+      line(w.r, "t.rec.draw", {"t.rec.draw"});
+
+      GraphBuilder b(*w.snapshot());
+      const NodeRef fill = b.add("t.fill", den1());
+      std::vector<Input> layers;
+      std::uint32_t rows = 1u << 22;  // 64 MiB per table; distinct seeds keep them distinct
+      for (int k = 0; k < 5; ++k) {
+        std::vector<Input> tables{Input::of(b.add("t.rec.make", {Value::u32(rows++)}))};
+        if (pair && k == 2) tables.push_back(Input::of(b.add("t.rec.make", {Value::u32(rows++)})));
+        // When there's also a separate judged picture per draw, delaying the tables behind every
+        // ready pass would simply make all five pictures live side by side instead.
+        const NodeRef picture = pair ? b.add("t.pool", seed(k + 1), {{Input::of(fill)}}) : fill;
+        layers.push_back(Input::of(b.add("t.rec.draw", {}, {{Input::of(picture)}, tables})));
+      }
+      const NodeRef picture = b.add("t.stack", {}, {layers});
+      b.picture(picture);
+      b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(picture)}}));
+      const Graph g = built(b.build());
+      const ResolvedPreset pr = w.preset();
+      const Planned p = plan_of(g, pr, w.r);
+      ASSERT_TRUE(p.plan) << p.error;
+      FixedResolver res(w.td->device(), Answer::Keep);
+      InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+      ctx.keep_roots_only = true;
+      const Instantiated in = instantiate(ctx);
+      ASSERT_TRUE(in.instance) << in.error;
+      const Unit& u = in.instance->units.back();
+      EXPECT_EQ(check_unit(u, cls), "");
+      if (recycle) EXPECT_EQ(u.recycling.views, 5u) << in.instance->print();
+      std::set<std::uint32_t> live;
+      std::size_t peak = 0, made = 0;
+      for (const auto& use : u.graph.uses) {
+        if (u.graph.slots[use.slot].bytes < (1ull << 26)) continue;
+        if (use.access == gpu::Access::Write) {
+          live.insert(use.slot);
+          ++made;
+          peak = std::max(peak, live.size());
+        } else {
+          EXPECT_EQ(live.erase(use.slot), 1u);
+        }
+      }
+      EXPECT_TRUE(live.empty());
+      EXPECT_EQ(made, pair ? 6u : 5u);
+      EXPECT_EQ(peak, pair ? 2u : 1u) << in.instance->print();
+      // The device packs by barrier step, not by pass: a draw's report is a separate step and gives
+      // the next table its predecessor's space, with a little room for alignment and unequal sizes.
+      EXPECT_LT(u.reservation.scratch, (pair ? 129ull : 65ull) << 20) << in.instance->print();
+
+      if (pair) {
+        int live_pictures = 0;
+        for (const auto& label : u.labels.passes) {
+          if (label.starts_with("t.pool#") && label.ends_with(".consume")) ++live_pictures;
+          if (label.starts_with("t.rec.draw#") && label.ends_with(".main")) --live_pictures;
+          ASSERT_LE(live_pictures, 1) << in.instance->print();
+        }
+        EXPECT_EQ(live_pictures, 0);
+      }
+
+      // With carry enabled, a refusal of the third draw keeps only the first two tables and draws.
+      // A write delayed past the second verdict must run again, not be read as if already accepted.
+      if (pair || recycle || abreast) continue;
+      ctx.keep_roots_only = false;
+      const Instantiated first = instantiate(ctx);
+      ASSERT_TRUE(first.instance) << first.error;
+      const Unit& unit = first.instance->units.back();
+      ASSERT_EQ(unit.judged.size(), 5u);
+      std::vector<UnitOutcome> out(1, UnitOutcome(unit.graph.segments.size()));
+      out.front()[unit.judged[2].segment].verdict.retry = true;
+      const Instantiated again = retry(*first.instance, out, ctx);
+      ASSERT_TRUE(again.instance) << again.error;
+      const Unit& next = again.instance->units.back();
+      EXPECT_EQ(check_unit(next, cls), "");
+      EXPECT_EQ(next.judged.size(), 3u);
+      EXPECT_EQ(std::ranges::count_if(next.labels.passes, [](const auto& name) { return name.starts_with("t.rec.make#"); }), 3);
+    }
+}
 
 // A Records product is a byte slot whose size is its implementation's outputs, read whole by its consumer.
 TEST(Records, AProducerAndAConsumerLowerAndInstantiate) {

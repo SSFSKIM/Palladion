@@ -2947,19 +2947,25 @@ class Build {
   }
   /// The works of the unit that L4 orders abreast (Fragment::abreast), each with the first of its row. A row is works of
   /// one implementation, none of which waits on another through any chain of `succ`, the passes' dependencies, and
-  /// whose own scratch comes to at most `abreast_bytes`. Its works start together: the first passes of each are made to
+  /// whose own scratch comes to at most `abreast_bytes`. Only works holding the same large temporaries may go together:
+  /// joining their dependencies would otherwise force the temporaries to live together too. The first passes are made to
   /// wait on all that any of them waits on, so once one is taken nothing else is waited for until the last is done. That
   /// makes no circle, since a pass a row waits on waits on none of the row: a work that waits on itself through another,
   /// as the dependencies of an earlier row can make one do, is in no row.
   std::map<std::uint32_t, std::uint32_t> set_abreast(const Unit& u, const Asm& a, const std::vector<std::uint32_t>& work_of_pass,
+                                                     const std::map<std::uint32_t, std::set<std::uint32_t>>& large,
                                                      std::vector<std::vector<std::size_t>>& succ, std::vector<std::uint32_t>& indeg) const {
     std::map<std::uint32_t, std::uint32_t> first_of;
     const std::uint64_t room = ctx_.plan->context.tuning_value("abreast_bytes");
     if (!room) return first_of;
-    std::map<std::string, std::vector<std::uint32_t>> alike;  // implementation -> its works not in a row yet
+    using Row = std::pair<std::string, std::set<std::uint32_t>>;
+    std::map<Row, std::vector<std::uint32_t>> alike;
     for (std::uint32_t w : u.works) {
       const Work& W = I_.works[w];
-      if (W.fragment->abreast && !run_of(u, w)) alike[W.implementation].push_back(w);
+      if (!W.fragment->abreast || run_of(u, w)) continue;
+      Row key{W.implementation, {}};
+      if (const auto it = large.find(w); it != large.end()) key.second = it->second;
+      alike[key].push_back(w);
     }
     const auto scratch = [&](std::uint32_t w) {
       std::uint64_t bytes = 0;
@@ -3471,6 +3477,21 @@ class Build {
       std::vector<std::int64_t> last_write(a.slots.size(), -1);
       std::vector<std::vector<std::size_t>> readers(a.slots.size());
       std::vector<std::uint8_t> late(n, 0);
+      // Hoisting every unjudged producer above the first verdict can keep a whole shutter's worth of
+      // transient streams alive. Trade that retry advantage for shorter lifetimes above roughly one
+      // abreast row's worth of storage. Published, carried and root products cannot give the space back.
+      constexpr std::uint64_t kLargeProduct = 64ull << 20;
+      std::vector<std::uint8_t> large_slot(a.slots.size());
+      std::vector<std::size_t> starts_large;
+      std::map<std::uint32_t, std::set<std::uint32_t>> large;  // abreast work -> large slots it uses
+      const auto large_product = [&](std::uint32_t s) {
+        const auto& d = a.slots[s];
+        const auto& site = a.sites[s];
+        return site.role == SlotSite::Role::Product && d.own == gpu::Ownership::FrameLocal && !d.carried &&
+               (site.shadow || !P.products[site.index].root) && d.memory == gpu::Memory::Scratch &&
+               d.kind != gpu::SlotKind::Structure &&
+               (d.kind == gpu::SlotKind::Texture ? gpu::textureBytes(d.texture) : d.bytes) >= kLargeProduct;
+      };
       for (std::size_t j = 0; j < n; ++j) {
         late[j] = is_judged(I_.works[work_of_pass[j]]);
         std::set<std::size_t> preds;
@@ -3479,22 +3500,37 @@ class Build {
           if (writes(use.access))
             for (std::size_t r : readers[use.slot]) preds.insert(r);
         }
-        for (const gpu::UseDecl& use : prog[j].uses) {
-          if (writes(use.access)) {
-            last_write[use.slot] = std::int64_t(j);
-            readers[use.slot].clear();
-          } else {
-            readers[use.slot].push_back(j);
-          }
-        }
         preds.erase(j);
         for (std::size_t p : preds) {
           succ[p].push_back(j);
           ++indeg[j];
           late[j] |= late[p];
         }
+        for (const gpu::UseDecl& use : prog[j].uses) {
+          const auto s = use.slot;
+          if (!late[j] && last_write[s] < 0 && writes(use.access) && large_product(s)) {
+            large_slot[s] = 1;
+            if (starts_large.empty() || starts_large.back() != j) starts_large.push_back(j);
+          }
+          if (writes(use.access)) {
+            last_write[s] = std::int64_t(j);
+            readers[s].clear();
+          } else {
+            readers[s].push_back(j);
+          }
+          if (large_slot[s] && I_.works[work_of_pass[j]].fragment->abreast) large[work_of_pass[j]].insert(s);
+        }
       }
-      abreast = set_abreast(u, a, work_of_pass, succ, indeg);
+      // Give the opening writes the same precedence as the judged passes, not lower: otherwise
+      // independent pictures that a reader also needs would all be made ahead of the first write.
+      // Within that class program order lets the reader and its dependants run (the device packs by
+      // barrier step, not by pass). There is no new edge: a reader may need several products at once.
+      if (starts_large.size() > 1) {
+        for (std::size_t i : starts_large) late[i] = 1;
+      } else {
+        large.clear();
+      }
+      abreast = set_abreast(u, a, work_of_pass, large, succ, indeg);
       // A pass's place in program order, where works abreast stand at the first one's: the first pass of each, then the
       // second of each.
       std::vector<std::size_t> place_of(n), pass_at(n);
@@ -3512,15 +3548,23 @@ class Build {
       }
       // Within each precedence class, consume a ready step before starting
       // more producers. The accumulator's ReadWrite edges serialize the sum.
-      if (P.context.tuning_value("stream_steps")) {
+      const bool steps = P.context.tuning_value("stream_steps");
+      // A recycled draw may be gated on a fold at the end of program order. Let that reader
+      // release the gate before opening tables for all the draws waiting behind it.
+      const bool drain = starts_large.size() > 1 && !member.empty();
+      if (steps || drain) {
         for (std::size_t i = 0; i < n; ++i) {
           const Work& work = I_.works[work_of_pass[i]];
           const auto& pt = work.fragment->passes[prog[i].site.tmpl];
           // Never open a judged fold ahead of a later step's judged producer:
           // the producer's boundary could split the fold's readback.
-          const bool fold = !is_judged(work) && pt.repeat == Axis::Step &&
+          const bool fold = steps && !is_judged(work) && pt.repeat == Axis::Step &&
                             std::any_of(pt.uses.begin(), pt.uses.end(), [](const UseTemplate& v) { return v.accumulate; });
-          late[i] = 2 * late[i] + !fold;
+          const bool release = drain && std::ranges::any_of(prog[i].uses, [&](const gpu::UseDecl& use) {
+            const auto m = member.find(use.slot);
+            return m != member.end() && rc.groups[m->second.first].reader == work_of_pass[i];
+          });
+          late[i] = 2 * late[i] + !(fold || release);
         }
       }
       const auto encoder = [&](std::size_t i) -> int { return int(encoder_kind(prog[i].decl)); };

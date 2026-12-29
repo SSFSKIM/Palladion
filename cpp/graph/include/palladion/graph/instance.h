@@ -55,14 +55,16 @@
 //     A retry chooses again by the same rules, over its own answers. Either choice is safe: the one segment of a unit
 //     that hosted is rejected whole, its products with it, so a retry carries nothing of what it wrote and makes them
 //     anew in products the resolver gives it. What that unit carried from an attempt before stays the frame unit's.
-//     Inside a unit the passes take a deterministic topological order of their slots' dependencies: work that no judged
-//     point precedes first (so the segments a retry would carry come
-//     before a segment that can be judged to have overflowed), then (with stream_steps) ready unjudged Step accumulations, then
+//     Inside a unit the passes take a deterministic topological order of their slots' dependencies. Work that no
+//     judged point precedes comes first, so a retry can carry it, except that where several such passes open large
+//     private product slots, their opening writes take the same precedence as judged work. A retry may have to make a
+//     delayed product again. Within each class, prefer ready readers of recycled batches when delaying those writes
+//     and (with stream_steps) ready unjudged Step accumulations, then
 //     on apple_tile the current encoder kind, then program order (canonical node order, production before shadow,
 //     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken. Works
-//     abreast (Fragment::abreast: of one implementation, none waiting on another, their scratch together within
-//     `abreast_bytes`) stand at the first one's place and are taken template by template, all of them once all that any
-//     of them waits on is done: one judged work here, and one segment. In a
+//     abreast (Fragment::abreast: of one implementation, using the same set of those large slots, none waiting on
+//     another, their scratch together within `abreast_bytes`) stand at the first one's place and are taken template
+//     by template, all of them once all that any of them waits on is done: one judged work here, and one segment. In a
 //     recycled group (Recycling) no pass of a product's work is taken before every use of the batch before its own has
 //     been (a batch: the products its reader's passes read together), and a reader in a run of one is emitted a step at
 //     a time (each template's bands before the next's), so the rule never meets the band order; a unit that cannot be
