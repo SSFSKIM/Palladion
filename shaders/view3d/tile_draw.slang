@@ -57,6 +57,7 @@ export float tilePlaneRoom(float depth, float2 slope) { return planeRoom(depth, 
 // A layer's key and its colour in two words, and the samples that see it.
 export uint4 tileLayer(float4 pos, float4 clip, float3 world, float3 nrm, float value, uint draw, uint triangle, uint faces, bool front) {
     if (culled(faces, front)) return uint4(0u);
+    forgetMarks();  // tile_draw.metal's entries begin without what a static begins as
     VSOut i;
     i.pos = pos; i.clip = clip; i.world = world; i.nrm = nrm; i.value = value;
     i.draw = draw; i.triangle = triangle; i.faces = faces;
