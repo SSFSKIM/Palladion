@@ -108,7 +108,8 @@ class Card {
     std::mutex m;
     std::condition_variable cv;
     std::uint32_t under_way = 0;
-    std::string failed;
+    std::string failed;          // the first that did not end: those after it only miss what it was to write
+    std::uint64_t incident = 0;  // and what the device counted it with, which says why
     std::vector<std::uint8_t> back;
   };
   void wait(std::uint32_t most);
