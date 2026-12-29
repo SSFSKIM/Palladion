@@ -144,7 +144,14 @@ void Card::read(std::uint64_t at, std::uint64_t bytes) {
 void Card::wait(std::uint32_t most) {
   std::unique_lock lock(done_->m);
   done_->cv.wait(lock, [&] { return done_->under_way <= most; });
-  if (!done_->failed.empty()) throw std::runtime_error("the card did not finish a step: " + done_->failed);
+  if (done_->failed.empty()) return;
+  std::string why = done_->failed;
+  const std::uint64_t incident = done_->incident;
+  lock.unlock();
+  if (incident)
+    for (const gpu::Incident& i : device_.errors(incident - 1).incidents)
+      if (i.id == incident) why = i.text;
+  throw std::runtime_error("the card did not finish a step: " + why);
 }
 
 void Card::flush() {
@@ -266,7 +273,10 @@ void Card::flush() {
   }
   r->onDone([done = done_](const gpu::Completion& c) {
     const std::lock_guard lock(done->m);
-    if (c.outcome != gpu::Outcome::Completed) done->failed = c.what.empty() ? "it was lost" : c.what;
+    if (c.outcome != gpu::Outcome::Completed && done->failed.empty()) {
+      done->failed = c.what.empty() ? "it was lost" : c.what;
+      if (!c.incidents.empty()) done->incident = c.incidents.front();
+    }
     --done->under_way;
     done->cv.notify_all();
   });
