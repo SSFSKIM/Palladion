@@ -183,7 +183,7 @@ Times on an L4 alone, 1080p, in ms, with a picture a cloud and with shared ones:
 | cover .8, drifting | 85.8, 86.8 | 1.27, 1.21 | 7.0, 4.5 |
 | cover .8 from above, drifting | 60.7, 60.7 | 1.60, 1.29 | 7.2, 4.6 |
 
-A sky that drifts, or a camera that moves in it, costs what its walk costs in each frame: 38 ms at .5 and 82 ms at .8. The design of a walk that is read from another moment is in the densities' specification; it is not built.
+A sky that drifts, or a camera that moves in it, costs what its walk costs in each frame: 38 ms at .5 and 82 ms at .8. (Read from other moments since: the last section.)
 
 **Judged once more, on frames that were not tuned on** (`third.py`: nine of ours among nine photographs, fresh eyes, order by lot). All eighteen were told rightly. An ordinary viewer in a film would mostly not notice the single clouds and the sky that is seen steeply. What gives them away, the most telling first:
 
@@ -197,3 +197,41 @@ A sky that drifts, or a camera that moves in it, costs what its walk costs in ea
 8. Sizes too alike.
 
 The first and the last three are the scene's, and an author can mend them; the others are the engine's next work. (Rows of black pixels on huge ground boxes, in 3a and 3g, are the start of the shadow rays, which `c5/ray-start-54` mends.)
+
+## 2026-12-28: a walk read from other moments
+
+A sky that drifts, and a camera that goes by clouds, walked anew in every frame. Now walks are made at moments of the scene's own, 16 frames apart or 8 or 4, and a frame reads the two about it. What that is and when it is done stands in the densities' [specification](../../specs/2026-12-24-c12-densities-design.md), "A walk is read from other moments". Films of 1080p on an L4: skies of `P.Clouds` that drift at 40 m/s and more, four shots with a camera or a sun that moves (`tower`, `gap`, `lapse`, `land`), and two that nothing was tuned on (`pan`: a plane over a sea of clouds turns its head by 30 degrees in 3 s and draws its lens in; `steam`: a camera goes round a plume and a ring of an author's own by a house).
+
+**Against each frame's own walk** (codes of 255, over 12 to 16 frames between two moments), and what a frame costs (ms, the card alone; short films, with their first two or three walks in them):
+
+| | moments apart, frames | rms | over 2 codes | over 8 | frame, read | frame, own walk | card, read | card, own |
+|---|---|---|---|---|---|---|---|---|
+| sky at .5 of cover, drifting at 40 m/s | 16 | .24 | .10 % | .002 % | 12.6 | 37.2 | 10.0 | 39.8 |
+| sky at .8, the same | 16 | .20 | .04 % | 0 | 20.6 | 81.5 | 15.5 | 84.2 |
+| that from above | 16 | .39 | .49 % | .012 % | 20.3 | 58.0 | 12.9 | 60.3 |
+| sky at .5, 300 m/s | 4 | .28 | .21 % | .003 % | 29.6 | 37.6 | 27.4 | 40.2 |
+| `land`: five clouds go by over a town | 16 | .14 | .07 % | .001 % | 4.8 | 6.1 | 6.3 | 8.1 |
+| `tower`: a camera goes by a tower, two heaps behind it | 4 | .30 | .33 % | .030 % | 4.1 | 4.4 | 5.0 | 6.2 |
+| `gap`: a camera goes in between four | 16 | .85 | 1.06 % | .23 % | 4.1 | 5.5 | 3.9 | 6.4 |
+| `lapse`: 10 degrees of sun a second, five drifting | 8 | .18 | .14 % | .011 % | 7.7 | 18.5 | 7.4 | 19.0 |
+| `steam`, not tuned on | 4 | .94 | 1.46 % | .25 % | 3.5 | 3.4 | 3.4 | 4.1 |
+| `pan`, not tuned on | none | 0 | 0 | 0 | 29.4 | 29.3 | 30.8 | 30.8 |
+| .5, a shutter of 8 steps | 16 | .24 | .11 % | .002 % | 65.4 | 88.1 | 44.8 | 70.8 |
+| `tower`, 8 steps | 4 | .27 | .27 % | .025 % | 15.7 | 15.1 | 16.8 | 18.2 |
+| `gap`, 8 steps | 16 | .80 | 1.00 % | .21 % | 16.9 | 17.9 | 15.9 | 18.6 |
+
+Errors and times are of one program (3946bf7e1e). "Card" is the work of the card alone. On the processor a sky's frame is described in 8 ms of a thread at .5 of cover and 13 to 14 at .8, and in 38 with a shutter of 8 steps. About 7 ms of that is the choice of the moments: on one thread, `described` of `pld-frame-stages`, 13 ms at .8 where the base takes 5.6, 12 where 5.7 at .5, and 1.1 where .5 in `tower`.
+
+**What is left of the error** is nearly all at outlines. A walk has one line of sight for a pixel, so its outlines are jagged, and two moments mixed are smoother than the frame's own: by eye the read pictures are the better ones there. Sharpness inside the clouds (the energy of the finest differences) is .989 to .999 of the own walk's, and .98 in the two shots whose outlines are most of the picture (`gap`, `steam`), and changes by a hundredth at most between two moments: no pulsing was seen in strips of successive frames. In `steam` a far outline has flecks a pixel or two wide beside it at some frames, where one moment has cloud and the other none.
+
+**What went wrong on the way, and what mended it:**
+
+- Clouds behind the camera and balls below a cloud's floor counted as near, so moments came too close together or not at all: each ball counts by what of it is in the view.
+- One thing behind another goes by at another speed. Read by one distance, a tower had a double line along its edge, and white behind a veil went out. A walk now says how far each of the two lies where there is a gap, and each is read where it was.
+- What a cover leaves open is not what light gets through a cloud: light that is thrown on as it came goes farther. By a power of the open share, which the walk's own formula gives, white behind grey stays white.
+- A cubic beside a bright edge goes below what is there: a dark line, a pixel wide, outside each white outline before a darker cloud. It is held to the four texels about the place and a sixteenth more.
+- In a notch between two heads both moments hide what is seen now; the little that came through said nothing sure, and there were dark specks. It is taken from what is seen in the same notch then.
+- In a quick turn (`pan`) some frames could be read from two moments and others between the same two not, and those were a twentieth sharper: every other frame. Two moments now serve all frames between them or none, and moments two frames apart, which save half of the walks at most, are not made.
+- *A build that lied.* Three times no cloud was drawn at all, by either way, and the comparison said 0. ninja did not know that `bind.py` writes `air.slang` and `body.slang` beside the kernels, so in a build tree of another commit the kernels that only include them were left as they were. The build says it now, and the test asks that a cloud is there.
+
+**For whoever goes on.** A cloud that grows still walks for each frame (24 ms for one heap at 1080p); the read would need the form at both moments and a way between them. A frame that stands alone costs two walks where its own was one. Bodies that an author's shader draws are not read. On a Mac the kernels compile and have not been run.

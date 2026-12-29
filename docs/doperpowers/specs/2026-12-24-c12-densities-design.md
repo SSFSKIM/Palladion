@@ -136,7 +136,7 @@ What it costs: the part of a body behind a wall is walked for nothing. A list of
 
 Without the two parts a tower that goes by before others has a thin double line along its edge, and white seen through a grey veil goes out.
 
-FIGURES
+*What it saves and what it misses* (1080p, one L4; the table, the shots and the way there are in the [ledger](../ledgers/2026-12-25-clouds/README.md)). A sky at half cover that drifts by 40 m/s takes 13 ms a frame where its own walks take 37, and at .8 of cover 21 where 82. Against each frame's own walk they differ by .2 to .4 of 255 (rms), with a tenth to half a percent of the pixels over two codes. Where outlines are most of the picture it is .9, and there the two moments mixed are smoother than the jagged edge that one line of sight for a pixel gives. Sharpness goes up and down by a hundredth at most between two moments. Where moments must stand four frames apart (a fast sky, a camera near its clouds) a third of the frame or less is saved, and a head that turns by 30 degrees in 3 s walks each frame.
 
 *What it doesn't do yet:* a cloud that grows takes its form, its light and its walk anew each frame; clouds of one walk that go different ways are walked for each frame, all of them (walks of their own for groups that go together would need the order between them again); an author's shader in space is worked out each frame.
 
