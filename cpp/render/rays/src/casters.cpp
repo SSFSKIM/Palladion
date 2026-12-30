@@ -511,7 +511,7 @@ void register_kinds(Registry& r) {
   data.structure = Structure::Records;
   NodeKind mesh;
   mesh.id = kMeshRays;
-  mesh.params = {param("meshes", ParamType::Hash), param("opaque", ParamType::Bool), param("count", ParamType::U32, true)};
+  mesh.params = {param("meshes", ParamType::Hash), param("opaque", ParamType::Bool)};
   add(std::move(mesh));
   NodeKind surface;
   surface.id = kSurfaceRays;
@@ -563,9 +563,7 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
       parts.push_back(Input::of(b.add(kPosedRays, {Value::of(n.hash), Value::u32(p.posed[0].layout.steps), Value::u32(c.moments), Value::boolean(p.opaque)},
                                       {{evaluated.at(p.evaluated)}, std::move(rest)})));
     } else if (p.mesh) {
-      // Only one mesh that stays is made compact: it costs the first frame that has it another round.
-      const bool fleeting = c.description->scene3->draw(p.draw).fleeting;
-      parts.push_back(Input::of(b.add(kMeshRays, {Value::of(n.hash), Value::boolean(p.opaque), Value::u32(fleeting ? 0 : std::uint32_t(p.more.size()) + 1)})));
+      parts.push_back(Input::of(b.add(kMeshRays, {Value::of(n.hash), Value::boolean(p.opaque)})));
     } else {
       std::uint32_t count = 0;
       for (const std::uint32_t k : n.parts) count += std::uint32_t(c.parts[k].sheets.size());

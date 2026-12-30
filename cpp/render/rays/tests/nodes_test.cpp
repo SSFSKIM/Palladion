@@ -37,10 +37,7 @@ TEST_F(Traced, WhatIsPublishedIsBuiltOnceAndReadByTheNextFrame) {
   ASSERT_NO_FATAL_FAILURE(w->open());
   const auto d = frame({draw(meshes().cube, {at(0)}), draw(meshes().hills, {at(1)}), draw(meshes().cube, {at(2)})});
   ASSERT_NO_FATAL_FAILURE(ask(d));
-  Names first{"scene_rays", "scene_rays", "scene_rays"};
-  for (int k = 0; k < 8; ++k) first.insert("mesh_rays");
-  EXPECT_EQ(ran(true), first);
-  EXPECT_EQ(w->judged, 2u);
+  EXPECT_EQ(ran(true), (Names{"mesh_rays", "mesh_rays", "scene_rays", "scene_rays", "scene_rays"}));
   ASSERT_NO_FATAL_FAILURE(ask(d, 1));
   EXPECT_EQ(ran(true), Names{});
   EXPECT_EQ(ran(false), (Names{"cast", "cast"}));
@@ -49,14 +46,13 @@ TEST_F(Traced, WhatIsPublishedIsBuiltOnceAndReadByTheNextFrame) {
   EXPECT_EQ(ran(true), (Names{"scene_rays", "scene_rays", "scene_rays"}));
 }
 
-TEST_F(Traced, WhatIsKeptIsBuiltInTheFramesOwnGraphAndIsNeverMeasured) {
+TEST_F(Traced, WhatIsKeptIsBuiltInTheFramesOwnGraph) {
   open(1);
   ASSERT_NO_FATAL_FAILURE(w->open());
   w->resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
   ASSERT_NO_FATAL_FAILURE(ask(frame({draw(meshes().cube, {at(0)}), draw(meshes().hills, {at(1)})})));
   EXPECT_EQ(ran(true), Names{});
   EXPECT_EQ(ran(false), (Names{"cast", "cast", "mesh_rays", "mesh_rays", "scene_rays", "scene_rays", "scene_rays"}));
-  EXPECT_EQ(w->judged, 0u);
 }
 
 // A device builds several structures in about the time of one where none of them waits on another.
@@ -161,81 +157,44 @@ TEST_F(Traced, ASceneWhoseMeshIsBuiltAgainIsBuiltAgain) {
       break;
     }
   ASSERT_NO_FATAL_FAILURE(ask(d, 1));
-  EXPECT_EQ(ran(true), (Names{"mesh_rays", "mesh_rays", "mesh_rays", "mesh_rays", "scene_rays", "scene_rays", "scene_rays"}));
+  EXPECT_EQ(ran(true), (Names{"mesh_rays", "scene_rays", "scene_rays", "scene_rays"}));
 }
 
-TEST_F(Traced, AMeshIsStoredAtTheSizeItIsFoundToTake) {
-  open(1);
-  ASSERT_NO_FATAL_FAILURE(w->open());
-  const auto d = frame({draw(meshes().hills, {at(0)}), draw(meshes().cube, {at(1)})});
-  // As World::frame has it, but for what the first attempt is told, whose submission was rejected with another's.
-  U told = 0;
-  w->change = [&](InstanceContext& c) {
-    if (told) return;
-    Instantiated in = instantiate(c);
-    ASSERT_TRUE(in.instance) << in.error;
-    std::vector<UnitOutcome> outcomes;
-    const Unit* mesh = nullptr;
-    for (const Unit& u : in.instance->units) {
-      outcomes.emplace_back(u.graph.segments.size());
-      if (u.judged.empty() || told) continue;
-      const Work& work = in.instance->works[u.works[0]];
-      ASSERT_EQ(work.capacities.size(), 1u);
-      EXPECT_EQ(in.instance->capacities[work.capacities[0]].node, work.nodes[0]->hash);
-      if (work.nodes[0]->params[0].hash != meshes().hills) continue;
-      mesh = &u;
-      Verdict& v = outcomes.back()[u.judged[0].segment].verdict;
-      ASSERT_EQ(u.judged[0].product, u.product);
-      v.retry = v.reject = true, v.smaller = {{*u.product, work.capacities[0], 100'001}};
-      ++told;
-    }
-    ASSERT_TRUE(mesh);
-    w->resolver.forget();
-    const Instantiated again = retry(*in.instance, outcomes, c);
-    ASSERT_TRUE(again.instance) << again.error;
-    U found = 0;
-    for (const Unit& u : again.instance->units)
-      for (U s = 0; s < u.slots.size(); ++s)
-        if (u.graph.slots[s].own == gpu::Ownership::SharedDerived && u.graph.slots[s].produced && u.graph.slots[s].bytes == 100'096) ++found;
-    EXPECT_EQ(found, 1u) << "the hills' alone, at the size they were found to take";
-    w->resolver.forget();
-  };
-  ASSERT_NO_FATAL_FAILURE(ask(d));
-  EXPECT_EQ(told, 1u);
-}
-
-// What a mesh's judge says of the words that its passes left: the size the device found, and the room it was made in.
-TEST_F(Traced, AMeshStoredAsBuiltIsRightAndToldToBeSmaller) {
-  open(1);
-  ASSERT_NO_FATAL_FAILURE(w->open());
-  ASSERT_NO_FATAL_FAILURE(ask(frame({draw(meshes().hills, {at(0)}), draw(meshes().cube, {at(1)})})));
-  const Instance& i = w->attempts.back();
-  U large = 0, small = 0;
-  for (const Unit& u : i.units) {
-    if (u.judged.empty()) continue;
-    const Work& work = i.works[u.judged[0].work];
-    const std::uint64_t made = i.answers[*u.product].product->component(0).bytes;
-    const auto judged = [&](std::uint64_t size, std::uint32_t room) {
-      const std::array<std::span<const std::byte>, 2> words{std::as_bytes(std::span(&size, 1)), std::as_bytes(std::span(&room, 1))};
-      return work.exec->judge(0, words);
+// A mesh made again after its structure has left the store, by a device that says each time how little room this build
+// could be copied into: the second time more than the first. No frame fails over it, and none relies on it.
+TEST_F(Traced, AMeshMadeAgainMayTakeMoreThanBefore) {
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+    SCOPED_TRACE(cls == gpu::DeviceClass::AppleTile ? "Metal" : "Vulkan");
+    w.reset();
+    open(1, true, cls);
+    ASSERT_NO_FATAL_FAILURE(w->open());
+    std::uint64_t takes = 0;
+    w->says = [&](const Instance& i, const Unit& u, U segment, gpu::Recording& r) {
+      for (const JudgedSegment& j : u.judged) {
+        if (j.segment != segment || i.works[j.work].implementation != "mesh_rays") continue;
+        const std::uint32_t room = std::uint32_t(i.works[j.work].sizes.counts.at(0).total);
+        for (const U s : j.readbacks) {
+          const auto to = r.readback(s);
+          std::memcpy(const_cast<std::byte*>(to.data()), to.size() == 8 ? static_cast<const void*>(&takes) : &room, to.size());
+        }
+      }
     };
-    const std::uint32_t room = std::uint32_t(work.sizes.counts.at(0).total);
-    const Judgement less = judged(made / 2, room), same = judged(made, room);
-    EXPECT_TRUE(less.fits() && same.fits());
-    EXPECT_EQ(less.needs[0].demand, made / 2);
-    EXPECT_FALSE(same.less);
-    // A small one is not worth it: it is stored as built, for good.
-    const bool worth = made > kCompactFrom;
-    EXPECT_EQ(less.less.has_value(), worth);
-    if (less.less) EXPECT_EQ(less.less->demand, made / 2);
-    // At a size it was found to take, it takes it: more is a wrong promise.
-    const std::uint32_t found = std::uint32_t(made / 512);
-    EXPECT_TRUE(judged(found * 256ull, found).fits() && !judged(found * 256ull, found).less);
-    EXPECT_TRUE(judged(found * 256ull + 1, found).broken);
-    ++(worth ? large : small);
+    const auto d = frame({draw(meshes().hills, {at(0)})});
+    std::uint64_t whole = 0;
+    for (const std::uint64_t now : {100'001u, 100'864u, 99'000u}) {
+      SCOPED_TRACE(now);
+      takes = now;
+      ASSERT_NO_FATAL_FAILURE(ask(d));
+      EXPECT_EQ(w->attempts.size(), 1u);
+      std::uint64_t made = 0;
+      for (const ProductAnswer& a : w->attempts.back().answers)
+        if (a.product && a.product->label().starts_with(kPartForm)) made = a.product->component(0).bytes;
+      if (!whole) whole = made;
+      EXPECT_GT(whole, now);
+      EXPECT_EQ(made, whole) << "less room than a build takes, before that build was measured";
+      w->resolver.forget();
+    }
   }
-  EXPECT_EQ(large, 1u);
-  EXPECT_EQ(small, 1u);
 }
 
 /// A kind that asks the scene as a 3D view would: Shared, with ids, and judged after each of its two passes.
@@ -291,8 +250,6 @@ TEST_F(Traced, IdsOfAStoredViewAreAskedOfAPrivateScene) {
   w->asker = "check.looked";
   const auto d = frame({draw(meshes().cube, {at(0)}), draw(meshes().hills, {at(1)})});
   ASSERT_NO_FATAL_FAILURE(ask(d));
-  for (const CapacityId& c : w->attempts.back().capacities)
-    if (!c.node.is_zero()) w->capacities.learn(c, 100'001);  // so that a published one is laid out at less than it is built in
   for (const bool meshes_kept : {true, false}) {
     w->ids = true;
     ASSERT_NO_FATAL_FAILURE(ask(d));

@@ -486,7 +486,7 @@ struct Fragment {
   /// role, preset key), so what one frame needed serves the next, whose node has another hash.
   std::vector<std::string> capacities;
   /// Its capacities are each node's own, by its hash, and not its kind's: what is learned is a fact of the node's content
-  /// (how small a mesh's structure compacts), which says nothing of another node.
+  /// (what one layer's part takes), which says nothing of another node.
   bool node_capacities = false;
   bool cpu = false;  // it has CPU work (Executable::cpu)
   /// Its CPU work writes the handles of these textures of its inputs, which exist only while a pass is recorded: where the
