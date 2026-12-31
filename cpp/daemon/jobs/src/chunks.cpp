@@ -37,8 +37,11 @@ constexpr double kBeforeYielding = 1.5;
 
 std::string sink_of(const flatbuffers::String* s, const char* job) {
   const std::string kind = s && s->size() ? s->str() : "hardware";
-  if (kind != "hardware" && kind != "readback")
-    throw JobError(std::string(job) + ": sink " + kind + " is not \"hardware\" or \"readback\"");
+  if (kind != "hardware" && kind != "x264" && kind != "readback")
+    throw JobError(std::string(job) + ": sink " + kind + " is not \"hardware\", \"x264\" or \"readback\"");
+#ifndef __APPLE__
+  if (kind == "x264") throw JobError(std::string(job) + ": the x264 sink is for previews on macOS; here --sink hardware is the fast one");
+#endif
   return kind;
 }
 
@@ -113,7 +116,7 @@ void require_output(const ChunkAsk& a, const std::string& by, bool cache_write) 
   const auto refuse = [&](const std::string& why) {
     throw JobError(std::string(a.job) + ": FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: a video in " + std::string(ir::name(output)) + " " + why);
   };
-  if (a.sink != "hardware") refuse("comes from the hardware sink; the lossless one writes sRGB of 8 bits");
+  if (a.sink != "hardware") refuse("comes from the hardware sink; the others write sRGB of 8 bits");
   if (a.bits == 8) refuse("has samples of 10 bits, not 8");
   if (by == kPresent) refuse("is the frame loop's to draw; the present renderer draws sRGB alone");
   if (cache_write) refuse("fills no frame cache, which holds the present renderer's sRGB pictures");
@@ -132,6 +135,8 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   if (deep && a.sink != "hardware") throw JobError(std::string(a.job) + ": only the hardware sink writes samples of 10 bits");
   if (deep && by == kPresent)
     throw JobError(std::string(a.job) + ": the present renderer draws samples of 8 bits; the frame loop draws them of 10");
+  const bool x264 = a.sink == "x264";
+  if (x264 && by == kPresent) throw JobError(std::string(a.job) + ": the x264 sink takes the frame loop's pictures alone; --sink hardware takes the present renderer's");
   if (a.mixed && by == kPresent)
     throw JobError(std::string(a.job) + ": only the frame loop makes a frame of two pictures, as a film's passage has them");
   Drawn out;
@@ -146,14 +151,14 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   // A present renderer's shot would be a sharp one beside the loop's that are blurred.
   const bool sooner = !its_overlay && !blurred_unasked(a.settings) && !(ten && chosen_here && !kPresentStreamsTen) &&  // not at the price of two bits
                       std::ranges::all_of(a.packages, [](const ChunkPackage& p) { return p.facts.sooner_by_present; });
-  const bool by_loop = by == kLoop || loop_alone || a.mixed ||
+  const bool by_loop = by == kLoop || loop_alone || a.mixed || x264 ||
                        (by.empty() && the_loops({.needed = deep || needed, .cache_write = cache_write, .sooner_by_present = sooner, .passages = a.passages}));
   if (chosen_here) a.bits = ten && (by_loop || kPresentStreamsTen) ? 10 : 8;
   out.may_shorten = chosen_here && a.bits == 10;
   if (by_loop) {
     require_drawable(a, true);
     out.by = kLoop, out.bits = a.bits;
-    out.may_refuse = by.empty() && !loop_alone && !deep && !its_overlay && !all_light(a.settings);  // samples of 10 bits asked for are the loop's too
+    out.may_refuse = by.empty() && !loop_alone && !deep && !x264 && !its_overlay && !all_light(a.settings);  // samples of 10 bits asked for are the loop's too
     try {
       out.path = loop_chunks(a);
       loop_makes_videos(true);
@@ -498,9 +503,10 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
   const std::optional<std::vector<ChunkPackage>> packages = packages_of(q, *r.packages(), finished(r.settings()), d);
   if (!packages) return short_reply(false, [](auto&) {});
   const std::vector<PlanAhead::Part> parts = parts_of(r, *packages);
-  if (sink_of(r.sink(), "chunk_encode") != "hardware" || r.cache_write()) return by_plans();
+  const std::string sink = sink_of(r.sink(), "chunk_encode");
+  if (!coded(sink) || r.cache_write()) return by_plans();
   const bool mixed = std::ranges::any_of(parts, [](const PlanAhead::Part& p) { return !p.mixed.empty(); });
-  const ChunkAsk asked{q, "chunk_encode", *packages, r.settings(), "hardware", r.bits(), mixed, mixed};
+  const ChunkAsk asked{q, "chunk_encode", *packages, r.settings(), sink, r.bits(), mixed, mixed};
   const Drawn drawn = path_of(asked, r.renderer(), false, false);
   if (!drawn.path || drawn.by != std::string_view(kLoop)) return by_plans();
   ChunkPath& path = *drawn.path;
@@ -511,7 +517,7 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
 
   const fs::path out = resolve(q, r.out(), "output directory") / epoch.substr(0, 16);
   const media::InUse used(out);
-  Shelf shelf{q, maker, epoch, "stream.hevc", media::EntryDir(out, false), std::nullopt, {}};
+  Shelf shelf{q, maker, epoch, chunk_file(sink), media::EntryDir(out, false), std::nullopt, {}};
   if (r.store() && r.store()->size()) shelf.kept = media::chunkStore(resolve(q, r.store(), "store"), epoch);
 
   if (r.look()) {  // by what is remembered of the packages
@@ -716,7 +722,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
 
   const fs::path out = resolve(q, r.out(), "output directory");
   const media::InUse used(out);
-  Shelf shelf{q, maker, epoch, sink_kind == "hardware" ? "stream.hevc" : "stream.mkv", media::EntryDir(out, false), std::nullopt, {}};
+  Shelf shelf{q, maker, epoch, chunk_file(sink_kind), media::EntryDir(out, false), std::nullopt, {}};
   if (r.store() && r.store()->size()) shelf.kept = media::chunkStore(resolve(q, r.store(), "store"), epoch);
   std::string error;
   std::vector<Chunk*> todo;

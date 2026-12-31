@@ -1,4 +1,4 @@
-// A finished .mp4 (C7 D16): the pictures of HEVC elementary streams and the packets of an AAC track, copied once, behind
+// A finished .mp4 (C7 D16): the pictures of HEVC or H.264 elementary streams and the packets of an AAC track, copied once, behind
 // an index that is worked out first. ffmpeg's stream copy writes the file twice to put the index in front, and says
 // nothing of what it wrote, so that it had to be read back.
 #pragma once
@@ -17,6 +17,7 @@ struct Mp4Request {
     Rate rate;
     ir::OutputTransform output_transform = ir::OutputTransform::Srgb;  // of their samples
     uint32_t bits = 8;                                                 // of each
+    Codec codec = Codec::Hevc;                                         // of the chunks
     std::string sound;  // AAC in ADTS, 48 kHz, two channels, its first packet 1024 samples early; empty: none
     uint64_t soundSamples = 0;
     std::string output;  // written as it is, so a name nobody reads yet

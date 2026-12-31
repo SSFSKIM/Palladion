@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <ranges>
 #include <set>
 #include <stdexcept>
 #include <thread>
@@ -703,6 +704,14 @@ TEST(CacheJobsGpu, TwoSurfacesOfOneFunctionAreEachWhatItReads) {
     }
 }
 
+// The frames of a chunk's file, each as its hash.
+std::string frames_of(const fs::path& file, const fs::path& scratch) {
+  const fs::path out = scratch / "frames.md5";
+  const media::RunResult r = media::run(media::pinnedTool("ffmpeg"), {"-v", "error", "-y", "-i", file.string(), "-f", "framemd5", out.string()});
+  EXPECT_EQ(r.status, 0) << r.err;
+  return text_of(out);
+}
+
 // While the frame loop makes a video, it draws the pictures asked for beside it too, and neither changes the other: what a
 // picture shows, and every frame of the video.
 TEST(CacheJobsGpu, PicturesBesideTheLoopsVideoAreTheLoops) {
@@ -756,14 +765,8 @@ TEST(CacheJobsGpu, PicturesBesideTheLoopsVideoAreTheLoops) {
   EXPECT_EQ(edit.keys({2})->render_epoch()->str(), range->render_epoch()->str());
   EXPECT_THROW(edit.keys({2}, "another"), std::exception);
   film.chunk_encode(*plan, alone, "loop");
-  // The frames of a chunk's file, each as its hash: a Matroska file has an id of its own.
-  const auto shown = [&](const fs::path& file) {
-    const fs::path out = film.daemon.dir / "frames.md5";
-    const media::RunResult r = media::run(media::pinnedTool("ffmpeg"), {"-v", "error", "-y", "-i", file.string(), "-f", "framemd5",
-                                                                       out.string()});
-    EXPECT_EQ(r.status, 0) << r.err;
-    return text_of(out);
-  };
+  // A Matroska file has an id of its own.
+  const auto shown = [&](const fs::path& file) { return frames_of(file, film.daemon.dir); };
   std::size_t files = 0;
   for (const auto& e : fs::recursive_directory_iterator(alone))
     if (e.is_regular_file() && e.path().extension() == ".mkv") {
@@ -775,15 +778,16 @@ TEST(CacheJobsGpu, PicturesBesideTheLoopsVideoAreTheLoops) {
 
 // A film that is planned while it is drawn, left for another job after each chunk: the same request goes on from there, and
 // at the end the keys, the chunks and every chunk's bytes are those of a film nobody interrupted. No chunk is made twice.
-TEST(CacheJobsGpu, AFilmLeftForAnotherJobIsFinishedByTheRequestsAfterIt) {
-  if (!have_device()) GTEST_SKIP();
+// x264's chunks have the same pictures, but not the same bytes: a key picture says which of two it is, in turn, and the count
+// begins anew with each request.
+void film_left_for_another_job(const std::string& kind) {
   Scene film(sliding_square(1500));
   const auto ask = [&](const fs::path& out) {
     flatbuffers::FlatBufferBuilder b;
     const std::vector refs{W::CreatePackageRefDirect(b, film.pkg.c_str(), film.hash.c_str())};
     const std::vector parts{W::CreateChunkPartDirect(b, 0), W::CreateChunkPartDirect(b, 0, 100, 700)};
     const auto set = W::CreateRenderSettingsDirect(b, "preview", 320, 180);
-    const auto id = b.CreateString(schema_id()), sink = b.CreateString("hardware"), to = b.CreateString(out.string()), by = b.CreateString("loop");
+    const auto id = b.CreateString(schema_id()), sink = b.CreateString(kind), to = b.CreateString(out.string()), by = b.CreateString("loop");
     const auto rv = b.CreateVector(refs);
     const auto pv = b.CreateVector(parts);
     W::ChunkEncodeRequestBuilder q(b);
@@ -795,7 +799,7 @@ TEST(CacheJobsGpu, AFilmLeftForAnotherJobIsFinishedByTheRequestsAfterIt) {
   const auto files = [](const fs::path& in) {
     std::map<std::string, std::vector<std::uint8_t>> all;
     for (const auto& e : fs::recursive_directory_iterator(in))
-      if (e.is_regular_file() && e.path().filename() == "stream.hevc") all[fs::relative(e.path(), in).string()] = bytes_of(e.path());
+      if (e.is_regular_file() && e.path().stem() == "stream") all[fs::relative(e.path(), in).string()] = bytes_of(e.path());
     return all;
   };
   const W::ChunkEncodeReply* whole = nullptr;
@@ -809,7 +813,7 @@ TEST(CacheJobsGpu, AFilmLeftForAnotherJobIsFinishedByTheRequestsAfterIt) {
   ASSERT_TRUE(whole->outcome()->ok()) << diagnostics(whole->outcome());
   if (whole->by_plans() && !std::getenv("PALLADION_REQUIRE_HARDWARE_ENCODER")) GTEST_SKIP() << "no hardware sink";
   ASSERT_FALSE(whole->unfinished());
-  EXPECT_EQ(whole->frame_bytes_read_on_cpu(), 0u);
+  EXPECT_EQ(whole->frame_bytes_read_on_cpu() == 0, kind == "hardware");
   film.daemon.waiting = [] { return palladion::daemon::Waiting::Edit; };
   std::set<std::string> made;
   const W::ChunkEncodeReply* last = nullptr;
@@ -835,8 +839,24 @@ TEST(CacheJobsGpu, AFilmLeftForAnotherJobIsFinishedByTheRequestsAfterIt) {
   }
   const auto alone = files(film.daemon.dir / "alone");
   EXPECT_EQ(alone.size(), made.size());
-  EXPECT_TRUE(alone == files(film.daemon.dir / "left")) << "a chunk has other bytes";
+  const auto left = files(film.daemon.dir / "left");
+  if (kind == "hardware") EXPECT_TRUE(alone == left) << "a chunk has other bytes";
+  if (kind == "x264") {
+    EXPECT_TRUE(std::ranges::equal(std::views::keys(alone), std::views::keys(left)));
+    for (const auto& [name, _] : alone)
+      EXPECT_EQ(frames_of(film.daemon.dir / "alone" / name, film.daemon.dir), frames_of(film.daemon.dir / "left" / name, film.daemon.dir)) << name;
+  }
 }
+TEST(CacheJobsGpu, AFilmLeftForAnotherJobIsFinishedByTheRequestsAfterIt) {
+  if (!have_device()) GTEST_SKIP();
+  film_left_for_another_job("hardware");
+}
+#ifdef __APPLE__
+TEST(CacheJobsGpu, AnX264FilmLeftForAnotherJobIsFinishedByTheRequestsAfterIt) {
+  if (!have_device()) GTEST_SKIP();
+  film_left_for_another_job("x264");
+}
+#endif
 
 // A sink that cannot be made fails the job, by either kind's name, and leaves nothing of a chunk behind.
 TEST(CacheJobsGpu, ASinkThatCannotBeMadeLeavesNothing) {

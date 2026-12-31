@@ -8,7 +8,7 @@ the usage status unless it is given the script it means, `run(scene, script=...)
 
     python3 scene.py [--build] [--lint] [--dump] [--sheet] [--storyboard] [--strip [A-B]] [--render] [--encode] [--all]
                      [--preset NAME] [--size WxH] [--look NAME] [--shutter-angle DEGREES]
-                     [--shutter-steps N] [--sink hardware|readback] [--bits 8|10]
+                     [--shutter-steps N] [--sink hardware|x264|readback] [--bits 8|10]
                      [--output-transform NAME] [--out DIR]
                      [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse] [--strict]
                      [--at SECONDS [--measure-exposure[=THING]]] [--scene NAME] [--theme NAME] [--draft]
@@ -55,7 +55,8 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        --measure-exposure, a line to paste besides, which changes no picture (`runner/exposure.py`)
     frames/            raw frames (--render): <frame>.rgba, and frames.json with their keys
     <stem>.mp4         the finished video (--encode): HEVC through the platform's hardware encoder,
-                       with the scene's narration mixed in at -14 LUFS; with --sink readback,
+                       with the scene's narration mixed in at -14 LUFS; with --sink x264, on a Mac,
+                       H.264 made on the processor, sooner for flat 2D; with --sink readback,
                        <stem>.mkv, lossless (FFV1, FLAC); and <stem>.mp4.json (or .mkv.json)
                        listing each frame's render key and the chunks they are in. Presets
                        master-1080p and master-4k write HEVC Main 10, whose slow gradients show no
@@ -355,9 +356,9 @@ def _parser(strict: bool) -> _Parser:
                    help="read and write neither the frame cache, the chunk store nor the results P.cached keeps")
     p.add_argument("--cache-write", action="store_true",
                    help="--encode also writes the frame cache (it reads it whenever the cache is on)")
-    p.add_argument("--sink", choices=("hardware", "readback"), default="hardware",
-                   help="the video's path (--encode): the platform's hardware encoder, zero-copy (default), or "
-                        "frames read back and encoded losslessly")
+    p.add_argument("--sink", choices=("hardware", "x264", "readback"), default="hardware",
+                   help="the video's path (--encode): the platform's hardware encoder, zero-copy (default); x264 on the "
+                        "processor, for quick previews of flat 2D on a Mac; or frames read back and encoded losslessly")
     p.add_argument("--bits", type=int, choices=(8, 10), default=None,
                    help="of the video's samples (--encode): 10 is HEVC Main 10, for slow gradients without bands and "
                         "players that know it (default: 10 for a master preset, 8 for the others)")

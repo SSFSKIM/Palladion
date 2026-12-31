@@ -569,7 +569,7 @@ table ChunkPlanRequest {
   package_hash: string;
   settings: RenderSettings;
   // "hardware" when empty: HEVC by the platform's encoder (VideoToolbox, NVENC), from the final target with no copy on the
-  // CPU. Or "readback": each frame read back as RGBA8 and written as FFV1, lossless, bit for bit.
+  // CPU. "x264": H.264 by x264 on the processor, for quick previews on macOS, by the frame loop. Or "readback": each frame read back as RGBA8 and written as FFV1, lossless, bit for bit.
   sink: string;
   // Who draws ($PALLADION_FRAME_PATH): "loop", the frame loop, or "present", the present renderer. Empty: the daemon's
   // choice (ipc/frame_path.h), which takes the present one where the loop refuses, or for cache_write.
@@ -669,7 +669,7 @@ table ChunkEncodeRequest {
   // In place of `chunks` and `render_epoch`: a film, planned while it is drawn. Each part is cut into the chunks that
   // chunk_plan would give for it; the first are drawn while later frames are still described. One that is found is read,
   // and made again where it is damaged. `out` is then a directory over one for each render epoch, named by its first 16 hex
-  // digits, which the job makes. For the frame loop's hardware sink: the reply says `by_plans` where that is not who draws.
+  // digits, which the job makes. For the frame loop's sinks but readback: the reply says `by_plans` where that is not who draws.
   parts: [ChunkPart];
   look: bool = false;    // with `parts`: makes nothing, and says in `frames_left` how many frames may have to be made
 }

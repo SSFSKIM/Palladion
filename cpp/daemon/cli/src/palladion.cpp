@@ -6,12 +6,12 @@
 //                    [--no-reuse] [--entity] [--no-cache]
 //   palladion sheet  <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out PNG] [--frames LIST] [--cells N]
 //                    [--no-cache]
-//   palladion master <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out FILE] [--sink hardware|readback]
+//   palladion master <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out FILE] [--sink hardware|x264|readback]
 //                    [--bits 8|10] [--output-transform NAME] [--loudness LUFS] [--no-cache] [--cache-write] [--json]
 //                    [--project DIR] [--package-hash HEX] [--build-id HEX]
 //                    [--chunks DIR ...] [--accept-build HEX ...]
 //   palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT]
-//                    [--sink hardware|readback] [--bits 8|10] [--output-transform NAME] [--no-cache] [--cache-write]
+//                    [--sink hardware|x264|readback] [--bits 8|10] [--output-transform NAME] [--no-cache] [--cache-write]
 //                    [--package-hash HEX]
 //   palladion frame  <package> --preset NAME [--size WxH] [LOOK] [BLUR] [LIGHT] --frame DESCRIPTOR --png PATH [--no-cache]
 //   palladion keys   <package> --preset NAME [--size WxH] [LOOK] [BLUR] [LIGHT] --frames FILE
@@ -65,6 +65,9 @@
 // and a tab: why it takes long.
 // Both take a film as well (cpp/daemon/cli/film.h), a list of packages: one video, its frames counted from the first
 // shot's first, its sound mixed once.
+// --sink x264, on a Mac: a quick preview. H.264 of 8 bits by x264 on the processor, for scenes that are drawn faster than the
+// Mac's one hardware encoder codes them, as flat 2D mostly is. The hardware's HEVC looks better for its bytes. The frame
+// loop draws it, and what that refuses fails.
 // --bits: of the video's samples. 10 (HEVC Main 10) shows slow gradients without bands, on players that know it, and is
 // drawn so by the frame loop alone. Without the option a hardware video of preset master-1080p or master-4k has 10, and
 // every other one 8. What the loop refuses then has the present renderer's pictures of 8 bits in a stream of 10; on a Mac,
@@ -160,11 +163,11 @@ const char* kUsageText =
     "usage: palladion render <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out DIR] [--frames LIST] [--no-reuse] "
     "[--entity] [--no-cache]\n"
     "       palladion sheet  <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out PNG] [--frames LIST] [--cells N] [--no-cache]\n"
-    "       palladion master <package|film> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out FILE] [--sink hardware|readback] "
+    "       palladion master <package|film> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out FILE] [--sink hardware|x264|readback] "
     "[--bits 8|10] [--output-transform NAME] [--loudness LUFS] [--no-cache] [--cache-write] [--json] [--hold] [--project DIR] [--package-hash HEX] [--build-id HEX] "
     "[--chunks DIR ...] [--accept-build HEX ...]\n"
     "       palladion chunks <package|film> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] "
-    "[--sink hardware|readback] [--bits 8|10] [--output-transform NAME] [--no-cache] [--cache-write] [--package-hash HEX]\n"
+    "[--sink hardware|x264|readback] [--bits 8|10] [--output-transform NAME] [--no-cache] [--cache-write] [--package-hash HEX]\n"
     "       palladion frame  <package> --preset NAME [--size WxH] [LOOK] [BLUR] [LIGHT] --frame DESCRIPTOR --png PATH [--no-cache]\n"
     "       palladion keys   <package> --preset NAME [--size WxH] [LOOK] [BLUR] [LIGHT] --frames FILE\n"
     "       palladion lint   <package>\n"
@@ -277,7 +280,7 @@ Args parse(int argc, char** argv) {
     }
     else if (s == "--sink") {
       a.sink = value();
-      if (a.sink != "hardware" && a.sink != "readback") throw Usage("--sink takes hardware or readback, got " + a.sink);
+      if (a.sink != "hardware" && a.sink != "x264" && a.sink != "readback") throw Usage("--sink takes hardware, x264 or readback, got " + a.sink);
     }
     else if (s == "--bits") {
       const std::string v = value();

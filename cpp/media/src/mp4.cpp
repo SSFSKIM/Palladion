@@ -60,6 +60,27 @@ struct Chunk {
     std::vector<Picture> pictures;
 };
 
+// What a unit is, in either codec: what this file asks of it (H.265 7.3.1.2, 7.3.6.1; H.264 7.3.1, 7.3.3).
+struct Unit {
+    size_t header = 2;    // its bytes
+    bool set = false;     // of parameters
+    bool slice = false, key = false;
+    bool behind = false;  // of the picture before it
+    bool end = false;     // of a sequence or a stream: a header alone
+};
+Unit unitOf(uint8_t first, Codec codec) {
+    if (codec == Codec::H264) {
+        const int type = first & 0x1f;
+        return {.header = 1, .set = type == 7 || type == 8, .slice = type >= 1 && type <= 5, .key = type == 5, .behind = type == 10 || type == 11,
+                .end = type == 10 || type == 11};
+    }
+    using namespace hevc;
+    const uint8_t type = nalType(first);
+    const bool end = type == kEos || type == kEob;
+    return {.set = type == kVps || type == kSps || type == kPps, .slice = isSlice(type), .key = isKeyFrame(type),
+            .behind = type == kSuffixSei || end, .end = end};
+}
+
 // The next start code's 0 0 1 at or after `from`; the end without one.
 size_t startCode(Bytes b, size_t from) {
     size_t i = from + 2;
@@ -73,8 +94,7 @@ size_t startCode(Bytes b, size_t from) {
 }
 
 // The pictures of a chunk, by its slices that begin one. Empty when it reads well.
-std::string read(const std::string& name, Chunk& c) {
-    using namespace hevc;
+std::string read(const std::string& name, Codec codec, Chunk& c) {
     c.file = Mapped(name);
     const Bytes b = c.file.bytes();
     if (b.empty()) return "chunk " + name + " cannot be read";
@@ -92,14 +112,14 @@ std::string read(const std::string& name, Chunk& c) {
         while (end > code + 3 && b[end - 1] == 0) --end;  // a unit never ends in a zero byte: those are the next code's
         const Bytes unit = b.subspan(code + 3, end - code - 3);
         const size_t at = std::exchange(code, next);
-        const uint8_t type = unit.empty() ? 0 : nalType(unit[0]);
-        // The end of a sequence or a stream is a header alone.
-        if (unit.size() < (type == kEos || type == kEob ? 2 : 3))
+        const Unit is = unitOf(unit.empty() ? 0 : unit[0], codec);
+        if (unit.size() < is.header + !is.end)
             return "chunk " + name + " cannot be read: a unit of " + std::to_string(unit.size()) + " bytes";
         // What comes before a picture's first slice is that picture's; a suffix message and an end are the last one's.
-        const bool begins = isSlice(type) ? (unit[2] & 0x80) != 0 : type != kSuffixSei && type != kEos && type != kEob;
+        // In both codecs the header's next bit is 1 where a slice is the picture's first.
+        const bool begins = is.slice ? (unit[is.header] & 0x80) != 0 : !is.behind;
         if (begins) close(at);
-        if (type == kVps || type == kSps || type == kPps) {
+        if (is.set) {
             const auto known = [&] {
                 return std::ranges::any_of(c.sets, [&](Bytes s) { return std::ranges::equal(s, unit); });
             };
@@ -107,12 +127,12 @@ std::string read(const std::string& name, Chunk& c) {
             else if (!known()) return "chunk " + name + " changes its parameter sets after its first picture";
             continue;
         }
-        if (isSlice(type)) {
+        if (is.slice) {
             if (!sliced && !begins) return "chunk " + name + " cannot be read: a picture without its first slice";
             sliced = true;
-            now.key |= isKeyFrame(type);
+            now.key |= is.key;
             if (c.pictures.empty() && (!now.key || c.sets.empty()))
-                return "chunk " + name + " cannot be read: it does not open with HEVC parameter sets and a key frame";
+                return "chunk " + name + " cannot be read: it does not open with parameter sets and a key frame (" + media::name(codec) + ")";
         }
         c.units.push_back(unit);
         now.size += uint32_t(unit.size()) + 4;
@@ -124,13 +144,13 @@ std::string read(const std::string& name, Chunk& c) {
 
 // The parameter sets apart from how many pictures a decoder keeps, which two Macs' encoders state differently for the same
 // stream (11 on an M1 Max, 5 on an M4) and no slice depends on: the video states the most of any chunk.
-std::vector<std::vector<uint8_t>> meaning(Chunk& c) {
+std::vector<std::vector<uint8_t>> meaning(Chunk& c, Codec codec) {
     std::vector<std::vector<uint8_t>> out;
     for (const Bytes set : c.sets) {
         out.emplace_back();
-        const uint32_t kept = hevc::withPictureBuffer(set, 1, out.back());
+        const uint32_t kept = codec == Codec::Hevc ? hevc::withPictureBuffer(set, 1, out.back()) : 0;
         if (!kept) out.back().assign(set.begin(), set.end());
-        if (hevc::nalType(set[0]) == hevc::kSps) c.buffer = std::max(c.buffer, kept);  // the one a decoder goes by
+        if (kept && hevc::nalType(set[0]) == hevc::kSps) c.buffer = std::max(c.buffer, kept);  // the one a decoder goes by
     }
     return out;
 }
@@ -174,13 +194,16 @@ Bytes boxIn(Bytes b, std::string_view type) {
     return {};
 }
 
-// How an .mp4 describes these pictures ("hvc1": the parameter sets once, there, the form Apple's players take; and the
-// colour tags, in the sets too, whatever the encoder wrote): what ffmpeg writes for the first picture alone.
+// How an .mp4 describes these pictures ("hvc1" or "avc1": the parameter sets once, there, the form Apple's players take; and
+// the colour tags, in HEVC's sets too, whatever the encoder wrote): what ffmpeg writes for the first picture alone.
 bool describe(const Chunk& first, const Mp4Request& q, std::vector<uint8_t>* entry, std::string* error) {
-    std::vector<std::string> args = {"-hide_banner", "-nostats", "-loglevel", "error", "-y", "-xerror", "-f", "hevc", "-i",
-                                     "pipe:0", "-c:v", "copy", "-bsf:v", hevcMetadataFilter(videoTags(q.output_transform, q.bits))};
+    const bool hevc = q.codec == Codec::Hevc;
+    const char* const form = hevc ? "hvc1" : "avc1";
+    std::vector<std::string> args = {"-hide_banner", "-nostats", "-loglevel", "error", "-y", "-xerror", "-f", name(q.codec), "-i",
+                                     "pipe:0", "-c:v", "copy"};
+    if (hevc) args.insert(args.end(), {"-bsf:v", hevcMetadataFilter(videoTags(q.output_transform, q.bits))});
     for (const std::string& a : ffmpegTagArgs(videoTags(q.output_transform, q.bits))) args.push_back(a);
-    for (const char* a : {"-tag:v:0", "hvc1", "-f", "mp4"}) args.push_back(a);
+    for (const char* a : {"-tag:v:0", form, "-f", "mp4"}) args.push_back(a);
     args.push_back("file:" + q.head);
     std::string why;
     const std::unique_ptr<ChildProcess> child = ChildProcess::start(q.ffmpeg, args, &why);
@@ -192,7 +215,7 @@ bool describe(const Chunk& first, const Mp4Request& q, std::vector<uint8_t>* ent
     Bytes b = file.bytes();
     for (const char* type : {"moov", "trak", "mdia", "minf", "stbl", "stsd"}) b = boxIn(b, type);
     if (b.size() > 16) b = b.subspan(8);  // the version and the count; one entry
-    if (b.size() < 86 || be32(b, 0) != b.size() || std::memcmp(b.data() + 4, "hvc1", 4) != 0)
+    if (b.size() < 86 || be32(b, 0) != b.size() || std::memcmp(b.data() + 4, form, 4) != 0)
         return fail(error, "joining the video failed: ffmpeg's description of a picture is not one this writer knows");
     // Behind 86 bytes, boxes: all but the bit rate, which is the one picture's, and the display's two, which are written here.
     entry->assign(b.begin(), b.begin() + 86);
@@ -374,22 +397,22 @@ bool writeMp4(const Mp4Request& q, std::string* error) {
     std::vector<std::string> wrong(chunks.size() + 1);
     std::vector<uint8_t> entry;
     // The first chunk alone: ffmpeg describes its first picture while the others are read.
-    if (std::string why = read(q.chunks[0], chunks[0]); !why.empty()) return fail(error, why);
+    if (std::string why = read(q.chunks[0], q.codec, chunks[0]); !why.empty()) return fail(error, why);
     std::thread described([&] {
         if (std::string why; !describe(chunks[0], q, &entry, &why)) wrong.back() = why;
     });
     Adts aac;
     eachOf(chunks.size(), [&](size_t i) {
-        if (i) wrong[i] = read(q.chunks[i], chunks[i]);
+        if (i) wrong[i] = read(q.chunks[i], q.codec, chunks[i]);
         else if (!q.sound.empty() && !aac.read(q.sound)) wrong[0] = "the sound " + q.sound + " is not AAC in ADTS";
     });
     described.join();
     for (const std::string& why : wrong)
         if (!why.empty()) return fail(error, why);
-    const std::vector<std::vector<uint8_t>> all = meaning(chunks[0]);
+    const std::vector<std::vector<uint8_t>> all = meaning(chunks[0], q.codec);
     size_t widest = 0;
     for (size_t i = 1; i < chunks.size(); ++i) {
-        if (meaning(chunks[i]) != all)
+        if (meaning(chunks[i], q.codec) != all)
             return fail(error, "chunk " + q.chunks[i] + " was encoded with other parameters than " + q.chunks[0] +
                                    ", so they cannot be joined without encoding again");
         if (chunks[i].buffer > chunks[widest].buffer) widest = i;

@@ -162,6 +162,24 @@ TEST(Jobs, TenBitVideoIsRefusedWhereNothingWritesIt) {
   expect_refused([&] { plan("hardware", 12, ""); }, "8 or 10 bits, not 12");
 }
 
+// The x264 sink is the frame loop's, of 8 bits, on macOS: asked for otherwise it is refused before a device is opened.
+TEST(Jobs, AnX264VideoIsRefusedWhereNothingWritesIt) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  const auto plan = [&](std::uint8_t bits, const char* renderer) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), 0, "x264", renderer, false, 0, 0, bits));
+    daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+  };
+#ifdef __APPLE__
+  expect_refused([&] { plan(10, "loop"); }, "only the hardware sink");
+  expect_refused([&] { plan(0, "present"); }, "the x264 sink takes the frame loop's pictures alone");
+#else
+  expect_refused([&] { plan(0, ""); }, "the x264 sink is for previews on macOS");
+#endif
+}
+
 // Another output than sRGB is a finished video's, of 10 bits, by the frame loop: whatever else is asked for is refused by
 // name before a device is opened, and nothing falls back to sRGB.
 TEST(Jobs, AnotherOutputThanSrgbIsRefusedWhereNothingMakesIt) {

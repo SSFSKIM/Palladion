@@ -1,0 +1,16 @@
+# x264's lock fragment (C1 FD1; owner C12 N4). Format: deps.lock's header.
+# H.264 on the processor for macOS previews (--sink x264, cpp/media/src/x264_stream.h). GPL-2.0-or-later: a palladiond built
+# on macOS links it, so one that is given to others goes under the GPL. The archive is a mirror's of VideoLAN's own tree at
+# the head of its `stable` branch (compared file by file).
+[[dep]]
+name = "x264"
+version = "0.165-b35605ac"
+platforms = ["macos-arm64"]
+kind = "configure"
+url = "https://github.com/mirror/x264/archive/b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.gz"
+sha256 = "cd71a7515b0e9a012e1ac9b1f8415bebcaf6fc97d4db32286642ac4c0fbe24f9"
+strip = 1
+prefix_path = false
+args = ["--prefix={prefix}", "--enable-static", "--enable-pic", "--disable-cli", "--disable-opencl", "--disable-interlaced",
+        "--bit-depth=8", "--chroma-format=420"]
+env = { PALLADION_X264_DIR = "{prefix}" }

@@ -755,6 +755,72 @@ TEST_F(Encode, TheLoopsSinkRepeatsARunOfEqualFrames) {
     }
 }
 
+#ifdef __APPLE__
+// The same of x264's sink, over the ring's surfaces: each picture is its source and each repeat its picture, every surface
+// comes back once and free, equal commits are not coded, and the parts are where they were asked for.
+TEST_F(Encode, TheLoopsX264SinkWritesPicturesRunsAndParts) {
+    const auto nv12 = rawFrames(dev(), FrameLayout::Nv12, 1);
+    const size_t size = size_t(kW) * kH * 3 / 2;
+    LoopEncoderOptions o;
+    o.format = kHardware, o.format.codec = Codec::H264;
+    EXPECT_NE(streamSettings(o).find("x264"), std::string::npos);
+    const uint32_t interval = 2 * kHardware.rate.num / kHardware.rate.den;
+    for (const uint32_t ring : {1u, 4u}) {
+        SCOPED_TRACE(ring);
+        o.ring = ring;
+        loopfeed::Feeder feeder(o, g.validation);
+        ASSERT_EQ(feeder.why(), "");
+        std::string failure;
+        // Every picture once, twice through one encoder.
+        for (const char* pass : {"first", "second"}) {
+            const std::string file = g.out + "/loop-x264-" + std::to_string(ring) + "-" + pass + ".mp4";
+            EXPECT_EQ(feeder.run(nv12, file, loopfeed::Fault::None, &failure), kFrames);
+            EXPECT_EQ(failure, "");
+            EXPECT_EQ(feeder.wokenEarly(), 0u);
+            EXPECT_EQ(feeder.released(), kFrames);
+            EXPECT_EQ(keyFrames(file), (std::vector<uint32_t>{0, interval}));
+            const Judged j = judge(sources(), decode(file), "decode");
+            EXPECT_TRUE(j.pass) << file << ":\n" << j.summary();
+            expectStream(file, o.format, "h264");
+        }
+        // Runs over cuts, and the third commit shows what the second does.
+        const std::vector<uint32_t> counts{3, 1, 100, 1, 1, 5, 1, 2, 70, 1}, parts{4, 60, 40, 7, 74};
+        std::vector<std::vector<uint8_t>> got(parts.size());
+        std::vector<uint32_t> written;
+        feeder.sink.parts = parts;
+        feeder.sink.bytes = [&](uint32_t part, std::span<const uint8_t> b) {
+            EXPECT_EQ(part, written.size()) << "bytes of another part than the one being written";
+            got.at(part).insert(got.at(part).end(), b.begin(), b.end());
+        };
+        feeder.sink.written = [&](uint32_t part) { written.push_back(part); };
+        for (size_t i = 0; i < counts.size(); ++i)
+            feeder.rows.push_back(std::make_shared<render::loop::RowHashes>(render::loop::RowHashes(4, i == 5 ? 4 : i)));
+        const std::string file = g.out + "/loop-x264-parts.mp4";
+        EXPECT_EQ(feeder.run(std::span(nv12).first(counts.size() * size), file, loopfeed::Fault::None, &failure, counts), 185u);
+        EXPECT_EQ(failure, "");
+        EXPECT_EQ(written, (std::vector<uint32_t>{0, 1, 2, 3, 4}));
+        EXPECT_EQ(feeder.released(), counts.size());
+        EXPECT_EQ(feeder.stats().equal, 1u);
+        EXPECT_EQ(feeder.stats().coded, counts.size()) << "one more for the cut inside a run, one fewer for the equal commit";
+        EXPECT_EQ(feeder.stats().cpuFrameBytes, counts.size() * size);
+        EXPECT_EQ(feeder.errors(), 0u);
+        const auto all = decode(file);
+        ASSERT_EQ(all.size(), 185u);
+        std::vector<ref::YuvFrame> firsts, wanted;
+        uint32_t at = 0;
+        for (size_t i = 0; i < counts.size(); at += counts[i++])
+            if (i != 5) firsts.push_back(all[at]), wanted.push_back(sources()[i]);
+            else EXPECT_TRUE(all[at].y == all[at - 1].y && all[at].u == all[at - 1].u) << "the equal commit is not its picture";
+        const Judged j = judge(wanted, firsts, "decode");
+        EXPECT_TRUE(j.pass) << j.summary();
+    }
+    loopfeed::Feeder early(o, g.validation);
+    std::string failure;
+    early.run(std::span(nv12).first(size), g.out + "/loop-x264-early.mp4", loopfeed::Fault::NeverWritten, &failure);
+    EXPECT_NE(failure.find("a surface its frame did not write"), std::string::npos) << failure;
+}
+#endif
+
 // Commits one after another whose rows are equal make one picture and its repeats, as a run does.
 TEST_F(Encode, TheLoopsSinkEncodesEqualCommitsOnce) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";

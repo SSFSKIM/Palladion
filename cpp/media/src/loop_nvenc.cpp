@@ -1443,6 +1443,7 @@ std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device& d, std::stri
 
 std::shared_ptr<LoopEncoder> createLoopEncoder(gpu::Device& d, const LoopEncoderOptions& o, std::string* error) {
     std::string why = validate(o.format);
+    if (why.empty() && o.format.codec != Codec::Hevc) why = "H.264 is made on macOS alone";
     if (why.empty())
         if (auto host = o.host ? o.host : createLoopEncoderHost(d, &why)) {
             auto e = std::make_shared<NvencLoopEncoder>(o, std::static_pointer_cast<NvencHost>(std::move(host)));

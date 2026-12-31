@@ -1,6 +1,11 @@
 // The frame loop's hardware encoder sink (C12 N4, the frame loop plan's M4; palladion/render/loop/sink.h): frames go
 // from the GPU to the encoder's file with no copy through the CPU. NVENC through CUDA on Linux, VideoToolbox on macOS.
 //
+// Where the format asks for H.264 it is x264's, on the processor and on macOS alone (cpp/media/src/loop_x264.h): a Mac has one
+// hardware encoder, which a flat 2D scene is drawn faster than, and x264 at its fastest codes about three times as fast
+// as that. It gives up the hardware's quality for its bytes, and takes the processor's time. The objects, the ring and the
+// rules are the same; what is said of HEVC in Annex B is then H.264 in Annex B.
+//
 // Three objects, because opening costs more than a short chunk takes to render and because a job's sink ends with its job:
 //   LoopEncoderHost  what every encoder on a device needs of the host first: CUDA's context, most of the time of opening
 //                 (VideoToolbox: a process's first session, about 100 ms). A process that will encode makes one beside its
@@ -69,7 +74,7 @@ struct LoopEncoderOptions {
     // sink.h's HardwareSinkOptions (B18), each encoder's own scale, for 8 bits. What a stream of 10 bits is encoded at is
     // derived from them, and streamSettings says it:
     double quality = 0.9;           // VideoToolbox's kVTCompressionPropertyKey_Quality, in speed-priority mode
-    uint32_t qp = 20;               // NVENC's constant QP, at preset P1
+    uint32_t qp = 20;               // NVENC's constant QP, at preset P1; and x264's, at "ultrafast"
     uint32_t ring = 16;             // surfaces
     // A frame that shows what the frame before it does is a repeat of its picture and is not encoded: the later ones of a
     // run, and a commit whose rows are those of the commit before (Output::rows).
@@ -117,6 +122,7 @@ struct LoopEncoderStats {
     uint64_t equal = 0;           // commits that were not encoded because they show what the one before does
     std::string repeatsRefused;   // why the writer takes none of this session's streams: every frame was encoded instead
     uint64_t bitstreamBytes = 0;
+    uint64_t cpuFrameBytes = 0;   // of pictures, read on the CPU: x264's alone, which codes them there
     uint64_t openWaitNs = 0;      // the first commit, waiting for the encoder to open
     uint64_t submitNs = 0;        // in commit(): handing pictures to the encoder
     uint64_t submitCpuNs = 0;     // of it, that thread on a CPU
