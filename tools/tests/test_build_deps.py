@@ -3,10 +3,13 @@
 dependency in the other checkout. The project is a tiny copy of the real build's shape:
 cmake/Palladion.cmake, its sccache launcher and pld_rust_staticlib."""
 
+import http.server
 import os
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -131,12 +134,12 @@ def script(p: Path, text: str) -> Path:
     return p
 
 
-def launch(s: Path, sccache: Path, *args: str, cwd: Path) -> subprocess.CompletedProcess:
+def launch(s: Path, sccache: Path, *args: str, cwd: Path, **more: str) -> subprocess.CompletedProcess:
     """cmake/sccache-launch for the checkout `s`, whose build directory is `build/release`; `sccache` in its place."""
     env = {"PATH": os.environ["PATH"], "SCCACHE_DIR": str(s.parent / "cache"), "SCCACHE_SERVER_PORT": "4271",
            "PALLADION_OBJECT_STORE": str(s.parent / "store"),
            "PALLADION_SCCACHE_BIN": str(sccache), "PALLADION_SOURCE_DIR": str(s),
-           "PALLADION_BINARY_DIR": str(s / "build/release"), "PALLADION_SOURCE_FROM_BINARY": "../.."}
+           "PALLADION_BINARY_DIR": str(s / "build/release"), "PALLADION_SOURCE_FROM_BINARY": "../..", **more}
     return subprocess.run([str(REPO / "cmake/sccache-launch"), *args], env=env, cwd=cwd, capture_output=True, text=True)
 
 
@@ -222,6 +225,77 @@ def test_the_object_store_gives_another_checkout_the_object_and_what_was_said(tm
     subprocess.run([sys.executable, str(REPO / "cmake/object_store.py"), str(tmp_path / "store")], env=env, check=True)
     assert list((tmp_path / "store").glob("??/*")) == []
     assert compiled(one) == (1, obj, said)
+
+
+@needs_clang
+@pytest.mark.skipif(not all(map(shutil.which, ("curl", "zstd", "ldd", "flock"))), reason="for a machine of the pool: needs curl, zstd, ldd and flock")
+def test_the_pools_common_store_gives_another_machine_the_object(tmp_path):
+    """A damaged entry is compiled again, and a store that doesn't answer is left alone."""
+    entries, asked = {}, []
+
+    class Common(http.server.BaseHTTPRequestHandler):
+        def answer(self, status, body=b""):
+            asked.append((self.command, status, self.headers["Authorization"]))
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self.answer(200 if self.path in entries else 404, entries.get(self.path, b""))
+
+        def do_PUT(self):
+            entries[self.path] = self.rfile.read(int(self.headers["Content-Length"]))
+            self.answer(201)
+
+        def log_message(self, *_):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Common)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    count = script(tmp_path / "count", f"echo >> '{tmp_path}/compiled'\nexec \"$@\"\n")
+
+    def compiled(machine: str, *more: str, port: int = server.server_port, **env: str) -> tuple[int, bytes, str]:
+        s = tmp_path / machine / "wt"
+        b = s / "build/release"
+        b.mkdir(parents=True, exist_ok=True)
+        (s / "x.cpp").write_text("int f() { int unused; return 1; }\n")
+        (tmp_path / "compiled").write_text("")
+        r = launch(s, count, CLANG, "-Wall", *more, "-MD", "-MT", "x.o", "-MF", "x.o.d", "-o", "x.o", "-c", f"{s}/x.cpp", cwd=b,
+                   **{"DEVCLOUD_CACHE": f"http://127.0.0.1:{port}/a/b", "DEVCLOUD_CACHE_TOKEN": "the token", **env})
+        assert r.returncode == 0, r.stderr
+        assert sorted(p.name for p in b.iterdir()) == ["x.o", "x.o.d"]
+        return len((tmp_path / "compiled").read_text()), (b / "x.o").read_bytes(), r.stderr
+
+    def sent(n: int):
+        until = time.monotonic() + 20
+        while [m for m, *_ in asked].count("PUT") < n:
+            assert time.monotonic() < until
+            time.sleep(0.05)
+    n, obj, said = compiled("one")
+    sent(1)
+    assert n == 1 and "unused variable" in said
+    assert compiled("two") == (0, obj, said) and compiled("two") == (0, obj, said)
+    assert asked == [("GET", 404, "Bearer the token"), ("PUT", 201, "Bearer the token"), ("GET", 200, "Bearer the token")]
+    path, whole = next(iter(entries.items()))
+    for k, bad in enumerate((b"", whole[:-20], b"nonsense")):
+        entries[path] = bad
+        assert compiled(f"damaged{k}") == (1, obj, said)
+        sent(2 + k)
+        assert len(entries[path]) > 100  # and it is mended
+    n = len(asked)
+    assert compiled("native", "-march=native")[0] == 1 and len(asked) == n  # another machine's processor may lack what this one has
+    (about,) = (tmp_path / "one/store").glob("compiler-*")
+    about.write_text(about.read_text().replace(" ", " 1", 1))  # as after an upgrade of the compiler
+    os.unlink(next((tmp_path / "one/store").glob("??/*.said")))
+    compiler = about.read_text().split()[0]
+    about.write_text(about.read_text().replace(compiler, "0" * 64, 1))  # summed again, or the key would be another
+    assert compiled("one")[0] == 0 and about.read_text().split()[0] == compiler
+    assert compiled("one", DEVCLOUD_CACHE="")[0] == 1  # a gate is not given what came from another machine
+    server.shutdown()
+    server.server_close()
+    assert compiled("alone") == (1, obj, said)
+    assert (tmp_path / "alone/store/common-away").exists()
+    assert not [p for p in tmp_path.glob("*/store/??/*") if p.name.count(".") > 1]
 
 
 def depfile(root: Path, *paths: str) -> Path:
