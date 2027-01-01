@@ -12,7 +12,7 @@ import sys
 LIT = [form + "lit" + around + suns for form in ("", "opaque_") for around in ("", "_around") for suns in ("", "_suns")]
 LIT += [form + "_materials" + around for form in ("lit", "opaque_lit", "lit_left") for around in ("", "_around")] + ["lit_left", "lit_left_around"]
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
-SHADES = ["opaque", "opaque_lamps", "coded", "under", "see", "glass_see", "tile_draw", "tile_draw_lamps", "shade", "shade_cards", "opaque_shade", "shaded_lists",
+SHADES = ["opaque", "opaque_lamps", "coded", "under", "see", "glass_see", "tile_draw", "tile_draw_lamps", "plain", "plain_lamps", "shade", "shade_cards", "opaque_shade", "shaded_lists",
           *LIT, "lit_see", "lit_materials_see", "lit_see_metal", "see_metal", "shade_cards_metal",
           "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "shade_cards_metal_air", "opaque_shade_air",
           "lit_air", "opaque_lit_air", "lit_around_air", "opaque_lit_around_air", "lit_see_air", "lit_materials_see_air", "lit_see_metal_air",
@@ -290,6 +290,26 @@ T1_OPAQUE(fsOpaqueFacing, kLightsDynamic)
     emit("view_tile_fold", (here / "tile_fold.slang").read_text())
     for name in ("tile_draw", "tile_fold"):
         put(out / f"{name}.metal", (here / f"{name}.metal").read_text())
+    # A Mac's plain light (plain_draw.slang): the same draws with what the surface shows beside its light, and the lamp's map.
+    drawn = replace(tile, "//! metal tile_draw.metal\n", "//! metal plain_draw.metal\n")
+    drawn = replace(drawn, "packHalf2(c.b, c.a), cover)", "blueAnd(c, draw), cover)")
+    drawn = replace(drawn, "packHalf2(c.b, c.a), cardLayerKept", "blueAnd(c, meta.x), cardLayerKept")
+    drawn = "#define VIEW_PLAIN\n" + drawn + (here / "plain_draw.slang").read_text()
+    emit("view_plain", drawn)
+    emit("view_plain_lamps", whole + drawn)
+    for name in ("sun_map", "sun_arrives", "sun_fit", "plain_end"):
+        emit(name, (here / f"{name}.slang").read_text())
+    emit("plain_picture", "#define PLAIN_PICTURE\n" + (here / "plain_end.slang").read_text())
+    emit("plain_finished", "#define PLAIN_FINISHED\n" + replace((here / "plain_end.slang").read_text(), "//! metal plain_end.metal\n", "//! metal plain_finished.metal\n"))
+    # How many layers a sample has is the lower half of the header's second word there.
+    layers = (here / "tile_draw.metal").read_text()
+    for before, after in (("if (at.header.z == 0u)", "if ((at.header.y & 0xffffu) == 0u)"), ("o.header.z = at.header.z + 1u;", "o.header.y = at.header.y + 1u;")):
+        layers = replace(layers, before, after)
+    put(out / "plain_draw.metal", layers)
+    fold = (here / "tile_fold.metal").read_text()
+    end = fold[:fold.index("// A sample's layers from the nearest on")] + (here / "plain_end.metal").read_text()
+    for name, context in (("plain_end", ""), ("plain_finished", ", &kernelContext")):  # slangc gives it to the functions that read the block
+        put(out / f"{name}.metal", f"#define PLAIN_CONTEXT {context}\n" + end)
     emit("draw_code", (here / "draw_code.slang").read_text())
     emit("one_plane", (here / "one_plane.slang").read_text())
     distinct = (here / "../regions/distinct.slang").read_text()

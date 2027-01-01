@@ -45,11 +45,12 @@ std::size_t bytes_of(const scene::FrameDescription& d) {
 
 class PlanAhead::Describing {
  public:
-  Describing(std::uint32_t of, std::shared_ptr<const scene::OpenedScene> opened, const source::Blur& blur)
-      : package(of), scene(std::move(opened)), worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20}),
+  Describing(std::uint32_t of, std::shared_ptr<const scene::OpenedScene> opened, const source::Blur& asked)
+      : package(of), scene(std::move(opened)), blur(source::for_scene(asked, *scene)), worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20}),
         proves(blur.only_3d && !scene->shows_3d() && !scene->has_world() ? eval::Shutter{} : blur.shutter) {}
   const std::uint32_t package;
   const std::shared_ptr<const scene::OpenedScene> scene;
+  const source::Blur blur;
   source::Describer worker;
   const eval::Shutter proves;  // of frames that need not all be under the shutter, what the frame's start alone would
 };
@@ -331,12 +332,12 @@ bool PlanAhead::describe(Running& running, std::unique_ptr<Describing>& at, Fail
       running.told(false);
       continue;
     }
-    const auto description = at->worker.describe(frame, with_.blur, f.said);
+    const auto description = at->worker.describe(frame, at->blur, f.said);
     if (!description) {
       f.order = b.order + std::uint64_t(frame - b.first);
       return false;
     }
-    const Shown now = shown_by(*at->scene, *description, with_.blur);
+    const Shown now = shown_by(*at->scene, *description, at->blur);
     if (b.keep && !(last && last->key == now.key) && drawn(frame)) {
       const std::size_t bytes = bytes_of(*description);
       std::lock_guard l(kept_m_);

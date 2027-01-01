@@ -1367,7 +1367,8 @@ uint64_t textureBytes(const TextureDesc&);
 //  - Depth32Float, kTexDepthTarget, with or without kTexTransient: msaa.targetDepth32Float;
 //  - RGBA16Float or R32Uint, kTexColorTarget | kTexSampled: msaa.sampledTargetRGBA16Float, msaa.sampledTargetR32Uint;
 //  - Depth32Float, kTexDepthTarget | kTexSampled: msaa.sampledTargetDepth32Float;
-//  - RGBA32Uint, kTexColorTarget | kTexTransient: msaa.transientTargetRGBA32Uint.
+//  - RGBA32Uint or RGBA8UnormSrgb, kTexColorTarget, with or without kTexTransient: msaa.transientTargetRGBA32Uint,
+//    msaa.transientTargetRGBA8UnormSrgb.
 // Any other multisampled texture reads "no fact states it", and one of a stated use with more than one level or layer
 // names the fact, which states one of each. Standard sample locations are no part of it (MsaaFacts).
 // The device refuses with it wherever a texture is made: a recording's frame-local texture slots (and a growth for its
@@ -1548,6 +1549,9 @@ struct TilePipelineDesc {
     uint32_t samples = 1;
     std::string label;
     Constants constants = {};
+    // A thread for every square of so many pixels a side, of which a tile is a whole number. The places that the kernel is
+    // given (thread_position_in_grid, thread_position_in_threadgroup) count squares.
+    uint32_t each = 1;
     bool operator==(const TilePipelineDesc&) const = default;
 };
 // Made from any thread, with no layout: every pipeline of a device shares the one binding interface. Cached on disk by
@@ -1580,13 +1584,14 @@ class Pipeline;
 namespace detail {
 // The device that made it: its pushed block's bytes, and those of its pointers that must not be null.
 void setPush(Pipeline&, uint32_t bytes, PushPointers);
-void setTileShape(Pipeline&, std::vector<Format> colors, uint32_t samples);
+void setTileShape(Pipeline&, std::vector<Format> colors, uint32_t samples, uint32_t each);
 }
 
 // What a tile kernel's pipeline was made for (TilePipelineDesc), which PassEncoder::tile holds against the open pass.
 struct TileShape {
     std::vector<Format> colors;
     uint32_t samples = 0;  // 0: no tile kernel's pipeline
+    uint32_t each = 1;     // TilePipelineDesc's
 };
 
 class Pipeline {
@@ -1615,7 +1620,7 @@ public:
 
 private:
     friend void detail::setPush(Pipeline&, uint32_t, PushPointers);
-    friend void detail::setTileShape(Pipeline&, std::vector<Format>, uint32_t);
+    friend void detail::setTileShape(Pipeline&, std::vector<Format>, uint32_t, uint32_t);
     uint32_t pushBytes_ = kPushBytesUnknown;
     PushPointers pushPointers_;
     TileShape tile_;

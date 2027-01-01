@@ -144,7 +144,7 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   const std::string overlay = overlay_name(a.settings);
   const bool its_overlay = !overlay.empty() && overlay != ipc::kTodaysOverlay;  // a 2D function asked for by name: the loop's or nobody's
   // What only the loop draws goes to it whether or not a frame cache is asked for, and of a film's shots those that hold it.
-  const bool needed = by.empty() && (all_light(a.settings) || std::ranges::any_of(a.packages, [&](const ChunkPackage& p) {
+  const bool needed = by.empty() && (all_light(a.settings) || plain_light(a.settings) || std::ranges::any_of(a.packages, [&](const ChunkPackage& p) {
     return !the_loops_alone(p.facts, [&] { return loop_traces_rays(); }).empty();
   }));
   const bool ten = a.sink == "hardware" && finished(a.settings);  // its samples' bits, unless the request says
@@ -158,7 +158,7 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   if (by_loop) {
     require_drawable(a, true);
     out.by = kLoop, out.bits = a.bits;
-    out.may_refuse = by.empty() && !loop_alone && !deep && !x264 && !its_overlay && !all_light(a.settings);  // samples of 10 bits asked for are the loop's too
+    out.may_refuse = by.empty() && !loop_alone && !deep && !x264 && !its_overlay && !all_light(a.settings) && !plain_light(a.settings);  // samples of 10 bits asked for are the loop's too
     try {
       out.path = loop_chunks(a);
       loop_makes_videos(true);
@@ -291,7 +291,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
                    " are not all of this package, which has " + std::to_string(facts.frames));
   const Drawn drawn = path_of({q, "chunk_plan", packages, r.settings(), sink, r.bits(), mixing, r.passages()}, r.renderer(), r.cache_write(), true);
   if (!drawn.refused.empty()) d.add(ir::code("FRAME_LOOP_REFUSED"), drawn.refused);
-  tell_shadows(q, facts, drawn.by == kLoop, d), tell_looks(facts, drawn.by == kLoop, d);
+  for (const ChunkPackage& p : packages) tell_shadows(q, p.facts, r.settings(), drawn.by == kLoop, d), tell_looks(p.facts, drawn.by == kLoop, d);
   const ChunkMaker& maker = drawn.path->maker();
   const media::VideoFormat& format = maker.format;
   std::vector<PackagePlan> plans;
@@ -608,7 +608,7 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
   }
   if (!unfinished) {  // once, whatever the film made room for
     plan->report_loose(d);
-    for (const ChunkPackage& p : *packages) tell_shadows(q, p.facts, true, d), tell_looks(p.facts, true, d);
+    for (const ChunkPackage& p : *packages) tell_shadows(q, p.facts, r.settings(), true, d), tell_looks(p.facts, true, d);
   }
   const auto hurt = fbb.CreateVectorOfStrings(damaged);
   const auto by = W::CreateChunkMakerDirect(fbb, epoch.c_str(), maker.preset_key.hex().c_str(), maker.format.width, maker.format.height,

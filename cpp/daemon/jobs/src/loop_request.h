@@ -44,9 +44,9 @@ namespace palladion::daemon::jobs::detail {
 // kernels that take long to compile, which nobody waits for who has no use for them.
 enum class World : std::uint8_t { None, Upright, Planes };
 struct Drawing {
-  // The function's, whether with what keeps layers, two_views, which layers in the world, whether with all the light, and
-  // whether quick (quick_light).
-  using Name = std::tuple<std::string, bool, bool, World, bool, bool>;
+  // The function's, whether with what keeps layers, two_views, which layers in the world, whether with all the light,
+  // whether quick (quick_light), and whether by a Mac's plain light (plain_light).
+  using Name = std::tuple<std::string, bool, bool, World, bool, bool, bool>;
   bool two_views = false;
   std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
@@ -165,6 +165,7 @@ class LoopRequest {
   const bool layers;  // whether its frames read kept pictures (loop_request.cpp, keeps_layers)
   const render::traced::Enough light;  // with all the light, until it is good enough (W::RenderSettings); false: as it is drawn otherwise
   const bool quick;  // quick_light: what is polished mirrors no things, and planes that meet are laid by fewer looks
+  const bool plain;  // plain_light
   Drawing& drawing;  // of the 2D function asked for
   std::shared_ptr<const graph::ResolvedPreset> preset;
   ir::Hash render_epoch;
@@ -205,7 +206,7 @@ class LoopRequest {
   std::shared_ptr<render::source::SumsSource> by_sums(const Making&, std::function<std::shared_ptr<render::loop::JobSource>(std::uint32_t sums)> of,
                                                       std::vector<bool> has, render::loop::Engine&, std::function<void(std::uint32_t frame, std::uint32_t sums)> whole = {}) const;
   // What a finished picture is named by, its epoch or its preset's key, with how good it is to be where it has all its light, and whether
-  // it is quick. That is in no product's key: a better one goes on from where another ended.
+  // it is quick or by plain light. That is in no product's key: a better one goes on from where another ended.
   ir::Hash as_good(const ir::Hash&) const;
   static std::uint32_t widest_window();  // a stream's in the engine, on this machine
   std::uint32_t window() const;          // ... of this request: a traced film has as many as it traces at once

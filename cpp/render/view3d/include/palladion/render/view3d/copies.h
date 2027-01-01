@@ -6,7 +6,7 @@
 //   Input `boxes`: engine.form_boxes of each group of posed meshes that has copied ones (shapes/groups.h), in the groups' order.
 //   Input `forms`: engine.copy_forms, where the frame has it.
 //   Parameters, values: `view`, `scene3`, their hashes; `width`, `height`, and `margin`: the pixels past the picture's edges
-//   that something is still asked for.
+//   that something is still asked for, or kEverywhere, where what is out of sight is listed too.
 //   Output, form copies.v1, in bytes, by CopiesLayout: an indirect draw's four words for each of four kinds (opaque ones,
 //   those with holes, those that fade, glass), and twice more (abi::kCopiesFacing); the chunks (shaders/view3d/shade.slang) of each kind
 //   from chunk Copies::first_chunk on, each an abi::Chunk whose place is one of these; and for every step the place of every copy that is shown,
@@ -36,6 +36,8 @@ namespace palladion::render::view3d {
 inline constexpr char kCopies[] = "engine.copies", kCopiesForm[] = "copies.v1";
 /// The most rows that one frame's copied draws may have together, in units of 64.
 inline constexpr std::uint32_t kMostCopyUnits = 65536;
+/// The margin of a list that leaves no copy out for where it lies: a view that draws a lamp's shadows from its own list needs what throws them.
+inline constexpr std::uint32_t kEverywhere = UINT32_MAX;
 
 struct Copies {
   /// What the node works out for this view of the frame. Throws std::invalid_argument for copies that it cannot draw.

@@ -31,15 +31,6 @@ using U = std::uint32_t;
 using Bytes = std::uint64_t;
 using enum gpu::Access;
 
-// tile_draw.slang's: a counter for each part of the nodes, and one for the part all share, 64 bytes apart.
-constexpr U kStripes = 64, kNodeWords = 5;
-struct alignas(64) Stripe {
-  gpu::BumpCounterWords nodes;
-};
-struct BandCounters {  // a band's
-  std::array<Stripe, kStripes> stripes;
-  Stripe shared;
-};
 struct Report {
   std::array<BandCounters, kMostBands> bands;  // all zero for one that the frame has not
   gpu::BumpCounterWords samples;  // from here on resolve.slang's ResolveReport
@@ -55,23 +46,6 @@ static_assert(sizeof(abi::Raster) == DrawBlock::size && offsetof(abi::Raster, co
 static_assert(sizeof(abi::Resolve) == FoldBlock::size && offsetof(abi::Resolve, report) == FoldBlock::offset::report &&
               offsetof(abi::Resolve, ow) == FoldBlock::offset::outOW);
 
-// The larger the tile, the fewer triangles are drawn in several. One of 32 x 32 has no room for 128 bytes a pixel, and one of
-// 32 x 16 (DeviceFacts::tile) takes a kernel of 512 threads, which tile_fold.metal has its compiler make.
-constexpr U kTileWidth = 32, kTileHeight = 16;
-
-// What the vertices of a triangle hand on, for which the GPU keeps memory until the pass ends: tile_draw.slang's VSOut and
-// TileCardOut.
-constexpr Bytes kMeshTriangle = 3 * 18 * sizeof(float), kCardTriangle = 3 * 51 * sizeof(float);
-// An M2 Pro with 16 GB held 3.6 GB of the first and 2.5 GB of the second, and lost twice as much (the battery's
-// Tile.HowManyTrianglesHold). A Mac with half its memory is taken to hold half.
-constexpr Bytes kMostGeometry = Bytes(1) << 30;
-
-// How `nodes` nodes are parted: three quarters over the kStripes parts, the rest for the tiles whose own part is full.
-struct Split {
-  Bytes stripe, shared;
-  explicit Split(Bytes nodes) : stripe((nodes - nodes / 4) / kStripes), shared(nodes / 4) {}
-};
-constexpr Bytes kFewestNodes = 1024;
 // What the nodes of one band may take. A Mac's largest buffer is half its memory or more, which a frame alone would fill.
 constexpr Bytes kMostNodeBytes = Bytes(1) << 30;
 
@@ -118,9 +92,6 @@ Fragment plan(const NodeShape& view, ViewStorage storage) {
   f.capacities = {"nodes", "edges"};
   return f;
 }
-
-// How many copies of things the picture shows is known on the GPU alone, so all of them are counted.
-Bytes mesh_triangles(const FrameData& f) { return parts::triangles(f, f.opaque()) + parts::triangles(f, f.translucent()) + parts::most_copied_triangles(f); }
 
 bool fits(const FitContext& c) {
   try {
@@ -206,14 +177,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
     return j;
   }
   constexpr auto form = gpu::BumpForm::Guarded;
-  Bytes most = 0, bands = 0;
-  bool over = false;
-  for (const BandCounters& band : r.bands) {
-    if (!band.shared.nodes.capacity) break;
-    std::array<Bytes, kStripes> asked;
-    for (U i = 0; i < kStripes; ++i) asked[i] = band.stripes[i].nodes.demand(form);
-    most = std::max(most, nodes_needed(asked)), over |= band.shared.nodes.overflowed(form), ++bands;
-  }
+  const auto [most, bands, over] = needed(r.bands);
   if (over) {
     j.overflowed(NodeRecords, bands == kMostBands ? kUnmeetableDemand : most * bands);  // and pixels that miss layers say nothing of the edges
     return j;
@@ -288,6 +252,21 @@ Bands bands_of(Bytes wanted, Bytes most_bytes) {
   if (wanted <= most) return {1, wanted};
   // A band may hold what it was asked for with less to spare than `wanted` has, so only judge says what is too much.
   return {U(std::min<Bytes>((wanted + wanted / 4 + most - 1) / most, kMostBands)), most};
+}
+
+// How many copies of things the picture shows is known on the GPU alone, so all of them are counted.
+Bytes mesh_triangles(const FrameData& f) { return parts::triangles(f, f.opaque()) + parts::triangles(f, f.translucent()) + parts::most_copied_triangles(f); }
+
+Needed needed(std::span<const BandCounters> all) {
+  constexpr auto form = gpu::BumpForm::Guarded;
+  Needed n;
+  for (const BandCounters& band : all) {
+    if (!band.shared.nodes.capacity) break;
+    std::array<Bytes, kStripes> asked;
+    for (U i = 0; i < kStripes; ++i) asked[i] = band.stripes[i].nodes.demand(form);
+    n.most = std::max(n.most, nodes_needed(asked)), n.over |= band.shared.nodes.overflowed(form), ++n.bands;
+  }
+  return n;
 }
 
 Bytes nodes_needed(std::span<const Bytes> asked) {

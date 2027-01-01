@@ -195,23 +195,28 @@ bool keeps_layers(const gpu::Device& device, const W::RenderSettings* s) {
 // `world`: which layers in the world its nodes draw. `all_light`: with those of all the light, and none of the other two.
 // `layers`: with those of the kept pictures of what stands still (keeps_layers).
 // `quick`: without those of what polished surfaces mirror, and with fewer looks a pixel at planes that meet (quick_light). Every drawing of a request has the same one.
-Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool layers, bool two_views, World world, bool all_light, bool quick) {
+// `plain`: with a Mac's plain light too, which draws the scenes that it can (plain_light).
+Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool layers, bool two_views, World world, bool all_light, bool quick, bool plain) {
+  if (plain && g.device->deviceClass() != gpu::DeviceClass::AppleTile)
+    throw JobError("PLAIN_LIGHT_UNSUPPORTED: plain light is a Mac's, where the full one is slow; `--light quick` is this machine's");
   if (all_light && g.device->deviceClass() != gpu::DeviceClass::VulkanCore)
     throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: all the light is followed on Vulkan alone, by a device that traces rays; this Mac draws the picture without --light all");
   // Whose implementations the other shares, and so its pipelines.
-  const Drawing* const base = world == World::Planes ? &drawing_of(g, overlay, layers, two_views, World::Upright, false, quick)
-                              : world == World::Upright ? &drawing_of(g, overlay, layers, two_views, World::None, false, quick)
-                              : two_views || all_light ? &drawing_of(g, overlay, layers, false, World::None, false, quick)
-                              : layers ? &drawing_of(g, overlay, false, false, World::None, false, quick) : nullptr;
+  const Drawing* const base = plain ? &drawing_of(g, overlay, layers, two_views, world, all_light, quick, false)
+                              : world == World::Planes ? &drawing_of(g, overlay, layers, two_views, World::Upright, false, quick, false)
+                              : world == World::Upright ? &drawing_of(g, overlay, layers, two_views, World::None, false, quick, false)
+                              : two_views || all_light ? &drawing_of(g, overlay, layers, false, World::None, false, quick, false)
+                              : layers ? &drawing_of(g, overlay, false, false, World::None, false, quick, false) : nullptr;
   // One world's nodes for both forms of blur, or each would have pipelines of its own.
-  const Drawing* const steps = world != World::None && two_views ? &drawing_of(g, overlay, layers, false, world, false, quick) : nullptr;
+  const Drawing* const steps = !plain && world != World::None && two_views ? &drawing_of(g, overlay, layers, false, world, false, quick, false) : nullptr;
   const std::lock_guard l(g.m);
-  const Drawing::Name name{overlay, layers, two_views, world, all_light, quick};
+  const Drawing::Name name{overlay, layers, two_views, world, all_light, quick, plain};
   if (const auto it = g.drawings.find(name); it != g.drawings.end()) return it->second;
   if (base) {
     Drawing d;
     d.two_views = two_views;
-    d.registry = all_light ? source::add_all_light(*base->registry)
+    d.registry = plain ? source::add_plain(*base->registry)
+                 : all_light ? source::add_all_light(*base->registry)
                  : steps ? source::add_two_views(*steps->registry)
                  : world == World::Planes ? source::add_planes(*base->registry, quick)
                  : world == World::Upright ? source::add_world(*base->registry)
@@ -478,8 +483,8 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
                          bool draws_3d)
     : q(request), job(name), g(timed(laps, "device", loop_gpu())), in(g.presence, what), settings(settings),
       how(blur_of(*g.device, what, settings)), layers(keeps_layers(*g.device, settings)), light(all_light(settings)),
-      quick(quick_light(settings)),
-      drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), layers, how.two_views, World::None, bool(light), quick))),
+      quick(quick_light(settings)), plain(plain_light(settings)),
+      drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), layers, how.two_views, World::None, bool(light), quick, plain))),
       laps_(laps), what_(what), draws_3d_(draws_3d), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
@@ -561,11 +566,11 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
 std::shared_ptr<const graph::Pipelines> LoopRequest::pipelines(World world) const {
   if (!how.only_3d || draws_3d_) {
     const bool own = world != World::None;
-    Drawing& all = own ? drawing_of(g, overlay_of(settings), layers, how.two_views, world, false, quick) : drawing;
+    Drawing& all = own ? drawing_of(g, overlay_of(settings), layers, how.two_views, world, false, quick, plain) : drawing;
     return pipelines_for(g, all, own ? *preset_on(*all.plain) : *preset);
   }
   // No frame of it is drawn from two views, whose pipelines are as many again and take longer than all the others.
-  Drawing& steps = drawing_of(g, overlay_of(settings), layers, false, world, false, quick);
+  Drawing& steps = drawing_of(g, overlay_of(settings), layers, false, world, false, quick, plain);
   return pipelines_for(g, steps, *preset_on(*steps.plain, true));
 }
 
@@ -643,7 +648,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   const auto engines = out.pipelines = pipelines(world);
   std::size_t brings = 0;
   lap("pipelines");
-  const Drawing& by = own ? drawing_of(g, overlay_of(settings), layers, how.two_views, world, false, quick) : drawing;
+  const Drawing& by = own ? drawing_of(g, overlay_of(settings), layers, how.two_views, world, false, quick, plain) : drawing;
   out.registry = by.plain, out.preset = own ? preset_on(*by.plain) : preset;
   out.kept = blur.kept;
   // The interpreter has neither textures nor the registers for all that a field takes: a scene with a formula it can't run is
@@ -677,7 +682,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     out.registry = with(out.registry);
     out.preset = preset_on(*out.registry);
     // As in pipelines(): for frames that are all flat, by a preset that names no two views.
-    const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*with(drawing_of(g, overlay_of(settings), layers, false, world, false, quick).plain), true) : out.preset;
+    const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*with(drawing_of(g, overlay_of(settings), layers, false, world, false, quick, plain).plain), true) : out.preset;
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *drawn, *g.device, out.pipelines.get());
     brings += out.pipelines->created();
@@ -828,8 +833,8 @@ std::shared_ptr<source::SumsSource> LoopRequest::by_sums(const Making& by, std::
 
 ir::Hash LoopRequest::as_good(const ir::Hash& name) const {
   // The registry that names a request's epoch holds no world, and without rays nothing that quick light leaves out of it.
-  if (quick) {
-    const std::string text = name.hex() + " quick light";
+  if (quick || plain) {
+    const std::string text = name.hex() + (quick ? " quick light" : " plain light");
     return ir::blake3({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
   }
   if (!light) return name;

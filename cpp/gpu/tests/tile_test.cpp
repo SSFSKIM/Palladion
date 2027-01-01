@@ -72,8 +72,8 @@ struct Opened {
         if (r->state() == RecordingState::Recording) e = r->list(0)->render(0, p.atts);
     }
     ~Opened() { t->completeAll(); }
-    std::shared_ptr<Pipeline> tile(std::vector<Format> colors, uint32_t samples) {
-        return made.emplace_back(t->device().tilePipeline({tiles(), "tk", std::move(colors), samples, "fold"}));
+    std::shared_ptr<Pipeline> tile(std::vector<Format> colors, uint32_t samples, uint32_t each = 1) {
+        return made.emplace_back(t->device().tilePipeline({tiles(), "tk", std::move(colors), samples, "fold", {}, each}));
     }
 };
 const std::vector<Format> kTwo = {Format::RGBA32Uint, Format::RGBA32Uint};
@@ -150,6 +150,8 @@ TEST(Tile, AKernelMadeForAnotherPassIsRefusedByName) {
         return run.r->refusal();
     };
     EXPECT_TRUE(has(why([](Opened& r, const uint64_t& push) { r.e->tile(r.tile(kTwo, 4).get(), &push, 4); }), "reads one of 8"));
+    EXPECT_TRUE(has(why([](Opened& r, const uint64_t& push) { r.e->tile(r.tile(kTwo, 4, 3).get(), &push, 8); }),
+                    "a tile of 32 x 16 is no whole number of squares of 3 pixels"));
     EXPECT_TRUE(has(why([](Opened& r, const uint64_t& push) { r.e->draw(r.tile(kTwo, 4).get(), &push, 8, 3); }),
                     "is a tile kernel's"));
     EXPECT_TRUE(has(why([](Opened& r, const uint64_t& push) {

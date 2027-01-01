@@ -76,18 +76,22 @@ foreach(name palladion/mirrored palladion/light_colour palladion/looks scene_typ
              finished flat_walk found_point fours_order fragments glass_pixel glass_samples its_own layer_cell layer_layout left_over lines_halo.h lines_laid lines_over lists moment_cards moves overlay_record painted_asks
              palladion/msaa palladion/tile_list pixels place_build raster request_count resolve resolve_pixel resolve_store row_stands.h sample_layout samples seen tail_enqueue tail_order tail_route through_surface
              tier1_abuf tier1_card tier1_card_map tier1_depth tier1_geometry tier1_list tier1_scene tile_draws way_of whole_lamps
-             sheet sheet_lit sheet_table cards_over)
+             sheet sheet_lit sheet_table cards_over sun_map sun_arrives)
   list(APPEND _shared "${_gen}/${name}.slang")
 endforeach()
 # What moves hits onto formulas (cpp/render/view3d/src/formula_hits.h).
 set(_formula "${_gen}/formula_tiles.slang" "${_gen}/formula_hits.slang" "${_gen}/formula_hits_tape.slang")
 set(_place_check "${_gen}/place_check.slang" "${_gen}/place_check_tape.slang")
-set(_written ${_modules} ${_layered} ${_edges} ${_mirror} ${_layered_mirror} ${_traced} ${_clear} ${_clear_check} ${_exact} ${_formula} ${_place_check} "${_poison}" "${_poison_shade}" "${_gen}/found_points.slang")  # the last for cpp/shaderc
+set(_plain "")
+foreach(name view_plain view_plain_images view_plain_lamps view_plain_lamps_images plain_end plain_picture plain_finished sun_fit)
+  list(APPEND _plain "${_gen}/${name}.slang")
+endforeach()
+set(_written ${_modules} ${_plain} ${_layered} ${_edges} ${_mirror} ${_layered_mirror} ${_traced} ${_clear} ${_clear_check} ${_exact} ${_formula} ${_place_check} "${_poison}" "${_poison_shade}" "${_gen}/found_points.slang")  # the last for cpp/shaderc
 list(JOIN _written "\n" _lines)
 list(JOIN _shared "\n" _more)
-file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/written.txt" CONTENT "${_lines}\n${_more}\n${_gen}/tile_draw.metal\n${_gen}/tile_fold.metal\n" @ONLY)
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/written.txt" CONTENT "${_lines}\n${_more}\n${_gen}/tile_draw.metal\n${_gen}/tile_fold.metal\n${_gen}/plain_draw.metal\n${_gen}/plain_end.metal\n${_gen}/plain_finished.metal\n" @ONLY)
 add_custom_command(OUTPUT ${_written}
-  BYPRODUCTS ${_shared} "${_gen}/tile_draw.metal" "${_gen}/tile_fold.metal"
+  BYPRODUCTS ${_shared} "${_gen}/tile_draw.metal" "${_gen}/tile_fold.metal" "${_gen}/plain_draw.metal" "${_gen}/plain_end.metal" "${_gen}/plain_finished.metal"
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}" "${CMAKE_CURRENT_BINARY_DIR}/written.txt" "${_gen}/bind.d"
   DEPFILE "${_gen}/bind.d"  # all that it reads; what is named here is some of that
   DEPENDS ${_sources} bind.py bends.slang copy_finish.slang thins.slang copy_values.slang crowd_tiles.h.slang row_stands.h.slang tile_copies.slang tile_draws.slang places.slang raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang left_over.slang lists.slang samples.slang resolve_pixel.slang
@@ -97,7 +101,7 @@ add_custom_command(OUTPUT ${_written}
           ../../cpp/render/view3d/include/palladion/render/view3d/turning.h
           edge_types.slang edges.slang edges_plane.slang edges_patches.slang edges_pick.slang edges_name.slang edges_areas.slang edges_store.slang finished.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/sample_layout.h
-          open.slang tile_draw.slang tile_fold.slang tile_draw.metal tile_fold.metal glass_pixel.slang glass_samples.slang shape.slang fragments.slang place_build.slang see_through.slang seen.slang ../regions/distinct.slang ../regions/overlay_record.slang ../regions/alike.slang
+          open.slang tile_draw.slang tile_fold.slang tile_draw.metal tile_fold.metal plain_draw.slang plain_end.slang plain_end.metal sun_map.slang sun_arrives.slang sun_fit.slang glass_pixel.slang glass_samples.slang shape.slang fragments.slang place_build.slang see_through.slang seen.slang ../regions/distinct.slang ../regions/overlay_record.slang ../regions/alike.slang
           shares.slang surface_place.slang formula_table.slang formula_tiles.slang formula_hits.slang formula_hits_tape.slang formula_place.slang place_check.slang place_check_tape.slang moved_place.slang way_of.slang VERBATIM)
 # NO_CONTRACT, as every module whose numbers reach a picture (tools/shaders/CMakeLists.txt says why).
 pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_modules} tail_args.slang copies.slang copy_rungs.slang copied_materials.slang lines.slang lines_draw.slang lines_tiles.slang lines_lay.slang lines_lay_veils.slang lines_lay_cards.slang lines_lay_veils_cards.slang lines_halo.slang lines_halo_splats.slang lines_halo_asks.slang lines_glow.slang lines_glow_cards.slang
@@ -126,6 +130,10 @@ get_directory_property(_views_gen DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/regions
 pld_gpu_shader_library(pld_view3d_fused_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT
   SOURCES shaded_bytes.slang shaded_planes.slang shaded_bytes_images.slang shaded_planes_images.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${_views_gen}" "${_gen}")
 add_dependencies(pld_view3d_fused_shaders pld_motion_shaders pld_view3d_shaders)
+# A Mac's plain light: a view drawn, finished and coded in one pass (cpp/render/view3d/plain.h). Its looks are the composite's.
+pld_gpu_shader_library(pld_view3d_plain_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_plain}
+  INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${_views_gen}" "${CMAKE_SOURCE_DIR}/shaders/common")
+add_dependencies(pld_view3d_plain_shaders pld_motion_shaders pld_view3d_shaders)
 pld_gpu_shader_library(pld_view3d_edge_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT
   SOURCES ${_edges} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/regions" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${_views_gen}" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_view3d_edge_shaders pld_motion_shaders)

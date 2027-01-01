@@ -44,6 +44,7 @@
 #include "palladion/render/view3d/lines_halo.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/meter.h"
+#include "palladion/render/view3d/plain.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -92,7 +93,8 @@ void register_two_views(graph::Registry& r, const view3d::ShutterOptions& with) 
 
 }  // namespace
 
-std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cls, const Parts& parts) {
+std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cls, const Parts& asked) {
+  Parts parts = asked;
   const bool cards = parts.cards && parts.overlay != overlay2d::kGroup;
   graph::Registry r;
   graph::register_today_kinds(r);
@@ -141,6 +143,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     loop::register_fused_outputs(r);
     view3d::register_raster_outputs(r);
   }
+  if (parts.plain) view3d::register_plain(r);
   if (parts.two_views) view3d::register_shutter_codes(r, shutter);
   if (parts.rows) rows::add_rows(r, parts.rows);
   pictures::register_map(r);
@@ -177,6 +180,13 @@ std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistryS
   graph::Registry r(base);
   loop::register_finish(r);
   view3d::register_glow_light(r, reads_cards(base));
+  if (view3d::draws_plain(base)) view3d::register_plain_finish(r);
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_plain(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  view3d::register_plain(r);
   return r.freeze();
 }
 

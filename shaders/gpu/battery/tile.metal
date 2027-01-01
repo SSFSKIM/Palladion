@@ -62,9 +62,7 @@ fragment TileOut fsTileAddWide(TileWideVaryings in [[stage_in]], TileIn at, floa
     return tileMixed(at, in.value, dot(wide, float4(1.0f)) + dot(in.world + in.normal, float3(1.0f)), uint2(p.xy), s, gTile);
 }
 
-kernel void tkTileFold(imageblock<TileBlock, imageblock_layout_implicit> block,
-                       ushort2 at [[thread_position_in_threadgroup]], uint2 p [[thread_position_in_grid]],
-                       TilePush_0 constant* gTile [[buffer(0)]]) {
+static void tileFolded(imageblock<TileBlock, imageblock_layout_implicit> block, ushort2 at, uint2 p, TilePush_0 constant* gTile) {
     if (p.x >= gTile->width_0 || p.y >= gTile->height_0) return;
     uint4 sum = uint4(0u);
     for (ushort s = 0; s < 4; ++s) {
@@ -79,4 +77,18 @@ kernel void tkTileFold(imageblock<TileBlock, imageblock_layout_implicit> block,
     }
     device uint* d = gTile->dst_0 + (p.y * gTile->width_0 + p.x) * 4u;
     d[0] = sum.x, d[1] = sum.y, d[2] = sum.z, d[3] = sum.w;
+}
+kernel void tkTileFold(imageblock<TileBlock, imageblock_layout_implicit> block,
+                       ushort2 at [[thread_position_in_threadgroup]], uint2 p [[thread_position_in_grid]],
+                       TilePush_0 constant* gTile [[buffer(0)]]) {
+    tileFolded(block, at, p, gTile);
+}
+// The same with a thread for every two by two pixels (TilePipelineDesc::each).
+kernel void tkTileFours(imageblock<TileBlock, imageblock_layout_implicit> block,
+                        ushort2 at [[thread_position_in_threadgroup]], uint2 square [[thread_position_in_grid]],
+                        TilePush_0 constant* gTile [[buffer(0)]]) {
+    for (ushort k = 0; k < 4; ++k) {
+        const ushort2 in_square = ushort2(k & 1, k >> 1);
+        tileFolded(block, at * ushort(2) + in_square, square * 2u + uint2(in_square), gTile);
+    }
 }

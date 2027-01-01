@@ -1478,6 +1478,8 @@ struct FrameDescription {
   /// How many pixels high its picture is, likewise set by who draws it, where copies that are small there may be drawn with fewer
   /// triangles (has_coarser). 0: every copy has all of its mesh's. Beside the sections, and in no hash.
   std::uint32_t picture_height = 0;
+  /// Whether it is drawn by a Mac's plain light (render/view3d/plain.h), likewise set by who draws it. Beside the sections, and in no hash.
+  bool plain = false;
 };
 /// Whether copies of a draw may be coarser than its mesh, by lists over the mesh's own points (render/shapes/coarser.h): of a solid mesh that
 /// keeps its points, and has enough triangles for it to be worth while.

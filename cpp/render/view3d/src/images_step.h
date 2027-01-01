@@ -17,7 +17,7 @@ void with_images(graph::Executable&, std::span<const std::array<std::shared_ptr<
 /// before with_images.
 void with_air(graph::Executable&, std::span<const std::array<std::shared_ptr<const gpu::ShaderModule>, 2>> more = {});
 /// The same with the modules that draw whole_lamps.slang's lamps, where there is one; before with_images.
-void with_lamps(graph::Executable&);
+void with_lamps(graph::Executable&, std::span<const std::array<std::shared_ptr<const gpu::ShaderModule>, 2>> more = {});
 /// Without what with_images added of this library's.
 void without_images(graph::Executable&);
 

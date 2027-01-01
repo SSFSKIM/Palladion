@@ -43,6 +43,7 @@
 #include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/meter.h"
+#include "palladion/render/view3d/plain.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/moments.h"
@@ -2454,6 +2455,64 @@ TEST_F(PackageTest, AnAppleJobKeepsTheFoldOfOneView) {
     engine.add(std::move(job));
     ASSERT_TRUE(engine.settle(std::chrono::seconds(30)));
     EXPECT_EQ(folds, std::set<std::string>{fold}) << engine.failureText(1);
+  }
+}
+
+// What a Mac's plain light (view3d/plain.h) doesn't draw, and which lamps' shadows it leaves out.
+TEST(PlainLight, NamesTheFirstThingThatItDoesNotDraw) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  using Edit = std::function<void(eval::test::Package&)>;
+  const auto of = [](const Edit& edit) {
+    eval::test::Package p;
+    p.t().root = p.frames(2);
+    p.camera(), p.mesh(0);
+    edit(p);
+    auto package = eval::test::build(p);
+    ir::Diagnostics diag;
+    return package ? scene::OpenedScene::open(std::move(package->file), diag) : nullptr;
+  };
+  const auto casts = [](eval::test::Package& p, schema::LightKind kind, const char* key = nullptr) {
+    const std::uint32_t n = p.light(0, kind);
+    auto& node = *p.pkg->composition->nodes[n];
+    node.kind.AsLight()->casts_shadows = true;
+    if (kind == schema::LightKind::Rectangle) node.kind.AsLight()->width = node.kind.AsLight()->height = 1;
+    if (key) node.key = key;
+  };
+  using enum schema::LightKind;
+  const auto surface = [](eval::test::Package& p) { return std::uint32_t(p.pkg->composition->nodes.size() - 1); };
+  for (const auto& [what, edit, beyond, lamp] : std::vector<std::tuple<std::string, Edit, std::string, std::string>>{
+           {"a solid", [](auto&) {}, "", ""},
+           {"mist", [](auto& p) { p.density(schema::DensityKind::Haze, true); }, " is light or mist in the air", ""},
+           {"a drawing in the world", [](auto& p) { p.pkg->composition->nodes[p.path(0, eval::test::unit_square())]->embedding = schema::Embedding::PlanarInWorld; }, " is a drawing that lies in the world", ""},
+           {"a flat drawing", [](auto& p) { p.path(0, eval::test::unit_square()); }, "", ""},
+           {"a coat", [&](auto& p) { p.base(surface(p), P::Coat, constant({.5})); }, " has a coat", ""},
+           {"no coat", [&](auto& p) { p.base(surface(p), P::Coat, constant({0})); }, "", ""},
+           {"one that comes", [&](auto& p) { p.base(surface(p), P::Coat, constant({0})), p.tween(surface(p), P::Coat, p.frames(1), constant({0}), constant({.5})); }, " has a coat", ""},
+           {"one that is painted on", [&](auto& p) {
+              const std::uint32_t on = surface(p);
+              schema::ThrownT thrown;
+              thrown.size = std::make_unique<schema::Vec2>(1, 1);
+              schema::SurfaceMarkT mark;
+              mark.source.Set(std::move(thrown)), mark.on = std::make_unique<schema::ThingsT>(), mark.on->only = {on};
+              schema::NodeKindUnion k;
+              k.Set(std::move(mark));
+              p.base(p.add(std::move(k), 0, "Mark"), P::Coat, constant({.5}));
+            }, " has a coat", ""},
+           {"a sun", [&](auto& p) { casts(p, Directional); }, "", ""},
+           {"two suns", [&](auto& p) { casts(p, Directional), casts(p, Directional); }, "", " is a lamp that casts shadows"},
+           {"a panel", [&](auto& p) { casts(p, Rectangle); }, "", " is a lamp that casts shadows"},
+           {"a scene without lamps of its own", [&](auto& p) { casts(p, Directional, "palladion.default_light.key"), casts(p, Directional, "palladion.default_light.edge"); }, "", ""},
+           {"one whose lamps are near", [&](auto& p) { casts(p, Rectangle, "palladion.default_light.key"); }, "", " is a lamp that casts shadows"},
+       }) {
+    SCOPED_TRACE(what);
+    const auto scene = of(edit);
+    ASSERT_TRUE(scene);
+    const auto& package = *scene->container().package();
+    const auto ends = [](const std::string& is, const std::string& with) { return with.empty() ? is.empty() : is.ends_with(with); };
+    EXPECT_TRUE(ends(view3d::beyond_plain(package), beyond)) << view3d::beyond_plain(package);
+    EXPECT_TRUE(ends(view3d::beyond_plain_lamp(package), lamp)) << view3d::beyond_plain_lamp(package);
+    EXPECT_EQ(brought_by(scene).beyond_plain, !beyond.empty());
   }
 }
 

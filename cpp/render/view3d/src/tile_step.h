@@ -11,6 +11,41 @@
 namespace palladion::render::view3d {
 
 namespace tile_step {
+// tile_draw.slang's: a counter for each part of the nodes, and one for the part all share, 64 bytes apart.
+inline constexpr std::uint32_t kStripes = 64, kNodeWords = 5;
+struct alignas(64) Stripe {
+  gpu::BumpCounterWords nodes;
+};
+struct BandCounters {  // a band's nodes
+  std::array<Stripe, kStripes> stripes;
+  Stripe shared;
+};
+// The larger the tile, the fewer triangles are drawn in several. One of 32 x 32 has no room for 128 bytes a pixel, and one of
+// 32 x 16 (DeviceFacts::tile) takes a kernel of 512 threads, which tile_fold.metal has its compiler make.
+inline constexpr std::uint32_t kTileWidth = 32, kTileHeight = 16;
+
+// What the vertices of a triangle hand on, for which the GPU keeps memory until the pass ends: tile_draw.slang's VSOut and
+// TileCardOut.
+inline constexpr std::uint64_t kMeshTriangle = 3 * 18 * sizeof(float), kCardTriangle = 3 * 51 * sizeof(float);
+// An M2 Pro with 16 GB held 3.6 GB of the first and 2.5 GB of the second, and lost twice as much (the battery's
+// Tile.HowManyTrianglesHold). A Mac with half its memory is taken to hold half.
+inline constexpr std::uint64_t kMostGeometry = std::uint64_t(1) << 30;
+
+// How `nodes` nodes are parted: three quarters over the kStripes parts, the rest for the tiles whose own part is full.
+struct Split {
+  std::uint64_t stripe, shared;
+  explicit Split(std::uint64_t nodes) : stripe((nodes - nodes / 4) / kStripes), shared(nodes / 4) {}
+};
+inline constexpr std::uint64_t kFewestNodes = 1024;
+/// How many nodes those counters say were needed, and whether a part that all share ran out.
+struct Needed {
+  std::uint64_t most = 0, bands = 0;
+  bool over = false;
+};
+Needed needed(std::span<const BandCounters> bands);
+/// The triangles of meshes that a frame draws, each copy of a thing counted whether the picture shows it or not.
+std::uint64_t mesh_triangles(const FrameData&);
+
 /// The member of `like`'s group that draws the views with layers so, for AppleTile. `like`: the group's list member, whose
 /// kind, forms and further needs it has.
 graph::Implementation member(const graph::Implementation& like, ViewStorage storage);

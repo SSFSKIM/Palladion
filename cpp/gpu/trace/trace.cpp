@@ -67,7 +67,7 @@ DeviceFacts factsFor(DeviceClass c) {
         f.appleGpu = true;
         f.appleFamily = 8;
         f.tile = {.pixelBytes16x16 = 512, .pixelBytes32x16 = 128, .depthResolve = true};  // the Metal backend's
-        f.msaa.transientTargetRGBA32Uint = 0b111;
+        f.msaa.transientTargetRGBA32Uint = f.msaa.transientTargetRGBA8UnormSrgb = 0b111;
         for (auto& d : f.limits.maxDispatch) d = kMetalMaxDispatch;  // as the Metal backend reports it
         f.unifiedMemory = true;
         f.deviceLocalMapped = true;

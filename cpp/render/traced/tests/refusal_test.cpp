@@ -82,10 +82,10 @@ std::shared_ptr<scene::Copied> copied() {
 
 TEST(AllLight, SaysOfEveryPartOfAFrame) {
   FrameDescription none;
-  auto& [view, scene3, world, overlay, around, effects, finish, above_white, overlay_above, digest, keeps_none, pins, loose, maps, picture_height] = none;
+  auto& [view, scene3, world, overlay, around, effects, finish, above_white, overlay_above, digest, keeps_none, pins, loose, maps, picture_height, plain] = none;
   // The camera, whose lens solids don't have yet, and the picture after its 3D: whatever makes that.
   (void)view, (void)around, (void)effects, (void)finish, (void)above_white, (void)overlay_above, (void)digest, (void)keeps_none, (void)pins, (void)loose;
-  (void)picture_height;  // 0 where all the light is followed: every copy is all of its triangles
+  (void)picture_height, (void)plain;  // 0 where all the light is followed: every copy is all of its triangles; and it isn't by plain light
   (void)scene3, (void)world, (void)overlay, (void)maps;
   refused("layers in the world", [](Frame& f) { f.d->world.emplace_back(); });
   drawn("drawings over it", [](Frame&) {});

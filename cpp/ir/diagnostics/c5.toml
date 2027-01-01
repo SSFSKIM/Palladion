@@ -42,8 +42,13 @@ fix = "Leave it out. Lights of every kind are drawn, and surfaces of one colour 
 
 [LAMP_SHADOWS_NOT_DRAWN]
 severity = "warning"
-summary = "The scene's lamps cast shadows, or things stand in the way of its sky, its environment or its fill, and the renderer that made this picture draws no shadow: only the frame loop does, on a device that traces rays, as a render host's NVIDIA GPU and a Mac's own do. Without shadows all of a lamp's light arrives, and all of the light from all round. A film of the scene made on such a device shows the shadows that are missing here."
+summary = "The scene's lamps cast shadows, or things stand in the way of its sky, its environment or its fill, and the renderer that made this picture draws no shadow: only the frame loop does, on a device that traces rays, as a render host's NVIDIA GPU and a Mac's own do. Or the picture was asked for by plain light (--light plain), which draws the shadow of one sun and of no other lamp. Without shadows all of a lamp's light arrives, and all of the light from all round. A film of the scene made on such a device shows the shadows that are missing here."
 fix = "Judge the light on a picture that the frame loop drew on a device that traces rays. A scene that is to look the same everywhere states casts_shadows=False on its lamps, its sky and its environment, and has no fill (fill_light=0)."
+
+[PLAIN_LIGHT_NOT_USED]
+severity = "info"
+summary = "Plain light, a Mac's fast preview of 3D (--light plain), was asked for, and the scene has something that it doesn't draw: light or mist in the air, lines in space, a drawing that lies in the world, a clear solid, or a surface with a coat, a sheen or a gloss drawn out one way. The whole scene is drawn by the full light then, as without the word, so that its look is one from end to end. The message names the first such thing."
+fix = "Nothing: the pictures are right, and take the time that the full light takes."
 
 [GLOW_LIGHTS_NOTHING]
 severity = "info"

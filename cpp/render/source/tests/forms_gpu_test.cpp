@@ -51,7 +51,7 @@ TEST(FormsGpu, EveryOneOfADaemonsRegistriesIsMade) {
   };
   for (const Further& f : {Further{"kept layers", add_kept_layers, vulkan}, {"drawings in the world", add_world, true}, {"drawings on planes", [](const graph::RegistrySnapshot& r) { return add_planes(r); }, true},
                            {"a film's two views", add_two_views, vulkan}, {"all the light", add_all_light, vulkan && parts.rays},
-                           {"a finish", add_finish, true}, {"a meter", add_meter, true}, {"coats, sheens and glosses", add_layers, vulkan}}) {
+                           {"a Mac's plain light", add_plain, !vulkan}, {"a finish", add_finish, true}, {"a meter", add_meter, true}, {"coats, sheens and glosses", add_layers, vulkan}}) {
     if (!f.here) continue;
     registry = f.add(*registry);
     ASSERT_NO_FATAL_FAILURE(make(f.what));

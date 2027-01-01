@@ -5982,6 +5982,7 @@ void PassImpl::tile(Pipeline* p, const void* push, uint32_t pushBytes) {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
     const TileShape& made = p->tileShape();
+    const uint32_t each = made.each;
     const auto words = [](const TileShape& t) {
         std::string s = std::to_string(t.samples) + "x";
         for (Format f : t.colors) s += std::string(" ") + formatName(f);
@@ -5993,12 +5994,14 @@ void PassImpl::tile(Pipeline* p, const void* push, uint32_t pushBytes) {
     else if (made.colors != target.colors || made.samples != target.samples)
         why = "pipeline '" + p->label() + "' was made for colour attachments " + words(made) + ", and the pass has " +
               words(target);
-    else if (p->groupThreads() < pd.tileWidth * pd.tileHeight)
+    else if (pd.tileWidth % each || pd.tileHeight % each)
+        why = "a tile of " + std::to_string(pd.tileWidth) + " x " + std::to_string(pd.tileHeight) + " is no whole number of squares of " +
+              std::to_string(each) + " pixels";
+    else if (const uint32_t threads = pd.tileWidth / each * (pd.tileHeight / each); p->groupThreads() < threads)
         why = "pipeline '" + p->label() + "' takes " + std::to_string(p->groupThreads()) + " threads a tile, and a tile of " +
-              std::to_string(pd.tileWidth) + " x " + std::to_string(pd.tileHeight) + " has " +
-              std::to_string(pd.tileWidth * pd.tileHeight);
+              std::to_string(pd.tileWidth) + " x " + std::to_string(pd.tileHeight) + " has " + std::to_string(threads);
     if (!why.empty()) return r.refuseOnRecorder("tile: pass " + r.passName(pass) + ": " + why, true);
-    if (pointers(*p, push, pushBytes, "tile") && list->nat) list->nat->tile(*p, push, pushBytes, pd.tileWidth, pd.tileHeight);
+    if (pointers(*p, push, pushBytes, "tile") && list->nat) list->nat->tile(*p, push, pushBytes, pd.tileWidth / each, pd.tileHeight / each);
 }
 // The source is resolved to the range the recording holds (by the Pin's buffer among its Index pins), and the address
 // and extent are that range's, never the caller's Pin fields. Checked in 64 bits: the offset within the range, then the
@@ -10282,8 +10285,8 @@ std::shared_ptr<Pipeline> DeviceImpl::tilePipeline(const TilePipelineDesc& desc)
     } else if (opts_.mutation != Mutation::None && facts_.appleGpu && !desc.module->mutationSafe) {
         error = "tile pipeline '" + desc.label + "': module '" + desc.module->id +
                 "' is not mutation-safe, and this device runs a mutation on an Apple GPU";
-    } else if (desc.colors.empty() || !desc.samples) {
-        error = "tile pipeline '" + desc.label + "': it names no colour attachment, or no samples";
+    } else if (desc.colors.empty() || !desc.samples || !desc.each) {
+        error = "tile pipeline '" + desc.label + "': it names no colour attachment, no samples, or no pixels for a thread";
     } else {
         parkAt(ParkPoint::PipelineCreate);  // testing: a creation held in the driver
         p = backend_->tilePipeline(desc, error);
@@ -10291,7 +10294,7 @@ std::shared_ptr<Pipeline> DeviceImpl::tilePipeline(const TilePipelineDesc& desc)
     if (!p) raise(layerIncident(LayerRule::Pipeline, error));
     else {
         detail::setPush(*p, pushBytesOf(*desc.module, desc.entry), pointersOf(*desc.module, {desc.entry}));
-        detail::setTileShape(*p, desc.colors, desc.samples);
+        detail::setTileShape(*p, desc.colors, desc.samples, desc.each);
     }
     return p;
 }
@@ -10707,7 +10710,7 @@ void setPush(Pipeline& p, uint32_t bytes, PushPointers pointers) {
     p.pushBytes_ = bytes;
     p.pushPointers_ = std::move(pointers);
 }
-void setTileShape(Pipeline& p, std::vector<Format> colors, uint32_t samples) { p.tile_ = {std::move(colors), samples}; }
+void setTileShape(Pipeline& p, std::vector<Format> colors, uint32_t samples, uint32_t each) { p.tile_ = {std::move(colors), samples, each}; }
 
 }  // namespace palladion::gpu::detail
 

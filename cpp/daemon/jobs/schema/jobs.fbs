@@ -53,7 +53,8 @@ table RenderSettings {
   light_samples: uint;
   // How much of its light 3D is drawn with otherwise: "full", as when empty, or "quick": what is polished mirrors none of the
   // things about it, and shows the sky, the lamps and the light's mean at its place, and a pixel takes
-  // fewer looks at planes that meet. The two are pictures of their own.
+  // fewer looks at planes that meet. Or "plain", a Mac's alone and without motion blur: 3D drawn, composed and coded in one pass
+  // (cpp/render/view3d/.../plain.h says what it leaves out), and a scene that it can't draw by the full light. Each makes pictures of its own.
   light: string;
   // light_samples until the picture is good enough: no place of it, but one in a thousand, may be off by more than so many of 255 codes.
   // With light_samples too, whichever comes first. A frame ends after 65,536 samples a pixel in the mean, whatever it is off by then.

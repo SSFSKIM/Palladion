@@ -124,7 +124,7 @@ void with_air(graph::Executable& x, std::span<const std::array<Module, 2>> more)
   }
 }
 
-void with_lamps(graph::Executable& x) { doubled(x, with_whole_lamps, {}, ".lamps"); }
+void with_lamps(graph::Executable& x, std::span<const std::array<Module, 2>> more) { doubled(x, with_whole_lamps, more, ".lamps"); }
 
 void without_images(graph::Executable& x) {
   x.pipelines.resize(x.pipelines.size() / 2);

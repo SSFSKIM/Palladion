@@ -19,6 +19,9 @@ pld_library(pld_view3d_glow SOURCES src/glow.cpp PUBLIC_DEPS pld_view3d pld_loop
 # A frame's light before a look, for who measures it (meter.h).
 pld_library(pld_view3d_meter SOURCES src/meter.cpp PUBLIC_DEPS pld_view3d DEPS pld_loop_meter_shaders pld_view3d_shaders)
 
+# A Mac's plain light: a view drawn, composed and coded in one pass (plain.h).
+pld_library(pld_view3d_plain SOURCES src/plain.cpp src/sun_step.cpp PUBLIC_DEPS pld_view3d pld_loop_fused_outputs DEPS pld_loop_finish pld_view3d_plain_shaders)
+
 # A one-step frame of an opaque view, composed and coded from its raster (raster_outputs.h). On the trace device, which
 # frames take it; on a GPU, its bytes against those of the passes it replaces, for every output kind.
 pld_library(pld_view3d_raster_outputs SOURCES src/raster_outputs.cpp PUBLIC_DEPS pld_view3d pld_loop_fused_outputs
@@ -92,7 +95,10 @@ if(APPLE)  # Metal reads its validation switches when the process starts
   add_test(NAME pld_view3d_tile_rate_test COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tile_rate.py"
     "${CMAKE_BINARY_DIR}/shaders/view3d/pld_view3d_shaders/view_tile_draw.metal"
     "${CMAKE_BINARY_DIR}/shaders/view3d/pld_view3d_shaders/view_tile_draw_images.metal"
-    "${CMAKE_BINARY_DIR}/shaders/view3d/pld_view3d_shaders/view_tile_draw_lamps.metal")
+    "${CMAKE_BINARY_DIR}/shaders/view3d/pld_view3d_shaders/view_tile_draw_lamps.metal"
+    "${CMAKE_BINARY_DIR}/shaders/view3d/pld_view3d_plain_shaders/view_plain.metal"
+    "${CMAKE_BINARY_DIR}/shaders/view3d/pld_view3d_plain_shaders/view_plain_images.metal"
+    "${CMAKE_BINARY_DIR}/shaders/view3d/pld_view3d_plain_shaders/view_plain_lamps.metal")
   set_tests_properties(pld_view3d_tile_rate_test PROPERTIES LABELS gpu)
   set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test pld_view3d_glow_gpu_test pld_view3d_glass_gpu_test pld_view3d_surfaces_gpu_test
     pld_view3d_images_gpu_test pld_view3d_marks_gpu_test pld_view3d_shapes_gpu_test pld_view3d_copies_gpu_test pld_view3d_cuts_gpu_test pld_view3d_air_shutter_gpu_test pld_view3d_way_of_gpu_test pld_view3d_arrived_gpu_test pld_view3d_air_line_gpu_test pld_view3d_edges_gpu_test pld_view3d_formula_hits_gpu_test PROPERTIES ENVIRONMENT

@@ -21,6 +21,11 @@
 #include "loop_threads.h"
 #include "rate.h"
 #include "palladion/gpu/export.h"
+#ifdef __APPLE__
+#include <CoreVideo/CoreVideo.h>
+#include <IOSurface/IOSurfaceRef.h>
+#include "palladion/gpu/import.h"
+#endif
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/loop/tally_view.h"
@@ -40,7 +45,20 @@ class DeviceSink final : public loop::Sink {
     plane.kind = gpu::SlotKind::Bytes;
     plane.bytes = loop::linear_surface_bytes(f.width, f.height, bits);
     for (std::uint32_t i = 0; i < ring; ++i) {
+#ifdef __APPLE__
+      const void* keys[] = {kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferMetalCompatibilityKey};
+      CFDictionaryRef none = CFDictionaryCreate(nullptr, nullptr, nullptr, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+      const void* values[] = {none, kCFBooleanTrue};
+      CFDictionaryRef asked = CFDictionaryCreate(nullptr, keys, values, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+      CVPixelBufferRef buffer = nullptr;
+      CVPixelBufferCreate(nullptr, f.width, f.height, bits == 10 ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, asked, &buffer);
+      CFRelease(asked), CFRelease(none);
+      if (!buffer) throw std::runtime_error("no surface: Core Video gives no buffer");
+      auto x = gpu::importSurface(d, CVPixelBufferGetIOSurface(buffer), "rate ring");  // whose textures keep it
+      CVPixelBufferRelease(buffer);
+#else
       auto x = gpu::exportableSurface(d, {plane}, "rate ring");
+#endif
       if (!x.surface) throw std::runtime_error("no surface: " + x.what);
       surfaces_.push_back(std::move(x.surface));
     }

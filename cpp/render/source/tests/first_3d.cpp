@@ -26,6 +26,7 @@
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/glow.h"
+#include "palladion/render/view3d/plain.h"
 #include "palladion/render/view3d/raster_outputs.h"
 
 namespace {
@@ -136,17 +137,19 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   source::Parts parts;
   parts.under = !arm.ends_with("views2-");
   parts.two_views = !parts.under || arm.ends_with("2");
-  parts.lit = arm.ends_with("lit") || arm.ends_with("given2");
+  parts.lit = arm.ends_with("lit") || arm.ends_with("given2");  // a onepass one leaves it out by itself
   parts.tile_layers = arm.ends_with("tiles");
+  parts.plain = arm.ends_with("onepass");
   if (arm == "regions") parts.reads = regions::ViewReads::ActiveTiles;
   // Every view stored and read back, whatever a frame of one step could do without it.
   if (arm.ends_with("stored"))
     parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r); };
   if (scene->may_finish())
-    parts.outputs = [own = parts.outputs](graph::Registry& r) {
+    parts.outputs = [own = parts.outputs, plain = std::exchange(parts.plain, false)](graph::Registry& r) {
       if (own) own(r);
       else loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r);
       loop::register_finish(r), view3d::register_glow_light(r);
+      if (plain) view3d::register_plain(r), view3d::register_plain_finish(r);
     };
   parts.rays = parts.lit && d.facts().rays.enabled;
   const auto brought = source::brought_by(scene);
@@ -257,6 +260,7 @@ int main(int argc, char** argv) try {
   // views2, surface-views2: a moving shutter from two views and a lookup in place of one view for every step. With a -:
   // what both views hide is not looked for.
   // tiles, surface-tiles: on Apple, a view's layers kept in tile memory.
+  // onepass, surface-onepass: a Mac's plain light (view3d/plain.h).
   // given2, surface-given2: the same from views that nodes of their own draw and light, as a frame with shadows has them.
   // lit, surface-lit: each view shaded from its surfaces, with no shadow.
   const std::string_view arm = argc >= 10 ? argv[9] : "";
@@ -270,7 +274,7 @@ int main(int argc, char** argv) try {
   const bool lengthy = mode == "long";
   require(argc == 9 ? trace || mode == "lavapipe" || mode == "hardware"
             : lengthy ? (arm == "plain" || arm == "kept") && count >= 4 * source::rate::kLongEnds
-                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions" || arm == "stored" || arm == "tiles" || arm == "views2" || arm == "views2-" || arm == "given2" || arm == "lit" ||
+                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions" || arm == "stored" || arm == "tiles" || arm == "onepass" || arm == "views2" || arm == "views2-" || arm == "given2" || arm == "lit" ||
                                                                                           (timed && arm.starts_with("surface"))),
           "unknown executor or rate arm");
   ir::Diagnostics diag;

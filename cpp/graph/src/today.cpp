@@ -489,12 +489,13 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
         const auto& step = roots.card_steps.at(k);
         cards = read_cards(step.kept, step.drawn);
       }
-      std::string kind = !roots.lit ? "engine.view3d" : worn.empty() ? "engine.lit3d" : "engine.lit3d.materials";
+      std::string kind = d.plain ? "engine.plain3d" : !roots.lit ? "engine.view3d" : worn.empty() ? "engine.lit3d" : "engine.lit3d.materials";
       const bool clean = roots.edges && !roots.ids_alone && steps3 == 1 && registry.kind(kind + ".clean");
       if (clean) kind += ".clean";
       Params drawn_by = what;
       if (clean) drawn_by.push_back(look);
-      if (!roots.lit) {
+      if (d.plain) drawn_by.push_back(Value::of(scene::sections_digest(d)));  // it is drawn with what reads it, so no other frame of the graph may share it
+      if (d.plain || !roots.lit) {
         v3[k] = b.add(kind, drawn_by, {surfaces, cards, bodies(what[2].u)});
         continue;
       }

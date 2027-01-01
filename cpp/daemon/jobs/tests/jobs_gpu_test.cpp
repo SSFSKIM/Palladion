@@ -612,7 +612,7 @@ TEST(JobsGpu, APickFindsWhatStandsInTheWorldWhereTheCameraSeesIt) {
 }
 
 // A triangle that a rectangle lights, which no pass but the lit view's draws light of, and which casts a shadow.
-std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false, bool under_a_sky = false, bool moves = false, bool bright = false, int frames = 0) {
+std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false, bool under_a_sky = false, bool moves = false, bool bright = false, int frames = 0, bool unseen = false) {
   using P = S::PropertyId;
   et::Package p;
   p.t().root = p.frames(frames ? frames : moves ? 3 : 2);
@@ -626,7 +626,8 @@ std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false, bool under_a_sky 
   p.base(panel, P::Power, et::constant({900}));
   auto& of = *p.pkg->composition->nodes[panel]->kind.AsLight();
   of.width = of.height = 1;
-  if (in_mist) p.density(S::DensityKind::Ball, true);
+  if (in_mist)
+    if (const auto mist = p.density(S::DensityKind::Ball, true); unseen) p.base(mist, P::Visible, et::constant({0}));
   if (under_a_sky) {
     const auto sky = p.light(0, S::LightKind::Sky);
     p.base(sky, P::LightColor, et::constant({.8, .1, 0})), p.base(sky, P::HorizonColor, et::constant({.2, .3, .4})), p.base(sky, P::GroundColor, et::constant({.05, .05, .1}));
@@ -933,6 +934,75 @@ TEST(JobsGpu, QuickLightHasNamesOfItsOwnOnEveryDevice) {
   }
   EXPECT_NE(names["quick"][0], names["full"][0]);
   EXPECT_NE(names["quick"][1], names["full"][1]);
+}
+
+// "plain" is a Mac's: another picture under other keys, sharp in a finished video too, and the full light's for a scene that it
+// doesn't draw, which is told.
+TEST(JobsGpu, PlainLightIsAMacsAndSharesNoFrames) {
+  if (!have_loop_device()) GTEST_SKIP();
+  Daemon daemon;
+  const fs::path lit = daemon.dir / "lit.pldn", mist = daemon.dir / "mist.pldn", out = daemon.dir / "picture.png";
+  const std::string lit_hash = write_package(lit, metal_beside_red()), mist_hash = write_package(mist, lit_by_a_panel(true));
+  const auto settings = [](flatbuffers::FlatBufferBuilder& b, const char* light, const char* preset = "preview", std::uint32_t steps = 0, const char* output = nullptr) {
+    return W::CreateRenderSettingsDirect(b, preset, 320, 180, nullptr, 0, steps, nullptr, output, nullptr, nullptr, 0, light);
+  };
+  struct Drawn {
+    std::string epoch, key, bytes, said;
+  };
+  const auto draw = [&](const fs::path& of, const std::string& hash, const char* light, std::uint32_t steps = 0) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateFrameRequestDirect(b, schema_id(), of.c_str(), hash.c_str(), settings(b, light, "preview", steps), 0, out.c_str()));
+    const auto* r = daemon.call<W::FrameReply>("frame", b);
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(r->renderer()->str(), "loop");
+    EXPECT_EQ(r->backend_errors(), 0u);
+    std::ifstream file(out, std::ios::binary);
+    return Drawn{r->render_epoch()->str(), r->render_key()->str(), std::string(std::istreambuf_iterator<char>(file), {}), diagnostics(r->outcome())};
+  };
+  palladion::gpu::DeviceOptions o;
+  if (const char* name = std::getenv("PALLADION_GPU_ADAPTER")) o.adapter = name;
+  if (palladion::gpu::Device::create(o)->deviceClass() != palladion::gpu::DeviceClass::AppleTile) {
+    expect_refused([&] { draw(lit, lit_hash, "plain"); }, "PLAIN_LIGHT_UNSUPPORTED");
+    return;
+  }
+  const Drawn full = draw(lit, lit_hash, "full"), plain = draw(lit, lit_hash, "plain");
+  EXPECT_NE(plain.epoch, full.epoch);
+  EXPECT_NE(plain.key, full.key);
+  EXPECT_NE(plain.bytes, full.bytes);
+  EXPECT_EQ(plain.said.find("PLAIN_LIGHT_NOT_USED"), std::string::npos) << plain.said;
+  EXPECT_EQ(draw(lit, lit_hash, "full").bytes, full.bytes) << "after the plain one";
+  const Drawn misty = draw(mist, mist_hash, "full"), still = draw(mist, mist_hash, "plain");
+  EXPECT_EQ(still.bytes, misty.bytes);
+  EXPECT_NE(still.said.find("PLAIN_LIGHT_NOT_USED"), std::string::npos) << still.said;
+  expect_refused([&] { draw(lit, lit_hash, "plain", 8); }, "without motion blur");
+  for (const char* output : {"PQ", "Display P3"}) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), lit.c_str(), lit_hash.c_str(), settings(b, "plain", "master-1080p", 0, output), "hardware"));
+    expect_refused([&] { daemon.call<W::ChunkPlanReply>("chunk_plan", b); }, "no light above white");
+  }
+  // A frame that shows none of what plain light doesn't draw has full light too where its scene holds some: under a name of its own.
+  const fs::path clear = daemon.dir / "clear.pldn", unseen = daemon.dir / "unseen.pldn";
+  const std::string clear_hash = write_package(clear, lit_by_a_panel()), unseen_hash = write_package(unseen, lit_by_a_panel(true, false, false, false, 0, true));
+  EXPECT_EQ(draw(clear, clear_hash, "full").key, draw(unseen, unseen_hash, "full").key);
+  EXPECT_NE(draw(clear, clear_hash, "plain").key, draw(unseen, unseen_hash, "plain").key);
+
+  // A master preset's video too, whose 3D is blurred by full light.
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), lit.c_str(), lit_hash.c_str(), settings(b, "plain", "master-1080p"), "readback"));
+  const auto* plan = daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+  ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+  ASSERT_EQ(plan->chunks()->size(), 1u);
+  const std::string epoch = plan->render_epoch()->str(), key = plan->chunks()->Get(0)->key()->str();
+  const std::int64_t frames = plan->chunks()->Get(0)->count();
+  const fs::path made = daemon.dir / "chunks";
+  fs::create_directories(made);
+  flatbuffers::FlatBufferBuilder e;
+  const std::vector specs{W::CreateChunkSpecDirect(e, 0, frames, key.c_str())};
+  e.Finish(W::CreateChunkEncodeRequestDirect(e, schema_id(), lit.c_str(), lit_hash.c_str(), settings(e, "plain", "master-1080p"), "readback", epoch.c_str(), &specs, made.c_str(), nullptr, true, false, nullptr, nullptr, 8));
+  const auto* r = daemon.call<W::ChunkEncodeReply>("chunk_encode", e);
+  EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+  EXPECT_EQ(r->frames(), std::uint64_t(frames));
+  EXPECT_EQ(r->backend_errors(), 0u);
 }
 
 TEST(JobsGpu, FramesThatLookTheSameHaveIdsOfTheirOwn) {
