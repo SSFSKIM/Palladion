@@ -1,6 +1,7 @@
 # cpp/media/ — owner K7 (C1 FD2, FD12; contract Y11): FrameSink and its sinks. The hardware sink calls VideoToolbox on
 # macOS and NVENC through CUDA on Linux (both loaded from the system: the OS frameworks, the NVIDIA driver); the
-# software encoders and the MP4 container are the pinned ffmpeg binary run as a child process.
+# software encoders and the MP4 container are the pinned ffmpeg binary run as a child process, but for x264, which the frame
+# loop's sink for macOS previews links.
 #
 # The split (the frame loop plan's R7, granted with conditions by the Phase 1 writer on 2026-12-14): the file and process
 # half is pld_media_io, which links no RHI and no GPU layer; pld_media links it publicly, so its consumers see what they
@@ -137,6 +138,15 @@ target_compile_options(pld_loop_sinks PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE
 set(_loop_encoder)
 if(APPLE)
   set(_loop_encoder src/loop_videotoolbox.mm)
+  # x264 (deps.d/x264.lock), for the format's H.264: loop_x264.cpp. Its stream alone has a test without a GPU.
+  if(NOT EXISTS "${PALLADION_ENV_PALLADION_X264_DIR}/lib/libx264.a")
+    message(FATAL_ERROR "The dependency install has no x264: run tools/bootstrap")
+  endif()
+  pld_library(pld_x264_stream SOURCES src/x264_stream.cpp PUBLIC_DEPS pld_media_io)
+  target_compile_options(pld_x264_stream PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+  target_include_directories(pld_x264_stream SYSTEM PRIVATE "${PALLADION_ENV_PALLADION_X264_DIR}/include")
+  target_link_libraries(pld_x264_stream PRIVATE "${PALLADION_ENV_PALLADION_X264_DIR}/lib/libx264.a")
+  pld_test(pld_x264_stream_test SOURCES tests/x264_stream_test.cpp DEPS pld_x264_stream pld_media_assembly)
 elseif(PLD_FFNVCODEC_INCLUDE)
   set(_loop_encoder src/loop_nvenc.cpp src/cell_fit.cpp)
 endif()
@@ -146,6 +156,8 @@ if(_loop_encoder)
   target_compile_options(pld_loop_encoder PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
   if(APPLE)
     set_source_files_properties(${_loop_encoder} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_sources(pld_loop_encoder PRIVATE src/loop_x264.cpp)
+    target_link_libraries(pld_loop_encoder PRIVATE pld_x264_stream)
     target_link_libraries(pld_loop_encoder PRIVATE "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo"
       "-framework IOSurface" "-framework CoreFoundation" "-framework Foundation")
   else()

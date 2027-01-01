@@ -21,6 +21,10 @@ struct Rate {
     std::string str() const;  // "num/den", as ffmpeg and ffprobe write it
 };
 
+// How its pictures are coded. H.264 is x264's alone, for a Mac's quick previews (loop_encoder.h): 8 bits, sRGB.
+enum class Codec : uint8_t { Hevc, H264 };
+constexpr const char* name(Codec c) { return c == Codec::H264 ? "h264" : "hevc"; }  // as ffmpeg has it
+
 struct VideoFormat {
     uint32_t width = 0, height = 0;  // a multiple of 4 and of 2 (4:2:0 with 4-byte words)
     Rate rate;
@@ -28,6 +32,7 @@ struct VideoFormat {
     uint32_t bits = 8;
     // What its samples are. All but sRGB have 10 bits, and only the frame loop's encoder writes them.
     ir::OutputTransform output = ir::OutputTransform::Srgb;
+    Codec codec = Codec::Hevc;
     // Bytes of one NV12 frame with rows `pitch` bytes apart (pitch >= width): luma rows, then interleaved CbCr rows.
     uint64_t nv12Bytes(uint32_t pitch) const { return uint64_t(pitch) * height * 3 / 2; }
 };

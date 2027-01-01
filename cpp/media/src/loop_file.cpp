@@ -63,6 +63,7 @@ std::string LoopFile::claim(uint32_t segment, const VideoFormat& format) {
     if (format.width != f.width || format.height != f.height ||
         uint64_t(format.rate.num) * f.rate.den != uint64_t(f.rate.num) * format.rate.den)
         return "the file's pictures have another size or rate";
+    if (format.codec != f.codec) return "the file's pictures are coded otherwise";
     if (format.output != f.output) return "the file's samples are of another output";
     if (format.bits != f.bits) return "the file's samples have another number of bits";
     Impl::Segment& s = impl_->segments[segment];

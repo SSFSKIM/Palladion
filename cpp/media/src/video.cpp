@@ -12,6 +12,7 @@ std::string validate(const VideoFormat& f) {
     if (f.bits != 8 && f.bits != 10) return "samples of " + std::to_string(f.bits) + " bits: a video has 8 or 10";
     if (f.output != ir::OutputTransform::Srgb && f.bits != 10)
         return "a video in " + std::string(ir::name(f.output)) + " has samples of 10 bits, not " + std::to_string(f.bits);
+    if (f.codec == Codec::H264 && f.bits != 8) return "a video in H.264 has samples of 8 bits, not " + std::to_string(f.bits);
     return {};
 }
 

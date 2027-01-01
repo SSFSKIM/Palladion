@@ -103,7 +103,7 @@ class ChunkPath {
   // Makes the first file at least. JobError when a frame or a file fails, or the backend reports an error. LoopRefusal
   // may come after some files are whole.
   virtual ChunkCounts draw(const ChunkOrder&, ir::Diagnostics&) = 0;
-  // The same of files that come meanwhile, by the hardware sink: the loop's alone. It makes none where none comes.
+  // The same of files that come meanwhile, by a sink that codes one stream (coded): the loop's alone. It makes none where none comes.
   virtual ChunkCounts draw_planned(ChunkSupply&, ir::Diagnostics&) { throw JobError("this renderer draws no video while it is planned"); }
 };
 
@@ -112,12 +112,18 @@ struct ChunkPackage {
   PackageFacts facts;
 };
 
+// Whether a sink codes its frames as one stream, whose parts the chunks are: "hardware", HEVC, or "x264", H.264. The other is
+// "readback", each chunk a lossless file of its own.
+inline bool coded(std::string_view sink) { return sink != "readback"; }
+// The name of a chunk's file.
+inline const char* chunk_file(std::string_view sink) { return !coded(sink) ? "stream.mkv" : sink == "x264" ? "stream.h264" : "stream.hevc"; }
+
 struct ChunkAsk {
   const JobRequest& q;
   const char* job;  // which opens the messages
   std::span<const ChunkPackage> packages;  // at least one, all at one rate; the present renderer takes one
   const W::RenderSettings* settings;
-  std::string sink;  // "hardware" or "readback"
+  std::string sink;  // "hardware", "x264" (the loop's alone, on macOS) or "readback"
   std::uint32_t bits = 8;  // of the video's samples: 8, 10 for the loop's hardware sink alone, or 0 for path_of's choice
   bool mixed = false;      // some of its frames are made of two pictures: the loop's alone
   bool passages = false;   // it is a shot of a film that has such frames

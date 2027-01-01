@@ -18,6 +18,7 @@
 #import <Foundation/Foundation.h>
 
 #include "loop_parts.h"
+#include "loop_x264.h"
 #include "mux.h"
 #include "palladion/gpu/gpu.h"
 #include "palladion/gpu/import.h"
@@ -1010,6 +1011,7 @@ private:
 void testing::failNextLoopOpening(LoopOpening o) { failing = o; }
 
 std::string streamSettings(const LoopEncoderOptions& o) {
+    if (o.format.codec == Codec::H264) return x264StreamSettings(o);
     // The encoder is the system's, and a new system may bring another.
     char build[64] = "?";
     size_t size = sizeof build;
@@ -1029,6 +1031,7 @@ std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device& d, std::stri
 std::shared_ptr<LoopEncoder> createLoopEncoder(gpu::Device& d, const LoopEncoderOptions& o, std::string* error) {
     @autoreleasepool {
         std::string why = validate(o.format);  // first: the encoder divides by the rate
+        if (why.empty() && o.format.codec == Codec::H264) return createX264LoopEncoder(d, o, error);
         if (why.empty()) {
             auto e = std::make_shared<VtLoopEncoder>(o);
             why = e->open(d);
@@ -1042,6 +1045,7 @@ std::shared_ptr<LoopEncoder> createLoopEncoder(gpu::Device& d, const LoopEncoder
 std::shared_ptr<LoopEncoderSink> createLoopEncoderSink(std::shared_ptr<LoopEncoder> encoder,
                                                        const LoopEncoderSinkOptions& o, std::string* error) {
     @autoreleasepool {
+        if (encoder && encoder->format().codec == Codec::H264) return createX264LoopSink(std::move(encoder), o, error);
         auto e = std::static_pointer_cast<VtLoopEncoder>(std::move(encoder));
         std::string why = "no encoder";
         if (e) {
