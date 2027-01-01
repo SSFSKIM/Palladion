@@ -947,12 +947,13 @@ def test_a_copy_that_an_instant_keeps_has_an_outline_of_its_own():
 
 def test_a_group_moved_at_lines_is_written_in_a_size_and_a_time_that_grow_with_its_members() -> None:
     """Each member's step goes by the box of them all, which is written once for each line. Once for each member, the 300 of the
-    workload took 51 MB and 84 s, and 1.3 MB and 16 s where they follow a value afterwards."""
+    workload took 51 MB and 84 s, and 1.3 MB and 16 s where they follow a value afterwards, on a Mac that takes 3 s for both now and
+    where a slow machine of GitHub's takes 42."""
     film = runpy.run_path(str(Path(P.__file__).parents[2] / "perf/workloads/group_lines/scene.py"))["scene"]
     start = time.process_time()
     sizes = [len(film(300, followed).to_wire()) for followed in (False, True)]
     took = time.process_time() - start
-    assert sizes[0] < 1.5e6 and sizes[1] < 2.5e6 and took < 40, (sizes, took)
+    assert sizes[0] < 1.5e6 and sizes[1] < 2.5e6 and took < 80, (sizes, took)
 
 
 def test_what_is_left_of_a_value_is_written_the_same_whatever_was_asked_before() -> None:
