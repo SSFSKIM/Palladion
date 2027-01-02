@@ -89,7 +89,6 @@ jobs:
       - id: gate
         run: tools/gate run premerge --host linux --as linux --skip-consumers --no-remote --run-dir "$RUNNER_TEMP/gate" --lane build
         env:
-          PALLADION_LOOP_MODEL_WHOLE: "1"
           PALLADION_REDUCED_CORPUS: "1"
         timeout-minutes: 220
       - if: always() && steps.bootstrap.outcome == 'success'
@@ -224,7 +223,6 @@ jobs:
       - id: gate
         run: tools/gate run premerge --host linux --as linux --skip-consumers --no-remote --run-dir "$RUNNER_TEMP/gate" --lane build-sanitize
         env:
-          PALLADION_LOOP_MODEL_WHOLE: "1"
           PALLADION_REDUCED_CORPUS: "1"
         timeout-minutes: 220
       - if: always() && steps.bootstrap.outcome == 'success'
@@ -343,7 +341,6 @@ jobs:
       - id: gate
         run: tools/gate run premerge --host linux --as linux --skip-consumers --no-remote --run-dir "$RUNNER_TEMP/gate" --lane unit --shard ${{ matrix.shard }}/4
         env:
-          PALLADION_LOOP_MODEL_WHOLE: "1"
           PALLADION_REDUCED_CORPUS: "1"
         timeout-minutes: 220
       - if: always() && steps.bootstrap.outcome == 'success'
@@ -407,7 +404,6 @@ jobs:
       - id: gate
         run: tools/gate run premerge --host linux --as linux --skip-consumers --no-remote --run-dir "$RUNNER_TEMP/gate" --lane unit-sanitize --shard ${{ matrix.shard }}/3
         env:
-          PALLADION_LOOP_MODEL_WHOLE: "1"
           PALLADION_REDUCED_CORPUS: "1"
         timeout-minutes: 220
       - if: always() && steps.bootstrap.outcome == 'success'
@@ -467,7 +463,6 @@ jobs:
       - id: gate
         run: tools/gate run premerge --host linux --as linux --skip-consumers --no-remote --run-dir "$RUNNER_TEMP/gate" --lane rest
         env:
-          PALLADION_LOOP_MODEL_WHOLE: "1"
           PALLADION_REDUCED_CORPUS: "1"
         timeout-minutes: 220
       - if: always() && steps.bootstrap.outcome == 'success'

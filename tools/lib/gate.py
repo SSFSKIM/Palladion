@@ -70,8 +70,8 @@ jobs and in the minutes that they took in the newest runs.
 
 `--post` (with `premerge`) needs a clean, pushed HEAD, syncs every machine to
 that exact commit, and sets a commit status on GitHub per host `status` context
-(ci/hosts.toml) for the hosts that ran on their own machine. `tools/land` reads
-those statuses and the hosted check `premerge (linux)`.
+(ci/hosts.toml) for the hosts that ran on their own machine: nothing of it runs on this
+one. With `--host` it runs and posts those roles alone. `tools/land` reads those statuses.
 """
 
 from __future__ import annotations
@@ -3675,7 +3675,12 @@ def cmd_run(a) -> int:
     for h in hosts:
         if h not in cfg.hosts:
             raise GateError(f"unknown host {h!r}; hosts: {', '.join(cfg.hosts)}")
-    here = a.as_.split(",") if a.as_ else local_hosts(cfg)
+    if a.post and a.host:  # roles that share a context are posted together (mac and mini)
+        if silent := [h for h in hosts if not cfg.hosts[h].get("status")]:
+            raise GateError(f"--post: {', '.join(silent)} posts no status (ci/hosts.toml), so --host names nothing to post there")
+        hosts += [h for h, s in cfg.hosts.items() if h not in hosts and s.get("status") in {cfg.hosts[x]["status"] for x in hosts}]
+    # A status is of a run on the role's own machine, so a landing's run takes none of its roles here (local_platform).
+    here = a.as_.split(",") if a.as_ else [] if a.post or a.landing else local_hosts(cfg)
     if len(hosts) == 1:
         role_timeouts(cfg, hosts[0])
     nodes = plan(cfg, a.names, hosts)
@@ -3734,15 +3739,17 @@ def cmd_run(a) -> int:
     told = areas.changed(ROOT, None if dirty else head)
     touched = None if told is None else " ".join(told)  # what every job is told (ci/areas.toml)
     if a.post:
-        if a.names != ["premerge"] or a.host or a.as_ or a.skip_consumers or a.no_remote or a.lane \
+        if a.names != ["premerge"] or a.as_ or a.skip_consumers or a.no_remote or a.lane \
                 or bool(a.run_dir) != a.resume:
-            raise GateError("--post runs exactly `tools/gate run premerge --post [--machine ROLE=MACHINE]`: a status "
-                            "says the whole of premerge ran at that commit, so no filter goes with it. A posted run "
-                            "that failed is finished with `--resume --run-dir <that run>`")
+            raise GateError("--post runs exactly `tools/gate run premerge --post [--host ROLE,...] [--machine ROLE=MACHINE]`: "
+                            "a status says that all of its roles' premerge ran at that commit, so no other filter goes with "
+                            "it. A posted run that failed is finished with `--resume --run-dir <that run>`")
+        if cut := next((n for n in nodes.values() if n.status == "skip"), None):  # it would post a failure of what never ran
+            raise GateError(f"--post --host {a.host}: {cut.job}@{cut.host} {cut.reason}; name that one too")
         # Each pass resumed is of this very commit, or of one from which nothing differs here that its job reads
         # (`stands`), clean, on the machine the node would run on now, with the entries it would run now (below), so the
-        # whole of premerge has still run on what is here. Only a run that began with --post, or a landing's precheck
-        # (which its --post run goes on from), is taken: neither was filtered.
+        # whole of a role's premerge has still run on what is here. Only a run that began with --post, or a landing's
+        # precheck (which its --post run goes on from), is taken: neither leaves out a job of a role it runs.
         if a.resume and not any((Path(a.run_dir) / x).is_file() for x in ("posted", PRECHECK)):
             raise GateError(f"--post --resume: {a.run_dir} was not begun by `premerge --post` or `{PRECHECK} --landing`")
         if dirty or not (ROOT / ".git").exists():
@@ -5171,8 +5178,9 @@ def cache_save_steps(plat: str, lane: str, deps: bool, sccache: bool, only: str)
 
 
 def required_checks(cfg: Config) -> list[str]:
-    """Check runs tools/land requires green: the hosted workflow's jobs."""
-    return [f"premerge ({h})" for h, spec in cfg.hosts.items() if spec.get("ci")]
+    """Check runs tools/land requires green: the hosted workflow's jobs. None for a role whose own machines post that
+    very context (`status`): the status is what admits a landing then, and the hosted run is one more look."""
+    return [c for h, spec in cfg.hosts.items() if spec.get("ci") and (c := f"premerge ({h})") != spec.get("status")]
 
 
 def required_statuses(cfg: Config) -> list[str]:

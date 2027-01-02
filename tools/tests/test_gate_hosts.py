@@ -2291,8 +2291,54 @@ def test_post_takes_machine_and_still_refuses_what_it_refused(world):
     write(checkout, "ci/jobs.d/k0.toml", JOBS.replace('needs = ["build"]', 'needs = ["build"]\ngroups = ["premerge"]', 1))
     r = gate(world, "run", "premerge", "--post", "--machine", "g=pref")
     assert "--post runs exactly" not in r.stderr and r.returncode != 0, r.stderr  # refused later: not pushed / dirty
-    r = gate(world, "run", "premerge", "--post", "--machine", "g=pref", "--host", "g")
-    assert r.returncode != 0 and "--post runs exactly" in r.stderr, r.stderr
+    for more in (["--as", "g"], ["--skip-consumers"], ["--no-remote"]):
+        r = gate(world, "run", "premerge", "--post", "--machine", "g=pref", *more)
+        assert r.returncode != 0 and "--post runs exactly" in r.stderr, r.stderr
+
+
+def posting(world, tmp_path):
+    """`premerge --post` in a world whose Linux role is `linux`, with a status of its own; what it posted."""
+    checkout, _, env = world
+    bindir, gh_log = tmp_path / "bin", tmp_path / "gh.log"
+    bindir.mkdir()
+    (bindir / "gh").write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$GH_LOG"\n')
+    (bindir / "gh").chmod(0o755)
+    env = {**env, "PATH": f"{bindir}:{env['PATH']}", "GH_LOG": str(gh_log)}
+
+    def post(*more):
+        gh_log.write_text("")
+        r = run_group([str(checkout / "tools/gate"), "run", "premerge", "--post", *more], cwd=checkout, env=env, timeout=300)
+        return r, {m[2]: (m[1], m[3]) for c in gh_log.read_text().splitlines()
+                   if (m := re.search(r"/statuses/.* state=(\w+) -f context=(.*) -f description=(.*) --silent", c))}
+    return post
+
+
+PLATFORM = subprocess.run([str(REPO / "tools/env"), "--platform"], capture_output=True, text=True).stdout.strip()
+# as the repository's `linux`: its own machine and a standby, and a platform that may be this one's
+OURS = HOSTS.replace('[host.lin]', '[host.linux]').replace(
+    'machine = "cpu"\ngpu = false', f'machine = "cpu"\nstandby = ["pref"]\ngpu = false\nlocal_platform = "{PLATFORM}"\nstatus = "premerge (linux)"')
+OUR_JOBS = JOBS.replace('hosts = ["g", "lin"]', 'hosts = ["g", "linux"]\ngroups = ["premerge"]').replace(
+    'consumes = [{ job = "build", hosts = ["g"] }]', 'consumes = [{ job = "build", hosts = ["g"] }]\ngroups = ["premerge"]')
+
+
+def test_one_role_s_premerge_is_posted_by_itself_from_its_own_machine(world, tmp_path):
+    checkout, machines, env = world
+    write(checkout, "ci/hosts.toml", OURS)
+    write(checkout, "ci/jobs.d/k0.toml", OUR_JOBS)
+    commit_all(checkout, env)
+    post = posting(world, tmp_path)
+    r, posts = post("--host", "linux")  # started on a machine of that platform too: never run on it
+    assert r.returncode == 0 and posts == {"premerge (linux)": ("success", "1 job(s) passed on cpu")}, r.stdout + r.stderr
+    assert ssh_calls(machines, "main") == [] and ssh_calls(machines, "pref") == []
+    (machines / "cpu.down").touch()
+    r, posts = post("--host", "linux")  # its standby counts as it does
+    assert r.returncode == 0 and posts == {"premerge (linux)": ("success", "1 job(s) passed on pref")}, r.stdout + r.stderr
+    r, posts = post("--host", "linux", "--machine", "linux=main")
+    assert r.returncode != 0 and "linux runs on cpu or pref, not main" in r.stderr and not posts
+    r, posts = post("--host", "c")
+    assert r.returncode != 0 and "c posts no status" in r.stderr and not posts
+    r, posts = post("--host", "x")  # it takes what g makes: without it there is nothing to say
+    assert r.returncode != 0 and "compare@x consumes build@g, and g is not among the hosts run; name that one too" in r.stderr and not posts
 
 
 def test_a_posted_run_naming_an_others_machine_posts_the_rest_and_not_its_roles(world, tmp_path):

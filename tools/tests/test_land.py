@@ -262,6 +262,50 @@ def test_a_skipped_hosted_check_says_nothing_of_the_commit(world, runs, lands):
         assert ("gh workflow run gate --ref a" in r.stderr) is (runs == ["skipped"])
 
 
+def test_the_linux_check_may_be_a_status_of_our_own_machines_and_no_hosted_check_is_needed(world):
+    """As the repository is once its `linux` role posts its own context: with the hosted job still beside it, and without."""
+    def posts(at, more):
+        write(at, "ci/hosts.toml", HOSTS.replace('ci = "ubuntu-22.04"', f'ssh = "palladion-cpu"\nstatus = "premerge (linux)"\n{more}'))
+
+    # The landing that brings it: what main asked for before is asked once more, beside the status.
+    wt, _ = world.branch("a")
+    posts(wt, 'ci = "ubuntu-22.04"')
+    world.commit(wt, "the machines of our own post")
+    wt, head = world.push(wt, "a")
+    world.green(head)
+    r = world.land(wt, "a")
+    assert r.returncode != 0 and "premerge (linux) (status absent)" in r.stderr and "check run" not in r.stderr
+    ours = {**GREEN, "premerge (linux)": "success"}
+    world.green(head, statuses=ours, checks={})
+    r = world.land(wt, "a")
+    assert r.returncode != 0 and "premerge (linux) (check run absent)" in r.stderr
+    world.green(head, statuses=ours)
+    assert world.land(wt, "a").returncode == 0
+    # From then on no hosted check is asked for: that landing may take the job out.
+    wt, _ = world.branch("b", "b.txt")
+    posts(wt, "")
+    world.commit(wt, "no hosted check")
+    wt, head = world.push(wt, "b")
+    world.green(head, checks={})
+    r = world.land(wt, "b")
+    assert r.returncode != 0 and "premerge (linux) (status absent)" in r.stderr and "hosted" not in r.stderr
+    world.green(head, statuses=ours, checks={})
+    r = world.land(wt, "b")
+    assert r.returncode == 0, r.stderr
+    wt, head = world.branch("c", "c.txt")
+    world.green(head, statuses=ours, checks={})
+    r = world.land(wt, "c")
+    assert r.returncode == 0, r.stderr
+
+
+def test_a_repository_that_defines_no_context_lands_nothing(world):
+    on_main(world, "ci/hosts.toml", "\n".join(x for x in HOSTS.splitlines() if not x.startswith(("status", "ci"))))
+    wt, head = world.branch("a")
+    world.green(head)
+    r = world.land(wt, "a")
+    assert r.returncode != 0 and "no premerge contexts are defined" in r.stderr
+
+
 def test_a_candidate_cannot_drop_a_context_trunk_requires(world):
     weaker = "\n".join(l for l in HOSTS.splitlines() if not l.startswith("status"))
     wt, head = world.branch("a", "ci/hosts.toml", weaker)

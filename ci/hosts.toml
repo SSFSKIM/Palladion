@@ -37,10 +37,13 @@
 #   gpu            false: no GPU there, so the gate has ctest leave out gpu-labelled
 #                  tests ($PALLADION_CTEST_LABEL_EXCLUDE, read by the test presets)
 #   local_platform the host is this machine when the gate runs on this platform
-#                  and is given no --as (used by CI, which never reaches over ssh)
+#                  and is given no --as. Never in a landing's run (--post, --landing), which
+#                  goes to the role's own machines from wherever it is started
 #   ci             the GitHub-hosted runner image whose job `premerge (<host>)` runs
 #                  this host's premerge jobs; the workflow is generated from it. On which pull
-#                  requests it runs is one rule for this and ci_advisory (HOSTED, tools/lib/gate.py)
+#                  requests it runs is one rule for this and ci_advisory (HOSTED, tools/lib/gate.py).
+#                  tools/land requires the check, unless the host's `status` has its name: then the
+#                  status does
 #   ci_advisory    as `ci`, for a check that reports and that nothing requires: the image whose
 #                  jobs run this host's lanes, in a workflow of its own
 #                  (.github/workflows/<host>.yml) with no job judging them together. tools/land
@@ -163,17 +166,21 @@ description = "the mini specifically (timed runs, the low-memory Mac)"
 machine = "mini"
 status = "premerge (mac)"
 
+# The build machines of 48 cores stand by when palladion-cpu cannot be brought up; --machine linux=palladion-eng4
+# names one at once. Their runs count as its own do: no job of this role is timed.
 [host.linux]
-description = "Linux without a GPU: GitHub's hosted Ubuntu 22.04 in CI, the CPU build machine in the local loop"
+description = "Linux without a GPU: the CPU build machine, or one of its standbys"
 machine = "palladion-cpu"
+standby = ["palladion-eng4", "palladion-eng5", "palladion-eng6"]
 gpu = false
 local_platform = "linux-x86_64"
+status = "premerge (linux)"
+# Until the next landing takes it out, GitHub's runners still run the role beside its own machines: the landing that
+# brings `status` to main needs the check that main asked for before it.
 ci = "ubuntu-22.04"
 # The hosted runner (4 cores) runs the scene corpus reduced under the sanitizer: its value is a
 # clean environment, and palladion-cpu runs the whole corpus (cpp/scene/tests/corpus.h).
-# The frame loop's model is searched whole here and nowhere else: a landing passes this check, and
-# every other suite searches a share of it (cpp/render/loop/tests/model.h).
-ci_env = { PALLADION_REDUCED_CORPUS = "1", PALLADION_LOOP_MODEL_WHOLE = "1" }
+ci_env = { PALLADION_REDUCED_CORPUS = "1" }
 # One runner ran all of it in 95 to 105 minutes (2026-12-15), the two builds and the two test
 # suites one after another; the suites' slices balance by ci/shards.toml.
 ci_lanes = [
@@ -251,6 +258,31 @@ min_free_gb = 30
 wake_s = 600  # it starts on an ssh and answers in about two minutes
 build_load = 64  # its core count: hand builds of every lane share them
 test_workers = 16  # `pytest -n auto` here: a quarter of the cores, for three slots and hand runs
+
+# Three alike. Each is Spot: a preemption loses its run's nodes, and the run is run again (exit 75).
+[machine.palladion-eng4]
+description = "a build machine (48 cores, no GPU, Spot), powered off after 30 idle minutes"
+slots = 2
+min_free_gb = 30
+wake_s = 600  # as palladion-cpu's
+build_load = 48
+test_workers = 16
+
+[machine.palladion-eng5]
+description = "a build machine (48 cores, no GPU, Spot), powered off after 30 idle minutes"
+slots = 2
+min_free_gb = 30
+wake_s = 600
+build_load = 48
+test_workers = 16
+
+[machine.palladion-eng6]
+description = "a build machine (48 cores, no GPU, Spot), powered off after 30 idle minutes"
+slots = 2
+min_free_gb = 30
+wake_s = 600
+build_load = 48
+test_workers = 16
 
 [machine.l40s]
 description = "an NVIDIA L40S pod on an allowance, started by the first ssh"

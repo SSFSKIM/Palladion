@@ -334,7 +334,7 @@ def test_the_hosted_gate_step_carries_the_hosts_ci_env_and_nothing_else_does():
     tests, and a gate run on the host's own machines never reads the workflow."""
     gate = gate_module()
     env = gate.load_config(REPO).hosts["linux"].get("ci_env")
-    assert env == {"PALLADION_REDUCED_CORPUS": "1", "PALLADION_LOOP_MODEL_WHOLE": "1"}
+    assert env == {"PALLADION_REDUCED_CORPUS": "1"}
     for job in lane_jobs():
         [step] = [s for s in steps(job) if s["id"] == "gate"]
         for name in env:
@@ -346,7 +346,7 @@ def test_the_hosted_gate_step_carries_the_hosts_ci_env_and_nothing_else_does():
 @pytest.mark.parametrize("value", ['"x"', '{ SELF_CHECK = "1" }', '{ PALLADION_X = 1 }', '{ PALLADION_X = "a b" }'])
 def test_a_malformed_ci_env_is_refused(value):
     gate = gate_module()
-    text = (REPO / "ci/hosts.toml").read_text().replace('ci_env = { PALLADION_REDUCED_CORPUS = "1", PALLADION_LOOP_MODEL_WHOLE = "1" }\n', "")
+    text = (REPO / "ci/hosts.toml").read_text().replace('ci_env = { PALLADION_REDUCED_CORPUS = "1" }\n', "")
     sources = {"ci/hosts.toml": text.replace("[host.linux]\n", f"[host.linux]\nci_env = {value}\n")}
     for p in sorted((REPO / "ci/jobs.d").glob("*.toml")):
         sources[f"ci/jobs.d/{p.name}"] = p.read_text()
@@ -356,7 +356,10 @@ def test_a_malformed_ci_env_is_refused(value):
 
 def test_the_check_land_reads_is_the_last_job_and_judges_every_lane():
     gate = gate_module()
-    assert gate.required_checks(gate.load_config(REPO)) == ["premerge (linux)"]
+    cfg = gate.load_config(REPO)
+    assert gate.required_checks(cfg) == []  # the role's own machines post that context
+    assert gate.required_statuses(cfg) == ["premerge (mac)", "premerge (linux)", "premerge (l4)", "premerge (cross)"]
+    assert gate.counted(cfg, "linux") == ["palladion-cpu", "palladion-eng4", "palladion-eng5", "palladion-eng6"]
     js = jobs()
     assert list(js) == [*lane_jobs(), "premerge-linux"]
     verdict = js["premerge-linux"]

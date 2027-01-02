@@ -9,10 +9,11 @@ Under the land lock (<git common dir>/palladion-land.lock, which every writer to
      is not on `main`, or its `main` is ahead of or diverged from `origin/main`;
      when it is only behind, fast-forwards it;
   2. reads the pull request (open, into `main`, not a draft) and its head commit;
-  3. requires every premerge context green on that exact commit: the hosted
-     check `premerge (linux)` and the statuses `tools/gate run premerge --post`
-     sets (`premerge (mac)`, `premerge (l4)`, `premerge (cross)`), as named in
-     that commit's ci/hosts.toml. `--owe mac` or `--owe l4` excuses that machine's
+  3. requires every premerge context green on that exact commit: the statuses
+     `tools/gate run premerge --post` sets (`premerge (mac)`, `premerge (linux)`,
+     `premerge (l4)`, `premerge (cross)`) and any check of GitHub's runners (`ci`), as
+     named in the ci/hosts.toml of `main` and of that commit: a landing that takes a
+     context out still passes it once. `--owe mac` or `--owe l4` excuses that machine's
      contexts, one machine and never both, to be paid within a day; the pull request
      and the merge commit say what is owed, job by job where `--run-dir` names the
      gate's run (debt);
@@ -279,7 +280,7 @@ def land(a) -> int:
             machine = cfg.hosts.get(h, {}).get("machine")
             owed += [spec["status"] for spec in cfg.hosts.values()
                      if machine and spec.get("machine") == machine and spec.get("status") and spec["status"] not in owed]
-    if not want_checks or not want_statuses:
+    if not want_checks and not want_statuses:
         raise Refused("no premerge contexts are defined (ci/hosts.toml)")
     statuses, checks = commit_states(head, main_co)
     owed = [c for c in dict.fromkeys(owed) if statuses.get(c) != "success"]  # once each: two hosts may share one
@@ -288,9 +289,8 @@ def land(a) -> int:
                 if c not in owed and statuses.get(c) != "success"]
     if missing:
         by_hand = any(checks.get(c) == "skipped" for c in want_checks)
-        raise Refused(f"not green on {head[:12]}: {', '.join(missing)}. Run `tools/gate run premerge --post` "
-                      f"on that commit and wait for the hosted check"
-                      + (f", which runs by itself on a landing's branch ({gate.LANDING_HEADS}) alone; on this one: "
+        raise Refused(f"not green on {head[:12]}: {', '.join(missing)}. Run `tools/gate run premerge --post` on that commit"
+                      + (" and wait for the hosted check" if want_checks else "") + (f", which runs by itself on a landing's branch ({gate.LANDING_HEADS}) alone; on this one: "
                          f"`gh workflow run gate --ref {pr['headRefName']}`" if by_hand else ""))
 
     trunk = git("rev-parse", "origin/main", cwd=main_co)
