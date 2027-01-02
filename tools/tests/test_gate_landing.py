@@ -97,7 +97,7 @@ sys.path.insert(0, "tools/lib")
 import shard
 names = ["a", "b", "c", "d"]
 k, n = shard.from_env() or (1, 1)
-mine = shard.by_hash(names, k, n) if not Path("lose-one").exists() else ["a", "b"][:k]
+mine = shard.by_weight(names, {}, 1, k, n) if not Path("lose-one").exists() else ["a", "b"][:k]
 if n == k and Path("cut").exists():
     (Path(os.environ["FAKE_MACHINES"]) / "pref.fetch-down").touch()
 if n > 1:

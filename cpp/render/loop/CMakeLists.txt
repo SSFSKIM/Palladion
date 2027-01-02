@@ -20,7 +20,7 @@ target_compile_options(pld_loop_model PRIVATE -Wall -Wextra ${_pld_loop_prefix_m
 # its filter (`*`), so a GTEST_FILTER left in the environment cannot drop tests from it. pld_loop_model_shards_cover
 # reads the shards as ctest registered them and fails unless they are indices 0 to N-1 of N, each once, each running
 # this binary over every test: under gtest's sharding every test then runs in exactly one. It runs no shard and reads
-# no shard's output, so it holds on a runner that runs only some of them (the hosted lanes split ctest's entries).
+# no shard's output, so it holds where only some of them run.
 add_executable(pld_loop_model_test tests/model_test.cpp)
 target_compile_options(pld_loop_model_test PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
 target_link_libraries(pld_loop_model_test PRIVATE pld_loop_model GTest::gtest_main)
@@ -48,8 +48,7 @@ set(_pld_loop_model_shards 17)
 # reach both floors. Measured at that count (cc0fa5a50): release 364 s over the shards, the slowest 78 s; ASan 2671 s,
 # the slowest 412 s (shard 8: RingCancelRevokeBounded and its deal). Each shard's COST is its weight in ci/shards.toml
 # for this build's preset, so ctest starts the long ones first even with no cost data (on a fresh build, by test
-# number, the longest started last: 552 s of ASan wall), in the order a hosted slice's seeded cost data gives every
-# other test (tools/lib/shard.py): ctest prefers a COST property to that file, so the two must agree. A test added
+# number, the longest started last: 552 s of ASan wall). A test added
 # ahead of these deals them again: remeasure when the slowest shard moves off its floor (the cover check holds
 # whatever the deal; a stale COST costs only order). The deal can put two long tests in one shard, so what bounds a shard
 # is each test's own length. With the readback-hold worlds the slowest is shard 3 in both builds: 79 s in release and

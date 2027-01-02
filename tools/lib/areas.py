@@ -22,8 +22,7 @@ CONFIG = "ci/areas.toml"
 VAR = "PALLADION_GATE_CHANGED"
 TRUNK = "origin/main"
 # The documents: a name that ends in a slash with all under it, or a file of the root. main may move by these alone while a
-# landing is tested (tools/land), and a push of nothing else starts no hosted run (gate.py, WORKFLOW_ON). A few tests read
-# some of them, which [reads] names.
+# landing is tested (tools/land). A few tests read some of them, which [reads] names.
 DOCUMENTS = ("docs/", ".doperpowers/", "CLAUDE.md")
 
 

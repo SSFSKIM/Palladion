@@ -1,33 +1,27 @@
-"""A shard of a test suite: the slice one runner of a sharded hosted lane runs (ci/hosts.toml
-`ci_lanes`), and the manifest that lets the check `premerge (linux)` prove the slices together
-ran the whole suite.
+"""How a gate job runs ctest: what it may leave out, and its shard of the suite where a landing halves a GPU job over
+two cards (gate.py take_shares), with the manifest that proves the halves together ran the whole.
 
   tools/lib/py tools/lib/shard.py ctest <ctest arguments>
 
 runs `ctest <ctest arguments>`, limited to this shard's tests when the gate runs the node as a
-shard ($PALLADION_GATE_SHARD of $PALLADION_GATE_SHARDS, which `tools/gate run --lane L --shard K/N`
-sets for the lane's own nodes). Outside a shard it is plain ctest. In a shard it lists the tests
+shard ($PALLADION_GATE_SHARD of $PALLADION_GATE_SHARDS). Outside a shard it is plain ctest. In a shard it lists the tests
 those arguments select (`-N --show-only=json-v1`), takes its slice, and runs them through
 `--tests-from-file`, so every filter of the arguments (the preset's, -LE) still applies.
 
-pytest takes its slice from the root conftest.py (`--shard K/N`), through this module.
-
 A slice is a pure function of the whole list, K and N: every test lands in exactly one of the N
-slices. ctest's slices balance the weights in ci/shards.toml (a test's seconds on the hosted
-runner; one not listed weighs `default`), so a stale weight costs balance, never coverage.
-pytest's, over thousands of tests, go by a hash of each test's id.
+slices. They balance the weights in ci/shards.toml (a test's seconds; one not listed weighs
+`default`), so a stale weight costs balance, never coverage.
 
 A ctest slice also seeds ctest's cost data (`Testing/Temporary/CTestCostData.txt` in the test
-preset's build directory) from the same weights, so the slice starts its heaviest tests first: on a
-fresh runner ctest has no cost data and starts tests by number, and a heavy test numbered late
+preset's build directory) from the same weights, so the slice starts its heaviest tests first: in a
+fresh build ctest has no cost data and starts tests by number, and a heavy test numbered late
 started hundreds of seconds after its slice did. ctest takes a test's cost from that file only when
 it runs tests in parallel and the test has no COST property (cmCTestMultiProcessHandler::ReadCostData,
 CMake 4.5.1), so a test that sets COST sets it from these weights too (the loop model's shards do).
 
 Each shard writes `shard-<suite id>.json` into $PALLADION_ARTIFACTS: the suite, K, N, the count
-and digest of the whole list, and its own slice. `tools/gate ci-verify` reads every shard's and
-fails unless the slices are disjoint and together are the whole list. A landing's gate run halves a
-GPU job over two cards the same way, and holds its halves to the same (gate.py take_shares).
+and digest of the whole list, and its own slice. The gate reads every shard's (`check`) and fails
+unless the slices are disjoint and together are the whole list.
 
   tools/lib/py tools/lib/shard.py ctest --log <file> <ctest arguments>
 
@@ -50,7 +44,6 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-import zlib
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -87,11 +80,6 @@ def from_env(env=os.environ) -> tuple[int, int] | None:
 def digest(names) -> str:
     """The digest of a list of test names as a set (order and repeats aside)."""
     return hashlib.sha256("".join(f"{x}\n" for x in sorted(set(names))).encode()).hexdigest()
-
-
-def by_hash(names: list[str], k: int, n: int) -> list[str]:
-    """The K-th of N slices, by a hash of each name: for suites of many short tests."""
-    return sorted(x for x in set(names) if zlib.crc32(x.encode()) % n == k - 1)
 
 
 def by_weight(names: list[str], weights: dict[str, float], default: float, k: int, n: int) -> list[str]:
@@ -133,8 +121,7 @@ def check(shards: int, found: dict[int, list[dict]]) -> list[str]:
     missing = [k for k in range(1, shards + 1) if not found.get(k)]
     if missing:
         return [f"shard{'s' if len(missing) > 1 else ''} {', '.join(map(str, missing))} of {shards} wrote no "
-                "manifest of what it ran (a sharded job runs its suites through tools/lib/shard.py or pytest "
-                "--shard)"]
+                "manifest of what it ran (a job that is halved runs its suites through tools/lib/shard.py)"]
     suites = {k: {m["suite"]: m for m in ms} for k, ms in found.items()}
     names = set().union(*(set(s) for s in suites.values()))
     for suite in sorted(names):
@@ -270,7 +257,7 @@ def record(left: list[dict]) -> None:
 
 def by_area(args: list[str], log: Path | None) -> tuple[list[dict], bool]:
     """(the tests of `args` that this run's change leaves to run, whether that is fewer than all)."""
-    import areas  # here, as `unchanged` below: the root conftest.py loads this module alone, by path
+    import areas
 
     tests = tests_of(args)
     out = areas.left_out(tests, preset_of(args))

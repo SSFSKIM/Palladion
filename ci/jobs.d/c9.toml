@@ -67,8 +67,7 @@ blobs = "ci/blobs/k9.json"
 timeout = 20
 
 [[job]]
-# Jobs that never return and a crash in a build. No GPU, and no blob: `linux` includes the hosted
-# runner, which gets none.
+# Jobs that never return and a crash in a build. No GPU, and no blob.
 name = "portability"
 hosts = ["linux"]
 needs = ["build"]

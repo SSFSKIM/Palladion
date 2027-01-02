@@ -290,25 +290,15 @@ requirements and never relaxes a plan.
     (`gpu = false`), so the gate has ctest leave out every test labelled `gpu` there through the
     test presets (`$PALLADION_CTEST_LABEL_EXCLUDE`); a job line on `linux` may not add another
     `-LE`, which would weaken that.
-  - The context `premerge (linux)` is a status that `--post` sets, as the other roles' are, and `tools/land` asks for that
-    alone. GitHub's runners still run a check of the same name until the landing after takes it out.
-    It runs the role's premerge on parallel runners, its lanes
-    (`ci_lanes` in `ci/hosts.toml`), and its last job passes only when the lanes together ran all
-    of it (`tools/gate ci-verify`). A new premerge job on `linux` joins the lane without `jobs`.
-    On a pull request it runs only for a landing's branch, or while the pull request carries the label `hosted`, which counts
-    from the next push. Any other pull request's jobs are skipped and take none of the runners that all of the owner's
-    projects share. For one run on any branch: `gh workflow run gate --ref <branch>`; its result stands on the commit, where
-    `tools/land` reads it. A push to `main` of documents alone (`docs/`, `.doperpowers/`, the root's `CLAUDE.md`) starts none.
-    A landing's pull request keeps what its runs compile, on both hosted platforms and also when a run fails or is
-    superseded, so its next run compiles only what changed; its branch is known by its name, `c1/<nn>-landing`.
-    Rerun one lane locally with `tools/gate run premerge --host linux --as linux --skip-consumers
-    --no-remote --lane <lane> [--shard K/N]`. `unit` and `unit-sanitize` run there in shards:
-    their ctest goes through `tools/lib/shard.py` and their pytest takes `--shard`, which run the
-    shard's slice and record it for the check; anything else on their lines runs whole in every
-    shard.
-  - `mac-hosted`: GitHub's hosted macOS runner, without the GPU tests, an advisory check no landing
-    waits for (`ci_advisory`). It runs where `premerge (linux)` does; for one run on any branch,
-    `gh workflow run mac-hosted --ref <branch>`. It has TeX. A gate run given no `--host` leaves it out.
+  - The context `premerge (linux)` is a status that `--post` sets, as the other roles' are. No landing waits for a runner of
+    GitHub's.
+  - `linux-hosted` and `mac-hosted`: GitHub's runners, started by hand (`gh workflow run <role> --ref <branch>`), which
+    nothing waits for (`ci_advisory` in `ci/hosts.toml`; `tools/gate ci-workflow` writes their workflows). Each starts from
+    nothing, so a run takes hours, and a Mac's minutes cost the most once the repository is private.
+    - `linux-hosted`: a bootstrap and a release build on a clean Ubuntu 22.04, which our own machines are not. Start it after a
+      change to the lock, to `tools/bootstrap` or to what a build takes from the system.
+    - `mac-hosted`: both builds and the suites without the GPU tests. It has TeX, which the mini has not.
+    A gate run given no `--host` leaves them out.
   - The mini is shared with other projects' CI, and Palladion's jobs come first there (the
     owner's ruling of 2026-12-08). The gate's jobs run at normal priority and wait for no line
     of the mini's quiet file (`~/.local/state/ci-quiet`).
@@ -430,8 +420,7 @@ requirements and never relaxes a plan.
   - Before the job runs, the gate puts each blob into the host's store over ssh, resuming
     an interrupted copy, and checks its size and hash there.
   - A blob missing from this Mac's store fails the job before anything is sent.
-  - Such a job lists only owner hosts (`mac`, `mini`, `l4`, `cross`), never `linux`:
-    the hosted runner refuses it.
+  - Such a job lists only roles on our own machines: a runner of GitHub's refuses it.
   - Outside the gate, run the same command with
     `tools/gate blobs run ci/blobs/<child>.json '<command>'`. Nothing runs if a blob is missing
     or does not hash to its id.

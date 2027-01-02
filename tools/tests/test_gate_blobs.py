@@ -22,9 +22,6 @@ description = "this machine"
 [host.r]
 description = "a machine over ssh"
 ssh = "fake"
-[host.hosted]
-description = "the hosted runner"
-ci = "ubuntu-22.04"
 """
 
 FAKE_SSH = r"""#!/usr/bin/env bash
@@ -193,9 +190,11 @@ def test_this_machine_checks_its_own_store(repo, tmp_path):
 
 def test_never_on_the_hosted_runner(repo, tmp_path):
     add_blob(repo, tmp_path, b"hello-blob")
+    write(repo, "ci/hosts.toml", HOSTS + '[host.hosted]\nci_advisory = "ubuntu-22.04"\nci_runs = { all = ["reads"] }\n')
     write(repo, "ci/jobs.d/t.toml", job(["a", "hosted"]))
     r = gate(repo, tmp_path, "list")
     assert r.returncode != 0 and "never runs on the hosted runner" in r.stderr
+    write(repo, "ci/hosts.toml", HOSTS)
     write(repo, "ci/jobs.d/t.toml", job(["a"]))
     r, nodes, _ = run(repo, tmp_path, "reads", GITHUB_ACTIONS="true")
     assert nodes["a"]["status"] == "fail" and "never runs on the hosted runner" in nodes["a"]["reason"]

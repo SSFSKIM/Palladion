@@ -1,9 +1,9 @@
 # K0's jobs (C1 FD2). Other children add jobs, or entries to these job names,
 # in their own ci/jobs.d/<child>.toml; see tools/lib/gate.py for the keys.
 #
-# Hosts (ci/hosts.toml): `mac` is the mini, `linux` the hosted runner in CI and
-# the CPU build machine in the local loop, `l4` a Linux GPU (the L4 unless the run
-# picks another), `cross` comparisons where the run's Linux GPU is.
+# Hosts (ci/hosts.toml): `mac` is the mini, `linux` the CPU build machine or a standby
+# of it, `l4` a Linux GPU (the L4 unless the run picks another), `cross` comparisons where
+# the run's Linux GPU is; `mac-hosted` and `linux-hosted` GitHub's runners, by hand.
 
 # A build ends by checking that every dependency its objects recorded is in this
 # checkout, the dependency install, the toolchain or the platform SDK
@@ -13,17 +13,17 @@
 # that a platform's own compiler finds.
 [[job]]
 name = "build"
-hosts = ["mac", "linux", "l4", "mac-hosted"]
+hosts = ["mac", "linux", "l4", "mac-hosted", "linux-hosted"]
 run = "cmake --preset release && cmake --build --preset release -- -k 0 ${PALLADION_BUILD_LOAD:+-l $PALLADION_BUILD_LOAD} && tools/lib/py tools/lib/check_build_deps.py build/release"
 groups = ["premerge"]
-timeout = 200  # a hosted runner that has nothing of it kept: 103 at the 53rd
+timeout = 200  # one of 4 processors that has nothing of it kept: 103 at the 53rd
 
 [[job]]
 name = "build-sanitize"
 hosts = ["mac", "linux", "mac-hosted"]
 run = "cmake --preset sanitize && cmake --build --preset sanitize -- -k 0 ${PALLADION_BUILD_LOAD:+-l $PALLADION_BUILD_LOAD} && tools/lib/py tools/lib/check_build_deps.py build/sanitize"
 groups = ["premerge"]
-timeout = 200  # a hosted runner that has nothing of it kept: 134 at the 53rd
+timeout = 200  # one of 4 processors that has nothing of it kept: 134 at the 53rd
 
 [[job]]
 # pytest's testpaths (pytest.ini) are the whole SDK and tools/tests; the SDK's tests run here and
@@ -34,17 +34,13 @@ timeout = 200  # a hosted runner that has nothing of it kept: 134 at the 53rd
 # pytest runs whether ctest passed or not, and the job fails if either did.
 #
 # On a machine of 8 or more CPUs ctest runs beside pytest: its wall time is mostly one long test
-# (pld_daemon_python) with the other cores idle. On fewer (the hosted runner's 4) it runs first,
+# (pld_daemon_python) with the other cores idle. On fewer (a hosted runner's 3 or 4) it runs first,
 # alone, as its time bounds were set: pld_eval_lattice_lines_test takes about 460 of its 600 s
 # there alone, and ran past the bound beside pytest. Either way its output is kept among the
 # node's artifacts (so a job that times out keeps it) and printed after pytest's; its tests that do not
 # pass are printed as each ends (shard.py --log). pytest runs on
 # pytest-xdist's workers (-n auto: one per CPU, or the machine's test_workers in ci/hosts.toml),
 # each with a daemon runtime directory of its own (the root conftest.py).
-#
-# The hosted check runs it in shards (ci/hosts.toml ci_lanes): ctest through tools/lib/shard.py and
-# pytest's --shard take the shard's slice of each suite ($PALLADION_GATE_SHARD of _SHARDS, which only
-# the gate sets), and every other run is the whole suite.
 name = "unit"
 hosts = ["mac", "linux", "mac-hosted"]
 needs = ["build"]
@@ -54,26 +50,21 @@ if [ "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)" -ge 8 ]; then
 else
   tools/lib/py tools/lib/shard.py ctest --log "$l" --preset release -LE gpu || c=$?
 fi
-p=0; PALLADION_REQUIRE_PLD_IR=1 PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q -n auto \
-  ${PALLADION_GATE_SHARDS:+--shard "$PALLADION_GATE_SHARD/$PALLADION_GATE_SHARDS"} || p=$?
+p=0; PALLADION_REQUIRE_PLD_IR=1 PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q -n auto || p=$?
 if [ -n "$ct" ]; then wait "$ct" || c=$?; fi
 echo "--- ctest:"; cat "$l"
 w=0; test "$p" != 0 || tools/gate ci-workflow --check || w=$?
 exit $(( p ? p : c ? c : w ))'''
-timeout = 90  # 48 minutes on the mini, and a slice of it on a slow runner of GitHub's close to an hour
+timeout = 90  # 48 minutes on the mini
 groups = ["premerge", "precheck"]
 
 [[job]]
-# A hosted runner runs its tests one per CPU (-j the runner's CPUs, 4), not at the preset's 8:
-# under ASan, 8 tests on 4 vCPU slowed each other by up to 90% (pld_scene_sparse_test took 675 s
-# in one run and 1,283 s in the next beside heavier neighbours), so every weight in ci/shards.toml
-# was a function of its slice. Every other run keeps the preset's jobs. Main's decision for the
-# thirty-fourth landing, judged by the slowest sanitize slice and by each test's time holding
-# within about 15% between two hosted runs.
+# A hosted runner runs its tests one per CPU, not at the preset's 8: under ASan, 8 tests on 4 vCPU
+# slowed each other by up to 90%. Every other run keeps the preset's jobs.
 name = "unit-sanitize"
 hosts = ["mac", "linux", "mac-hosted"]
 needs = ["build-sanitize"]
-run = 'tools/lib/py tools/lib/shard.py ctest --preset sanitize -LE gpu ${GITHUB_ACTIONS:+-j "$(getconf _NPROCESSORS_ONLN)"}'  # a hosted shard's slice, as `unit`'s
+run = 'tools/lib/py tools/lib/shard.py ctest --preset sanitize -LE gpu ${GITHUB_ACTIONS:+-j "$(getconf _NPROCESSORS_ONLN)"}'
 groups = ["premerge"]
 
 [[job]]

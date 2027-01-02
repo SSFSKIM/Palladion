@@ -1,7 +1,7 @@
 # What a change touches, for the parts of the gate that go by it (tools/lib/areas.py). The driver of a run compares its head
 # with where it left origin/main and tells every job the areas with a path in that difference ($PALLADION_GATE_CHANGED).
 # Where that can't be told (GitHub's runners, main itself, ctest by hand) every part runs, and `--all-tests` runs every
-# test. So GitHub's Linux check runs on every landing all of the tests below that [never] doesn't name.
+# test.
 
 # An area's paths: a file, or everything under a name that ends in a slash.
 [area]

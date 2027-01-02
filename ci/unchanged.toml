@@ -1,7 +1,7 @@
 # The programs whose tests a gate job may leave out on a machine where they passed within 14 days, when nothing they
 # read has changed since: their sources and headers, the commands that make them, the compiler, the system
 # (tools/lib/unchanged.py, which says what counts and when it runs everything instead). Read by ctest name through
-# tools/lib/shard.py. The hosted checks run every test on every landing, on Linux, in both builds.
+# tools/lib/shard.py. So a fault that the build graph doesn't show is found within those 14 days, on each machine.
 #
 # A program belongs here only if its tests open no file and ask no other process: what those read, the build graph does
 # not know. Give the reason. A program that starts to read something comes out in the same change.

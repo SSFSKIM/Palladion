@@ -10,10 +10,6 @@ gate removes it with the run, and its daemons are the run's), else in /tmp: a so
 stay under 104 bytes, which the per-user temporary directory on macOS may not leave room for.
 A serial run is unchanged.
 
-`--shard K/N` runs the K-th of N disjoint slices of the tests collected, as one runner of a sharded
-hosted lane does (ci/hosts.toml `ci_lanes`, tools/lib/shard.py), and writes what it ran into
-$PALLADION_ARTIFACTS for `tools/gate ci-verify`, which proves the N slices are the whole suite.
-
 A test marked `memory` holds gigabytes for a while. Of those that a run's workers have, one runs at a time: two
 of them fill a machine of 16 GB, whose other tests then run into their time limits.
 
@@ -23,7 +19,6 @@ gate prints such a line on its screen at once (tools/lib/gate.py Faults)."""
 from __future__ import annotations
 
 import fcntl
-import importlib.util
 import os
 import shutil
 import tempfile
@@ -102,37 +97,3 @@ def pytest_unconfigure(config):
                 pass
     if not any(_made.glob("palladiond-*.sock")):
         shutil.rmtree(_made, ignore_errors=True)
-
-
-def pytest_addoption(parser):
-    parser.addoption("--shard", metavar="K/N", default=None,
-                     help="run the K-th of N disjoint slices of the tests collected (a hosted lane's shard)")
-
-
-def _shard():
-    """tools/lib/shard.py, by path: tools/lib stays off sys.path for the tests."""
-    spec = importlib.util.spec_from_file_location("palladion_shard", Path(__file__).parent / "tools/lib/shard.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-@pytest.hookimpl(trylast=True)  # after -k and -m: the whole is what would run
-def pytest_collection_modifyitems(config, items):
-    spec = config.getoption("--shard")
-    if not spec:
-        return
-    shard = _shard()
-    k, n = shard.parse(spec)
-    ids = [it.nodeid for it in items]
-    if len(set(ids)) != len(ids):
-        raise pytest.UsageError("--shard needs each test's id to be unique")
-    mine = set(shard.by_hash(ids, k, n))
-    drop = [it for it in items if it.nodeid not in mine]
-    if drop:
-        config.hook.pytest_deselected(items=drop)
-        items[:] = [it for it in items if it.nodeid in mine]
-    # one writer: the run itself, or its first xdist worker (every worker collects the same tests)
-    if getattr(config, "workerinput", {}).get("workerid", "gw0") == "gw0" and os.environ.get("PALLADION_ARTIFACTS"):
-        suite = "pytest " + " ".join(str(x) for x in config.args)
-        shard.write_manifest(Path(os.environ["PALLADION_ARTIFACTS"]), shard.manifest(suite, k, n, ids, mine))

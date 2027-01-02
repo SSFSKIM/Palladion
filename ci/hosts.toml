@@ -39,25 +39,17 @@
 #   local_platform the host is this machine when the gate runs on this platform
 #                  and is given no --as. Never in a landing's run (--post, --landing), which
 #                  goes to the role's own machines from wherever it is started
-#   ci             the GitHub-hosted runner image whose job `premerge (<host>)` runs
-#                  this host's premerge jobs; the workflow is generated from it. On which pull
-#                  requests it runs is one rule for this and ci_advisory (HOSTED, tools/lib/gate.py).
-#                  tools/land requires the check, unless the host's `status` has its name: then the
-#                  status does
-#   ci_advisory    as `ci`, for a check that reports and that nothing requires: the image whose
-#                  jobs run this host's lanes, in a workflow of its own
-#                  (.github/workflows/<host>.yml) with no job judging them together. tools/land
+#   ci_advisory    the image of GitHub's runners that run this role's jobs, when somebody starts them by
+#                  hand: gh workflow run <host> --ref <branch>, a workflow of its own generated from
+#                  here (.github/workflows/<host>.yml). It reports, and nothing waits for it: tools/land
 #                  never reads it, and a gate run given no --host leaves the role out
-#   ci_advisory_lanes  with ci_advisory: its ci_lanes, under a name a gate from before advisory
-#                  roles passes over. That gate, which tools/land may run from an older checkout,
-#                  refuses `ci_lanes` on a role without `ci`
+#   ci_runs        with ci_advisory: the runners, by name, and the jobs of each (with what those need)
 #   ci_job_timeouts  with ci_advisory: jobs' limits in minutes in a run of this role alone, as its
 #                  hosted runner's are, in place of their `timeout`
 #   ci_test_timeouts  ctest tests' time bounds on the hosted runner only, in seconds, in place
 #                  of the build's (cmake/Palladion.cmake, $PALLADION_TEST_TIMEOUTS)
 #   ci_setup       a script (ci/<name>.sh) the hosted runner runs before the bootstrap, for
-#                  what its image lacks. What it installs under
-#                  ~/.local/share/palladion-ci-setup is cached
+#                  what its image lacks
 #   status         the commit-status context `tools/gate run premerge --post` sets
 #                  for this host when its jobs ran on their own machine; the
 #                  description says which machine
@@ -69,16 +61,6 @@
 #   ci_env         variables (PALLADION_* names, plain values) the workflow's gate step
 #                  sets for the hosted runner only: a gate run on the host's own
 #                  machines never sees them
-#   ci_lanes       the hosted check split over runners that run at once: each lane is one
-#                  workflow job (one per shard), running the premerge nodes it owns and what
-#                  they need. A lane owns the jobs it names (`jobs`); the one lane without
-#                  `jobs` owns every other node. `shards = N` runs the lane on N runners, each
-#                  given its slice of the owned nodes' suites (tools/lib/shard.py; the job
-#                  line passes the slice on). `after = "<lane>"` starts the lane once that
-#                  lane has built, from its build directory, so the build it needs is
-#                  already done. The job `premerge (<host>)` passes only when the lanes
-#                  together ran all of the host's premerge and every node passed
-#                  (tools/gate ci-verify). Without it, the host's check is one lane
 #
 # A machine's keys:
 #   ssh            how it is reached (the worktree, or with --post the exact commit,
@@ -138,11 +120,11 @@ machine = "mini"
 status = "premerge (mac)"
 
 # GitHub's hosted Apple Silicon runner: 3 M1 cores, 7 GB, and macOS 27 in the image named for its
-# Xcode. An account runs at most 5 hosted macOS jobs at once, so the lanes are two: each builds and
-# tests on one runner. The two take about 2 runner-hours from warm caches. Its virtual GPU is no substitute for the
-# mini's, so it runs no gpu test. It has TeX (ci_setup), which the mini has not.
+# Xcode. Each of its two runners builds and tests one preset. Its virtual GPU is no substitute for the
+# mini's, so it runs no gpu test. It has TeX (ci_setup), which the mini has not. A landing that changes what only a
+# clean Mac or TeX shows starts it by hand.
 [host.mac-hosted]
-description = "Apple Silicon without a GPU: GitHub's hosted macOS runner, an advisory check"
+description = "Apple Silicon without a GPU: GitHub's hosted macOS runner, started by hand"
 gpu = false
 ci_advisory = "xcode-27"
 ci_setup = "ci/hosted-mac.sh"
@@ -156,10 +138,7 @@ ci_job_timeouts = { unit = 90, unit-sanitize = 90 }
 # their own (67 tests, 21 of its 179 test-minutes in the fifty-first) once `sanitize` here has shown no false red in five
 # landings in a row; until then two of its tests, since mended, had cried wolf (the Phase 1 coordinator, 2026-12-26).
 # The exact renderer's tests never run here: ci/areas.toml.
-ci_advisory_lanes = [
-  { name = "release" },
-  { name = "sanitize", jobs = ["build-sanitize", "unit-sanitize"] },
-]
+ci_runs = { release = ["build", "unit"], sanitize = ["build-sanitize", "unit-sanitize"] }
 
 [host.mini]
 description = "the mini specifically (timed runs, the low-memory Mac)"
@@ -175,21 +154,15 @@ standby = ["palladion-eng4", "palladion-eng5", "palladion-eng6"]
 gpu = false
 local_platform = "linux-x86_64"
 status = "premerge (linux)"
-# Until the next landing takes it out, GitHub's runners still run the role beside its own machines: the landing that
-# brings `status` to main needs the check that main asked for before it.
-ci = "ubuntu-22.04"
-# The hosted runner (4 cores) runs the scene corpus reduced under the sanitizer: its value is a
-# clean environment, and palladion-cpu runs the whole corpus (cpp/scene/tests/corpus.h).
-ci_env = { PALLADION_REDUCED_CORPUS = "1" }
-# One runner ran all of it in 95 to 105 minutes (2026-12-15), the two builds and the two test
-# suites one after another; the suites' slices balance by ci/shards.toml.
-ci_lanes = [
-  { name = "build", jobs = ["build"] },
-  { name = "build-sanitize", jobs = ["build-sanitize"] },
-  { name = "unit", jobs = ["unit"], shards = 4, after = "build" },
-  { name = "unit-sanitize", jobs = ["unit-sanitize"], shards = 3, after = "build-sanitize" },
-  { name = "rest", after = "build" },
-]
+
+# What our own machines can't show, since each has packages and installs of its own: that the lock's bootstrap and the
+# release build work on a Linux that has nothing. A private repository's runner has 2 processors and 8 GB, so no suite.
+[host.linux-hosted]
+description = "a clean Ubuntu 22.04: GitHub's hosted runner, started by hand for a bootstrap and a build"
+gpu = false
+ci_advisory = "ubuntu-22.04"
+ci_runs = { build = ["build"] }
+ci_job_timeouts = { build = 300 }
 
 # A Linux GPU. l40s joins `prefer` once every job on these roles has passed there
 # (the C1 session reads that run first); until then only --machine l4=l40s reaches it.

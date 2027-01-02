@@ -98,7 +98,7 @@ def relock(argv: list[str]) -> None:
 def commit_states(sha: str, cwd: Path) -> tuple[dict[str, str], dict[str, str]]:
     """(statuses, check runs) on `sha`: name -> state of the latest of each, kept apart so
     a status can never stand in for the hosted check, nor a check run for a status. A check run
-    that was skipped (a pull request whose hosted jobs don't run, gate.HOSTED) says nothing of the
+    that was skipped (a pull request whose hosted jobs don't run) says nothing of the
     commit, so it counts only where no run of that name did more."""
     statuses: dict[str, str] = {}
     st = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/commits/{sha}/status", cwd=cwd))
@@ -288,10 +288,10 @@ def land(a) -> int:
     missing += [f"{c} (status {statuses.get(c, 'absent')})" for c in want_statuses
                 if c not in owed and statuses.get(c) != "success"]
     if missing:
-        by_hand = any(checks.get(c) == "skipped" for c in want_checks)
+        hosted = any(checks.get(c) != "success" for c in want_checks)
         raise Refused(f"not green on {head[:12]}: {', '.join(missing)}. Run `tools/gate run premerge --post` on that commit"
-                      + (" and wait for the hosted check" if want_checks else "") + (f", which runs by itself on a landing's branch ({gate.LANDING_HEADS}) alone; on this one: "
-                         f"`gh workflow run gate --ref {pr['headRefName']}`" if by_hand else ""))
+                      + (f" and wait for the hosted check, which is started by hand: `gh workflow run gate --ref {pr['headRefName']}`"
+                         if hosted else ""))
 
     trunk = git("rev-parse", "origin/main", cwd=main_co)
     if moved := lacks(head, trunk, main_co):

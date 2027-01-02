@@ -1,4 +1,4 @@
-"""tools/lib/shard.py seeds ctest's cost data from ci/shards.toml's weights, so a hosted slice starts
+"""tools/lib/shard.py seeds ctest's cost data from ci/shards.toml's weights, so a slice starts
 its heaviest test first: the file's format, the merge with a file already there, and the start order
 ctest takes from it for a two-test slice (and that a COST property outranks the file)."""
 

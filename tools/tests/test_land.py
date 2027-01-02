@@ -259,7 +259,7 @@ def test_a_skipped_hosted_check_says_nothing_of_the_commit(world, runs, lands):
     assert (r.returncode == 0) is lands, r.stderr
     if not lands:
         assert f"premerge (linux) (check run {runs[-2] if len(runs) > 1 else 'skipped'})" in r.stderr
-        assert ("gh workflow run gate --ref a" in r.stderr) is (runs == ["skipped"])
+        assert "gh workflow run gate --ref a" in r.stderr
 
 
 def test_the_linux_check_may_be_a_status_of_our_own_machines_and_no_hosted_check_is_needed(world):
