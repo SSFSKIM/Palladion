@@ -159,25 +159,25 @@ def _from(source: str, row: dict) -> bytes:
     return _of_release(*release.groups(), row)
 
 
-def _asked(address, size: int) -> bytes:
-    """What an address, or a request, answers with, up to a byte more than `size`."""
+def _asked(address, size: int | None = None) -> bytes:
+    """What an address, or a request, answers with: all of it, or up to a byte more than `size`."""
     import http.client
     import time
     import urllib.error
     import urllib.request
 
     for last in (False, True):  # a line that drops once is asked again
-        data = b""
         try:
             with urllib.request.urlopen(address, timeout=PATIENCE) as f:
-                data = f.read(size + 1)
+                data = f.read() if size is None else f.read(size + 1)
         except urllib.error.HTTPError:  # it answered
             raise
         except (OSError, http.client.HTTPException) as x:
             if last:
                 raise OSError(str(getattr(x, "reason", x)) or type(x).__name__) from None
-        if last or len(data) >= size:
-            return data
+        else:
+            if size is None or last or len(data) >= size:
+                return data
         time.sleep(1)
 
 
@@ -188,6 +188,8 @@ def _of_release(repository: str, tag: str, row: dict) -> bytes:
 
     if (token := _login()) is None:
         raise NoLogin("it says 404, as a private repository's release does, and this computer has no login to GitHub")
+    if not re.fullmatch(r"[!-~]+", token):  # such as one pasted with a line break; the error of a header would show it
+        raise NoLogin("it says 404, as a private repository's release does, and this computer's login to GitHub isn't one word of plain letters")
     try:
         number = _assets(repository, tag, token).get(row["sha256"])
     except urllib.error.HTTPError as x:
@@ -211,11 +213,8 @@ def _request(path: str, token: str, accept: str = "application/vnd.github+json")
 @functools.lru_cache(4)
 def _assets(repository: str, tag: str, token: str) -> dict[str, int]:
     """The number of each file of a release, by its name."""
-    import urllib.request
-
     def told(path: str):
-        with urllib.request.urlopen(_request(path, token), timeout=PATIENCE) as f:
-            return json.load(f)
+        return json.loads(_asked(_request(path, token)))
 
     release, out, page = told(f"repos/{repository}/releases/tags/{tag}")["id"], {}, 1
     while some := told(f"repos/{repository}/releases/{release}/assets?per_page=100&page={page}"):

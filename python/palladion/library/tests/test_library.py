@@ -228,7 +228,7 @@ class Api(SimpleHTTPRequestHandler):
     """A private repository's release: its plain address says 404, and the API gives a file to who is logged in, by a redirect to
     another host, which refuses one who brings the login along."""
 
-    folder, heads = None, []
+    folder, heads, breaks = None, [], 0
 
     def log_message(self, *a):
         pass
@@ -248,6 +248,11 @@ class Api(SimpleHTTPRequestHandler):
             return self.answer(400) if said else self.answer(200, (Api.folder / path.removeprefix("/store/")).read_bytes())
         if said != "Bearer good":
             return self.answer(404)
+        if Api.breaks:  # the line drops in the middle of an answer
+            Api.breaks -= 1
+            self.send_response(200), self.send_header("Content-Length", "90"), self.end_headers()
+            self.wfile.write(b'{"id"')
+            return
         if path == "/repos/o/r/releases/tags/library-1":
             return self.answer(200, b'{"id": 7}')
         if path.startswith("/repos/o/r/releases/7/assets?"):  # two to a page
@@ -264,7 +269,7 @@ def private(both, tmp_path, monkeypatch):
     s = ThreadingHTTPServer(("127.0.0.1", 0), Api)
     threading.Thread(target=s.serve_forever, daemon=True).start()
     here = f"http://127.0.0.1:{s.server_port}"
-    monkeypatch.setattr(Api, "folder", both), monkeypatch.setattr(Api, "heads", [])
+    monkeypatch.setattr(Api, "folder", both), monkeypatch.setattr(Api, "heads", []), monkeypatch.setattr(Api, "breaks", 0)
     monkeypatch.setattr(library, "API", here), monkeypatch.setattr(library, "SOURCES", (f"{here}/o/r/releases/download/library-1",))
     monkeypatch.setattr(library, "RELEASE", re.compile(rf"{here}/(o/r)/releases/download/(library-1)"))
     for name in ("PALLADION_LIBRARY", "GH_TOKEN", "GITHUB_TOKEN"):
@@ -302,6 +307,23 @@ def test_without_a_login_that_may_read_it_it_says_what_to_do(private, tmp_path, 
     with pytest.raises(DiagnosticError, match=rf"model\.glb of the ready one 'fern'.*{said}.*gh auth login.*GH_TOKEN.*PALLADION_LIBRARY"):
         P.Model("fern")
     assert kept(tmp_path / "home") == []
+
+
+def test_a_login_that_is_none_is_never_shown(private):
+    private(GH_TOKEN="sec\nret")
+    with pytest.raises(DiagnosticError, match="isn't one word") as x:
+        P.Model("fern")
+    assert "sec" not in str(x.value) and "ret\n" not in str(x.value)
+
+
+def test_a_line_that_drops_while_the_release_is_listed_is_asked_again_and_then_told(private, monkeypatch):
+    private("good")
+    monkeypatch.setattr(Api, "breaks", 1)
+    P.Model("fern")
+    private("good")
+    monkeypatch.setattr(Api, "breaks", 9)
+    with pytest.raises(library.NotThere, match="nurse.* could not be fetched.*IncompleteRead"):
+        P.Figure("nurse")
 
 
 def test_a_private_release_that_lacks_a_file_says_so(private, both):
