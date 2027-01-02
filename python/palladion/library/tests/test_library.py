@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import subprocess
 import sys
 import threading
@@ -219,6 +221,93 @@ def test_a_ready_figure_is_read_from_its_own_files_alone(shelf, tmp_path, monkey
 def test_without_a_place_to_fetch_from_it_says_what_is_missing(both, monkeypatch):
     monkeypatch.delenv("PALLADION_LIBRARY")
     with pytest.raises(DiagnosticError, match=r"model\.glb of the ready one 'fern' .* isn't on this computer, and no place is set.*PALLADION_LIBRARY"):
+        P.Model("fern")
+
+
+class Api(SimpleHTTPRequestHandler):
+    """A private repository's release: its plain address says 404, and the API gives a file to who is logged in, by a redirect to
+    another host, which refuses one who brings the login along."""
+
+    folder, heads = None, []
+
+    def log_message(self, *a):
+        pass
+
+    def answer(self, code, body=b"", **heads):
+        self.send_response(code)
+        for k, v in {**heads, "Content-Length": str(len(body))}.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        said, path = self.headers.get("Authorization"), self.path
+        Api.heads.append((path, said))
+        names = sorted(p.name for p in Api.folder.iterdir())
+        if path.startswith("/store/"):
+            return self.answer(400) if said else self.answer(200, (Api.folder / path.removeprefix("/store/")).read_bytes())
+        if said != "Bearer good":
+            return self.answer(404)
+        if path == "/repos/o/r/releases/tags/library-1":
+            return self.answer(200, b'{"id": 7}')
+        if path.startswith("/repos/o/r/releases/7/assets?"):  # two to a page
+            first = 2 * int(path.split("page=")[-1]) - 2
+            return self.answer(200, json.dumps([{"id": i, "name": n, "state": "uploaded"} for i, n in enumerate(names)][first:first + 2]).encode())
+        number = path.removeprefix("/repos/o/r/releases/assets/")
+        assert self.headers["Accept"] == "application/octet-stream"
+        self.answer(302, Location=f"http://localhost:{self.server.server_port}/store/{names[int(number)]}")
+
+
+@pytest.fixture
+def private(both, tmp_path, monkeypatch):
+    """The library in such a release, this computer without a login; what sets one."""
+    s = ThreadingHTTPServer(("127.0.0.1", 0), Api)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    here = f"http://127.0.0.1:{s.server_port}"
+    monkeypatch.setattr(Api, "folder", both), monkeypatch.setattr(Api, "heads", [])
+    monkeypatch.setattr(library, "API", here), monkeypatch.setattr(library, "SOURCES", (f"{here}/o/r/releases/download/library-1",))
+    monkeypatch.setattr(library, "RELEASE", re.compile(rf"{here}/(o/r)/releases/download/(library-1)"))
+    for name in ("PALLADION_LIBRARY", "GH_TOKEN", "GITHUB_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    (tmp_path / "bin").mkdir()
+
+    def login(said=None, **variables):
+        gh = tmp_path / "bin/gh"
+        gh.write_text(f"#!/bin/sh\n[ \"$1 $2\" = 'auth token' ] && {f'echo {said}' if said else 'exit 1'}\n")
+        gh.chmod(0o755)
+        for k, v in variables.items():
+            monkeypatch.setenv(k, v)
+        library._login.cache_clear(), library._assets.cache_clear()
+
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")
+    login()
+    yield login
+    library._login.cache_clear(), library._assets.cache_clear()
+    s.shutdown(), s.server_close()
+
+
+@pytest.mark.parametrize("by", [{"said": "good"}, {"GH_TOKEN": "good"}, {"GITHUB_TOKEN": "good"}, {"said": "bad", "GH_TOKEN": "good", "GITHUB_TOKEN": "bad"}])
+def test_a_private_release_gives_its_files_to_who_is_logged_in(private, tmp_path, by):
+    private(**by)
+    P.Figure("nurse"), P.Model("fern")
+    there = library.entries()
+    assert set(kept(tmp_path / "home")) == {r["sha256"] for e in there.values() for r in e["files"].values()}
+    assert sum("/releases/tags/" in path for path, _ in Api.heads) == 1  # the list of them is asked for once
+    assert all(said is None for path, said in Api.heads if not path.startswith("/repos/"))  # and the login goes to the API alone
+
+
+@pytest.mark.parametrize("token, said", [(None, "has no login to GitHub"), ("bad", "says 404 to this computer's login")])
+def test_without_a_login_that_may_read_it_it_says_what_to_do(private, tmp_path, token, said):
+    private(token)
+    with pytest.raises(DiagnosticError, match=rf"model\.glb of the ready one 'fern'.*{said}.*gh auth login.*GH_TOKEN.*PALLADION_LIBRARY"):
+        P.Model("fern")
+    assert kept(tmp_path / "home") == []
+
+
+def test_a_private_release_that_lacks_a_file_says_so(private, both):
+    private("good")
+    (both / library.entries()["fern"]["files"]["model.glb"]["sha256"]).unlink()
+    with pytest.raises(DiagnosticError, match="the release has no such file"):
         P.Model("fern")
 
 

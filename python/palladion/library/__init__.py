@@ -20,8 +20,11 @@ from pathlib import Path
 
 #: Where the files are fetched from, tried in this order: addresses or folders that hold each file under its sha256 in hex. The first is
 #: a release of this repository that is no version of the engine; a release takes 1000 files, some 170 entries, and then the next is
-#: `library-2`, beside it here. `PALLADION_LIBRARY`, an address or a folder too, is asked before them.
+#: `library-2`, beside it here. `PALLADION_LIBRARY`, an address or a folder too, is asked before them. A release whose address says 404
+#: may be a private repository's, which gives its files by GitHub's API to one who is logged in (`_of_release`).
 SOURCES: tuple[str, ...] = ("https://github.com/SSFSKIM/Palladion/releases/download/library-1",)
+RELEASE = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/releases/download/([\w.-]+)/?")
+API = "https://api.github.com"
 
 ENTRIES = Path(__file__).parent / "entries"
 KINDS = {"person": "Persons", "creature": "Creatures", "plant": "Plants", "thing": "Things"}
@@ -39,6 +42,10 @@ class NotThere(FileNotFoundError):
 
     def __str__(self) -> str:
         return f"{self.why}. {self.fix}"
+
+
+class NoLogin(OSError):
+    """A release that isn't public, and no login here that may read it."""
 
 
 # -- the list ------------------------------------------------------------------------------
@@ -98,6 +105,7 @@ def kept(e: dict, row: dict, what: str) -> Path:
     if (at := whole(row)) is not None:
         return at
     store, blob, why = _store(), "sha256:" + row["sha256"], []
+    fix = "Nothing was kept of it: run this again when the place can be reached. What was fetched once needs no network."
     here = f"{what} of the ready one {e['name']!r} ({_large(row['bytes'])}) is{' damaged' if store.has(blob) else "n't"} on this computer"
     sources = [s for s in (os.environ.get("PALLADION_LIBRARY"), *SOURCES) if s]
     if not sources:
@@ -113,8 +121,10 @@ def kept(e: dict, row: dict, what: str) -> Path:
             why.append(f"{source}: " + ("what lies there is another file" if x.code == "LOCK_BLOB_MISMATCH" else str(x)))
         except (OSError, ValueError) as x:
             why.append(f"{source}: {x}")
-    raise NotThere(f"{here}, and could not be fetched, the file {row['sha256']} from {'; from '.join(why)}",
-                   "Nothing was kept of it: run this again when the place can be reached. What was fetched once needs no network.")
+            if isinstance(x, NoLogin):
+                fix = ("Log in to GitHub on this computer with an account that may read that repository (`gh auth login`), or set GH_TOKEN to a token that may; "
+                       "or fetch it on another computer and name the folder that holds the file by PALLADION_LIBRARY. What was fetched once needs neither.")
+    raise NotThere(f"{here}, and could not be fetched, the file {row['sha256']} from {'; from '.join(why)}", fix)
 
 
 def whole(row: dict) -> Path | None:
@@ -136,27 +146,97 @@ def _digest(at: Path, *_as_it_is) -> str:
 
 def _from(source: str, row: dict) -> bytes:
     """What a source has under a digest, up to a byte more than it should be."""
+    import urllib.error
+
+    if "://" not in source:
+        with open(Path(source).expanduser() / row["sha256"], "rb") as f:
+            return f.read(row["bytes"] + 1)
+    try:
+        return _asked(f"{source.rstrip('/')}/{row['sha256']}", row["bytes"])
+    except urllib.error.HTTPError as x:
+        if x.code != 404 or not (release := RELEASE.fullmatch(source)):
+            raise
+    return _of_release(*release.groups(), row)
+
+
+def _asked(address, size: int) -> bytes:
+    """What an address, or a request, answers with, up to a byte more than `size`."""
     import http.client
     import time
     import urllib.error
     import urllib.request
 
-    if "://" not in source:
-        with open(Path(source).expanduser() / row["sha256"], "rb") as f:
-            return f.read(row["bytes"] + 1)
     for last in (False, True):  # a line that drops once is asked again
         data = b""
         try:
-            with urllib.request.urlopen(f"{source.rstrip('/')}/{row['sha256']}", timeout=PATIENCE) as f:
-                data = f.read(row["bytes"] + 1)
+            with urllib.request.urlopen(address, timeout=PATIENCE) as f:
+                data = f.read(size + 1)
         except urllib.error.HTTPError:  # it answered
             raise
         except (OSError, http.client.HTTPException) as x:
             if last:
                 raise OSError(str(getattr(x, "reason", x)) or type(x).__name__) from None
-        if last or len(data) >= row["bytes"]:
+        if last or len(data) >= size:
             return data
         time.sleep(1)
+
+
+def _of_release(repository: str, tag: str, row: dict) -> bytes:
+    """A file of a release whose plain address says 404, as a private repository's does to everybody: by GitHub's API, which
+    needs a login and knows an asset by its number."""
+    import urllib.error
+
+    if (token := _login()) is None:
+        raise NoLogin("it says 404, as a private repository's release does, and this computer has no login to GitHub")
+    try:
+        number = _assets(repository, tag, token).get(row["sha256"])
+    except urllib.error.HTTPError as x:
+        if x.code not in (401, 403, 404):
+            raise
+        raise NoLogin(f"it says 404, and GitHub's API says {x.code} to this computer's login: it may not read {repository}, or there is no release {tag}") from None
+    if number is None:
+        raise FileNotFoundError("the release has no such file")
+    return _asked(_request(f"repos/{repository}/releases/assets/{number}", token, "application/octet-stream"), row["bytes"])
+
+
+def _request(path: str, token: str, accept: str = "application/vnd.github+json"):
+    """One to GitHub's API. Its answer for a file is a redirect to another host, which the login must not follow."""
+    import urllib.request
+
+    r = urllib.request.Request(f"{API}/{path}", headers={"Accept": accept, "User-Agent": "palladion-library", "X-GitHub-Api-Version": "2022-11-28"})
+    r.add_unredirected_header("Authorization", f"Bearer {token}")
+    return r
+
+
+@functools.lru_cache(4)
+def _assets(repository: str, tag: str, token: str) -> dict[str, int]:
+    """The number of each file of a release, by its name."""
+    import urllib.request
+
+    def told(path: str):
+        with urllib.request.urlopen(_request(path, token), timeout=PATIENCE) as f:
+            return json.load(f)
+
+    release, out, page = told(f"repos/{repository}/releases/tags/{tag}")["id"], {}, 1
+    while some := told(f"repos/{repository}/releases/{release}/assets?per_page=100&page={page}"):
+        out |= {a["name"]: a["id"] for a in some if a["state"] == "uploaded"}
+        page += 1
+    return out
+
+
+@functools.lru_cache(1)
+def _login() -> str | None:
+    """This computer's login to GitHub, as `gh` takes it: a variable's, or else the one that `gh auth login` left."""
+    import subprocess
+
+    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+        if said := os.environ.get(name, "").strip():
+            return said
+    try:
+        r = subprocess.run(["gh", "auth", "token", "--hostname", "github.com"], capture_output=True, text=True, timeout=PATIENCE, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() or None if r.returncode == 0 else None
 
 
 def files_of(e: dict) -> dict[str, Path]:
