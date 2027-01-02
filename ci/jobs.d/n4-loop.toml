@@ -1,7 +1,22 @@
 # C12 N4's frame loop (cpp/render/loop; the plan docs/doperpowers/plans/2026-12-14-p1-c12-n4-frame-loop.md, M1).
 # The model test (pld_loop_model_test, registered as shards pld_loop_model_test_shard_N with their cover check) and the
-# trace-device tests carry no gpu label: they run in `unit` and `unit-sanitize`. Of the model, `unit` searches a share, and on the
-# hosted runner the whole at its default state bound (PALLADION_LOOP_MODEL_WHOLE, ci/hosts.toml). These two jobs are on demand (no group).
+# trace-device tests carry no gpu label: they run in `unit` and `unit-sanitize`. Of the model those search a share; the whole, at its
+# default state bound, is `n4-loop-model-whole`'s, in premerge. The other jobs here are on demand (no group).
+
+[[job]]
+# The whole search of the model, each world to its close or its bound (PALLADION_LOOP_MODEL_WHOLE=1, tests/model.h): half an
+# hour of one processor, over ctest's shards. It runs where the change under test touches the loop (the area frame-loop of
+# ci/areas.toml) or that can't be told, so no head that changes it lands without. One role is enough: the core has no thread,
+# clock or system call in it.
+name = "n4-loop-model-whole"
+hosts = ["linux"]
+needs = ["build"]
+run = '''case " ${PALLADION_GATE_CHANGED-frame-loop} ${PALLADION_ALL_TESTS:+frame-loop} " in
+*" frame-loop "*) PALLADION_LOOP_MODEL_WHOLE=1 ctest --preset release -R '^pld_loop_model_' ;;
+*) echo "=== notice: $PALLADION_GATE_JOB searches nothing: nothing changed in frame-loop, and unit searches a share" ;;
+esac'''
+groups = ["premerge"]
+timeout = 60
 
 [[job]]
 # `tools/gate run n4-loop-thread-sanitize`: the loop's concurrency tests (its engine on the trace device: a scheduler

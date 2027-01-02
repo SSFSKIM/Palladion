@@ -128,6 +128,23 @@ def test_ctest_is_started_without_them_and_says_so(checkout, tmp_path):
     assert got[0] | got[1] == {"both", "plain"} and not got[0] & got[1]
 
 
+@pytest.mark.parametrize("env, whole", [({}, True), ({"PALLADION_GATE_CHANGED": "frame-loop"}, True), ({"PALLADION_GATE_CHANGED": "exact-renderer frame-loop"}, True),
+                                        ({"PALLADION_GATE_CHANGED": ""}, False), ({"PALLADION_GATE_CHANGED": "frame-values"}, False),
+                                        ({"PALLADION_GATE_CHANGED": "", "PALLADION_ALL_TESTS": "1"}, True)])
+def test_the_frame_loop_s_model_is_searched_whole_where_the_loop_may_have_changed(tmp_path, env, whole):
+    import gate
+    cfg = gate.load_config(REPO)
+    [job] = cfg.jobs["n4-loop-model-whole"]
+    assert job.hosts == ["linux"] and "premerge" in job.groups
+    assert areas.touched(areas.load(REPO)["area"], ["cpp/render/loop/src/core.cpp"]) == ["frame-loop"]
+    write(tmp_path, "ctest", '#!/bin/sh\necho "whole=$PALLADION_LOOP_MODEL_WHOLE $*"\n')
+    (tmp_path / "ctest").chmod(0o755)
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION")}
+    r = subprocess.run(["bash", "-c", job.run], env=clean | {"PATH": f"{tmp_path}:{clean['PATH']}", "PALLADION_GATE_JOB": job.name} | env, capture_output=True, text=True)
+    assert r.returncode == 0 and (r.stdout == "whole=1 --preset release -R ^pld_loop_model_\n") is whole, r.stdout + r.stderr
+    assert r.stdout.startswith("=== notice: ") is not whole
+
+
 def test_the_repository_s_own_areas_name_what_is_there():
     cfg = areas.load(REPO)
     for paths in cfg["area"].values():

@@ -370,9 +370,9 @@ struct Result {
 };
 
 // How much a run searches. By default it is a share: each world to a budget (the coverage run), and the mutants.
-// PALLADION_LOOP_MODEL_WHOLE=1 is the whole search, each world to its close or its bound, and the mutants: the hosted
-// check of a landing sets it (ci/hosts.toml), and whoever changes the core or this model runs it before the change is
-// handed on. So does what needs whole worlds: another state bound, the long worlds, writing the manifest, the rank check.
+// PALLADION_LOOP_MODEL_WHOLE=1 is the whole search, each world to its close or its bound, and the mutants: a landing's
+// gate sets it where the loop changed (ci/jobs.d/n4-loop.toml), and whoever changes the core or this model runs
+// it before the change is handed on. So does what needs whole worlds: another state bound, the long worlds, writing the manifest, the rank check.
 bool wholeRun();
 // The coverage run: any but the whole one. Each world is explored to a budget, depth first to its state budget and then
 // by seeded walks to the end, and is reported bounded, never closed; its test asserts coverage in place of closure: every

@@ -9,6 +9,8 @@ exact-renderer = ["tests/reference/scene/", "tests/reference/paint/", "tests/ref
 exact-renderer-reads = ["cpp/ir/", "cpp/eval/", "shaders/package/palladion/shader.slang", "cpp/render/frame/colour/agx.ocio", "python/palladion/"]
 # What cpp/scene/tools/m4/scene_values.sh compares: with one of these changed it takes the whole length of its workloads.
 frame-values = ["cpp/scene/", "cpp/eval/", "cpp/ir/schema/"]
+# What the frame loop's model checks, and the model: with one of these changed `n4-loop-model-whole` searches all of it.
+frame-loop = ["cpp/render/loop/"]
 
 # By test preset: a ctest label, and the areas of which one must have changed for its tests to run.
 # `exact` is the exact renderer against itself, on pictures and scenes built in its sources: nothing else can change its

@@ -31,9 +31,9 @@ target_compile_definitions(pld_loop_model_test PRIVATE
 # worlds' own paths. Release runs every mutant.
 # What a suite runs of it (2026-12-24; before, every release suite made the whole search, 2,034 s of a processor): each
 # world to its budget, with 1,000 walks that keep one actor waiting, and all the mutants, 340 s. The whole search is
-# PALLADION_LOOP_MODEL_WHOLE=1 in ctest's environment (tests/model.h). The hosted check sets it (ci/hosts.toml), so no
-# head lands without it, and whoever changes the core or its model sets it by hand before handing the change on. What a
-# share would not find, measured on the 208 mutants searched as it searches the worlds: 3 (SupersededLosesTurn,
+# PALLADION_LOOP_MODEL_WHOLE=1 in ctest's environment (tests/model.h). The premerge job n4-loop-model-whole sets it where
+# this directory changed (ci/jobs.d/n4-loop.toml), so no such head lands without it, and whoever changes the core or its
+# model sets it by hand before handing the change on. What a share would not find, measured on the 208 mutants searched as it searches the worlds: 3 (SupersededLosesTurn,
 # WaitSkipsRestart, ReclaimWakesAlways), and 13 without those walks. They in turn go past the bound of a world that doesn't
 # close, so the whole search takes them there too.
 if(PALLADION_SANITIZE)
