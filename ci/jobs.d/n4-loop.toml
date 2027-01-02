@@ -13,7 +13,8 @@ hosts = ["linux"]
 needs = ["build"]
 run = '''case " ${PALLADION_GATE_CHANGED-frame-loop} ${PALLADION_ALL_TESTS:+frame-loop} " in
 *" frame-loop "*) PALLADION_LOOP_MODEL_WHOLE=1 ctest --preset release -R '^pld_loop_model_' ;;
-*) echo "=== notice: $PALLADION_GATE_JOB searches nothing: nothing changed in frame-loop, and unit searches a share" ;;
+*) echo "=== notice: $PALLADION_GATE_JOB searches nothing: nothing changed in frame-loop, and unit searches a share"
+  echo '[{"test": "the whole search of pld_loop_model_test", "why": "nothing changed in frame-loop"}]' > "$PALLADION_ARTIFACTS/left-out.json" ;;
 esac'''
 groups = ["premerge"]
 timeout = 60

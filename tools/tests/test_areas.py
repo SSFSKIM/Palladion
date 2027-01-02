@@ -140,9 +140,11 @@ def test_the_frame_loop_s_model_is_searched_whole_where_the_loop_may_have_change
     write(tmp_path, "ctest", '#!/bin/sh\necho "whole=$PALLADION_LOOP_MODEL_WHOLE $*"\n')
     (tmp_path / "ctest").chmod(0o755)
     clean = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION")}
-    r = subprocess.run(["bash", "-c", job.run], env=clean | {"PATH": f"{tmp_path}:{clean['PATH']}", "PALLADION_GATE_JOB": job.name} | env, capture_output=True, text=True)
+    r = subprocess.run(["bash", "-c", job.run], env=clean | {"PATH": f"{tmp_path}:{clean['PATH']}", "PALLADION_GATE_JOB": job.name, "PALLADION_ARTIFACTS": str(tmp_path)} | env, capture_output=True, text=True)
     assert r.returncode == 0 and (r.stdout == "whole=1 --preset release -R ^pld_loop_model_\n") is whole, r.stdout + r.stderr
     assert r.stdout.startswith("=== notice: ") is not whole
+    left = tmp_path / "left-out.json"  # so the status says it, and a resume with --all-tests runs it (gate.py tests_left_out)
+    assert left.exists() is not whole and (whole or json.loads(left.read_text())[0]["why"] == "nothing changed in frame-loop")
 
 
 def test_the_repository_s_own_areas_name_what_is_there():
