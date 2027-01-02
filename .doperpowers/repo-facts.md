@@ -206,7 +206,8 @@ requirements and never relaxes a plan.
     logged there.
   - The build machines `palladion-eng1` to `palladion-eng6` (16 vCPUs and 64 GB up to eng3, 48 vCPUs
     and about 185 GB from eng4; no GPU, lavapipe installed) are for every session's Linux hand
-    builds and CPU tests; gate runs stay on `palladion-cpu`. None is assigned to anybody:
+    builds and CPU tests; gate runs stay on `palladion-cpu`, and go to eng4, eng5 or eng6 when it cannot be brought up
+    or `--machine linux=<one of them>` says so (`ci/hosts.toml`). None is assigned to anybody:
     `~/.local/share/palladion-eng/room` on this Mac lists them with their load, the emptiest first,
     and `room -1` prints only its alias: `tools/on $(~/.local/share/palladion-eng/room -1) '<cmd>'`.
     A checkout already built on one is usually faster there. At most `-j 24` a build, `-j 12` up to
@@ -259,7 +260,7 @@ requirements and never relaxes a plan.
   machine where they passed within 14 days when nothing they read has changed since: sources, headers, commands,
   compiler, system (`tools/lib/unchanged.py`). The run says how many, since which commit, and what changed when it
   runs them; `summary.json`'s `tests_left_out` lists them, and a posted status counts them. `--all-tests` runs
-  them. The hosted Linux checks run every test every time.
+  them.
 - A few parts of the gate go by what the run's head changes against where it left `origin/main`
   (`ci/areas.toml`): the exact renderer's own tests run where its files changed, and only their check of the
   schema and of SDK packages where the format, the evaluator or the SDK did; `scene-values` takes its
@@ -283,12 +284,15 @@ requirements and never relaxes a plan.
   - The mini has Apple's Metal Toolchain component (`xcodebuild -downloadComponent MetalToolchain`,
     about 840 MB), so `xcrun metal` compiles there: `pld_render_tier1_tile_pixel_rate` needs it for
     its AIR step. After an Xcode update, check that `xcrun metal` still runs.
-  - `linux`: GitHub's hosted Ubuntu 22.04 in CI, the CPU build machine (`palladion-cpu`) in the
-    local loop, so a `linux` line wakes no GPU machine. It has no GPU
+  - `linux`: the CPU build machine (`palladion-cpu`), so a `linux` line wakes no GPU machine; when that can't be brought
+    up, the first of its `standby` that can, whose runs count as its own do. Each needs the install for the lock
+    (`tools/on <machine> tools/bootstrap`). It has no GPU
     (`gpu = false`), so the gate has ctest leave out every test labelled `gpu` there through the
     test presets (`$PALLADION_CTEST_LABEL_EXCLUDE`); a job line on `linux` may not add another
     `-LE`, which would weaken that.
-  - The hosted check `premerge (linux)` runs the role's premerge on parallel runners, its lanes
+  - The context `premerge (linux)` is a status that `--post` sets, as the other roles' are, and `tools/land` asks for that
+    alone. GitHub's runners still run a check of the same name until the landing after takes it out.
+    It runs the role's premerge on parallel runners, its lanes
     (`ci_lanes` in `ci/hosts.toml`), and its last job passes only when the lanes together ran all
     of it (`tools/gate ci-verify`). A new premerge job on `linux` joins the lane without `jobs`.
     On a pull request it runs only for a landing's branch, or while the pull request carries the label `hosted`, which counts
@@ -487,9 +491,10 @@ first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a 
      the timed runs before you start it, with the hour;
    - with a clean worktree at the pushed head, run `tools/gate run premerge --post`, after a precheck with
      `--resume --run-dir <the precheck's directory>`. It
-     sets the commit statuses `premerge (mac)`, `premerge (l4)` and `premerge (cross)`
-     on that exact commit;
-     `--post --machine l4=l40s` posts only `premerge (mac)`: a role run on a machine of its
+     sets the commit statuses `premerge (mac)`, `premerge (linux)`, `premerge (l4)` and `premerge (cross)`
+     on that exact commit, each from its role's own machines, wherever the run is started. `--post --host linux` runs and
+     posts one role by itself;
+     `--post --machine l4=l40s` posts only the first two: a role run on a machine of its
      `others` is evidence, not a status, and the run says so (that landing passes `--owe l4`);
      a posted run in which a job failed for a reason outside the change (a known intermittent
      failure, a lost machine) is finished at the same commit with
@@ -497,12 +502,11 @@ first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a 
      again the tree it reads (seconds, when nothing else has been built there); give the
      same `--machine`, and name the job and its reason in the landing message. The same command goes on
      at a new head that mends what the run found, and runs again there what reads the mend;
-   - wait for the hosted check `premerge (linux)`. It runs by itself on a branch named `c1/<nn>-landing`; on any other start
-     it by hand, `gh workflow run gate --ref <branch>`, once the head is pushed. A skipped check is not a green one:
-     `tools/land` refuses it.
+   - where the landing takes a context out of `ci/hosts.toml`, have it green once more: `tools/land` asks for what `main`
+     names, and a check of GitHub's runners is started by `gh workflow run <workflow> --ref <branch>`.
 3. Land: `tools/land <branch> --message "<body, ending with your session line>"`. It refuses:
    - a main checkout with changes, or a local `main` ahead of `origin/main`;
-   - a head missing any green premerge context;
+   - a head missing any green premerge context, of those that `main` or the head names;
    - a head that lacks a commit of `origin/main` touching anything but documents (`docs/`, `.doperpowers/`, the root's `CLAUDE.md`), unless
      merging `origin/main` changes nothing in the head but documents that nobody reads (`ci/areas.toml` `[reads]`). So a
      head that contains the landing before it needs no second run once that one is on `main`.
@@ -518,7 +522,7 @@ first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a 
    - `--owe mac` lands while the Mac's checks are late (the owner allowed it on 2026-12-28, knowing that `main` may be
      broken on a Mac meanwhile). It excuses `premerge (mac)` alone; `premerge (cross)`, which reads the
      Mac's pictures and the L4's, must be green. `--owe l4` lands without `premerge (l4)` and `premerge (cross)` when neither
-     L4 can be brought up. Never both: Linux and one GPU backend are green on the head.
+     L4 can be brought up. Never both, and never Linux: it and one GPU backend are green on the head.
    - Give the gate's run at that head with `--run-dir <its directory>`: the pull request's comment and the merge commit
      then name the jobs that had passed there, those that were red, with their tests, and those that hadn't run.
    - The debt is paid within 24 hours: by the next landing's gate on that machine, or by a run at `main`
