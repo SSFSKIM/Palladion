@@ -73,6 +73,13 @@ TEST_P(Msaa, TheTraceDeviceStatesEveryFactAtOneTwoAndFourSamples) {
         EXPECT_TRUE(has(at8, std::string("DeviceFacts::msaa.") + f.name + " lacks 8x")) << at8;
     }
     EXPECT_TRUE(facts.msaa.standardSampleLocations);
+    // What a tile kernel reads, in tile memory alone or with memory to go to, where the class has such kernels.
+    for (const auto& [format, name] : {std::pair{Format::RGBA32Uint, "transientTargetRGBA32Uint"}, {Format::RGBA8UnormSrgb, "transientTargetRGBA8UnormSrgb"}})
+        for (const uint32_t usage : {uint32_t(kTexColorTarget), kTexColorTarget | kTexTransient}) {
+            const std::string why = msaaRefusal(facts, desc(format, usage));
+            if (GetParam() == DeviceClass::AppleTile) EXPECT_EQ(why, "") << name;
+            else EXPECT_TRUE(has(why, std::string("DeviceFacts::msaa.") + name + " lacks 4x")) << why;
+        }
     // The memoryless depth-only target (the view's extent on apple_tile) is the depth-only fact's.
     EXPECT_EQ(msaaRefusal(facts, desc(Format::Depth32Float, kTexDepthTarget | kTexTransient)), "");
 }

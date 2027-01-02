@@ -208,8 +208,10 @@ std::string msaaRefusal(const DeviceFacts& f, const TextureDesc& d) {
         mask = &f.msaa.sampledTargetRGBA16Float, fact = "sampledTargetRGBA16Float";
     else if (d.format == Format::R32Uint && d.usage == sampledColor)
         mask = &f.msaa.sampledTargetR32Uint, fact = "sampledTargetR32Uint";
-    else if (d.format == Format::RGBA32Uint && d.usage == (kTexColorTarget | kTexTransient))
+    else if (d.format == Format::RGBA32Uint && (d.usage | kTexTransient) == (kTexColorTarget | kTexTransient))
         mask = &f.msaa.transientTargetRGBA32Uint, fact = "transientTargetRGBA32Uint";
+    else if (d.format == Format::RGBA8UnormSrgb && (d.usage | kTexTransient) == (kTexColorTarget | kTexTransient))
+        mask = &f.msaa.transientTargetRGBA8UnormSrgb, fact = "transientTargetRGBA8UnormSrgb";
     if (!mask) return asked + ": no fact of DeviceFacts::msaa states it";
     // Each fact states one level of one layer (Vulkan forbids a multisampled mip chain; no fact queried an array).
     if (std::max(1u, d.levels) > 1 || std::max(1u, d.layers) > 1)

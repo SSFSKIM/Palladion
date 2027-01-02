@@ -223,8 +223,8 @@ TEST(Jobs, ALightThatThereIsNoneOfIsRefused) {
   Daemon daemon;
   const fs::path pkg = daemon.dir / "scene.pldn", out = daemon.dir / "render";
   const std::string hash = write_package(pkg, sliding_square(6));
-  for (const auto& [light, samples, why] : {std::tuple{"fast", 0u, "no light \"fast\": full, quick"}, std::tuple{"all", 0u, "no light \"all\""},
-                                            std::tuple{"quick", 16u, "light: \"quick\" leaves light out"}}) {
+  for (const auto& [light, samples, why] : {std::tuple{"fast", 0u, "no light \"fast\": full, quick, plain"}, std::tuple{"all", 0u, "no light \"all\""},
+                                            std::tuple{"quick", 16u, "light: \"quick\" leaves light out"}, std::tuple{"plain", 16u, "light: \"plain\" leaves light out"}}) {
     SCOPED_TRACE(why);
     const auto settings = [&](flatbuffers::FlatBufferBuilder& b) {
       return W::CreateRenderSettingsDirect(b, "preview", 0, 0, nullptr, 0, 0, nullptr, nullptr, nullptr, nullptr, samples, light);

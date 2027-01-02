@@ -64,6 +64,7 @@ struct Brought {
   bool measured = false;                               // whether the job measures its frames (add_meter); no scene says so
   std::shared_ptr<const ir::Blobs> blobs;              // where the blobs lie that its frames read; null where nobody said
   bool planes = false;                                 // whether a layer of it may lie on a plane there (add_planes)
+  bool beyond_plain = false;                           // whether it has what plain light doesn't draw (view3d/plain.h): then it is drawn by full light
 };
 // With what the scenes of its views bring.
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);
@@ -98,8 +99,11 @@ struct Blur {
   bool beside = false;  // a frame may share its light with those beside it (graph/neighbours.h)
   bool cards = false;
   bool all_light = false;  // scene::WorkerOptions'
+  bool plain = false;      // whether the request is for plain light (view3d/plain.h); for_scene says whether the scene has it
   bool operator==(const Blur&) const = default;
 };
+// The same of this scene's frames: one with what plain light doesn't draw has full light, in every frame.
+Blur for_scene(Blur, const scene::OpenedScene&);
 bool has_3d(const scene::FrameDescription&);
 // Whether the frame's picture is made from those at graph::kRecordOffsets too. By its description alone, since a frame that
 // is, is named by what those show as well: where one is outside the scene, by itself in its place.
@@ -308,6 +312,7 @@ class FrameMaker final {
   const ViewBounds bounds_;
   const Kept whose_;
   const std::uint64_t layer_bytes_;
+  const bool plain_;  // the registry draws by plain light what that draws (view3d/plain.h)
   const std::shared_ptr<InSteps> in_steps_;  // null: nobody asks
   const std::shared_ptr<graph::PlanMemo> plans_;  // the caller's for several sources, or its own
   // The caller's, or made with this, because several workers describe at once. One reuse, since a source is one stream.

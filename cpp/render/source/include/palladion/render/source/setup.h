@@ -40,6 +40,7 @@ struct Parts {
   // And whether polished surfaces mirror what stands about them (sky::kSkyMirror, Vulkan alone). Without, they show the
   // sky, the lamps and the mean of the measured light at their place, as on a Mac; and through clear solids half as many rays go.
   bool mirrors = true;
+  bool plain = false;  // add_plain's
   // And those that one with TodayRoots::cards asks for (with "coverage2d").
   bool cards = true;
   // And with rays, those that one with TodayRoots::sums asks for: all of the light, followed to its end.
@@ -78,6 +79,10 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
 std::shared_ptr<const graph::RegistrySnapshot> add_rows(const graph::RegistrySnapshot&, std::shared_ptr<const rows::Package> tables);
 // The registry with the finish (render/loop/finish.h), for frames of scenes that have one (Brought::finish).
 std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistrySnapshot&);
+
+// The registry that draws by a Mac's plain light the scenes that it draws (view3d/plain.h), and every other as the given one does,
+// with which it shares all else. After every other registration of what draws a view. A Mac's alone.
+std::shared_ptr<const graph::RegistrySnapshot> add_plain(const graph::RegistrySnapshot&);
 
 // The registry whose lit surfaces may have a coat, a sheen or a gloss drawn out (render/view3d/layers.h), for a scene that states
 // one (Brought::layers). As it was on a machine whose surfaces are not lit from their pixels.

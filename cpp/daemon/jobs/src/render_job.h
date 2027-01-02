@@ -122,6 +122,7 @@ std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty wh
 render::traced::Enough all_light(const W::RenderSettings* s);
 inline constexpr std::uint32_t kMostLightSamples = 1 << 16;  // a pixel, in the mean, after which it is given out as it is
 bool quick_light(const W::RenderSettings* s);  // whether without what is mirrored; JobError for a word there is none of
+bool plain_light(const W::RenderSettings* s);  // whether by a Mac's plain light (render/view3d/plain.h), by the same words; JobError where it has a shutter
 /// JobError for an output beside sRGB too, except of `video`: a video of 10 bits, whose job says itself what it can make.
 void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop = false, bool video = false);
 inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false) {
@@ -203,8 +204,9 @@ void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d);
 /// Whether the frame loop's device traces rays, which is what it draws lamps' shadows with. Opens the device.
 bool loop_traces_rays();
 struct PackageFacts;  // frame_keys.h
-/// A warning where a package's lamps cast shadows and its pictures show none.
-void tell_shadows(const JobRequest&, const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
+/// What a package's pictures don't show of its light: a warning where its lamps cast shadows and they show none, or under plain light one's alone.
+/// And where plain light was asked for and isn't what drew them, why.
+void tell_shadows(const JobRequest&, const PackageFacts&, const W::RenderSettings*, bool by_the_loop, ir::Diagnostics&);
 /// Whether the loop's device runs a package's shaders on surfaces. Opens the device.
 bool loop_draws_materials();
 /// Whether it follows light through clear solids (engine.clear). Opens the device.

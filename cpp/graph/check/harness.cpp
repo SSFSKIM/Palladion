@@ -63,7 +63,7 @@ bool same_pipeline(const PipelineDecl& a, const PipelineDecl& b) {
   }
   if (const auto* x = std::get_if<gpu::TilePipelineDesc>(&a)) {
     const auto& y = std::get<gpu::TilePipelineDesc>(b);
-    return x->module->id == y.module->id && x->entry == y.entry && x->colors == y.colors && x->samples == y.samples && x->constants == y.constants;
+    return x->module->id == y.module->id && x->entry == y.entry && x->colors == y.colors && x->samples == y.samples && x->constants == y.constants && x->each == y.each;
   }
   const auto& x = std::get<gpu::RenderPipelineDesc>(a);
   const auto& y = std::get<gpu::RenderPipelineDesc>(b);

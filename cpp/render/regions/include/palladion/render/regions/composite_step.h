@@ -36,6 +36,7 @@ struct Inputs {
   std::uint64_t ow = 0, s = 0, edge = 0;
 };
 Inputs inputs(const graph::RecordContext&, const gpu::PassEncoder&);
+Inputs inputs_from(const graph::RecordContext&, const gpu::PassEncoder&, U first);  // of a pass whose uses from `first` on are the tables and the overlay
 Inputs raster_inputs(const graph::RecordContext&, const gpu::PassEncoder&);  // `ow` is the raster
 /// The composite's own estimate of a texel of one step.
 graph::Cost::Fs price(gpu::DeviceClass);

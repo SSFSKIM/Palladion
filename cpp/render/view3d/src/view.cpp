@@ -39,6 +39,7 @@
 #include "palladion/render/view3d/lines_halo.h"
 #include "palladion/render/view3d/solids.h"
 #include "palladion/render/view3d/lit.h"
+#include "palladion/render/view3d/plain.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -507,7 +508,7 @@ void FrameData::put_sky(GlintLight::Picture& p) const {
 }
 
 bool reads_view(std::string_view kind) {
-  return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kDrawnSurfaces || kind == kWideDrawnSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
+  return kind == "engine.view3d" || kind == kPlain || kind == kShutter || kind == kSurfaces || kind == kDrawnSurfaces || kind == kWideDrawnSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
          kind == kMaterialLit || kind == kWideMaterialLit || kind == kMaterials || kind == kWideMaterials ||
          kind == kLitMaterials || kind == kWideLitMaterials || kind == kThroughMaterials || kind == kWideThroughMaterials ||
          kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kSolidTiles || kind == kSolids || kind == kShutterGlass || kind == kShutterMaterialGlass ||
@@ -794,7 +795,7 @@ std::string_view kind_id(const Node& view) { return view.kind->id; }
 template <typename View>  // a NodeShape or a Node
 U picture_port(const View& view) {
   const std::string_view kind = kind_id(view);
-  return kind == "engine.view3d" || kind == kClean ? kPicturePort : kind == kLit || kind == kLitClean ? U(lit_step::Materials) : kind == kMaterialLit || kind == kMaterialLitClean ? lit_step::Materials + 2u : ~0u - 1;
+  return kind == "engine.view3d" || kind == kPlain || kind == kClean ? kPicturePort : kind == kLit || kind == kLitClean ? U(lit_step::Materials) : kind == kMaterialLit || kind == kMaterialLitClean ? lit_step::Materials + 2u : ~0u - 1;
 }
 template <typename View>
 bool reads_pictures(const View& view) { return picture_port(view) < view.inputs.size() && !view.inputs[picture_port(view)].empty(); }

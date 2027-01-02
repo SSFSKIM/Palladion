@@ -90,9 +90,11 @@ struct MsaaFacts {
     uint32_t sampledTargetRGBA16Float = 0;
     uint32_t sampledTargetR32Uint = 0;
     uint32_t sampledTargetDepth32Float = 0;
-    // RGBA32Uint as a colour target that lives in tile memory alone (kTexColorTarget | kTexTransient): what a tile kernel
-    // reads. Zero where a device has none (TileFacts).
+    // RGBA32Uint, and RGBA8UnormSrgb, as a colour target that lives in tile memory alone (kTexColorTarget | kTexTransient), or
+    // has memory that the GPU goes to where a pass outgrows its own (kTexColorTarget): what a tile kernel reads. Zero where a
+    // device has none (TileFacts).
     uint32_t transientTargetRGBA32Uint = 0;
+    uint32_t transientTargetRGBA8UnormSrgb = 0;
     // Samples sit at Vulkan's standard locations (Vulkan: VkPhysicalDeviceLimits::standardSampleLocations; Metal: the
     // default 4x positions are the standard 4x ones, as cpp/rhi compares them). No creation is refused for it: the layer
     // depends on no position, and a pass whose shaders do states the need when its preset is resolved.

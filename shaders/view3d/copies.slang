@@ -55,7 +55,7 @@ struct Head {
     uint2 size;
     uint firstUnit[5];        // of each kind: opaque, with holes, fading, glass; and the end
     uint firstChunk[5];
-    float2 reach;             // how far past the frame's edge something is still asked for, times half its size
+    float2 reach;             // how far past the frame's edge something is still asked for, times half its size; infinite: wherever it is
     uint chunksAt, placesAt;  // words from the start of the product
     uint ownAt, ownStride;    // likewise, for each place where ownStride is not 0: its draw, then its values of that one's Params
     uint paramsAt;            // words from here
@@ -217,6 +217,10 @@ void copiesTest(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         const bool there = row < d.rows && drawnFor(d, row, head.steps, larger);
         for (uint s = 0; there && s < head.steps && !shown; ++s) {
             if (d.which[s * d.whichStride + row] != d.child) continue;
+            if (asuint(head.reach.x) == 0x7F800000u) {
+                shown = true;
+                break;
+            }
             float4 r[3];
             rowOf(d, s, row, r);
             Step at = steps()[d.firstStep + s];

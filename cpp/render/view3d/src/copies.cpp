@@ -2,6 +2,7 @@
 #include "palladion/render/view3d/bodies.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -173,6 +174,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
   h = {};
   h.steps = out->steps, h.bits = bits, h.size[0] = f.width, h.size[1] = f.height;
   h.reach[0] = 1 + 2 * float(margin) / f.width, h.reach[1] = 1 + 2 * float(margin) / f.height;
+  if (margin == kEverywhere) h.reach[0] = h.reach[1] = INFINITY;
   std::vector<std::pair<U, regions::Box>> boxes;
   std::unordered_map<U, std::pair<U, shapes::Member>> posed;  // of the copied draws whose points are worked out for the frame: which input has their boxes
   for (const shapes::Group& g : shapes::groups_of(s))

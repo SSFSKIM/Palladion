@@ -26,7 +26,7 @@ static_assert(sizeof(TilePush) == push::tile::gTile::size && offsetof(TilePush, 
 const std::vector<Format> kTargets = {Format::RGBA32Uint, Format::RGBA32Uint};
 
 struct Kit {
-    std::shared_ptr<Pipeline> cover, many, wide, lengthy, fold, depth;
+    std::shared_ptr<Pipeline> cover, many, wide, lengthy, fold, fours, depth;
 };
 std::optional<Kit> kit(Device& d) {
     Kernels k(d);
@@ -40,8 +40,9 @@ std::optional<Kit> kit(Device& d) {
     };
     Kit out{draw("vsTile"), draw("vsTileMany"), draw("vsTileManyWide", "fsTileAddWide"), draw("vsTileLong"),
             d.tilePipeline({shaders::tile(), "tkTileFold", kTargets, 4, "tile.fold"}),
+            d.tilePipeline({shaders::tile(), "tkTileFours", kTargets, 4, "tile.fours", {}, 2}),
             k.compute(shaders::tile(), "csTileDepth")};
-    if (!out.cover || !out.many || !out.wide || !out.lengthy || !out.fold || !out.depth) {
+    if (!out.cover || !out.many || !out.wide || !out.lengthy || !out.fold || !out.fours || !out.depth) {
         ADD_FAILURE() << "a pipeline was refused";
         return std::nullopt;
     }
@@ -61,7 +62,7 @@ struct Folded {
 };
 
 Folded fold(Device& d, const Kit& k, uint32_t w, uint32_t h, uint32_t tileWidth, const std::vector<Draw>& draws,
-            bool probe = false) {
+            bool probe = false, uint32_t each = 1) {
     Builder b;
     const auto tex = [&](uint32_t key, uint32_t usage, Format f, uint32_t samples) {
         SlotDecl s;
@@ -107,7 +108,7 @@ Folded fold(Device& d, const Kit& k, uint32_t w, uint32_t h, uint32_t tileWidth,
                                 e->draw((k.*x.with).get(), &push, sizeof push, x.triangles * 3);
                             }
                             push.dst = e->address(4);
-                            e->tile(k.fold.get(), &push, sizeof push);
+                            e->tile((each == 1 ? k.fold : k.fours).get(), &push, sizeof push);
                             e->end();
                             return true;
                         },
@@ -129,11 +130,11 @@ TEST(Tile, AKernelReadsEverySampleOfItsPassInTheOrderDrawn) {
     const auto k = kit(*d);
     ASSERT_TRUE(k);
     constexpr uint32_t w = 101, h = 45;  // no multiple of a tile
-    for (uint32_t tile : {16u, 32u}) {
+    for (const auto& [tile, each] : {std::pair{16u, 1u}, {32u, 1u}, {16u, 2u}, {32u, 2u}}) {
         // Four samples at 0.25 (value 5); then behind it, so it changes nothing; then three samples nearer, twice.
         const Folded f = fold(*d, *k, w, h, tile,
-                              {{&Kit::cover, 1, 5, 0.25f}, {&Kit::cover, 1, 10, 0.125f}, {&Kit::many, 2 * w * h, 7, 0.5f}});
-        ASSERT_EQ(f.pixels.size(), size_t(w) * h * 4) << tile;
+                              {{&Kit::cover, 1, 5, 0.25f}, {&Kit::cover, 1, 10, 0.125f}, {&Kit::many, 2 * w * h, 7, 0.5f}}, false, each);
+        ASSERT_EQ(f.pixels.size(), size_t(w) * h * 4) << tile << ", a thread for " << each << " x " << each;
         if (!testkit::runsKernels(*d)) continue;
         const uint32_t one = 5, three = (5 * 31 + 7) * 31 + 7;
         uint32_t wrong = 0;
@@ -143,7 +144,7 @@ TEST(Tile, AKernelReadsEverySampleOfItsPassInTheOrderDrawn) {
             // Sample 0 of the standard places, (0.375, 0.125), is under vsTileMany's triangle.
             if (got != want || f.depth[i] != bits(0.5f)) {
                 ++wrong;
-                ADD_FAILURE() << "tiles of " << tile << " x 16, pixel " << i % w << ", " << i / w << ": {" << got[0] << ", "
+                ADD_FAILURE() << "tiles of " << tile << " x 16, a thread for " << each << " x " << each << ", pixel " << i % w << ", " << i / w << ": {" << got[0] << ", "
                               << got[1] << ", " << got[2] << ", " << got[3] << "}, depth " << f.depth[i];
             }
         }

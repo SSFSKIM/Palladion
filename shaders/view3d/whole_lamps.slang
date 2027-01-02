@@ -17,6 +17,9 @@ PER_PIXEL float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, b
     __target_switch {
     case metal:
         if (gScene.step.whole != 0u) {
+#ifdef VIEW_PLAIN
+            litAt = world;
+#endif
             float3 n = normalize(nIn);
             if (front == mirrors(d)) n = -n;
             const float3 toEye = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
@@ -44,7 +47,11 @@ PER_PIXEL float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, b
             for (uint k = 0; k < gScene.step.band.y; ++k) {
                 if (!hasLamp(mine, k)) continue;
                 const LampLight one = lampLight<1u << kLampDirectional | 1u << kLampSun | 1u << kLampRectangle | 1u << kLampSphere>(s, lobe, lamps[k], pixel);
+#ifdef VIEW_PLAIN
+                if (one.cosine > 0.0) light += one.total() * lampArrives(k, n);
+#else
                 if (one.cosine > 0.0) light += one.total();
+#endif
             }
             return light;
         }

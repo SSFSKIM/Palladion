@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "palladion/render/loop/finish_step.h"
 #include "palladion/render/loop/fused_pass.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/regions/composite.h"
@@ -346,63 +347,25 @@ void record_pass(RecordContext& c, const Shape& s, U index, std::size_t first) {
   e->end();
 }
 
-// Writes the finishing pass's row and returns its address. finishing_uses, without the picture, are the pass's from `rest` to `end`.
-// The picture is its first use, but where the kernel composes it: `rows`, of the output's conversion, are then in the row too.
-std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, U rest, std::size_t end, const abi::FusedRows* rows = nullptr) {
-  const Node& n = finish_of(c.nodes);
+// What a finishing pass's row has of the node alone, without the picture, the glow, the grain and what is fixed to the frame.
+void own_numbers(const Node& n, U width, U height, abi::FinishRow& r) {
   const float* v = values(n);
-  abi::FinishRow r{};
-  const TableRow to = c.table(e);
-  if (to.bytes.empty()) return 0;
-  U use = rest + 1;  // past the row itself
-  static_assert(sizeof *rows == sizeof r.video_rows);
-  if (rows) std::memcpy(r.video_rows, rows, sizeof *rows);
-  else r.picture = e.handle(c.uses[0][0]);
-  r.width = c.width;
+  r.width = width;
   r.seed = n.params[kSeed].u;
   r.flags = n.params[kStages].u;
-  if (s.glows()) {
-    // The glow's grid: a veil's own, where there is no more.
-    U cell = 0;
-    std::array<U, 2> grid;
-    if (s.spreads) {
-      const abi::SpreadBlock d = design_spread(c.width, c.height, 0, 0);
-      cell = d.cell, grid = padded(d.grid[0]);
-    } else {
-      const abi::VeilBlock d = design_veil(c.width, c.height, 1);
-      cell = d.cell, grid = padded(d.grid[0]);
-    }
-    r.glow = e.handle(c.uses[use++][0]);
-    r.smooth = c.device.samplerHandle({});
-    r.glow_texel[0] = 1.f / float(grid[0]), r.glow_texel[1] = 1.f / float(grid[1]);
-    r.glow_shift = U(std::countr_zero(cell));
-    const auto& read = design_glow_read(cell);
-    std::memcpy(r.glow_read, read.data(), sizeof r.glow_read);
-    r.glow_read_at = to.address + offsetof(abi::FinishRow, glow_read);
-    r.flags |= kSpread;
-  }
-  if (s.grains) r.grain = e.address(c.uses[use++][0]);
-  if (use < end) r.overlay = e.address(c.uses[use++][0]);
-  if (use < end) r.overlay_tiles = e.address(c.uses[use++][0]);
   r.bloom = v[kBloom], r.level = v[kLevel];
   r.contrast = v[kContrast], r.pivot = v[kPivot], r.saturation = v[kSaturation], r.contrast_color = n.params[kLens].f[3];
   std::copy_n(v + kShadows, 3, r.shadows);
   r.shadows[3] = v[kExposure];
   std::copy_n(v + kLights, 3, r.lights);
   r.lights[3] = v[kHalation];
-  if (const U look = n.params[kLook].u; s.glows() && look) {
-    r.flags |= kShoulder;
-    r.shows = v[kPeak];
-    std::memcpy(r.shoulder_at, design_shoulder(look, r.shows).data(), sizeof r.shoulder_at);
-    r.shoulder = to.address + offsetof(abi::FinishRow, shoulder_at);
-  }
   Finish grade;
   grade.contrast = r.contrast, grade.saturation = r.saturation;
   std::copy_n(r.shadows, 3, grade.shadows.begin());
   std::copy_n(r.lights, 3, grade.lights.begin());
   if (grade.grades()) r.flags |= kGrade;
   if (r.vignette = n.params[kLens].f[2]; r.vignette > 0) r.flags |= kCorners;
-  r.middle[0] = .5f * float(c.width), r.middle[1] = .5f * float(c.height);
+  r.middle[0] = .5f * float(width), r.middle[1] = .5f * float(height);
   r.corners[0] = 1 / (r.middle[0] * r.middle[0]), r.corners[1] = 1 / (r.middle[1] * r.middle[1]);
   r.grain_amount = 0.8f * v[kGrain];
   r.dither = v[kDither];
@@ -428,6 +391,49 @@ std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, 
   if (r.contrast > 1) {
     const double q = std::clamp(code(r.pivot) / code(v[kPeak]), 1e-4, .999);
     r.pivot = float(std::pow(q / (1 - q), double(r.contrast) - 1));
+  }
+}
+
+// Writes the finishing pass's row and returns its address. finishing_uses, without the picture, are the pass's from `rest` to `end`.
+// The picture is its first use, but where the kernel composes it: `rows`, of the output's conversion, are then in the row too.
+std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, U rest, std::size_t end, const abi::FusedRows* rows = nullptr) {
+  const Node& n = finish_of(c.nodes);
+  abi::FinishRow r{};
+  const TableRow to = c.table(e);
+  if (to.bytes.empty()) return 0;
+  U use = rest + 1;  // past the row itself
+  static_assert(sizeof *rows == sizeof r.video_rows);
+  if (rows) std::memcpy(r.video_rows, rows, sizeof *rows);
+  else r.picture = e.handle(c.uses[0][0]);
+  own_numbers(n, c.width, c.height, r);
+  if (s.glows()) {
+    // The glow's grid: a veil's own, where there is no more.
+    U cell = 0;
+    std::array<U, 2> grid;
+    if (s.spreads) {
+      const abi::SpreadBlock d = design_spread(c.width, c.height, 0, 0);
+      cell = d.cell, grid = padded(d.grid[0]);
+    } else {
+      const abi::VeilBlock d = design_veil(c.width, c.height, 1);
+      cell = d.cell, grid = padded(d.grid[0]);
+    }
+    r.glow = e.handle(c.uses[use++][0]);
+    r.smooth = c.device.samplerHandle({});
+    r.glow_texel[0] = 1.f / float(grid[0]), r.glow_texel[1] = 1.f / float(grid[1]);
+    r.glow_shift = U(std::countr_zero(cell));
+    const auto& read = design_glow_read(cell);
+    std::memcpy(r.glow_read, read.data(), sizeof r.glow_read);
+    r.glow_read_at = to.address + offsetof(abi::FinishRow, glow_read);
+    r.flags |= kSpread;
+  }
+  if (s.grains) r.grain = e.address(c.uses[use++][0]);
+  if (use < end) r.overlay = e.address(c.uses[use++][0]);
+  if (use < end) r.overlay_tiles = e.address(c.uses[use++][0]);
+  if (const U look = n.params[kLook].u; s.glows() && look) {
+    r.flags |= kShoulder;
+    r.shows = values(n)[kPeak];
+    std::memcpy(r.shoulder_at, design_shoulder(look, r.shows).data(), sizeof r.shoulder_at);
+    r.shoulder = to.address + offsetof(abi::FinishRow, shoulder_at);
   }
   std::memcpy(to.bytes.data(), &r, sizeof r);
   return to.address;
@@ -601,6 +607,11 @@ FusedForm composed(FusedOutput o) {
     f.passes.push_back(std::move(p));
     return f;
   };
+  // A view's own pass makes the picture then, which takes the composite (view3d/plain.h).
+  f.exec.fits = [](const FitContext& c) {
+    const auto& views = c.nodes[0]->inputs[0];
+    return !static_cast<const regions::CompositeFrame*>(c.frame)->plain() || views.empty() || views[0].from == Input::From::Absent || c.within("a picture that its view's pass makes", 1, 0);
+  };
   f.exec.sizes = [=](const SizeContext& c) {
     Sizes z = step::sizes(c);
     if (z.error.empty()) z.error = pass::refusal(o, c, true);
@@ -670,6 +681,27 @@ Implementation source() {
 }
 
 }  // namespace
+
+namespace finish_step {
+bool own_light(const Node& n) { return !n.params[kSpreads].u && !n.params[kVeils].u && !n.params[kGrains].u; }
+std::vector<UseTemplate> fixed_uses(const NodeShape& n, U link, U stages) {
+  const Shape s = shape_of(n, 0);
+  std::vector<UseTemplate> uses;
+  if (s.fixed) uses.push_back({SlotRef::input(kFixedPort, 0, regions::OverlayPixels, graph::Port::Main, link), gpu::Access::Read, stages});
+  if (s.fixed && s.tiled) uses.push_back({SlotRef::input(kFixedPort, 0, regions::OverlayTiles, graph::Port::Main, link), gpu::Access::Read, stages});
+  return uses;
+}
+std::uint64_t row_bytes() { return sizeof(abi::FinishRow); }
+void put_row(const Node& n, U width, U height, std::span<std::byte> to) {
+  abi::FinishRow r{};
+  own_numbers(n, width, height, r);
+  r.dither = 0;
+  const abi::FusedRows rows = abi::fused_rows();
+  std::memcpy(r.video_rows, &rows, sizeof rows);
+  std::memcpy(to.data(), &r, sizeof r);
+}
+float dither_of(const Node& n) { return values(n)[kDither]; }
+}  // namespace finish_step
 
 std::uint64_t glow_source_bytes(U width, U height, bool veils) { return (veils ? 24ull : 12ull) * groups(width, 4) * groups(height, 4); }
 

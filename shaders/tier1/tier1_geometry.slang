@@ -11,12 +11,17 @@ struct VSIn {
     float3 pos : POSITION;
     float3 nrm : NORMAL;
 };
+#ifdef VIEW_PLAIN
+#define WHERE_COVERED centroid  // its colour is every sample's: past the edge of a round thing it would be of a place turned out of the light
+#else
+#define WHERE_COVERED
+#endif
 struct VSOut {
     float4 pos : SV_Position;
     float4 clip : CLIPPOS;  // the clip position as an ordinary varying: the depth plane's source (msaa.slang)
-    float3 world : WORLDPOS;
-    float3 nrm : NORMAL;
-    float value : VALUEAT;  // of a surface coloured by value, its place from 0 to 1 between the ends of its colours
+    WHERE_COVERED float3 world : WORLDPOS;
+    WHERE_COVERED float3 nrm : NORMAL;
+    WHERE_COVERED float value : VALUEAT;  // of a surface coloured by value, its place from 0 to 1 between the ends of its colours
     nointerpolation uint draw : DRAWIDX;
 };
 
@@ -70,6 +75,9 @@ float3 openLight(float3 n) {
 static const int kLightsDynamic = -1;
 static const int kLightsSpecialised = 2;
 
+#ifdef VIEW_PLAIN
+#include "sun_arrives.slang"  // how much of a lamp arrives there, by its map
+#endif
 // One directional light's term added to L. `matte` and `bounces`: matteShare and manyBounces, of the surface.
 [ForceInline]
 void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, float3 f0, float f90, float3 matte, float3 bounces) {
@@ -81,6 +89,9 @@ void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, flo
         float vh = saturate(dot(v, h));
         float3 F = f0 + (f90 - f0) * pow(1.0 - vh, 5.0);
         float3 brdf = bothParts(matteOfLamp(matte), withBounces(F * (ggxD(nh, a) * smithV(nv, nl, a)), bounces));
+#ifdef VIEW_PLAIN
+        brdf *= lampArrives(k, n);
+#endif
         L += brdf * gScene.step.lightE[k].rgb * nl;
     }
 }
@@ -88,6 +99,9 @@ void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, flo
 // A SceneReferred surface's radiance, pre-exposed, straight (not times alpha), under NL lights.
 [ForceInline]
 float3 sceneRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
+#ifdef VIEW_PLAIN
+    litAt = world;
+#endif
     float3 n = normalize(nIn);
     if (front == mirrors(d)) n = -n;  // seen from behind (a mirroring model winds its front faces clockwise)
     float3 v = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;

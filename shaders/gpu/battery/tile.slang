@@ -3,6 +3,7 @@
 //! metal-entry fragment fsTileAdd gTile
 //! metal-entry fragment fsTileAddWide gTile
 //! metal-entry tile tkTileFold gTile
+//! metal-entry tile tkTileFours gTile
 // The battery's tile kernels (cpp/gpu/tests/battery/tile_test.cpp): what a Render pass with a tile stage does, seen from
 // memory. Two RGBA32Uint targets at 4 samples stay in tile memory; fsTileAdd counts and mixes into the sample it draws
 // over, in the order of the draws; tkTileFold reads every sample of the pass and writes a pixel's four words. Every

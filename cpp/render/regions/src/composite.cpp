@@ -607,6 +607,19 @@ Inputs raster_inputs(const RecordContext& c, const gpu::PassEncoder& e) {
   return p;
 }
 
+Inputs inputs_from(const RecordContext& c, const gpu::PassEncoder& e, U first) {
+  Inputs p;
+  p.tables = e.address(c.uses[first][0]);
+  p.flags = static_cast<const CompositeFrame*>(c.frame)->look() << kViewShift | HasView;
+  if (!c.uses[first + 1].empty()) {
+    const auto ink = overlay_address(c, e, first + 1);
+    p.flags |= HasOverlay;
+    p.overlay = ink.pixels;
+    p.overlay_tiles = ink.tiles;
+  }
+  return p;
+}
+
 Cost::Fs price(gpu::DeviceClass c) { return texel_price(c, 1); }
 
 }  // namespace composite_step
@@ -623,6 +636,7 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   for (std::size_t i = 0; i < kOcio.count; ++i)
     if (shown == kOcio.views[i].name) view_ = kOcio.views[i].shader_id;
   exposed_ = d.finish && d.finish->exposure != 1;
+  plain_ = d.plain;
   above_ = std::ranges::any_of(d.overlay, [](const auto& s) { return s && s->above; });
   if (!s.output_transform.empty()) {
     const auto output = ir::output_transform_of(s.output_transform);

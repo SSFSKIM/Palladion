@@ -172,15 +172,23 @@ std::string preset_name(const W::RenderSettings* s) {
   return s && s->preset() && s->preset()->size() ? s->preset()->str() : "preview";
 }
 bool finished(const W::RenderSettings* s) { return preset_name(s).starts_with("master-"); }
-bool blurred_unasked(const W::RenderSettings* s) { return finished(s) && !all_light(s) && !(s && (s->shutter_steps() || s->shutter_angle())); }
+bool blurred_unasked(const W::RenderSettings* s) { return finished(s) && !all_light(s) && !plain_light(s) && !(s && (s->shutter_steps() || s->shutter_angle())); }
 
 std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() ? s->overlay()->str() : ""; }
 render::traced::Enough all_light(const W::RenderSettings* s) { return s ? render::traced::Enough{s->light_grain(), s->light_samples()} : render::traced::Enough{}; }
-bool quick_light(const W::RenderSettings* s) {
+static std::string light_name(const W::RenderSettings* s) {
   const std::string light = s && s->light() ? s->light()->str() : "";
-  if (light.empty() || light == "full") return false;
-  if (light != "quick") throw JobError("no light \"" + light.substr(0, 40) + "\": full, quick");
-  if (all_light(s)) throw JobError("light: \"quick\" leaves light out, and light_samples or light_grain asks for all of it: one of the two");
+  if (light.empty() || light == "full") return "";
+  if (light != "quick" && light != "plain") throw JobError("no light \"" + light.substr(0, 40) + "\": full, quick, plain");
+  if (all_light(s)) throw JobError("light: \"" + light + "\" leaves light out, and light_samples or light_grain asks for all of it: one of the two");
+  return light;
+}
+bool quick_light(const W::RenderSettings* s) { return light_name(s) == "quick"; }
+bool plain_light(const W::RenderSettings* s) {
+  if (light_name(s) != "plain") return false;
+  if (s->shutter_steps() > 1 || s->shutter_angle()) throw JobError("light: \"plain\" draws sharp pictures alone, without motion blur: leave out the shutter's angle and steps");
+  if (const ir::OutputTransform output = output_name(s); output == ir::OutputTransform::DisplayP3 || output == ir::OutputTransform::Pq)
+    throw JobError("light: \"plain\" keeps no light above white and no colour outside sRGB, which " + std::string(ir::name(output)) + " is for: leave out the output transform");
   return true;
 }
 
@@ -193,7 +201,7 @@ void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& f
   if (const ir::OutputTransform output = output_name(s); output != ir::OutputTransform::Srgb && !video)
     throw JobError("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: " + std::string(ir::name(output)) +
                    " is for a finished video of 10 bits, by palladion master or chunks; every other picture is sRGB");
-  quick_light(s);  // refuses a word that there is none of
+  if (plain_light(s) && !by_loop) throw JobError("light: \"plain\" is the frame loop's");  // and refuses a word that there is none of
   const auto light = all_light(s);
   if (light.samples > kMostLightSamples) throw JobError("light_samples: " + std::to_string(light.samples) + " samples a pixel are over the " + std::to_string(kMostLightSamples) + " that a picture takes");
   if (light.codes != 0 && !(light.codes >= .1f && light.codes <= 255)) throw JobError("light_grain: a picture is off by .1 to 255 codes");
@@ -406,7 +414,12 @@ void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d) {
                                                     " could not be written (each is only a later miss): " + s.store_error);
 }
 
-void tell_shadows(const JobRequest& q, const PackageFacts& f, bool by_the_loop, ir::Diagnostics& d) {
+void tell_shadows(const JobRequest& q, const PackageFacts& f, const W::RenderSettings* s, bool by_the_loop, ir::Diagnostics& d) {
+  if (by_the_loop && plain_light(s)) {
+    if (!f.beyond_plain.empty()) d.add(ir::code("PLAIN_LIGHT_NOT_USED"), f.beyond_plain + ", which plain light doesn't draw: this scene has the full light");
+    else if (!f.beyond_plain_lamp.empty()) return void(d.add(ir::code("LAMP_SHADOWS_NOT_DRAWN"), f.beyond_plain_lamp + ", which these pictures do not show: plain light draws the shadow of one sun alone"));
+    else return;
+  }
   if (f.casts.empty() || (by_the_loop && loop_traces_rays())) return;
   d.add(ir::code("LAMP_SHADOWS_NOT_DRAWN"), f.casts + ", which these pictures do not show: " +
                                                 (by_the_loop ? "this device traces no rays" : "the present renderer drew them"));
@@ -622,7 +635,7 @@ JobReply beside_the_video(const JobRequest& q, const std::function<JobReply(cons
 // Who draws a package's pictures where nobody named a renderer. While the loop makes a video the present one would have them
 // wait for a part of it, or empty its memory; and what it alone draws here is its whatever that takes.
 Painter usual_painter(const JobRequest& q, const dl::PackageFrames& pkg, const W::RenderSettings* s) {
-  if (all_light(s)) return Painter::Loop;
+  if (all_light(s) || plain_light(s)) return Painter::Loop;
   const std::string overlay = overlay_name(s);
   return known_facts(pkg).sooner_by_present && !loop_draws_pictures() && (overlay.empty() || overlay == ipc::kTodaysOverlay) &&
                  loop_only_in(q, pkg).empty()
@@ -641,7 +654,7 @@ Painter frames_painter(const JobRequest& q, const char* job, const flatbuffers::
   const std::string by = asked ? asked->str() : "";
   if (!by.empty() && by != name(Painter::Loop) && by != name(Painter::Present))
     throw JobError(std::string(job) + ": renderer " + by.substr(0, 40) + " is not \"loop\" or \"present\"");
-  if (by == name(Painter::Loop) || (by.empty() && (all_light(s) || !loop_only_in(q, pkg).empty()))) return Painter::Loop;
+  if (by == name(Painter::Loop) || (by.empty() && (all_light(s) || plain_light(s) || !loop_only_in(q, pkg).empty()))) return Painter::Loop;
   return daemons_own();
 }
 
@@ -936,7 +949,7 @@ JobReply render_job(const JobRequest& q) {
   // Where it fails, no manifest names the files written.
   const dl::RenderStats stats =
       path->draw(frames, {.reuse = r.reuse(), .repeat = true, .cache = r.cache(), .many = true}, deliver, d);
-  tell_shadows(q, known_facts(*pkg), by == Painter::Loop, d), tell_looks(known_facts(*pkg), by == Painter::Loop, d);
+  tell_shadows(q, known_facts(*pkg), r.settings(), by == Painter::Loop, d), tell_looks(known_facts(*pkg), by == Painter::Loop, d);
   // What the scene has and these frames don't show: a host that draws it makes other ones.
   std::string undrawn;
   for (const char* const code : {"LAMP_SHADOWS_NOT_DRAWN", "SHADER_LOOKS_NOT_DRAWN", "CLEAR_SOLIDS_NOT_BENT"})
@@ -1141,7 +1154,7 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
     path = pictures(by, ask);
     if (!grid) grid.emplace(cells, columns, cw, r.captions() ? caption_height() : 0, path->maker());
     naming(part, [&] { path->ready(d); });  // only a sheet that can be made takes (or evicts) a renderer
-    for (const auto& p : open_now) tell_shadows(q, known_facts(*p), by == Painter::Loop, d), tell_looks(known_facts(*p), by == Painter::Loop, d);
+    for (const auto& p : open_now) tell_shadows(q, known_facts(*p), r.settings(), by == Painter::Loop, d), tell_looks(known_facts(*p), by == Painter::Loop, d);
     if (sheet.empty()) sheet.assign(std::size_t(grid->width) * grid->height * 3, 48);
 
     const auto package = [&](std::size_t i) { return ask.mixed.empty() ? 0 : ask.mixed[i].package(); };
@@ -1263,7 +1276,7 @@ JobReply frame_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   laps("file");
   std::fprintf(stderr, "palladiond: frame %lld in %.1f ms: %s\n", static_cast<long long>(shown), 1e3 * seconds_since(job_start),
                laps.text().c_str());
-  for (const auto& p : packages) tell_shadows(q, known_facts(*p), by == Painter::Loop, d), tell_looks(known_facts(*p), by == Painter::Loop, d);
+  for (const auto& p : packages) tell_shadows(q, known_facts(*p), r.settings(), by == Painter::Loop, d), tell_looks(known_facts(*p), by == Painter::Loop, d);
   const auto oc = outcome(fbb, true, d);
   const auto o = fbb.CreateString(out.string());
   const auto fk = fbb.CreateString(frame_key.hex());

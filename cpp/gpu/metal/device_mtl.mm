@@ -1019,15 +1019,17 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
         //   RGBA16Float   "All" (Color and MSAA among them) from Apple2;
         //   R32Uint       Color from Apple2, MSAA from Apple7 (Apple6 has none);
         //   Depth32Float  MSAA from Apple2;
-        //   RGBA32Uint    Color from Apple2, MSAA from Apple7.
+        //   RGBA32Uint    Color from Apple2, MSAA from Apple7;
+        //   RGBA8Unorm_sRGB  "All" from Apple2.
         // The table states shader reads for every format ("All graphics and compute kernels can read or sample a
         // texture with any pixel format"), so a sampled target's mask is its target's; and memoryless render targets
         // from Apple2, so targetDepth32Float holds memoryless too. apple_tile is Apple7 or later, so on every device of
-        // the class all four are sampleCounts; the battery proves each combined creation.
+        // the class all five are sampleCounts; the battery proves each combined creation.
         constexpr struct {
             Format format;
             uint32_t msaaFrom;  // the first Apple family whose row has MSAA (and Color, for a colour format)
-        } kTable[] = {{Format::RGBA16Float, 2}, {Format::R32Uint, 7}, {Format::Depth32Float, 2}, {Format::RGBA32Uint, 7}};
+        } kTable[] = {{Format::RGBA16Float, 2}, {Format::R32Uint, 7}, {Format::Depth32Float, 2}, {Format::RGBA32Uint, 7},
+                      {Format::RGBA8UnormSrgb, 2}};
         const auto counts = [&](Format f) -> uint32_t {
             for (const auto& row : kTable)
                 if (row.format == f) return F.appleFamily >= row.msaaFrom ? F.sampleCounts : 1u;
@@ -1038,6 +1040,7 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
         F.msaa.sampledTargetR32Uint = counts(Format::R32Uint);
         F.msaa.sampledTargetDepth32Float = counts(Format::Depth32Float);
         F.msaa.transientTargetRGBA32Uint = counts(Format::RGBA32Uint);
+        F.msaa.transientTargetRGBA8UnormSrgb = counts(Format::RGBA8UnormSrgb);
         // What a tile was measured to hold at 4 samples, on an Apple7 and an Apple8 (TileFacts).
         if (F.appleFamily >= 7 && (F.sampleCounts & 4u))
             F.tile = {.pixelBytes16x16 = 512, .pixelBytes32x16 = 128, .depthResolve = true};
@@ -1097,6 +1100,7 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
           << ",\"sampledTargetR32Uint\":" << F.msaa.sampledTargetR32Uint
           << ",\"sampledTargetDepth32Float\":" << F.msaa.sampledTargetDepth32Float
           << ",\"transientTargetRGBA32Uint\":" << F.msaa.transientTargetRGBA32Uint
+          << ",\"transientTargetRGBA8UnormSrgb\":" << F.msaa.transientTargetRGBA8UnormSrgb
           << ",\"standardSampleLocations\":" << (F.msaa.standardSampleLocations ? "true" : "false") << "}"
           << ",\"rays\":{\"supported\":" << (F.rays.supported ? "true" : "false") << ",\"enabled\":"
           << (F.rays.enabled ? "true" : "false") << ",\"structureAlign\":" << F.rays.structureAlign << "}"
@@ -1735,7 +1739,7 @@ std::shared_ptr<Pipeline> MtlBackend::tilePipeline(const TilePipelineDesc& d, st
     pd.label = str(d.label);
     pd.tileFunctionDescriptor = functionOf(lib, mod, d.entry, d.constants);
     pd.rasterSampleCount = d.samples;
-    pd.threadgroupSizeMatchesTileSize = YES;
+    pd.threadgroupSizeMatchesTileSize = d.each == 1;
     for (size_t i = 0; i < d.colors.size(); ++i) pd.colorAttachments[i].pixelFormat = toMtl(d.colors[i]);
     NSError* err = nil;
     bool hit = false;

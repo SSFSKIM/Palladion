@@ -23,6 +23,7 @@
 #include "palladion/eval/view_scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/render/source/package.h"
+#include "palladion/render/view3d/plain.h"
 #include "palladion/scene/scene_cache.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -196,6 +197,11 @@ Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d
       }
     key = ir::blake3(both);
   }
+  // Which light a scene has under a request for plain light follows from all of it, and an edit at its end can change it.
+  if (blur.plain) {
+    const std::string text = key.hex() + " by plain light";
+    key = ir::blake3({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
+  }
   return {key, any_of(d, render::source::has_3d), render::source::reads_beside(d, blur)};
 }
 
@@ -203,8 +209,9 @@ Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d
 // changed since its last one, so a block's first frame costs the most: about four blocks for each thread, and none under 8
 // frames. A sheet's lie far apart: each is a block of its own.
 static std::optional<std::vector<Shown>> describe_each(const std::shared_ptr<const scene::OpenedScene>& scene,
-                                                  std::span<const std::int64_t> frames, const render::source::Blur& blur,
+                                                  std::span<const std::int64_t> frames, const render::source::Blur& asked,
                                                   ir::Diagnostics& d, eval::LooseCurves& loose) {
+  const render::source::Blur blur = render::source::for_scene(asked, *scene);
   const std::size_t threads = std::max(1u, std::thread::hardware_concurrency());
   const bool apart = !frames.empty() && std::size_t(frames.back() - frames.front()) >= 2 * frames.size();
   const std::size_t block = apart ? 1 : std::clamp<std::size_t>(frames.size() / (4 * threads), 8, 128);
@@ -571,7 +578,7 @@ PackageFacts facts_of(const dl::PackageFrames& package) {
                    rate_of(package), beats_of(scene), loop_only(scene), lamp_that_casts(scene), wears_a_shader(scene), /*sooner_by_present=*/{},
                    package.evaluator().draws_3d() || views_show_3d(package.container()), package.evaluator().has_world(),
                    media::pictureFiles(package.container())};
-  out.bends = bends_light(scene);
+  out.bends = bends_light(scene), out.beyond_plain = render::view3d::beyond_plain(scene), out.beyond_plain_lamp = render::view3d::beyond_plain_lamp(scene);
   eval::each_shot(package.container(), [&](const ir::Container& shot) {
     for (media::PictureFile& f : media::pictureFiles(shot)) out.pictures.push_back(std::move(f));
     const auto first = [&](std::string& of, std::string (*find)(const schema::ScenePackage&)) {
@@ -580,6 +587,7 @@ PackageFacts facts_of(const dl::PackageFrames& package) {
       if (!of.empty()) of = "in another scene that a view shows, " + of;
     };
     first(out.wears, wears_a_shader), first(out.bends, bends_light);
+    first(out.beyond_plain, render::view3d::beyond_plain), first(out.beyond_plain_lamp, render::view3d::beyond_plain_lamp);
   });
   const auto jumps = eval::jumps(scene);
   out.jumps.assign(jumps.begin(), jumps.end());

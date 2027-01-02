@@ -58,7 +58,8 @@ struct Shown {
   bool has_3d = false;  // it draws in the 3D pass
   bool beside = false;  // its picture is made from the frames beside it too, which `key` does not say (render/source's reads_beside)
 };
-Shown shown_by(const scene::OpenedScene&, const scene::FrameDescription&, const render::source::Blur&);
+// `blur`: the scene's own (render::source::for_scene).
+Shown shown_by(const scene::OpenedScene&, const scene::FrameDescription&, const render::source::Blur& blur);
 // What a picture is cached and drawn once by: `own` itself, unless it is made from the frames beside it (graph/neighbours.h).
 // Then by those too, in the places of graph::kRecordOffsets, one that it may not read (null, graph::frames_beside), or that
 // shares nothing, as the frame itself. So the picture of a still stretch has one name, but for the frames at its ends that read
@@ -99,6 +100,8 @@ struct PackageFacts {
   std::string draft = {};                 // the first that is a draft (Bake.draft); "": none
   std::string bends = {};                 // the first clear solid that bends light (bends_light below); "": none
   std::vector<std::int64_t> jumps = {};   // eval/watch.h
+  std::string beyond_plain = {};          // the first thing that a Mac's plain light doesn't draw (render/view3d/plain.h); "": none
+  std::string beyond_plain_lamp = {};     // and the first lamp whose shadow it leaves out; "": none
 };
 PackageFacts facts_of(const dl::PackageFrames&);
 std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the last few thousand
